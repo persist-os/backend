@@ -1,0 +1,11 @@
+fastapi 
+uvicorn 
+groq 
+convex 
+requests 
+python-dotenv
+clerk-backend-api
+weave
+agno
+openai
+pytest
