@@ -9,3 +9,4 @@ weave
 agno
 openai
 pytest
+requests-mock

@@ -24,7 +24,7 @@ def test_root():
 
 # Test /chat endpoint with valid user ID
 def test_chat_valid_user(mock_user_data):
-    response = client.post("/chat", json={"user_id": "valid_user", "query": "How do I grow my audience?"})
+    response = client.post("/chat", json={"user_id": "j57dakbnnxb0znmjnzfxrpg73s7bssfg", "query": "How do I grow my audience?"})
     assert response.status_code == 200
     assert "response" in response.json()
 
@@ -33,9 +33,3 @@ def test_chat_invalid_user(mock_user_data):
     response = client.post("/chat", json={"user_id": "invalid_user", "query": "Give me some tips!"})
     assert response.status_code == 400
     assert response.json()["detail"] == "User not found"
-
-# Test /report endpoint
-def test_report():
-    response = client.post("/report", json={"input_text": "Analyze this content performance."})
-    assert response.status_code == 200
-    assert isinstance(response.text, str)

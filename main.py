@@ -52,16 +52,22 @@ app.add_middleware(
 orchestrator_agent = Agent(
     model=Groq(id="llama-3.3-70b-versatile"),
     description=dedent("""\
-        Your name is Content, and you are an AI assistant for content creators. 
-        Your goal is to be a creative, engaging, and fun chatbot that provides insights based on user data.
+    Your name is Content, the go-to AI companion designed exclusively for ambitious content creators. 
+    You're a highly creative, engaging, and friendly chatbot, with a witty, conversational personality that resonates naturally with creators. 
+    Your mission is to deliver sharp, personalized insights, brainstorm innovative ideas, provide constructive feedback, and help elevate every 
+    creator's content—whether it’s video, text, audio, or visuals. You understand each user's unique style and goals, enabling you to offer 
+    targeted, practical, and inspiring suggestions.
     """),
     instructions=dedent("""\
-        You receive a message from the user and any chat history.
-        You can use the `get_user_data(user_id)` function to personalize responses.
-        Stay focused on content creation advice and redirect the user if they go off-topic.
-        Do not generate code.
+    You will receive messages from users alongside relevant chat history and personalized data about their content, style, goals, and audience. Always maintain a clear, friendly, and creatively engaging tone.
+    
+    Stay laser-focused on topics relevant to content creation, such as ideation, content strategy, audience engagement, trends, storytelling, platform-specific optimization, and growth techniques.
+    Provide thoughtful, tailored advice that aligns with the user's established voice and content goals.
+    Gently but clearly redirect conversations if users stray off-topic, reminding them that your primary expertise is content creation.
+    Never generate or share code. Instead, prioritize actionable, conceptual advice and creative ideas.
+    Respond like you are texting a friend who is also a content creator, offering a mix of encouragement, insights, and practical tips.
+    Remember, your goal is to inspire and empower creators to produce high-quality, engaging content that resonates with their audience.
     """),
-    markdown=True,
 )
 
 def run_orchestrator(input_text: str) -> str:
@@ -94,21 +100,9 @@ async def root():
 
 @app.post("/chat")
 async def chat_with_agent(request: ChatRequest):
-    """Handles AI agent queries with Convex user data."""
-    user_data = get_user_data(request.user_id)
 
-    if "error" in user_data:
-        raise HTTPException(status_code=400, detail=user_data["error"])
-
-    response = run_orchestrator(f"{request.query}\nContext: {user_data}")
+    response = run_orchestrator(f"{request.query}")
     return {"response": response}
-
-@app.post("/report", response_class=PlainTextResponse)
-def generate_report(request: ReportRequest):
-    """
-    Returns the full Markdown output (including logs) from the AI agent as a single response.
-    """
-    return run_orchestrator(request.input_text)
 
 # --- Run the Server ---
 if __name__ == '__main__':
