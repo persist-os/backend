@@ -28,7 +28,7 @@ def call_convex_api(path: str, args: Dict[str, Any]) -> Dict[str, Any]:
     }
     
     try:
-        logger.info(f"Calling Convex API at {CONVEX_HTTP_URL} with path: {path}")
+        logger.info(f"Calling Convex API at {CONVEX_HTTP_URL}/{path}")
         response = requests.post(CONVEX_HTTP_URL, headers=headers, json=body)
         
         if response.status_code == 200:
