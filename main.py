@@ -16,6 +16,7 @@ from agno.models.groq import Groq
 from agno.memory.agent import AgentMemory
 
 from convex_toolkit import ConvexToolkit
+from models import Creator
 
 import weave
 
@@ -68,11 +69,11 @@ app.add_middleware(
 )
 
 # --- Orchestrator AI Agent ---
-# Dictionary to store agent instances and their states by user_id
-agent_instances = {}
-tools_failed = set()  # Set to track users where tools have failed
 
-def create_agent(user_id: str, use_tools: bool = True) -> Agent:
+tools_failed = set()  # Set to track users where tools have failed
+convex_toolkit = ConvexToolkit()  # Create a single instance to be reused
+
+def create_agent(user_id: str, use_tools: bool = True, user_info: str = "") -> Agent:
     """
     Creates an agent instance with the specified user ID.
     This agent will maintain chat history across conversations.
@@ -80,25 +81,37 @@ def create_agent(user_id: str, use_tools: bool = True) -> Agent:
     Args:
         user_id (str): The ID of the user to associate with the agent
         use_tools (bool): Whether to include tools in the agent configuration
+        user_info (str): JSON string containing user information from Convex API
         
     Returns:
         Agent: Configured agent instance
     """
-    logging.info(f"Creating new agent for user {user_id}")
+    print(f"\n=== Creating new agent for user {user_id} ===")
     
     # Initialize memory with proper configuration for chat history
     memory = AgentMemory(
         create_user_memories=True,
         update_user_memories_after_run=True,
-        # create_session_summary=True,
-        # update_session_summary_after_run=True,
         user_id=user_id,
-        memory_id=f"memory_{user_id}"  # Add memory_id
+        memory_id=f"memory_{user_id}"
     )
     
     # Load prompts
     description = load_prompt("description")
     instructions = load_prompt("instructions")
+    
+    # Process user info into context
+    context = {}
+    if user_info:
+        try:
+            creator_data = json.loads(user_info)
+            creator = Creator(**creator_data)
+            context = creator.to_context_dict()
+            print(f"\n=== Loaded initial context for agent ===")
+            print(f"Context: {json.dumps(context, indent=2)}")
+        except Exception as e:
+            print(f"Error processing user info in create_agent: {e}")
+            context = {"error": "Failed to process user information"}
     
     # Create the agent with memory configuration
     agent = Agent(
@@ -106,7 +119,7 @@ def create_agent(user_id: str, use_tools: bool = True) -> Agent:
             id="llama-3.3-70b-versatile",
             api_key=GROQ_API_KEY
         ),
-        tools=[ConvexToolkit()] if use_tools else [],
+        tools=[convex_toolkit] if use_tools else [],  # Use the same toolkit instance
         user_id=user_id,
         description=description,
         instructions=instructions,
@@ -116,85 +129,71 @@ def create_agent(user_id: str, use_tools: bool = True) -> Agent:
         read_chat_history=True,
         add_history_to_messages=True,
         num_history_responses=5,
-        add_datetime_to_instructions=True
+        add_datetime_to_instructions=True,
+        context=context
     )
     
     # Initialize the agent
     agent.initialize_agent()
-    logging.info(f"Successfully created and initialized agent for user {user_id}")
+    print(f"=== Successfully created and initialized agent for user {user_id} with context ===\n")
     
     return agent
 
-def get_or_create_agent(user_id: str) -> Agent:
-    """
-    Gets an existing agent instance or creates a new one if it doesn't exist.
-    Handles API failures gracefully by falling back to non-tools mode.
-    
-    Args:
-        user_id (str): The ID of the user
-        
-    Returns:
-        Agent: The agent instance for this user
-    """
-    if user_id not in agent_instances:
-        try:
-            # Always start with a non-tools agent for reliability
-            logging.info(f"Creating new agent for user {user_id} without tools")
-            agent = create_agent(user_id, use_tools=False)
-            
-            # Only try to upgrade to tools version if tools haven't failed before
-            if user_id not in tools_failed:
-                try:
-                    creator_data = ConvexToolkit().get_creator_by_id(user_id)
-                    if not isinstance(creator_data, dict) or "error" in creator_data:
-                        raise Exception(f"Invalid creator data: {creator_data}")
-                    
-                    # If we successfully got creator data, upgrade to tools version
-                    logging.info(f"Successfully got creator data, upgrading to tools version")
-                    agent = create_agent(user_id, use_tools=True)
-                    
-                except Exception as e:
-                    logging.warning(f"Failed to get creator data for {user_id}, continuing without tools: {str(e)}")
-                    tools_failed.add(user_id)
-                    # Keep the non-tools agent we created earlier
-            
-            agent_instances[user_id] = agent
-            
-        except Exception as e:
-            logging.error(f"Error in get_or_create_agent: {str(e)}", exc_info=True)
-            # Final fallback - create basic agent without tools
-            logging.info("Creating fallback agent without tools")
-            agent = create_agent(user_id, use_tools=False)
-            agent_instances[user_id] = agent
-    
-    return agent_instances[user_id]
-
-def run_orchestrator(input_text: str, user_id: str) -> str:
+def run_orchestrator(input_text: str, user_id: str, user_info: str) -> str:
     """
     Runs the orchestrator agent in non-streaming mode and returns a complete message.
     
     Args:
         input_text (str): The input text to process
         user_id (str): The ID of the user making the request
+        user_info (str): JSON string containing user information from Convex API
     
     Returns:
         str: The AI's response
     """
-    # Get or create agent instance with persistent chat history
-    logging.info(f"Getting/creating agent for user {user_id}")
-    agent = get_or_create_agent(user_id)
-    
-    # Run the agent with the input text
-    logging.info(f"Running agent with input: {input_text}")
-    final_output: RunResponse = agent.run(
-        input_text,
-        stream=False,
-        add_to_memory=True  # Always add to memory
-    )
-    
-    response = final_output.get_content_as_string()
-    logging.info(f"Agent generated response successfully: {response[:100]}...")
-    return response
+    try:
+        # Process user info into context before creating agent
+        context = {}
+        if user_info:
+            try:
+                creator_data = json.loads(user_info)
+                creator = Creator(**creator_data)
+                context = creator.to_context_dict()
+                print(f"\n=== Loaded context for user {user_id} ===")
+                print(f"Context: {json.dumps(context, indent=2)}")
+            except Exception as e:
+                print(f"Error processing user info in orchestrator: {e}")
+                context = {"error": "Failed to process user information"}
+        
+        # Get or create agent instance with persistent chat history
+        print(f"\n=== Getting/creating agent for user {user_id} ===")
+        agent = create_agent(user_id, True, user_info)
+        
+        # Run the agent with the input text
+        print(f"\n=== Running agent with input: {input_text} ===")
+        try:
+            final_output: RunResponse = agent.run(
+                input_text,
+                stream=False,
+                add_to_memory=True,  # Always add to memory
+                context=context  # Pass the context directly to the run method
+            )
+            
+            if not final_output:
+                return "I apologize, but I couldn't generate a response at this time. Please try again."
+                
+            response = final_output.get_content_as_string()
+            if not response:
+                return "I apologize, but I couldn't generate a meaningful response at this time. Please try again."
+                
+            print(f"\n=== Agent generated response successfully ===")
+            return response
+        except Exception as e:
+            print(f"Error in agent.run: {e}")
+            return "I encountered an error while processing your request. Please try again."
+    except Exception as e:
+        print(f"Error in run_orchestrator: {e}")
+        return "Something went wrong. Please try again later."
 
 # --- Request Models ---
 class ChatRequest(BaseModel):
@@ -211,8 +210,36 @@ async def root():
 
 @app.post("/chat")
 async def chat_with_agent(request: ChatRequest):
-    response = run_orchestrator(request.query, request.user_id)
-    return {"response": response}
+    try:
+        # Get user info from Convex using the toolkit instance
+        try:
+            user_info = convex_toolkit.get_creator_by_id(request.user_id)
+            if not user_info:
+                return {"response": "I couldn't find your user information. Please check your user ID and try again.", "error": "User not found"}
+            
+            # Validate the user info structure before converting to JSON
+            if isinstance(user_info, dict) and "_id" in user_info:
+                # Convert dictionary to JSON string
+                user_info = json.dumps(user_info)
+            else:
+                print(f"Invalid user info structure: {user_info}")
+                return {"response": "There was an error processing your user information.", "error": "Invalid user info structure"}
+                
+        except Exception as e:
+            print(f"Error getting creator info: {str(e)}")
+            return {"response": "There was an error accessing your user information.", "error": f"Convex API error: {str(e)}"}
+            
+        # Run the orchestrator with the user info
+        try:
+            response = run_orchestrator(request.query, request.user_id, user_info)
+            return {"response": response, "status": "success"}
+        except Exception as e:
+            print(f"Error in orchestrator: {str(e)}")
+            return {"response": "I encountered an error while processing your request. Please try again.", "error": str(e)}
+            
+    except Exception as e:
+        print(f"Error in chat endpoint: {str(e)}")
+        return {"response": "Something went wrong. Please try again later.", "error": str(e)}
 
 # --- Run the Server ---
 if __name__ == '__main__':

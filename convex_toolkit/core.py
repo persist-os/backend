@@ -13,6 +13,9 @@ from config import GROQ_API_KEY, CONVEX_HTTP_URL
 class ConvexToolkit(Toolkit):
     def __init__(self):
         super().__init__(name="convex_toolkit")
+        if not CONVEX_HTTP_URL:
+            raise ValueError("CONVEX_HTTP_URL environment variable not set")
+            
         # Register all the tool functions
         self.register(self.get_creator_by_id)
         self.register(self.list_creators)
@@ -30,6 +33,8 @@ class ConvexToolkit(Toolkit):
         Returns:
             Dict[str, Any]: Creator data including social accounts and API keys
         """
+        if not creator_id:
+            return {"error": "creator_id is required"}
         return get_creator_by_id(creator_id)
 
     def list_creators(
@@ -47,6 +52,8 @@ class ConvexToolkit(Toolkit):
         Returns:
             Dict[str, Any]: List of creators matching the criteria
         """
+        if limit is not None and limit <= 0:
+            return {"error": "limit must be a positive integer"}
         return list_creators(is_active=is_active, limit=limit)
 
     def get_creator_social_presence(self, creator_id: str) -> Dict[str, Any]:
@@ -59,6 +66,8 @@ class ConvexToolkit(Toolkit):
         Returns:
             Dict[str, Any]: Social media accounts with recent content
         """
+        if not creator_id:
+            return {"error": "creator_id is required"}
         return get_creator_social_presence(creator_id)
 
     def search_creators(self, search_term: str) -> Dict[str, Any]:
@@ -71,6 +80,8 @@ class ConvexToolkit(Toolkit):
         Returns:
             Dict[str, Any]: List of creators matching the search term
         """
+        if not search_term:
+            return {"error": "search_term is required"}
         return search_creators(search_term)
 
     def get_creator_analytics(
@@ -90,6 +101,10 @@ class ConvexToolkit(Toolkit):
         Returns:
             Dict[str, Any]: Analytics data for the creator
         """
+        if not creator_id:
+            return {"error": "creator_id is required"}
+        if start_time is not None and end_time is not None and start_time > end_time:
+            return {"error": "start_time cannot be greater than end_time"}
         return get_creator_analytics(
             creator_id=creator_id,
             start_time=start_time,

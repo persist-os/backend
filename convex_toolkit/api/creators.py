@@ -13,11 +13,12 @@ def get_creator_by_id(creator_id: str) -> Dict[str, Any]:
         Dict[str, Any]: Creator data including social accounts and API keys
     """
     print(f"\n=== Calling get_creator_by_id ===")
-    print(f"Path: creator/{creator_id}")
+    print(f"Path: api/creators/{creator_id}")
     print(f"Arguments: {{}}")
     
     response = call_convex_api(
-        path=f"creator/{creator_id}",
+        path=f"api/creators/{creator_id}",
+        method="GET",
         args={}
     )
     print(f"Response: {json.dumps(response, indent=2)}\n")
@@ -41,11 +42,12 @@ def list_creators(is_active: Optional[bool] = None, limit: Optional[int] = None)
         args["limit"] = limit
     
     print(f"\n=== Calling list_creators ===")
-    print(f"Path: listCreators")
+    print(f"Path: api/creators")
     print(f"Arguments: {json.dumps(args, indent=2)}")
     
     response = call_convex_api(
-        path="listCreators",
+        path="api/creators",
+        method="GET",
         args=args
     )
     print(f"Response: {json.dumps(response, indent=2)}\n")
@@ -62,11 +64,12 @@ def get_creator_social_presence(creator_id: str) -> Dict[str, Any]:
         Dict[str, Any]: Social media accounts with recent content
     """
     print(f"\n=== Calling get_creator_social_presence ===")
-    print(f"Path: creator/{creator_id}/social")
+    print(f"Path: api/creators/{creator_id}/social")
     print(f"Arguments: {{}}")
     
     response = call_convex_api(
-        path=f"creator/{creator_id}/social",
+        path=f"api/creators/{creator_id}/social",
+        method="GET",
         args={}
     )
     print(f"Response: {json.dumps(response, indent=2)}\n")
@@ -83,12 +86,13 @@ def search_creators(search_term: str) -> Dict[str, Any]:
         Dict[str, Any]: List of creators matching the search term
     """
     print(f"\n=== Calling search_creators ===")
-    print(f"Path: creators/search")
-    print(f"Arguments: {json.dumps({'searchTerm': search_term}, indent=2)}")
+    print(f"Path: api/creators/search")
+    print(f"Arguments: {json.dumps({'q': search_term}, indent=2)}")
     
     response = call_convex_api(
-        path="creators/search",
-        args={"searchTerm": search_term}
+        path="api/creators/search",
+        method="GET",
+        args={"q": search_term}
     )
     print(f"Response: {json.dumps(response, indent=2)}\n")
     return response
@@ -111,16 +115,17 @@ def get_creator_analytics(
     """
     args = {}
     if start_time is not None:
-        args["startTime"] = start_time
+        args["startTime"] = str(start_time)
     if end_time is not None:
-        args["endTime"] = end_time
+        args["endTime"] = str(end_time)
     
     print(f"\n=== Calling get_creator_analytics ===")
-    print(f"Path: creator/{creator_id}/analytics")
+    print(f"Path: api/creators/{creator_id}/analytics")
     print(f"Arguments: {json.dumps(args, indent=2)}")
     
     response = call_convex_api(
-        path=f"creator/{creator_id}/analytics",
+        path=f"api/creators/{creator_id}/analytics",
+        method="GET",
         args=args
     )
     print(f"Response: {json.dumps(response, indent=2)}\n")
