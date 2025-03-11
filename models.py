@@ -54,7 +54,7 @@ class Creator(BaseModel):
     def to_context_dict(self) -> Dict:
         """Convert the creator object to a simplified dictionary for agent context"""
         return {
-            "creator_id": self.id,
+            "user_id": self.id,
             "name": self.name,
             "email": self.email,
             "is_active": self.isActive,

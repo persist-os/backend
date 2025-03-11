@@ -2,22 +2,22 @@ from typing import Dict, Any, Optional
 from .base import call_convex_api
 import json
 
-def get_creator_by_id(creator_id: str) -> Dict[str, Any]:
+def get_creator_by_id(user_id: str) -> Dict[str, Any]:
     """
     Get a single creator by ID, including their social accounts and API keys.
     
     Args:
-        creator_id (str): The ID of the creator to fetch
+        user_id (str): The ID of the creator to fetch
         
     Returns:
         Dict[str, Any]: Creator data including social accounts and API keys
     """
     print(f"\n=== Calling get_creator_by_id ===")
-    print(f"Path: api/creators/{creator_id}")
+    print(f"Path: api/creators/{user_id}")
     print(f"Arguments: {{}}")
     
     response = call_convex_api(
-        path=f"api/creators/{creator_id}",
+        path=f"api/creators/{user_id}",
         method="GET",
         args={}
     )
@@ -53,22 +53,22 @@ def list_creators(is_active: Optional[bool] = None, limit: Optional[int] = None)
     print(f"Response: {json.dumps(response, indent=2)}\n")
     return response
 
-def get_creator_social_presence(creator_id: str) -> Dict[str, Any]:
+def get_creator_social_presence(user_id: str) -> Dict[str, Any]:
     """
     Get creator's social media presence including recent content.
     
     Args:
-        creator_id (str): The ID of the creator
+        user_id (str): The ID of the creator
         
     Returns:
         Dict[str, Any]: Social media accounts with recent content
     """
     print(f"\n=== Calling get_creator_social_presence ===")
-    print(f"Path: api/creators/{creator_id}/social")
+    print(f"Path: api/creators/{user_id}/social")
     print(f"Arguments: {{}}")
     
     response = call_convex_api(
-        path=f"api/creators/{creator_id}/social",
+        path=f"api/creators/{user_id}/social",
         method="GET",
         args={}
     )
@@ -98,7 +98,7 @@ def search_creators(search_term: str) -> Dict[str, Any]:
     return response
 
 def get_creator_analytics(
-    creator_id: str,
+    user_id: str,
     start_time: Optional[int] = None,
     end_time: Optional[int] = None
 ) -> Dict[str, Any]:
@@ -106,7 +106,7 @@ def get_creator_analytics(
     Get creator's content analytics.
     
     Args:
-        creator_id (str): The ID of the creator
+        user_id (str): The ID of the creator
         start_time (Optional[int]): Start timestamp for analytics
         end_time (Optional[int]): End timestamp for analytics
         
@@ -120,11 +120,11 @@ def get_creator_analytics(
         args["endTime"] = str(end_time)
     
     print(f"\n=== Calling get_creator_analytics ===")
-    print(f"Path: api/creators/{creator_id}/analytics")
+    print(f"Path: api/creators/{user_id}/analytics")
     print(f"Arguments: {json.dumps(args, indent=2)}")
     
     response = call_convex_api(
-        path=f"api/creators/{creator_id}/analytics",
+        path=f"api/creators/{user_id}/analytics",
         method="GET",
         args=args
     )

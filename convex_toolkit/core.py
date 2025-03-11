@@ -147,20 +147,20 @@ class ConvexToolkit(Toolkit):
         parsed = self.response_handler.parse_response(response)
         return parsed.to_agent_string()
 
-    def get_creator_by_id(self, creator_id: str) -> str:
+    def get_creator_by_id(self, user_id: str) -> str:
         """
         Get a single creator by ID, including their social accounts and API keys.
         
         Args:
-            creator_id (str): The ID of the creator to fetch
+            user_id (str): The ID of the creator to fetch
             
         Returns:
             str: Creator data as a formatted string
         """
-        if not creator_id:
-            return "Error: creator_id is required"
+        if not user_id:
+            return "Error: user_id is required"
             
-        response = get_creator_by_id(creator_id)
+        response = get_creator_by_id(user_id)
         return self.process_response(response)
 
     def list_creators(
@@ -184,20 +184,20 @@ class ConvexToolkit(Toolkit):
         response = list_creators(is_active=is_active, limit=limit)
         return self.process_response(response)
 
-    def get_creator_social_presence(self, creator_id: str) -> str:
+    def get_creator_social_presence(self, user_id: str) -> str:
         """
         Get creator's social media presence including recent content.
         
         Args:
-            creator_id (str): The ID of the creator
+            user_id (str): The ID of the creator
             
         Returns:
             str: Social media data as a formatted string
         """
-        if not creator_id:
-            return "Error: creator_id is required"
+        if not user_id:
+            return "Error: user_id is required"
             
-        response = get_creator_social_presence(creator_id)
+        response = get_creator_social_presence(user_id)
         return self.process_response(response)
 
     def search_creators(self, search_term: str) -> str:
@@ -218,7 +218,7 @@ class ConvexToolkit(Toolkit):
 
     def get_creator_analytics(
         self,
-        creator_id: str,
+        user_id: str,
         start_time: Optional[int] = None,
         end_time: Optional[int] = None
     ) -> str:
@@ -226,20 +226,20 @@ class ConvexToolkit(Toolkit):
         Get creator's content analytics.
         
         Args:
-            creator_id (str): The ID of the creator
+            user_id (str): The ID of the creator
             start_time (Optional[int]): Start timestamp for analytics
             end_time (Optional[int]): End timestamp for analytics
             
         Returns:
             str: Analytics data as a formatted string
         """
-        if not creator_id:
-            return "Error: creator_id is required"
+        if not user_id:
+            return "Error: user_id is required"
         if start_time is not None and end_time is not None and start_time > end_time:
             return "Error: start_time cannot be greater than end_time"
             
         response = get_creator_analytics(
-            creator_id=creator_id,
+            user_id=user_id,
             start_time=start_time,
             end_time=end_time
         )
