@@ -1,4 +1,6 @@
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Union, Tuple
+import json
+from dataclasses import dataclass
 
 from agno.tools import Toolkit
 from .api import (
@@ -10,12 +12,121 @@ from .api import (
 )
 from config import GROQ_API_KEY, CONVEX_HTTP_URL
 
+@dataclass
+class ConvexResponse:
+    success: bool
+    data: Optional[Union[Dict, list]] = None
+    error: Optional[str] = None
+    message: Optional[str] = None
+
+    def to_agent_string(self) -> str:
+        """Convert the response to a clean string format for the agent"""
+        if not self.success:
+            return f"Error: {self.error or self.message or 'Unknown error'}"
+        
+        if self.data is None:
+            return "No data available"
+            
+        try:
+            if isinstance(self.data, (dict, list)):
+                # Mask sensitive fields instead of removing them
+                if isinstance(self.data, dict):
+                    data_copy = self.data.copy()
+                    for sensitive_key in ['apiKey', 'apiKeys']:
+                        if sensitive_key in data_copy:
+                            if isinstance(data_copy[sensitive_key], list):
+                                # Mask each API key in the list
+                                data_copy[sensitive_key] = [
+                                    {**key, 'key': '[MASKED]'} if isinstance(key, dict) else '[MASKED]'
+                                    for key in data_copy[sensitive_key]
+                                ]
+                            else:
+                                data_copy[sensitive_key] = '[MASKED]'
+                else:
+                    data_copy = self.data
+                
+                return json.dumps(data_copy, indent=2, ensure_ascii=False)
+            return str(self.data)
+        except Exception as e:
+            return f"Error formatting data: {str(e)}"
+
+class ResponseHandler:
+    @staticmethod
+    def parse_response(response: Union[str, Dict]) -> ConvexResponse:
+        """
+        Parse and validate API response.
+        
+        Args:
+            response: Raw response from API (either string or dict)
+            
+        Returns:
+            ConvexResponse: Parsed and validated response object
+        """
+        # Handle None response
+        if response is None:
+            return ConvexResponse(
+                success=False,
+                error="No response received",
+                message="API returned no response"
+            )
+            
+        # Convert string response to dict if needed
+        if isinstance(response, str):
+            try:
+                response = json.loads(response)
+            except json.JSONDecodeError:
+                return ConvexResponse(
+                    success=False,
+                    error="Invalid JSON response",
+                    message="Failed to parse response as JSON"
+                )
+        
+        # Validate response structure
+        if not isinstance(response, dict):
+            return ConvexResponse(
+                success=False,
+                error="Invalid response format",
+                message=f"Response must be a dictionary, got {type(response)}"
+            )
+            
+        success = response.get("success", False)
+        data = response.get("data")
+        message = response.get("message", "Unknown error occurred")
+        
+        if not success or data is None:
+            return ConvexResponse(
+                success=False,
+                error=message,
+                message=message
+            )
+            
+        return ConvexResponse(
+            success=True,
+            data=data,
+            message=message
+        )
+    
+    @staticmethod
+    def format_for_agent(response: ConvexResponse) -> str:
+        """
+        Format response for agent consumption.
+        
+        Args:
+            response: Parsed ConvexResponse object
+            
+        Returns:
+            str: Formatted string safe for agent consumption
+        """
+        return response.to_agent_string()
+
 class ConvexToolkit(Toolkit):
     def __init__(self):
         super().__init__(name="convex_toolkit")
         if not CONVEX_HTTP_URL:
             raise ValueError("CONVEX_HTTP_URL environment variable not set")
             
+        self.response_handler = ResponseHandler()
+        
         # Register all the tool functions
         self.register(self.get_creator_by_id)
         self.register(self.list_creators)
@@ -23,7 +134,20 @@ class ConvexToolkit(Toolkit):
         self.register(self.search_creators)
         self.register(self.get_creator_analytics)
 
-    def get_creator_by_id(self, creator_id: str) -> Dict[str, Any]:
+    def process_response(self, response: Union[str, Dict]) -> str:
+        """
+        Process API response and return formatted string for agent.
+        
+        Args:
+            response: Raw response from API
+            
+        Returns:
+            str: Formatted string for agent consumption
+        """
+        parsed = self.response_handler.parse_response(response)
+        return parsed.to_agent_string()
+
+    def get_creator_by_id(self, creator_id: str) -> str:
         """
         Get a single creator by ID, including their social accounts and API keys.
         
@@ -31,17 +155,19 @@ class ConvexToolkit(Toolkit):
             creator_id (str): The ID of the creator to fetch
             
         Returns:
-            Dict[str, Any]: Creator data including social accounts and API keys
+            str: Creator data as a formatted string
         """
         if not creator_id:
-            return {"error": "creator_id is required"}
-        return get_creator_by_id(creator_id)
+            return "Error: creator_id is required"
+            
+        response = get_creator_by_id(creator_id)
+        return self.process_response(response)
 
     def list_creators(
         self,
         is_active: Optional[bool] = None,
         limit: Optional[int] = None
-    ) -> Dict[str, Any]:
+    ) -> str:
         """
         List all creators with optional filtering.
         
@@ -50,13 +176,15 @@ class ConvexToolkit(Toolkit):
             limit (Optional[int]): Maximum number of creators to return
             
         Returns:
-            Dict[str, Any]: List of creators matching the criteria
+            str: List of creators as a formatted string
         """
         if limit is not None and limit <= 0:
-            return {"error": "limit must be a positive integer"}
-        return list_creators(is_active=is_active, limit=limit)
+            return "Error: limit must be a positive integer"
+            
+        response = list_creators(is_active=is_active, limit=limit)
+        return self.process_response(response)
 
-    def get_creator_social_presence(self, creator_id: str) -> Dict[str, Any]:
+    def get_creator_social_presence(self, creator_id: str) -> str:
         """
         Get creator's social media presence including recent content.
         
@@ -64,13 +192,15 @@ class ConvexToolkit(Toolkit):
             creator_id (str): The ID of the creator
             
         Returns:
-            Dict[str, Any]: Social media accounts with recent content
+            str: Social media data as a formatted string
         """
         if not creator_id:
-            return {"error": "creator_id is required"}
-        return get_creator_social_presence(creator_id)
+            return "Error: creator_id is required"
+            
+        response = get_creator_social_presence(creator_id)
+        return self.process_response(response)
 
-    def search_creators(self, search_term: str) -> Dict[str, Any]:
+    def search_creators(self, search_term: str) -> str:
         """
         Search creators by name.
         
@@ -78,18 +208,20 @@ class ConvexToolkit(Toolkit):
             search_term (str): The name to search for
             
         Returns:
-            Dict[str, Any]: List of creators matching the search term
+            str: Search results as a formatted string
         """
         if not search_term:
-            return {"error": "search_term is required"}
-        return search_creators(search_term)
+            return "Error: search_term is required"
+            
+        response = search_creators(search_term)
+        return self.process_response(response)
 
     def get_creator_analytics(
         self,
         creator_id: str,
         start_time: Optional[int] = None,
         end_time: Optional[int] = None
-    ) -> Dict[str, Any]:
+    ) -> str:
         """
         Get creator's content analytics.
         
@@ -99,14 +231,16 @@ class ConvexToolkit(Toolkit):
             end_time (Optional[int]): End timestamp for analytics
             
         Returns:
-            Dict[str, Any]: Analytics data for the creator
+            str: Analytics data as a formatted string
         """
         if not creator_id:
-            return {"error": "creator_id is required"}
+            return "Error: creator_id is required"
         if start_time is not None and end_time is not None and start_time > end_time:
-            return {"error": "start_time cannot be greater than end_time"}
-        return get_creator_analytics(
+            return "Error: start_time cannot be greater than end_time"
+            
+        response = get_creator_analytics(
             creator_id=creator_id,
             start_time=start_time,
             end_time=end_time
         )
+        return self.process_response(response)

@@ -2,6 +2,7 @@ import json
 import logging
 import queue
 from textwrap import dedent
+from typing import Dict
 from config import GROQ_API_KEY, CONVEX_HTTP_URL, OPENAI_API_KEY
 
 from fastapi import FastAPI, HTTPException, Depends
@@ -69,26 +70,25 @@ app.add_middleware(
 )
 
 # --- Orchestrator AI Agent ---
+# Dictionary to store agent instances
+agents: Dict[str, Agent] = {}
+convex_toolkit = ConvexToolkit()
 
-tools_failed = set()  # Set to track users where tools have failed
-convex_toolkit = ConvexToolkit()  # Create a single instance to be reused
-
-def create_agent(user_id: str, use_tools: bool = True, user_info: str = "") -> Agent:
+def get_or_create_agent(user_id: str) -> Agent:
     """
-    Creates an agent instance with the specified user ID.
-    This agent will maintain chat history across conversations.
+    Gets an existing agent instance or creates a new one if it doesn't exist.
     
     Args:
-        user_id (str): The ID of the user to associate with the agent
-        use_tools (bool): Whether to include tools in the agent configuration
-        user_info (str): JSON string containing user information from Convex API
+        user_id (str): The ID of the user to get/create an agent for
         
     Returns:
-        Agent: Configured agent instance
+        Agent: The agent instance for this user
     """
+    if user_id in agents:
+        return agents[user_id]
+    
     print(f"\n=== Creating new agent for user {user_id} ===")
     
-    # Initialize memory with proper configuration for chat history
     memory = AgentMemory(
         create_user_memories=True,
         update_user_memories_after_run=True,
@@ -96,30 +96,15 @@ def create_agent(user_id: str, use_tools: bool = True, user_info: str = "") -> A
         memory_id=f"memory_{user_id}"
     )
     
-    # Load prompts
     description = load_prompt("description")
     instructions = load_prompt("instructions")
     
-    # Process user info into context
-    context = {}
-    if user_info:
-        try:
-            creator_data = json.loads(user_info)
-            creator = Creator(**creator_data)
-            context = creator.to_context_dict()
-            print(f"\n=== Loaded initial context for agent ===")
-            print(f"Context: {json.dumps(context, indent=2)}")
-        except Exception as e:
-            print(f"Error processing user info in create_agent: {e}")
-            context = {"error": "Failed to process user information"}
-    
-    # Create the agent with memory configuration
     agent = Agent(
         model=Groq(
             id="llama-3.3-70b-versatile",
             api_key=GROQ_API_KEY
         ),
-        tools=[convex_toolkit] if use_tools else [],  # Use the same toolkit instance
+        tools=[convex_toolkit],
         user_id=user_id,
         description=description,
         instructions=instructions,
@@ -129,54 +114,50 @@ def create_agent(user_id: str, use_tools: bool = True, user_info: str = "") -> A
         read_chat_history=True,
         add_history_to_messages=True,
         num_history_responses=5,
-        add_datetime_to_instructions=True,
-        context=context
+        add_datetime_to_instructions=True
     )
     
-    # Initialize the agent
     agent.initialize_agent()
-    print(f"=== Successfully created and initialized agent for user {user_id} with context ===\n")
+    agents[user_id] = agent
+    print(f"=== Successfully created and initialized agent for user {user_id} ===\n")
     
     return agent
 
-def run_orchestrator(input_text: str, user_id: str, user_info: str) -> str:
+def run_orchestrator(input_text: str, user_id: str, user_info: dict = None, is_first_message: bool = False) -> str:
     """
-    Runs the orchestrator agent in non-streaming mode and returns a complete message.
-    
-    Args:
-        input_text (str): The input text to process
-        user_id (str): The ID of the user making the request
-        user_info (str): JSON string containing user information from Convex API
-    
-    Returns:
-        str: The AI's response
+    Runs the orchestrator agent and returns a complete message.
+    For the first message, attaches user info to the input text.
     """
     try:
-        # Process user info into context before creating agent
-        context = {}
-        if user_info:
+        agent = get_or_create_agent(user_id)
+        
+        # If this is the first message and we have user info, attach it to the input
+        if is_first_message and user_info:
             try:
-                creator_data = json.loads(user_info)
-                creator = Creator(**creator_data)
-                context = creator.to_context_dict()
-                print(f"\n=== Loaded context for user {user_id} ===")
-                print(f"Context: {json.dumps(context, indent=2)}")
+                # Create a Creator instance from the user info
+                creator = Creator(**user_info)
+                # Get the context dictionary and format it nicely
+                user_context = creator.to_context_dict()
+                context_str = json.dumps(user_context, indent=2)
+                # Create the enhanced input with proper string formatting
+                enhanced_input = f"[User Information:\n{context_str}\n]\n\nUser Message: {input_text}"
+                print(f"Enhanced first message with user info:\n{enhanced_input}")
             except Exception as e:
-                print(f"Error processing user info in orchestrator: {e}")
-                context = {"error": "Failed to process user information"}
+                print(f"Error processing user info in run_orchestrator: {e}")
+                print(f"User info type: {type(user_info)}")
+                print(f"User info content: {json.dumps(user_info, indent=2)}")
+                enhanced_input = input_text
+        else:
+            enhanced_input = input_text
+            
+        print(f"\n=== Running agent with input: {enhanced_input} ===")
         
-        # Get or create agent instance with persistent chat history
-        print(f"\n=== Getting/creating agent for user {user_id} ===")
-        agent = create_agent(user_id, True, user_info)
-        
-        # Run the agent with the input text
-        print(f"\n=== Running agent with input: {input_text} ===")
         try:
+            # Ensure we're passing a string to the agent
             final_output: RunResponse = agent.run(
-                input_text,
+                str(enhanced_input),  # Explicitly convert to string
                 stream=False,
-                add_to_memory=True,  # Always add to memory
-                context=context  # Pass the context directly to the run method
+                add_to_memory=True
             )
             
             if not final_output:
@@ -190,6 +171,8 @@ def run_orchestrator(input_text: str, user_id: str, user_info: str) -> str:
             return response
         except Exception as e:
             print(f"Error in agent.run: {e}")
+            print(f"Input type: {type(enhanced_input)}")
+            print(f"Input content: {enhanced_input}")
             return "I encountered an error while processing your request. Please try again."
     except Exception as e:
         print(f"Error in run_orchestrator: {e}")
@@ -199,6 +182,7 @@ def run_orchestrator(input_text: str, user_id: str, user_info: str) -> str:
 class ChatRequest(BaseModel):
     user_id: str
     query: str
+    is_first_message: bool = False
 
 class ReportRequest(BaseModel):
     input_text: str
@@ -210,33 +194,34 @@ async def root():
 
 @app.post("/chat")
 async def chat_with_agent(request: ChatRequest):
+    """Handle chat requests and return agent responses"""
     try:
-        # Get user info from Convex using the toolkit instance
-        try:
-            user_info = convex_toolkit.get_creator_by_id(request.user_id)
-            if not user_info:
-                return {"response": "I couldn't find your user information. Please check your user ID and try again.", "error": "User not found"}
-            
-            # Validate the user info structure before converting to JSON
-            if isinstance(user_info, dict) and "_id" in user_info:
-                # Convert dictionary to JSON string
-                user_info = json.dumps(user_info)
-            else:
-                print(f"Invalid user info structure: {user_info}")
-                return {"response": "There was an error processing your user information.", "error": "Invalid user info structure"}
+        user_info = None
+        if request.is_first_message:
+            try:
+                # Get user info from Convex
+                response = convex_toolkit.get_creator_by_id(request.user_id)
                 
-        except Exception as e:
-            print(f"Error getting creator info: {str(e)}")
-            return {"response": "There was an error accessing your user information.", "error": f"Convex API error: {str(e)}"}
-            
-        # Run the orchestrator with the user info
-        try:
-            response = run_orchestrator(request.query, request.user_id, user_info)
-            return {"response": response, "status": "success"}
-        except Exception as e:
-            print(f"Error in orchestrator: {str(e)}")
-            return {"response": "I encountered an error while processing your request. Please try again.", "error": str(e)}
-            
+                # Only try to parse user info if it's not an error
+                if not response.startswith("Error:"):
+                    try:
+                        # Just parse JSON, no model validation needed
+                        user_info = json.loads(response)
+                    except json.JSONDecodeError as e:
+                        print(f"Warning: Could not parse user info JSON: {e}")
+                else:
+                    print(f"Warning: Could not get user info: {response}")
+            except Exception as e:
+                print(f"Warning: Error accessing creator info: {str(e)}")
+        
+        # Continue with conversation regardless of user info status
+        response = run_orchestrator(
+            request.query,
+            request.user_id,
+            user_info,  # This might be None, and that's okay
+            request.is_first_message
+        )
+        return {"response": response, "status": "success"}
     except Exception as e:
         print(f"Error in chat endpoint: {str(e)}")
         return {"response": "Something went wrong. Please try again later.", "error": str(e)}

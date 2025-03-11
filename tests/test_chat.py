@@ -61,15 +61,26 @@ def interactive_chat(user_id: str = "j973xtdbf2b11wd9f0b14hy5dx7bs3v0"):
     print("\nStarting interactive chat session...")
     print("Type your messages (Ctrl+C to exit)\n")
     
+    is_first_message = True  # Track if this is the first message
+    
     try:
         while True:
             message = input("\nYou: ")
-            response = client.post("/chat", json={"user_id": user_id, "query": message})
+            response = client.post(
+                "/chat", 
+                json={
+                    "user_id": user_id, 
+                    "query": message,
+                    "is_first_message": is_first_message
+                }
+            )
             response_data = response.json()
             
             if "error" in response_data:
                 print("\nError:", response_data["error"])
             print("\nAI:", response_data["response"])
+            
+            is_first_message = False  # Set to False after first message
             
     except KeyboardInterrupt:
         print("\nEnding chat session...")

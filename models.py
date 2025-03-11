@@ -1,10 +1,10 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Optional, Dict
 from datetime import datetime
 
 class ApiKey(BaseModel):
-    _creationTime: float
-    _id: str
+    creationTime: float = Field(alias="_creationTime")
+    id: str = Field(alias="_id")
     createdAt: int
     creatorId: str
     expiresAt: int
@@ -12,6 +12,9 @@ class ApiKey(BaseModel):
     key: str
     name: str
     permissions: List[str]
+
+    class Config:
+        populate_by_name = True
 
 class SocialAccountMetadata(BaseModel):
     bio: str
@@ -21,8 +24,8 @@ class SocialAccountMetadata(BaseModel):
     posts: int
 
 class SocialAccount(BaseModel):
-    _creationTime: float
-    _id: str
+    creationTime: float = Field(alias="_creationTime")
+    id: str = Field(alias="_id")
     creatorId: str
     isActive: bool
     lastScraped: int
@@ -30,9 +33,12 @@ class SocialAccount(BaseModel):
     platform: str
     username: str
 
+    class Config:
+        populate_by_name = True
+
 class Creator(BaseModel):
-    _creationTime: float
-    _id: str
+    creationTime: float = Field(alias="_creationTime")
+    id: str = Field(alias="_id")
     apiKey: str
     apiKeys: List[ApiKey] = []
     createdAt: int
@@ -42,10 +48,13 @@ class Creator(BaseModel):
     socialAccounts: List[SocialAccount] = []
     updatedAt: int
 
+    class Config:
+        populate_by_name = True
+
     def to_context_dict(self) -> Dict:
         """Convert the creator object to a simplified dictionary for agent context"""
         return {
-            "creator_id": self._id,
+            "creator_id": self.id,
             "name": self.name,
             "email": self.email,
             "is_active": self.isActive,
