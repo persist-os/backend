@@ -10,3 +10,4 @@ agno
 openai
 pytest
 requests-mock
+sqlalchemy

@@ -1,4 +1,4 @@
-from typing import Dict, Any, Optional, Union, Tuple
+from typing import Dict, Optional, Union
 import json
 from dataclasses import dataclass
 
@@ -10,7 +10,7 @@ from .api import (
     search_creators,
     get_creator_analytics
 )
-from config import GROQ_API_KEY, CONVEX_HTTP_URL
+from app.config import CONVEX_HTTP_URL
 
 @dataclass
 class ConvexResponse:

@@ -1,8 +1,8 @@
 import os
-from typing import Dict, Any, Optional, Union
+from typing import Dict, Any
 import requests
 from agno.utils.log import logger
-from config import CONVEX_HTTP_URL
+from app.config import CONVEX_HTTP_URL
 
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
