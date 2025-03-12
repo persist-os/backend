@@ -110,7 +110,7 @@ def main():
     prompts = load_youtube_prompts()
     agent = create_youtube_agent(prompts)
 
-    video_url = "https://youtu.be/UIVADiGfwWc"
+    video_url = "https://youtu.be/LkJpNLIaeVk"
     print(f"\nAnalyzing video: {video_url}")
 
     try:
