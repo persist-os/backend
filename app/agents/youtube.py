@@ -1,7 +1,10 @@
-"""🎥 YouTube Agent - Your Video Content Expert!
+""" Youtube agent for analyzing YouTube videos and providing insights.
 
-This example shows how to create an intelligent YouTube content analyzer that provides
-detailed video breakdowns, timestamps, and summaries.
+This agent analyzes Youtube videos and provides insights.
+
+It uses the built in Agno tools for Youtube transcripts and a custom tool for getting Youtube comments.
+
+The agent uses the OpenAI GPT-4 model for generating responses (Cannot be used with lower models, gets confused).
 
 """
 
