@@ -79,24 +79,14 @@ def validate_required_fields(data: Dict[str, Any], required_fields: List[str]) -
     return True
 
 # --- Error Handling ---
-def safe_operation(operation: callable, *args, default_value: Any = None, **kwargs) -> Any:
-    """
-    Safely execute an operation with error handling.
-
-    Args:
-        operation: Function to execute
-        *args: Positional arguments for the operation
-        default_value: Value to return if operation fails
-        **kwargs: Keyword arguments for the operation
-
-    Returns:
-        Result of the operation or default_value if it fails
-    """
+def safe_operation(func, *args, **kwargs):
     try:
-        return operation(*args, **kwargs)
+        print(f"Executing: {func.__name__} with args: {args} and kwargs: {kwargs}")
+        return func(*args, **kwargs)
     except Exception as e:
-        print(f"Error in operation {operation.__name__}: {e}")
-        return default_value
+        print(f"Error in safe_operation for {func.__name__}: {e}")
+        return None  # Ensure it does NOT retry infinitely
+
 
 # --- Date/Time Utilities ---
 def get_timestamp(format_str: str = "%Y-%m-%d_%H-%M-%S") -> str:
@@ -128,45 +118,18 @@ def parse_datetime(date_str: str, format_str: str = "%Y-%m-%d %H:%M:%S") -> Opti
         print(f"Error parsing datetime {date_str}: {e}")
         return None
 
-def transform_creator_data(response_str: str) -> Optional[Dict[str, Any]]:
-    """
-    Transform Convex API response into user info format.
-
-    Args:
-        response_str: Raw response string from Convex API
-
-    Returns:
-        Dict containing transformed user info or None if transformation fails
-    """
+def transform_creator_data(response: Union[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Transform Convex API response into user info format."""
     try:
-        if response_str.startswith("Error:"):
-            print(f"Warning: Could not get user info: {response_str}")
-            return None
-
-        raw_data = safe_operation(json.loads, response_str, default_value=None)
-        if not raw_data or not raw_data.get("success") or not raw_data.get("data"):
-            print("Warning: Could not parse user info JSON or missing required data")
-            return None
-
-        creator_data = raw_data["data"]
-        user_info = {
-            "id": creator_data.get("_id"),
-            "name": creator_data.get("name"),
-            "email": creator_data.get("email"),
-            "is_active": creator_data.get("isActive", True),
-            "created_at": creator_data.get("createdAt"),
-            "updated_at": creator_data.get("updatedAt"),
-            "social_accounts": [
-                {
-                    "platform": account.get("platform"),
-                    "username": account.get("username"),
-                    "metadata": account.get("metadata", {})
-                }
-                for account in creator_data.get("socialAccounts", [])
-            ]
-        }
-        print("Successfully transformed creator data to user info format")
-        return user_info
+        # Handle string input
+        if isinstance(response, str):
+            response = json.loads(response)
+            
+        # Extract data field from response
+        if isinstance(response, dict) and "data" in response:
+            response = response["data"]
+            
+        return response
     except Exception as e:
         print(f"Error transforming creator data: {str(e)}")
         return None
