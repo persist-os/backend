@@ -13,3 +13,7 @@ requests-mock
 sqlalchemy
 youtube_transcript_api
 youtube-comment-downloader
+google-api-python-client
+google-auth-httplib2
+google-genai
+google-auth-oauthlib

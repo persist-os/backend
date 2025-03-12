@@ -17,7 +17,7 @@ def get_creator_by_id(user_id: str) -> Dict[str, Any]:
     print(f"Arguments: {{}}")
     
     response = call_convex_api(
-        path=f"api/creators/:{user_id}",
+        path=f"api/creators/{user_id}",
         method="GET",
         args={}
     )
