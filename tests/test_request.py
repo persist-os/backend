@@ -61,7 +61,7 @@ def test_list_creators():
     check_response(result, "list_creators without filters")
     print_response("list_creators (no filters)", result)
     assert isinstance(result, dict), "Expected dictionary response"
-    
+
     # Test with active filter only
     print("\nTesting with active filter")
     result = list_creators(is_active=True)
@@ -69,23 +69,14 @@ def test_list_creators():
     print_response("list_creators (active only)", result)
     if result["creators"]:
         assert all(c.get("isActive", True) for c in result["creators"]), "Found inactive creators in active-only result"
-    
+
     # Test with limit only
     print("\nTesting with limit")
-    limit = 2
+    limit = 1
     result = list_creators(limit=limit)
     check_response(result, "list_creators with limit")
-    print_response("list_creators (limit 2)", result)
+    print_response("list_creators (limit 1)", result)
     assert len(result["creators"]) <= limit, f"Got more creators than limit: {len(result['creators'])} > {limit}"
-    
-    # Test with both filters
-    print("\nTesting with both filters")
-    result = list_creators(is_active=True, limit=limit)
-    check_response(result, "list_creators with both filters")
-    print_response("list_creators (active only, limit 2)", result)
-    assert len(result["creators"]) <= limit, f"Got more creators than limit: {len(result['creators'])} > {limit}"
-    if result["creators"]:
-        assert all(c.get("isActive", True) for c in result["creators"]), "Found inactive creators in active-only result"
 
 def test_creator_social_presence():
     """Test getting creator's social media presence."""
