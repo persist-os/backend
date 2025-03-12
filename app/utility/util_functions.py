@@ -4,7 +4,23 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 from pathlib import Path
 
+
 # --- File Operations ---
+
+def load_prompts(type: str):
+    """Load the required prompts for the agent."""
+    required_prompts = ['description', 'instructions']
+    prompts = {}
+    for prompt_name in required_prompts:
+        try:
+            prompts[prompt_name] = load_prompt(f"{type}/{prompt_name}")
+            print(f"Loaded prompt: {prompt_name}")
+        except FileNotFoundError as e:
+            print(f"Error: Required prompt file '{prompt_name}' not found")
+            raise
+    return prompts
+
+
 def load_prompt(filename: str) -> str:
     """
     Load a prompt file from the prompts directory using an absolute path.
@@ -18,6 +34,7 @@ def load_prompt(filename: str) -> str:
     current_dir = os.path.dirname(os.path.abspath(__file__))
     app_dir = os.path.dirname(current_dir)  # Go up one level to app directory
     prompt_path = os.path.join(app_dir, "prompts", f"{filename}.txt")
+    print(f"Prompt Path: {prompt_path}")
     try:
         with open(prompt_path, "r") as f:
             return f.read().strip()

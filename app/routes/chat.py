@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from fastapi import APIRouter
 from agno.storage.agent.sqlite import SqliteAgentStorage
 from app.utility import (
-    load_prompt,
+    load_prompts,
     safe_json_load,
     safe_json_save,
     validate_required_fields,
@@ -66,7 +66,7 @@ def get_or_create_agent(user_id: str, session_id: Optional[str] = None) -> Agent
         print(f"[get_or_create_agent] Error retrieving agent from storage: {e}")
 
     session_id = session_id or str(uuid.uuid4())
-    prompts = {p: load_prompt(p) for p in ['description', 'instructions']}
+    prompts = load_prompts(type="chat")
 
     print(f"[get_or_create_agent] Initializing new agent for user {user_id} with session {session_id}")
     agent = safe_operation(
