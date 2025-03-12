@@ -20,7 +20,8 @@ from app.models.smart_note import (
     PlatformOptimizationOutput,
     ProductionPlanningOutput,
     MonetizationGrowthOutput,
-    FinalReport
+    FinalReport,
+    ReferencesOutput
 )
 import json
 
@@ -36,7 +37,8 @@ def load_prompts():
         'categorization_analysis_instructions',
         'platform_optimization_instructions',
         'production_planning_instructions',
-        'monetization_growth_instructions'
+        'monetization_growth_instructions',
+        'references_instructions'
     ]
     path = "smart_note"
     prompts = {}
@@ -62,7 +64,7 @@ def create_categorization_agent(prompts):
         response_model=CategorizationAnalysisOutput,
         structured_outputs=True,
         parse_response=True,
-        debug_mode=True
+        debug_mode=False
     )
 
 def create_platform_optimization_agent(prompts):
@@ -81,7 +83,7 @@ def create_platform_optimization_agent(prompts):
         response_model=PlatformOptimizationOutput,
         structured_outputs=True,
         parse_response=True,
-        debug_mode=True
+        debug_mode=False
     )
 
 def create_production_planning_agent(prompts):
@@ -99,7 +101,7 @@ def create_production_planning_agent(prompts):
         response_model=ProductionPlanningOutput,
         structured_outputs=True,
         parse_response=True,
-        debug_mode=True
+        debug_mode=False
     )
 
 def create_monetization_agent(prompts):
@@ -117,7 +119,24 @@ def create_monetization_agent(prompts):
         response_model=MonetizationGrowthOutput,
         structured_outputs=True,
         parse_response=True,
-        debug_mode=True
+        debug_mode=False
+    )
+
+def create_references_agent(prompts):
+    """Create the references agent that generates AI insights based on other agents' outputs."""
+    return Agent(
+        name="References Agent",
+        role="Generate AI insights and references",
+        model=OpenAIChat(
+            id="gpt-4o",
+            api_key=OPENAI_API_KEY),
+        instructions=prompts['references_instructions'] + "\n\nIMPORTANT: All JSON fields must be valid JSON strings. For example:\n" +
+        """references: '{"references": [{"type": "ai_insight", "content": "Based on your engagement patterns..."}]}'""",
+        description="You analyze outputs from other agents to generate valuable AI insights and references.",
+        response_model=ReferencesOutput,
+        structured_outputs=True,
+        parse_response=True,
+        debug_mode=False
     )
 
 def print_json_pretty(data, indent=2):
@@ -257,6 +276,7 @@ def process_note(note: str, user_data: str, prompts: dict):
         platform_agent = create_platform_optimization_agent(prompts)
         production_agent = create_production_planning_agent(prompts)
         monetization_agent = create_monetization_agent(prompts)
+        references_agent = create_references_agent(prompts)
         
         # First agent gets note + user context
         print("\nRunning Categorization Analysis...")
@@ -282,12 +302,47 @@ def process_note(note: str, user_data: str, prompts: dict):
         monetization_response = monetization_run.content
         print(f"✓ Monetization Analysis Complete (model: {monetization_run.model})")
         
+        # References agent gets all previous outputs
+        print("\nGenerating AI References and Insights...")
+        references_message = f"""Analyze the following agent outputs to generate data-driven insights:
+
+Original Note:
+{note}
+
+Categorization Analysis:
+{json.dumps(categorization_response.model_dump(), indent=2)}
+
+Platform Optimization:
+{json.dumps(platform_response.model_dump(), indent=2)}
+
+Production Planning:
+{json.dumps(production_response.model_dump(), indent=2)}
+
+Monetization Analysis:
+{json.dumps(monetization_response.model_dump(), indent=2)}
+
+Focus on extracting specific metrics and patterns:
+1. Search trends and seasonal patterns from trend_analysis
+2. Platform-specific performance metrics (engagement rates, save rates, etc.)
+3. Optimal posting times and content format preferences
+4. Production timeline opportunities based on trends
+5. Revenue potential based on engagement patterns
+
+Generate AI insights and references that combine these data points into actionable recommendations.
+Each insight should include specific numbers, timing recommendations, or platform-specific details.
+Format your response exactly as specified in the instructions.
+"""
+        references_run = references_agent.run(message=references_message)
+        references_response = references_run.content
+        print(f"✓ References Generation Complete (model: {references_run.model})")
+        
         # Print thinking process for each agent if available
         for run_response, agent_name in [
             (categorization_run, "Categorization"),
             (platform_run, "Platform"),
             (production_run, "Production"),
-            (monetization_run, "Monetization")
+            (monetization_run, "Monetization"),
+            (references_run, "References")
         ]:
             if run_response.thinking:
                 print(f"\n{agent_name} Agent Thinking Process:")
@@ -295,70 +350,88 @@ def process_note(note: str, user_data: str, prompts: dict):
         
         # Combine all responses into the final response structure
         try:
-            # Validate and process each response
-            cat_response_dict = safe_json_dumps(categorization_response.model_dump(), "categorization_response")
-            plat_response_dict = safe_json_dumps(platform_response.model_dump(), "platform_response")
-            prod_response_dict = safe_json_dumps(production_response.model_dump(), "production_response")
-            mon_response_dict = safe_json_dumps(monetization_response.model_dump(), "monetization_response")
+            # Process each response - handle both string and model responses
+            def process_agent_response(response, field_name):
+                if isinstance(response, str):
+                    try:
+                        return json.loads(response)
+                    except json.JSONDecodeError:
+                        print(f"Warning: Invalid JSON in {field_name}")
+                        return {}
+                elif hasattr(response, "model_dump"):
+                    return response.model_dump()
+                else:
+                    print(f"Warning: Unexpected response type for {field_name}: {type(response)}")
+                    return {}
+
+            cat_response_dict = process_agent_response(categorization_response, "categorization_response")
+            plat_response_dict = process_agent_response(platform_response, "platform_response")
+            prod_response_dict = process_agent_response(production_response, "production_response")
+            mon_response_dict = process_agent_response(monetization_response, "monetization_response")
             
+            # Extract values safely with defaults
+            def safe_get_value(data, key, default=""):
+                if isinstance(data, dict):
+                    return data.get(key, default)
+                return default
+
             # Extract and validate platform strategies
-            platform_strategies = getattr(platform_response, "platform_strategies", None)
-            if platform_strategies:
-                platform_strategies = safe_json_dumps(platform_strategies, "platform_strategies")
-            else:
-                print("Warning: platform_strategies is missing")
-                platform_strategies = "{}"
-                
-            # Extract and validate workflow
-            workflow = getattr(production_response, "workflow", None)
-            if workflow:
-                workflow = safe_json_dumps(workflow, "workflow")
-            else:
-                print("Warning: workflow is missing")
-                workflow = "{}"
-                
+            platform_strategies = safe_get_value(plat_response_dict, "platform_strategies", "{}")
+            if isinstance(platform_strategies, str):
+                try:
+                    platform_strategies = json.loads(platform_strategies)
+                except json.JSONDecodeError:
+                    platform_strategies = {}
+            
             # Extract and validate growth strategy
-            growth_strategy = getattr(monetization_response, "growth_strategy", None)
-            if growth_strategy:
-                growth_strategy = safe_json_dumps(growth_strategy, "growth_strategy")
-            else:
-                print("Warning: growth_strategy is missing")
-                growth_strategy = "{}"
-                
+            growth_strategy = safe_get_value(mon_response_dict, "growth_strategy", "{}")
+            if isinstance(growth_strategy, str):
+                try:
+                    growth_strategy = json.loads(growth_strategy)
+                except json.JSONDecodeError:
+                    growth_strategy = {}
+            
             # Extract and validate performance metrics
-            performance_metrics = getattr(platform_response, "performance_metrics", None)
-            if performance_metrics:
-                performance_metrics = safe_json_dumps(performance_metrics, "performance_metrics")
-            else:
-                print("Warning: performance_metrics is missing")
-                performance_metrics = "{}"
+            performance_metrics = safe_get_value(plat_response_dict, "performance_metrics", "{}")
+            if isinstance(performance_metrics, str):
+                try:
+                    performance_metrics = json.loads(performance_metrics)
+                except json.JSONDecodeError:
+                    performance_metrics = {}
             
             final_report = {
                 "contentStrategy": {
-                    "overview": getattr(categorization_response, "core_idea", ""),
-                    "marketAnalysis": getattr(categorization_response, "trend_analysis", "")
+                    "overview": safe_get_value(cat_response_dict, "core_idea"),
+                    "marketAnalysis": safe_get_value(cat_response_dict, "trend_analysis")
                 },
-                "platformStrategy": json.loads(platform_strategies),
-                "productionPlan": json.loads(workflow),
-                "growthStrategy": json.loads(growth_strategy),
+                "platformStrategy": platform_strategies,
+                "productionPlan": {
+                    "contentType": safe_get_value(prod_response_dict, "content_type"),
+                    "equipment": safe_get_value(prod_response_dict, "essential_equipment", []),
+                    "schedule": safe_get_value(prod_response_dict, "shooting_schedule", "{}"),
+                    "teamRoles": safe_get_value(prod_response_dict, "team_roles", "{}"),
+                    "costConsiderations": safe_get_value(prod_response_dict, "cost_considerations", "")
+                },
+                "growthStrategy": growth_strategy,
                 "recommendations": [
-                    *getattr(categorization_response, "key_themes", []),
+                    *safe_get_value(cat_response_dict, "key_themes", []),
                     *safe_get_recommendations(
-                        getattr(platform_response, "cross_platform_strategy", None),
+                        safe_get_value(plat_response_dict, "cross_platform_strategy", {}),
                         "cross_platform_strategy"
                     )
                 ],
-                "metrics": json.loads(performance_metrics)
+                "metrics": performance_metrics
             }
 
             response_dict = {
                 "status": "success",
                 "originalNote": note,
-                "categorizationAnalysis": cat_response_dict,
-                "platformOptimization": plat_response_dict,
-                "productionPlanning": prod_response_dict,
-                "monetizationGrowth": mon_response_dict,
-                "finalReport": safe_json_dumps(final_report, "final_report")
+                "categorizationAnalysis": json.dumps(cat_response_dict),
+                "platformOptimization": json.dumps(plat_response_dict),
+                "productionPlanning": json.dumps(prod_response_dict),
+                "monetizationGrowth": json.dumps(mon_response_dict),
+                "references": json.dumps(references_response.model_dump()),
+                "finalReport": json.dumps(final_report)
             }
         except Exception as e:
             print(f"Error constructing response dict: {str(e)}")
@@ -372,6 +445,7 @@ def process_note(note: str, user_data: str, prompts: dict):
                 "platformOptimization": "{}",
                 "productionPlanning": "{}",
                 "monetizationGrowth": "{}",
+                "references": "{}",
                 "finalReport": "{}"
             }
         
@@ -387,6 +461,7 @@ def process_note(note: str, user_data: str, prompts: dict):
                 platformOptimization="{}",
                 productionPlanning="{}",
                 monetizationGrowth="{}",
+                references="{}",
                 finalReport="{}"
             )
         
@@ -395,15 +470,15 @@ def process_note(note: str, user_data: str, prompts: dict):
         
         print("📝 Original Note:")
         print(f"{note}\n")
+
+        print("\n🔍 AI References and Insights:")
+        print_json_pretty(references_response.references)
         
         print("🎯 Categorization Analysis:")
         print_json_pretty(categorization_response.model_dump())
         
         print("\n🔄 Platform Optimization:")
         print_json_pretty(platform_response.model_dump())
-        
-        print("\n⚙️ Production Planning:")
-        print_json_pretty(production_response.model_dump())
         
         print("\n💰 Monetization Strategy:")
         print_json_pretty(monetization_response.model_dump())
@@ -424,7 +499,24 @@ def process_note(note: str, user_data: str, prompts: dict):
         print()
         
         print("📋 Production Plan:")
-        print_json_pretty(production_response.workflow)
+        print(f"Content Type: {production_response.content_type}")
+        print("\nEssential Equipment:")
+        for item in production_response.essential_equipment:
+            print(f"• {item}")
+        print("\nBudget-Friendly Alternatives:")
+        for alt in production_response.budget_friendly_alternatives:
+            print(f"• {alt}")
+        print("\nLocation Considerations:")
+        for consideration in production_response.location_considerations:
+            print(f"• {consideration}")
+        print("\nShooting Schedule:")
+        print_json_pretty(production_response.shooting_schedule)
+        print("\nTeam Roles:")
+        print_json_pretty(production_response.team_roles)
+        print("\nSolo Creator Tips:")
+        for tip in production_response.solo_creator_tips:
+            print(f"• {tip}")
+        print(f"\nCost Considerations: {production_response.cost_considerations}")
         print()
         
         print("📈 Growth Strategy:")
@@ -439,26 +531,7 @@ def process_note(note: str, user_data: str, prompts: dict):
         
         print("📊 Performance Metrics:")
         print_json_pretty(platform_response.performance_metrics)
-        
-        # Print metrics if available
-        if any(run_response.metrics for run_response, _ in [
-            (categorization_run, "Categorization"),
-            (platform_run, "Platform"),
-            (production_run, "Production"),
-            (monetization_run, "Monetization")
-        ]):
-            print_section_header("Agent Performance Metrics")
-            
-            for run_response, agent_name in [
-                (categorization_run, "Categorization"),
-                (platform_run, "Platform"),
-                (production_run, "Production"),
-                (monetization_run, "Monetization")
-            ]:
-                if run_response.metrics:
-                    print(f"\n🔍 {agent_name} Agent Metrics:")
-                    print_json_pretty(run_response.metrics)
-        
+
         return full_response
         
     except Exception as e:
@@ -470,15 +543,31 @@ def main():
     prompts = load_prompts()
     
     # Get user-specific data
-    user_info = convex_toolkit.get_creator_by_id("j973xtdbf2b11wd9f0b14hy5dx7bs3v0")
+    user_info = convex_toolkit.get_creator_by_id("j97ccja7xdmwnjjktj5k1rnwah7bsz4e")
 
     sample_note = """
-    everyone is suddenly obsessed with mobility. is it actually the key to longevity or just another social media trend? 
-    test it for a week—strict mobility drills before every lift, daily stretching, maybe even some yoga. 
-    does it actually help lifts or nah. why is gen z bringing back raw training? no apps, no trackers, no AI coaches. 
-    just lifting, running, eating, sleeping. too much tech making people soft?. tried lifting without music today. 
-    just raw plates clanking. feels different. maybe a video on how music affects strength?. 
-    gym anxiety is still a thing for a lot of people. what actually helps?
+
+   title: "Summer Capsule Wardrobe Series",
+  content: `Series Idea: 10 Pieces, 30 Outfits
+
+Quick thoughts:
+- Focus on sustainable brands
+- Mix high-low pieces
+- Show styling for different occasions
+  * Work from home
+  * Casual outings
+  * Weekend brunch
+  * Date night
+
+Need to film:
+- Try-on session
+- Styling tips
+- Packing demo
+
+#fashion #sustainable #capsulewardrobe`,
+  type: "idea",
+  tags: ["fashion", "sustainable", "series"]
+
     """
 
     try:

@@ -117,7 +117,7 @@ def main():
     video_url = "https://www.youtube.com/watch?v=EWvNQjAaOHw"
     print(f"\nAnalyzing video: {video_url}")
 
-    comments = youtube_toolkit.get_number_comments(url=video_url, number=300)
+    comments = youtube_toolkit.get_number_comments(url=video_url, number=50)
 
     try:
         agent.run(

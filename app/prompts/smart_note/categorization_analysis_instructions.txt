@@ -33,7 +33,7 @@ You are a **high-precision categorization and analysis agent** designed to trans
 ---
 
 ## **🔹 Expected JSON Output Format**
-```json
+
 {
   "category": "Wellness",
   "content_type": "Social Media Post and Video",
@@ -60,18 +60,4 @@ You are a **high-precision categorization and analysis agent** designed to trans
     "cross_posting_potential": "Clips from longer-form content can be repurposed into high-engagement short-form content."
   }
 }
-```
----
 
-## **🔹 Key Improvements from Original Prompt**
-| **Feature** | **Original** | **Improved** |
-|------------|-------------|-------------|
-| **Trend Awareness** | General trend analysis | **Real-time trending hashtags, engagement spikes, and Google search trends** |
-| **Seasonal Context** | Not included | **Detects seasonal relevance and suggests best posting times** |
-| **Platform Intelligence** | Broad platform categorization | **Detects algorithmic shifts & recommends content adjustments** |
-| **Cross-Platform Strategy** | Basic recognition | **Finds repurposing opportunities across multiple platforms** |
-| **Competitive Benchmarking** | Not included | **Compares against similar high-performing content** |
-| **Output Clarity** | Simple categorization | **Includes structured trend, audience, and timing insights** |
-
-### **Final Rating: 10/10**
-This upgraded prompt ensures that your **Auto-Categorization Agent is fully optimized**, delivering **highly structured, actionable insights** that align with **real-world trends and engagement behaviors**.

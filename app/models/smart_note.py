@@ -9,6 +9,8 @@ from typing import List, Dict, Any
 from pydantic import BaseModel, Field
 import json
 
+# Import utility functions
+
 __all__ = [
     'Demographics',
     'EngagementPatterns',
@@ -19,6 +21,7 @@ __all__ = [
     'PlatformOptimizationOutput',
     'ProductionPlanningOutput',
     'MonetizationGrowthOutput',
+    'ReferencesOutput',
     'FinalReport',
     'SmartNotesResponse'
 ]
@@ -27,15 +30,7 @@ class JSONDataMixin:
     """Mixin class to provide JSON data handling methods."""
     
     def get_json_data(self, field_name: str) -> Dict[str, Any]:
-        """
-        Get JSON data from a field as a Python dictionary.
-        
-        Args:
-            field_name: Name of the field containing JSON data
-            
-        Returns:
-            Dict containing the parsed JSON data
-        """
+        """Get JSON data from a field as a Python dictionary."""
         value = getattr(self, field_name)
         if not value:
             return {}
@@ -45,51 +40,26 @@ class JSONDataMixin:
             
         try:
             if isinstance(value, str):
-                parsed_data = json.loads(value)
-                if not isinstance(parsed_data, dict):
-                    print(f"Warning: JSON in {field_name} is not a dictionary, got {type(parsed_data)}")
-                    return {}
-                return parsed_data
-            else:
-                print(f"Warning: Expected string or dict for {field_name}, got {type(value)}")
-                return {}
-        except json.JSONDecodeError as e:
-            print(f"Warning: Invalid JSON in {field_name}: {str(e)}")
+                return json.loads(value)
             return {}
-        except Exception as e:
-            print(f"Warning: Unexpected error parsing JSON in {field_name}: {str(e)}")
+        except json.JSONDecodeError:
             return {}
     
     def set_json_data(self, field_name: str, data: Dict[str, Any]) -> None:
-        """
-        Set JSON data for a field.
-        
-        Args:
-            field_name: Name of the field to store JSON data in
-            data: Dictionary to store as JSON
-        """
-        if data is None:
+        """Set JSON data for a field."""
+        if not data:
             setattr(self, field_name, "{}")
             return
             
         try:
             if isinstance(data, str):
-                # Validate it's proper JSON first
-                parsed = json.loads(data)
-                if not isinstance(parsed, dict):
-                    print(f"Warning: JSON string in {field_name} does not decode to dict")
-                    setattr(self, field_name, "{}")
-                    return
+                # Validate it's proper JSON
+                json.loads(data)
                 json_str = data
             else:
-                if not isinstance(data, dict):
-                    print(f"Warning: Expected dict for {field_name}, got {type(data)}")
-                    setattr(self, field_name, "{}")
-                    return
                 json_str = json.dumps(data)
             setattr(self, field_name, json_str)
-        except (json.JSONDecodeError, TypeError) as e:
-            print(f"Warning: Could not encode JSON for {field_name}: {str(e)}")
+        except (json.JSONDecodeError, TypeError):
             setattr(self, field_name, "{}")
 
 class Demographics(BaseModel, JSONDataMixin):
@@ -223,17 +193,21 @@ class CategorizationAnalysisOutput(BaseModel, JSONDataMixin):
     category: str
     content_type: str = Field(..., alias="contentType")
     stage: str
+    seasonal_relevance: str = Field(..., alias="seasonalRelevance")
     core_idea: str = Field(..., alias="coreIdea")
     key_themes: List[str] = Field(..., alias="keyThemes")
     trend_data: str = Field(..., alias="trendData")  # JSON string
     trend_analysis: str = Field(..., alias="trendAnalysis")  # JSON string
     audience_data: str = Field(..., alias="audienceData")  # JSON string
-    competitor_data: str = Field(..., alias="competitorData")  # JSON string
-    confidence: float
+    platform_optimization: str = Field(..., alias="platformOptimization")  # JSON string
 
     model_config = {
         "json_schema_extra": {
-            "required": ["category", "contentType", "stage", "coreIdea", "keyThemes", "trendData", "trendAnalysis", "audienceData", "competitorData", "confidence"],
+            "required": [
+                "category", "contentType", "stage", "seasonalRelevance",
+                "coreIdea", "keyThemes", "trendData", "trendAnalysis",
+                "audienceData", "platformOptimization"
+            ],
             "additionalProperties": False
         }
     }
@@ -247,164 +221,195 @@ class CategorizationAnalysisOutput(BaseModel, JSONDataMixin):
         self.set_json_data("trend_data", value)
     
     @property
+    def analysis(self) -> Dict[str, Any]:
+        return self.get_json_data("trend_analysis")
+    
+    @analysis.setter
+    def analysis(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("trend_analysis", value)
+    
+    @property
     def audience(self) -> Dict[str, Any]:
         return self.get_json_data("audience_data")
     
     @audience.setter
     def audience(self, value: Dict[str, Any]) -> None:
         self.set_json_data("audience_data", value)
-    
-    @property
-    def competitors(self) -> Dict[str, Any]:
-        return self.get_json_data("competitor_data")
-    
-    @competitors.setter
-    def competitors(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("competitor_data", value)
 
 class PlatformOptimizationOutput(BaseModel, JSONDataMixin):
-    platform_strategies_data: str = Field(..., alias="platformStrategiesData")  # JSON string
-    cross_platform_strategy_data: str = Field(..., alias="crossPlatformStrategyData")  # JSON string
-    performance_metrics_data: str = Field(..., alias="performanceMetricsData")  # JSON string
+    platform: str
+    content_format: str = Field(..., alias="contentFormat")
+    ideal_length: str = Field(..., alias="idealLength")
+    optimal_posting_time: str = Field(..., alias="optimalPostingTime")
+    posting_frequency: str = Field(..., alias="postingFrequency")
+    engagement_strategies: List[str] = Field(..., alias="engagementStrategies")
+    hashtag_recommendations: List[str] = Field(..., alias="hashtagRecommendations")
+    algorithm_trends: str = Field(..., alias="algorithmTrends")
+    cross_platform_suggestions: List[str] = Field(..., alias="crossPlatformSuggestions")
+    competitor_benchmarking: str = Field(..., alias="competitorBenchmarking")
+    platform_strategies: str = Field(..., alias="platformStrategies")  # JSON string
+    workflow: str = Field(..., alias="workflow")  # JSON string
+    performance_metrics: str = Field(..., alias="performanceMetrics")  # JSON string
+    cross_platform_strategy: str = Field(..., alias="crossPlatformStrategy")  # JSON string
 
     model_config = {
         "json_schema_extra": {
-            "required": ["platformStrategiesData", "crossPlatformStrategyData", "performanceMetricsData"],
+            "required": [
+                "platform", "contentFormat", "idealLength", "optimalPostingTime",
+                "postingFrequency", "engagementStrategies", "hashtagRecommendations",
+                "algorithmTrends", "crossPlatformSuggestions", "competitorBenchmarking",
+                "platformStrategies", "workflow", "performanceMetrics", "crossPlatformStrategy"
+            ],
             "additionalProperties": False
         }
     }
-    
+
     @property
-    def platform_strategies(self) -> Dict[str, Any]:
-        return self.get_json_data("platform_strategies_data")
+    def strategies(self) -> Dict[str, Any]:
+        return self.get_json_data("platform_strategies")
     
-    @platform_strategies.setter
-    def platform_strategies(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("platform_strategies_data", value)
-    
+    @strategies.setter
+    def strategies(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("platform_strategies", value)
+
     @property
-    def cross_platform_strategy(self) -> Dict[str, Any]:
-        return self.get_json_data("cross_platform_strategy_data")
+    def workflow_data(self) -> Dict[str, Any]:
+        return self.get_json_data("workflow")
     
-    @cross_platform_strategy.setter
-    def cross_platform_strategy(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("cross_platform_strategy_data", value)
-    
+    @workflow_data.setter
+    def workflow_data(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("workflow", value)
+
     @property
-    def performance_metrics(self) -> Dict[str, Any]:
-        return self.get_json_data("performance_metrics_data")
+    def metrics(self) -> Dict[str, Any]:
+        return self.get_json_data("performance_metrics")
     
-    @performance_metrics.setter
-    def performance_metrics(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("performance_metrics_data", value)
+    @metrics.setter
+    def metrics(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("performance_metrics", value)
+
+    @property
+    def cross_platform(self) -> Dict[str, Any]:
+        return self.get_json_data("cross_platform_strategy")
+    
+    @cross_platform.setter
+    def cross_platform(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("cross_platform_strategy", value)
+
+    def display_summary(self) -> str:
+        """Generate a nicely formatted summary of the platform optimization data."""
+        summary = [
+            f"Platform: {self.platform}",
+            f"Content Format: {self.content_format}",
+            f"Ideal Length: {self.ideal_length}",
+            f"Optimal Posting Time: {self.optimal_posting_time}",
+            f"Posting Frequency: {self.posting_frequency}",
+            "\nEngagement Strategies:",
+            *[f"• {strategy}" for strategy in self.engagement_strategies],
+            "\nHashtag Recommendations:",
+            *[f"• {tag}" for tag in self.hashtag_recommendations],
+            f"\nAlgorithm Trends: {self.algorithm_trends}",
+            "\nCross-Platform Suggestions:",
+            *[f"• {suggestion}" for suggestion in self.cross_platform_suggestions],
+            f"\nCompetitor Benchmarking: {self.competitor_benchmarking}"
+        ]
+        return "\n".join(summary)
 
 class ProductionPlanningOutput(BaseModel, JSONDataMixin):
-    resources_data: str = Field(..., alias="resourcesData")  # JSON string
-    workflow_data: str = Field(..., alias="workflowData")  # JSON string
-    quality_control_data: str = Field(..., alias="qualityControlData")  # JSON string
-    team_data: str = Field(..., alias="teamData")  # JSON string
-    risk_assessment_data: str = Field(..., alias="riskAssessmentData")  # JSON string
+    content_type: str = Field(..., alias="contentType")
+    essential_equipment: List[str] = Field(..., alias="essentialEquipment")
+    budget_friendly_alternatives: List[str] = Field(..., alias="budgetFriendlyAlternatives")
+    props_and_visuals: List[str] = Field(..., alias="propsAndVisuals")
+    location_considerations: List[str] = Field(..., alias="locationConsiderations")
+    shooting_schedule: str = Field(..., alias="shootingSchedule")  # JSON string
+    post_production_notes: str = Field(..., alias="postProductionNotes")  # JSON string
+    team_roles: str = Field(..., alias="teamRoles")  # JSON string
+    solo_creator_tips: List[str] = Field(..., alias="soloCreatorTips")
+    cost_considerations: str = Field(..., alias="costConsiderations")
 
     model_config = {
         "json_schema_extra": {
-            "required": ["resourcesData", "workflowData", "qualityControlData", "teamData", "riskAssessmentData"],
+            "required": [
+                "contentType", "essentialEquipment", "budgetFriendlyAlternatives",
+                "propsAndVisuals", "locationConsiderations", "shootingSchedule",
+                "postProductionNotes", "teamRoles", "soloCreatorTips",
+                "costConsiderations"
+            ],
             "additionalProperties": False
         }
     }
     
     @property
-    def resources(self) -> Dict[str, Any]:
-        return self.get_json_data("resources_data")
+    def schedule(self) -> Dict[str, Any]:
+        return self.get_json_data("shooting_schedule")
     
-    @resources.setter
-    def resources(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("resources_data", value)
-    
-    @property
-    def workflow(self) -> Dict[str, Any]:
-        return self.get_json_data("workflow_data")
-    
-    @workflow.setter
-    def workflow(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("workflow_data", value)
+    @schedule.setter
+    def schedule(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("shooting_schedule", value)
     
     @property
-    def quality_control(self) -> Dict[str, Any]:
-        return self.get_json_data("quality_control_data")
+    def post_production(self) -> Dict[str, Any]:
+        return self.get_json_data("post_production_notes")
     
-    @quality_control.setter
-    def quality_control(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("quality_control_data", value)
-    
-    @property
-    def team(self) -> Dict[str, Any]:
-        return self.get_json_data("team_data")
-    
-    @team.setter
-    def team(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("team_data", value)
+    @post_production.setter
+    def post_production(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("post_production_notes", value)
     
     @property
-    def risk_assessment(self) -> Dict[str, Any]:
-        return self.get_json_data("risk_assessment_data")
+    def roles(self) -> Dict[str, Any]:
+        return self.get_json_data("team_roles")
     
-    @risk_assessment.setter
-    def risk_assessment(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("risk_assessment_data", value)
+    @roles.setter
+    def roles(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("team_roles", value)
 
 class MonetizationGrowthOutput(BaseModel, JSONDataMixin):
-    direct_revenue_data: str = Field(..., alias="directRevenueData")  # JSON string
-    indirect_revenue_data: str = Field(..., alias="indirectRevenueData")  # JSON string
-    growth_strategy_data: str = Field(..., alias="growthStrategyData")  # JSON string
-    brand_strategy_data: str = Field(..., alias="brandStrategyData")  # JSON string
-    projections_data: str = Field(..., alias="projectionsData")  # JSON string
+    monetization_strategies: str = Field(..., alias="monetizationStrategies")  # JSON string
+    growth_strategy: str = Field(..., alias="growthStrategy")  # JSON string
+    brand_partnerships: str = Field(..., alias="brandPartnerships")  # JSON string
+    performance_tracking: str = Field(..., alias="performanceTracking")  # JSON string
 
     model_config = {
         "json_schema_extra": {
-            "required": ["directRevenueData", "indirectRevenueData", "growthStrategyData", "brandStrategyData", "projectionsData"],
+            "required": [
+                "monetizationStrategies", "growthStrategy",
+                "brandPartnerships", "performanceTracking"
+            ],
             "additionalProperties": False
         }
     }
     
     @property
-    def direct_revenue(self) -> Dict[str, Any]:
-        return self.get_json_data("direct_revenue_data")
+    def strategies(self) -> Dict[str, Any]:
+        return self.get_json_data("monetization_strategies")
     
-    @direct_revenue.setter
-    def direct_revenue(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("direct_revenue_data", value)
-    
-    @property
-    def indirect_revenue(self) -> Dict[str, Any]:
-        return self.get_json_data("indirect_revenue_data")
-    
-    @indirect_revenue.setter
-    def indirect_revenue(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("indirect_revenue_data", value)
+    @strategies.setter
+    def strategies(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("monetization_strategies", value)
     
     @property
-    def growth_strategy(self) -> Dict[str, Any]:
-        return self.get_json_data("growth_strategy_data")
+    def growth(self) -> Dict[str, Any]:
+        return self.get_json_data("growth_strategy")
     
-    @growth_strategy.setter
-    def growth_strategy(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("growth_strategy_data", value)
-    
-    @property
-    def brand_strategy(self) -> Dict[str, Any]:
-        return self.get_json_data("brand_strategy_data")
-    
-    @brand_strategy.setter
-    def brand_strategy(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("brand_strategy_data", value)
+    @growth.setter
+    def growth(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("growth_strategy", value)
     
     @property
-    def projections(self) -> Dict[str, Any]:
-        return self.get_json_data("projections_data")
+    def partnerships(self) -> Dict[str, Any]:
+        return self.get_json_data("brand_partnerships")
     
-    @projections.setter
-    def projections(self, value: Dict[str, Any]) -> None:
-        self.set_json_data("projections_data", value)
+    @partnerships.setter
+    def partnerships(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("brand_partnerships", value)
+    
+    @property
+    def tracking(self) -> Dict[str, Any]:
+        return self.get_json_data("performance_tracking")
+    
+    @tracking.setter
+    def tracking(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("performance_tracking", value)
 
 class FinalReport(BaseModel, JSONDataMixin):
     content_strategy_data: str = Field(..., alias="contentStrategyData")  # JSON string
@@ -416,7 +421,10 @@ class FinalReport(BaseModel, JSONDataMixin):
 
     model_config = {
         "json_schema_extra": {
-            "required": ["contentStrategyData", "platformStrategyData", "productionPlanData", "growthStrategyData", "recommendationsData", "metricsData"],
+            "required": [
+                "contentStrategyData", "platformStrategyData", "productionPlanData",
+                "growthStrategyData", "recommendationsData", "metricsData"
+            ],
             "additionalProperties": False
         }
     }
@@ -469,6 +477,24 @@ class FinalReport(BaseModel, JSONDataMixin):
     def metrics(self, value: Dict[str, Any]) -> None:
         self.set_json_data("metrics_data", value)
 
+class ReferencesOutput(BaseModel, JSONDataMixin):
+    references: str = Field(..., description="JSON string containing AI insights and references")  # JSON string
+
+    model_config = {
+        "json_schema_extra": {
+            "required": ["references"],
+            "additionalProperties": False
+        }
+    }
+    
+    @property
+    def insights(self) -> Dict[str, Any]:
+        return self.get_json_data("references")
+    
+    @insights.setter
+    def insights(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("references", value)
+
 class SmartNotesResponse(BaseModel, JSONDataMixin):
     status: str
     original_note: str = Field(..., alias="originalNote")
@@ -476,11 +502,204 @@ class SmartNotesResponse(BaseModel, JSONDataMixin):
     platform_optimization: str = Field(..., alias="platformOptimization")  # JSON string
     production_planning: str = Field(..., alias="productionPlanning")  # JSON string
     monetization_growth: str = Field(..., alias="monetizationGrowth")  # JSON string
+    references: str = Field(..., alias="references")  # JSON string
     final_report: str = Field(..., alias="finalReport")  # JSON string
 
     model_config = {
         "json_schema_extra": {
-            "required": ["status", "originalNote", "categorizationAnalysis", "platformOptimization", "productionPlanning", "monetizationGrowth", "finalReport"],
+            "required": [
+                "status", "originalNote", "categorizationAnalysis",
+                "platformOptimization", "productionPlanning",
+                "monetizationGrowth", "references", "finalReport"
+            ],
             "additionalProperties": False
         }
-    } 
+    }
+    
+    @property
+    def categorization(self) -> Dict[str, Any]:
+        return self.get_json_data("categorization_analysis")
+    
+    @categorization.setter
+    def categorization(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("categorization_analysis", value)
+    
+    @property
+    def platform(self) -> Dict[str, Any]:
+        return self.get_json_data("platform_optimization")
+    
+    @platform.setter
+    def platform(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("platform_optimization", value)
+    
+    @property
+    def production(self) -> Dict[str, Any]:
+        return self.get_json_data("production_planning")
+    
+    @production.setter
+    def production(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("production_planning", value)
+    
+    @property
+    def monetization(self) -> Dict[str, Any]:
+        return self.get_json_data("monetization_growth")
+    
+    @monetization.setter
+    def monetization(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("monetization_growth", value)
+    
+    @property
+    def report(self) -> Dict[str, Any]:
+        return self.get_json_data("final_report")
+    
+    @report.setter
+    def report(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("final_report", value)
+
+    @property
+    def ai_references(self) -> Dict[str, Any]:
+        return self.get_json_data("references")
+    
+    @ai_references.setter
+    def ai_references(self, value: Dict[str, Any]) -> None:
+        self.set_json_data("references", value)
+
+    def display_summary(self) -> str:
+        """Generate a nicely formatted summary of the response."""
+        print("\n" + "="*80)
+        print("Analysis Results")
+        print("="*80 + "\n")
+        
+        print("📝 Original Note:")
+        print(f"{self.original_note}\n")
+        
+        print("🎯 Categorization Analysis:")
+        categorization_response = self.categorization
+        print(f"Category: {categorization_response.get('category', '')}")
+        print(f"Content Type: {categorization_response.get('contentType', '')}")
+        print(f"Stage: {categorization_response.get('stage', '')}")
+        print(f"Core Idea: {categorization_response.get('coreIdea', '')}")
+        print("\nKey Themes:")
+        for theme in categorization_response.get('keyThemes', []):
+            print(f"• {theme}")
+        print(f"\nTrend Analysis: {categorization_response.get('trendAnalysis', '')}")
+        
+        print("\n📱 Platform Optimization:")
+        platform_response = self.platform
+        print(json.dumps(platform_response, indent=2))
+        
+        print("\n⚙️ Production Planning:")
+        production_response = self.production
+        print(f"Content Type: {production_response.get('contentType', '')}")
+        print("\nEssential Equipment:")
+        for item in production_response.get('essentialEquipment', []):
+            print(f"• {item}")
+        print("\nBudget-Friendly Alternatives:")
+        for alt in production_response.get('budgetFriendlyAlternatives', []):
+            print(f"• {alt}")
+        print("\nLocation Considerations:")
+        for consideration in production_response.get('locationConsiderations', []):
+            print(f"• {consideration}")
+        print("\nShooting Schedule:")
+        print(json.dumps(production_response.get('shootingSchedule', '{}'), indent=2))
+        print("\nTeam Roles:")
+        print(json.dumps(production_response.get('teamRoles', '{}'), indent=2))
+        print("\nSolo Creator Tips:")
+        for tip in production_response.get('soloCreatorTips', []):
+            print(f"• {tip}")
+        print(f"\nCost Considerations: {production_response.get('costConsiderations', '')}")
+        
+        print("\n💰 Monetization Strategy:")
+        monetization_response = self.monetization
+        print("Monetization Strategies:")
+        print(json.dumps(monetization_response.get('monetizationStrategies', '{}'), indent=2))
+        print("\nGrowth Strategy:")
+        print(json.dumps(monetization_response.get('growthStrategy', '{}'), indent=2))
+        print("\nBrand Partnerships:")
+        print(json.dumps(monetization_response.get('brandPartnerships', '{}'), indent=2))
+        print("\nPerformance Tracking:")
+        print(json.dumps(monetization_response.get('performanceTracking', '{}'), indent=2))
+        
+        print("\n🔍 AI References and Insights:")
+        references = self.ai_references
+        if isinstance(references, dict) and 'references' in references:
+            for insight in references['references']:
+                if isinstance(insight, dict):
+                    print(f"• {insight.get('content', '')}")
+        
+        print("\n" + "="*80)
+        print("Final Report Summary")
+        print("="*80 + "\n")
+        
+        print("🔍 Key AI Insights:")
+        references = self.ai_references
+        if isinstance(references, dict) and 'references' in references:
+            for insight in references['references']:
+                if isinstance(insight, dict):
+                    print(f"• {insight.get('content', '')}")
+        print()
+        
+        print("📊 Content Strategy:")
+        final_report = self.report
+        content_strategy = final_report.get('contentStrategy', {})
+        if isinstance(content_strategy, str):
+            try:
+                content_strategy = json.loads(content_strategy)
+            except json.JSONDecodeError:
+                content_strategy = {}
+        print(f"Overview: {content_strategy.get('overview', '')}")
+        print(f"Market Analysis: {content_strategy.get('marketAnalysis', '')}\n")
+        
+        print("🎯 Key Themes:")
+        for theme in final_report.get('recommendations', []):
+            print(f"• {theme}")
+        print()
+        
+        print("📱 Platform Strategy:")
+        platform_strategy = platform_response.get('platformStrategies', '{}')
+        if isinstance(platform_strategy, str):
+            try:
+                platform_strategy = json.loads(platform_strategy)
+            except json.JSONDecodeError:
+                platform_strategy = {}
+        print(json.dumps(platform_strategy, indent=2))
+        print()
+        
+        print("📋 Production Plan:")
+        schedule = production_response.get('shootingSchedule', '{}')
+        if isinstance(schedule, str):
+            try:
+                schedule = json.loads(schedule)
+            except json.JSONDecodeError:
+                schedule = {}
+        print(json.dumps(schedule, indent=2))
+        print()
+        
+        print("📈 Growth Strategy:")
+        growth = monetization_response.get('growthStrategy', '{}')
+        if isinstance(growth, str):
+            try:
+                growth = json.loads(growth)
+            except json.JSONDecodeError:
+                growth = {}
+        print(json.dumps(growth, indent=2))
+        print()
+        
+        print("🎯 Cross-Platform Strategy:")
+        cross_platform = platform_response.get('crossPlatformStrategy', '{}')
+        if isinstance(cross_platform, str):
+            try:
+                cross_platform = json.loads(cross_platform)
+            except json.JSONDecodeError:
+                cross_platform = {}
+        print(json.dumps(cross_platform, indent=2))
+        print()
+        
+        print("📊 Performance Metrics:")
+        metrics = platform_response.get('performanceMetrics', '{}')
+        if isinstance(metrics, str):
+            try:
+                metrics = json.loads(metrics)
+            except json.JSONDecodeError:
+                metrics = {}
+        print(json.dumps(metrics, indent=2)) 

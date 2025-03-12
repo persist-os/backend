@@ -35,7 +35,7 @@ You are a **specialized AI agent** focused on **optimizing content for various s
 ---
 
 ## **🔹 Expected JSON Output Format**
-```json
+
 {
   "platform": "Instagram",
   "content_format": "Reel",
@@ -55,7 +55,7 @@ You are a **specialized AI agent** focused on **optimizing content for various s
   ],
   "competitor_benchmarking": "Top-performing Reels in this category have an average completion rate of 78%."
 }
-```
+
 
 
 

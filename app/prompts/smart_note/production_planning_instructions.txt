@@ -38,7 +38,6 @@ You are a **specialized AI agent** built to turn content ideas into **practical,
 ---
 
 ## **🔹 Expected JSON Output Format**
-```json
 {
   "content_type": "Cinematic Travel Vlog",
   "essential_equipment": [
@@ -86,7 +85,6 @@ You are a **specialized AI agent** built to turn content ideas into **practical,
   ],
   "cost_considerations": "Prioritizing a mobile setup for ease of travel while maintaining high-quality visuals."
 }
-```
 
 
 

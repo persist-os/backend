@@ -39,7 +39,7 @@ Use **market data, audience insights, and competitive analysis** to validate you
 ---
 
 ## **🔹 Expected JSON Output Format**
-```json
+
 {
   "monetization_strategies": {
     "direct_revenue": {
@@ -108,7 +108,7 @@ Use **market data, audience insights, and competitive analysis** to validate you
     }
   }
 }
-```
+
 
 
 
