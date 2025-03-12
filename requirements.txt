@@ -11,3 +11,5 @@ openai
 pytest
 requests-mock
 sqlalchemy
+youtube_transcript_api
+youtube-comment-downloader

@@ -43,8 +43,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
-
 # --- API Routes ---
 @app.get("/")
 async def root():

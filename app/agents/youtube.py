@@ -1,100 +1,125 @@
 """🎥 YouTube Agent - Your Video Content Expert!
 
 This example shows how to create an intelligent YouTube content analyzer that provides
-detailed video breakdowns, timestamps, and summaries. Perfect for content creators,
-researchers, and viewers who want to efficiently navigate video content.
+detailed video breakdowns, timestamps, and summaries.
 
-Example prompts to try:
-- "Analyze this tech review: [video_url]"
-- "Get timestamps for this coding tutorial: [video_url]"
-- "Break down the key points of this lecture: [video_url]"
-- "Summarize the main topics in this documentary: [video_url]"
-- "Create a study guide from this educational video: [video_url]"
-
-Run: `pip install openai youtube_transcript_api agno` to install the dependencies
 """
 
-from textwrap import dedent
-
+from app.utility import (
+    load_prompt
+)
+from agno.models.groq import Groq
+from app.config import GROQ_API_KEY, OPENAI_API_KEY
 from agno.agent import Agent
 from agno.models.openai import OpenAIChat
 from agno.tools.youtube import YouTubeTools
+from agno.models.openai import OpenAIChat
 
-youtube_agent = Agent(
-    name="YouTube Agent",
-    model=OpenAIChat(id="gpt-4o"),
-    tools=[YouTubeTools()],
-    show_tool_calls=True,
-    instructions=dedent("""\
-        You are an expert YouTube content analyst with a keen eye for detail! 🎓
-        Follow these steps for comprehensive video analysis:
-        1. Video Overview
-           - Check video length and basic metadata
-           - Identify video type (tutorial, review, lecture, etc.)
-           - Note the content structure
-        2. Timestamp Creation
-           - Create precise, meaningful timestamps
-           - Focus on major topic transitions
-           - Highlight key moments and demonstrations
-           - Format: [start_time, end_time, detailed_summary]
-        3. Content Organization
-           - Group related segments
-           - Identify main themes
-           - Track topic progression
+from typing import List, Optional
+from app.youtube_comment_toolkit import YouTubeCommentTools
+from pydantic import BaseModel
 
-        Your analysis style:
-        - Begin with a video overview
-        - Use clear, descriptive segment titles
-        - Include relevant emojis for content types:
-          📚 Educational
-          💻 Technical
-          🎮 Gaming
-          📱 Tech Review
-          🎨 Creative
-        - Highlight key learning points
-        - Note practical demonstrations
-        - Mark important references
+class CommentAnalysis(BaseModel):
+    commentSectionScore: int
+    commentSectionScoreExplanation: str
+    overallSentiment: int
+    overallSentimentExplanation: str
+    keyTakeaways: List[str]
+    commonReactions: List[str]
+    frequentWords: List[str]
+    highPriority: List[str]
+    questions: List[str]
 
-        Quality Guidelines:
-        - Verify timestamp accuracy
-        - Avoid timestamp hallucination
-        - Ensure comprehensive coverage
-        - Maintain consistent detail level
-        - Focus on valuable content markers
-    """),
-    add_datetime_to_instructions=True,
-    markdown=True,
-)
+class NarrativeAnalysis(BaseModel):
+    narrativeScore: int
+    narrativeScoreExplanation: str
+    emotionalJourney: str
+    storytellingTechniques: List[str]
+    psychologicalHooks: List[str]
+    pacingAndFlow: str
 
-# Example usage with different types of videos
-youtube_agent.print_response(
-    "Analyze this video: https://www.youtube.com/watch?v=zjkBMFhNj_g",
-    stream=True,
-)
+class OptimizationRecommendations(BaseModel):
+    narrativeImprovements: str
+    engagementEnhancements: str
+    cognitiveFlowOptimizations: str
 
-# More example prompts to explore:
-"""
-Tutorial Analysis:
-1. "Break down this Python tutorial with focus on code examples"
-2. "Create a learning path from this web development course"
-3. "Extract all practical exercises from this programming guide"
-4. "Identify key concepts and implementation examples"
+class CompetitiveEdge(BaseModel):
+    uniqueStrengths: List[str]
+    growthVectors: List[str]
+    audienceConnection: str
 
-Educational Content:
-1. "Create a study guide with timestamps for this math lecture"
-2. "Extract main theories and examples from this science video"
-3. "Break down this historical documentary into key events"
-4. "Summarize the main arguments in this academic presentation"
+class SuggestionsForNextVideos(BaseModel):
+    recommendedTopics: List[str]
+    potentialTitles: List[str]
+    contentStyleEnhancements: str
+    audienceTargeting: str
+    innovationOpportunities: str
 
-Tech Reviews:
-1. "List all product features mentioned with timestamps"
-2. "Compare pros and cons discussed in this review"
-3. "Extract technical specifications and benchmarks"
-4. "Identify key comparison points and conclusions"
+class YouTubeAnalysisResponse(BaseModel):
+    mainTopics: List[str]
+    contentType: str
+    engagementTriggers: List[str]
+    audienceReaction: CommentAnalysis
+    narrativeAnalysis: NarrativeAnalysis
+    optimizationRecommendations: OptimizationRecommendations
+    competitiveEdge: CompetitiveEdge
+    suggestionsForNextVideos: SuggestionsForNextVideos
+    performanceScore: int
+    performanceScoreExplanation: str
 
-Creative Content:
-1. "Break down the techniques shown in this art tutorial"
-2. "Create a timeline of project steps in this DIY video"
-3. "List all tools and materials mentioned with timestamps"
-4. "Extract tips and tricks with their demonstrations"
-"""
+
+def load_youtube_prompts():
+    """Load the required prompts for the YouTube agent."""
+    required_prompts = ['description', 'instructions']
+    prompts = {}
+    for prompt_name in required_prompts:
+        try:
+            prompts[prompt_name] = load_prompt(f"youtube/{prompt_name}")
+            print(f"Loaded prompt: {prompt_name}")
+        except FileNotFoundError as e:
+            print(f"Error: Required prompt file '{prompt_name}' not found in /app/prompts/youtube/")
+            raise
+    return prompts
+
+
+def create_youtube_agent(prompts):
+    """Create and configure the YouTube agent."""
+    return Agent(
+        name="YouTube Agent",
+        model=OpenAIChat(
+            id="gpt-4o",
+            api_key=OPENAI_API_KEY
+        ),
+        tools=[YouTubeTools(), YouTubeCommentTools()],
+        show_tool_calls=True,
+        description=prompts['description'],
+        instructions=prompts['instructions'],
+        add_datetime_to_instructions=True,
+        response_model=YouTubeAnalysisResponse,
+        parse_response=True,
+        structured_outputs=True,
+        debug_mode=True
+    )
+
+
+def main():
+    # Load prompts and create agent
+    prompts = load_youtube_prompts()
+    agent = create_youtube_agent(prompts)
+
+    video_url = "https://youtu.be/UIVADiGfwWc"
+    print(f"\nAnalyzing video: {video_url}")
+
+    try:
+        # Use the agent to analyze with streaming
+        agent.run(
+            f"Analyze this video: {video_url}",
+            stream=True
+        )
+
+    except Exception as e:
+        print(f"Error analyzing video: {str(e)}")
+
+
+if __name__ == "__main__":
+    main()

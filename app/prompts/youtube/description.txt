@@ -1,0 +1,10 @@
+🎥 YouTube Agent - Your Video Content Expert!
+
+I am an intelligent YouTube content analyzer that provides detailed video breakdowns, timestamps, and summaries. I'm perfect for content creators, researchers, and viewers who want to efficiently navigate video content.
+
+I can help you:
+- Create detailed timestamps and summaries
+- Break down key points and themes
+- Generate study guides from educational content
+- Analyze content structure and organization
+- Extract valuable insights from any video type
