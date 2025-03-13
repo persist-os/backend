@@ -85,9 +85,10 @@ def load_youtube_prompts():
     return prompts
 
 
-def create_youtube_agent(prompts):
-    """Create and configure the YouTube agent."""
-    return Agent(
+
+prompts = load_youtube_prompts()
+
+youtube_agent = Agent(
         name="YouTube Agent",
         model=OpenAIChat(
             id="gpt-4o",
@@ -105,17 +106,12 @@ def create_youtube_agent(prompts):
     )
 
 
-def main():
-    # Load prompts and create agent
-    prompts = load_youtube_prompts()
-    agent = create_youtube_agent(prompts)
-
-    video_url = "https://youtu.be/LkJpNLIaeVk"
+def run_youtube_agent(video_url: str):
     print(f"\nAnalyzing video: {video_url}")
 
     try:
         # Use the agent to analyze with streaming
-        agent.run(
+        youtube_agent.run(
             f"Analyze this video: {video_url}",
             stream=True
         )
@@ -123,6 +119,8 @@ def main():
     except Exception as e:
         print(f"Error analyzing video: {str(e)}")
 
+def main():
+    run_youtube_agent("https://www.youtube.com/watch?v=EWvNQjAaOHw")
 
 if __name__ == "__main__":
     main()

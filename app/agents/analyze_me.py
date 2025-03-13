@@ -5,6 +5,8 @@ This agent takes in the user's information and analyzes it to provide insights a
 """
 
 from agno.agent import Agent
+from app.config import GROQ_API_KEY, OPENAI_API_KEY
+from agno.models.openai import OpenAIChat
 from agno.models.groq import Groq
 from app.config import GROQ_API_KEY
 from agno.agent import Agent
@@ -113,7 +115,10 @@ def create_analyze_me_agent(prompts, user_info, user_analytics):
     """
     agent = Agent(
         name="Analyze Me Agent",
-        model=Groq(id="llama-3.3-70b-versatile"),
+        model=OpenAIChat(
+            id="gpt-4o",
+            api_key=OPENAI_API_KEY
+        ),
         instructions=prompts['instructions'],
         description=prompts['description'],
         response_model=AnalyzeMeResponse,
