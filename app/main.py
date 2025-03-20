@@ -4,8 +4,10 @@ import queue
 import os
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 import uvicorn
 from app.routes import chat, content
+from app.docs_config import custom_openapi
 
 import weave
 
@@ -32,12 +34,21 @@ logging.getLogger().addHandler(handler)
 app = FastAPI(
     title="Content Backend",
     description="AI-powered content creation and optimization platform",
-    version="1.0.0"
+    version="1.0.0",
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/openapi.json"
 )
 
+# Set custom OpenAPI schema
+app.openapi = custom_openapi
+
 # Include routers
-app.include_router(chat.router, tags=["Chat"])
-app.include_router(content.router, tags=["Content"])
+app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
+app.include_router(content.router, prefix="/api/v1", tags=["Content"])
+
+# Mount static files for documentation assets
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # Configure CORS based on environment
 origins = os.getenv("ALLOWED_ORIGINS", "*").split(",")

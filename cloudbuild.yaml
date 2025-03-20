@@ -21,8 +21,6 @@ steps:
       - '--platform'
       - 'managed'
       - '--allow-unauthenticated'
-      - '--set-env-vars'
-      - 'OPENAI_API_KEY=${_OPENAI_API_KEY},GROQ_API_KEY=${_GROQ_API_KEY},CONVEX_API_KEY=${_CONVEX_API_KEY}'
 
 images:
   - 'gcr.io/$PROJECT_ID/content-backend' 
