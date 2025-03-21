@@ -41,7 +41,7 @@ app = FastAPI(
 )
 
 # Set custom OpenAPI schema
-app.openapi = custom_openapi
+app.openapi = lambda: custom_openapi(app)
 
 # Include routers
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
@@ -51,13 +51,21 @@ app.include_router(content.router, prefix="/api/v1", tags=["Content"])
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # Configure CORS based on environment
-origins = os.getenv("ALLOWED_ORIGINS", "*").split(",")
+origins = [
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    "http://localhost:3000",  # For frontend development
+    "http://127.0.0.1:3000",  # For frontend development
+    "https://content-backend-216038426364.us-central1.run.app",  # Production
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=["*"],  # Allow all origins for development
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["*"]
 )
 
 # --- API Routes ---
