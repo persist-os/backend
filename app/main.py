@@ -47,8 +47,11 @@ app.openapi = lambda: custom_openapi(app)
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(content.router, prefix="/api/v1", tags=["Content"])
 
+# Get the absolute path to the static directory
+static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
+
 # Mount static files for documentation assets
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 # Configure CORS based on environment
 origins = [

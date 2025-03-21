@@ -1,0 +1,9 @@
+{
+  "messages": [
+    {
+      "timestamp": "2025-03-20_18-33-51",
+      "query": "hello",
+      "response": "{\"chat_response\":\"Hey there! Ready to dive into some creative content brainstorming? Whether it's amping up your social media game or crafting captivating stories, I'm here to help you shine. What's on your mind for today?\",\"suggestions\":[\"Give me ideas for a viral Instagram Reel.\",\"Help me brainstorm a catchy YouTube video title.\",\"Suggest ways to engage my followers in comments.\",\"What are some trending topics I can use?\"]}"
+    }
+  ]
+}

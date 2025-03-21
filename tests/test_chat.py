@@ -16,7 +16,11 @@ client = TestClient(app)
 def test_root():
     response = client.get("/")
     assert response.status_code == 200
-    assert response.json() == {"message": "Backend is running"}
+    assert response.json() == {
+        "message": "Content Backend API",
+        "version": "1.0.0",
+        "status": "running"
+    }
 
 
 def interactive_chat(user_id: str = "j973xtdbf2b11wd9f0b14hy5dx7bs3v0"):
@@ -33,7 +37,7 @@ def interactive_chat(user_id: str = "j973xtdbf2b11wd9f0b14hy5dx7bs3v0"):
         try:
             message = input("\nYou: ")
             response = client.post(
-                "/chat", 
+                "/api/v1/chat",  # Updated to use the correct API prefix
                 json={
                     "user_id": user_id, 
                     "query": message,
@@ -53,6 +57,8 @@ def interactive_chat(user_id: str = "j973xtdbf2b11wd9f0b14hy5dx7bs3v0"):
                 print("\nError: Request failed with status code", response.status_code)
                 if "detail" in response_data:
                     print("Details:", response_data["detail"])
+                else:
+                    print("Response data:", response_data)
                 continue
                 
             # Handle different response formats
