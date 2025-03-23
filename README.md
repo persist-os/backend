@@ -75,15 +75,6 @@ cp .env.example .env
 # Edit .env with your configuration
 ```
 
-4. Create required directories:
-
-```bash
-# Make sure you're in the root directory of the project
-mkdir -p static  # Required for FastAPI static files
-```
-
-Note: The `static` directory must be created in the root directory of the project (same level as `app/` and `tests/`), not inside any subdirectory.
-
 ## Running the Application
 
 Start the FastAPI server:
@@ -93,18 +84,15 @@ Start the FastAPI server:
 uvicorn app.main:app --reload
 ```
 
-The server will be available at `http://localhost:8000`
+The server will be available at `http://127.0.0.1:8000`
 
 Note: The command uses `app.main:app` because the main.py file is located in the app directory. This tells uvicorn to look for the FastAPI application instance named `app` in the `main.py` file within the `app` directory.
 
 ## Testing
 
-Run the test suite:
+To test the Convex toolkit:
 
-```bash
-cd tests
-pytest
-```
+Go to test_request.py and run each test individually (use PyCharm for easy debugging)
 
 To test the chat:
 
