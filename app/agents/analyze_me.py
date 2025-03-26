@@ -5,8 +5,8 @@ This agent takes in the user's information and analyzes it to provide insights a
 """
 
 from agno.agent import Agent
-from app.config import GROQ_API_KEY, OPENAI_API_KEY
-from agno.models.openai import OpenAIChat
+from app.config import GROQ_API_KEY, OPENAI_API_KEY, OPENAI_API_BASE
+from agno.models.azure import AzureOpenAI
 from agno.models.groq import Groq
 from app.config import GROQ_API_KEY
 from agno.agent import Agent
@@ -109,41 +109,54 @@ def create_analyze_me_agent(user_info, user_analytics):
     for prompt_name in required_prompts:
         prompts[prompt_name] = load_prompt(f"analyze_me/{prompt_name}")
 
+    # Create context from user data
+    context = {
+        "user_info": user_info,
+        "user_analytics": user_analytics
+    }
+
     agent = Agent(
         name="Analyze Me Agent",
-        model=Groq(id="llama-3.3-70b-versatile", api_key=GROQ_API_KEY),
+        model=AzureOpenAI(
+            id="gpt-4o",
+            api_key=OPENAI_API_KEY,
+            azure_endpoint=OPENAI_API_BASE
+        ),
         instructions=prompts['instructions'],
         description=prompts['description'],
         response_model=AnalyzeMeResponse,
         parse_response=True,
         structured_outputs=True,
-        debug_mode=True
+        debug_mode=True,
+        context=context,
+        add_context=True
     )
 
     return agent
 
-def analyze_creator(user_info, user_analytics):
+def analyze_creator(user_id: str) -> AnalyzeMeResponse:
     """
-    Analyze a creator's data and return insights.
+    Analyze a creator's data and provide insights.
 
     Args:
-        user_info: User information from Convex
-        user_analytics: User analytics data from Convex
+        user_id: The ID of the creator to analyze
 
     Returns:
-        AnalyzeMeResponse: Analysis results
+        AnalyzeMeResponse containing the analysis results
     """
+    user_info = convex_toolkit.get_creator_by_id(user_id)
+    user_analytics = convex_toolkit.get_creator_analytics(user_id)
+    
     agent = create_analyze_me_agent(user_info, user_analytics)
-    message = f"Analyze me please, return json: User Info: {user_info} User Analytics: {user_analytics}"
-    return agent.run(message=message)
+    result = agent.run(message="Analyze the creator's data and provide insights.").content
+    return result
 
 def main():
     # Example usage
-    user_info = convex_toolkit.get_creator_by_id("j973xtdbf2b11wd9f0b14hy5dx7bs3v0")
-    user_analytics = convex_toolkit.get_creator_analytics("j973xtdbf2b11wd9f0b14hy5dx7bs3v0")
+    user_id = "j973xtdbf2b11wd9f0b14hy5dx7bs3v0"
     
     try:
-        result = analyze_creator(user_info, user_analytics)
+        result = analyze_creator(user_id)
         print(result)
     except Exception as e:
         print(f"Error analyzing creator: {str(e)}")

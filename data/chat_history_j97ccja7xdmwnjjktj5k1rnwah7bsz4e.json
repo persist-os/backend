@@ -1,0 +1,29 @@
+{
+  "messages": [
+    {
+      "timestamp": "2025-03-26_12-42-50",
+      "query": "hello",
+      "response": "[process_message] Error during agent run: Must provide one of the `base_url` or `azure_endpoint` arguments, or the `AZURE_OPENAI_ENDPOINT` environment variable"
+    },
+    {
+      "timestamp": "2025-03-26_12-43-15",
+      "query": "hello",
+      "response": "{\"chat_response\":\"Hello there! Tech Reviewer, it\u2019s great to connect.\",\"suggestions\":[\"What ideas do you have for engaging tech review videos?\",\"Can you share tips for improving video editing for review content?\",\"How should I utilize Twitter to expand my tech blogging reach?\",\"Suggest some formats for engaging tech gadget rundowns.\"]}"
+    },
+    {
+      "timestamp": "2025-03-26_12-44-51",
+      "query": "hello",
+      "response": "{\"chat_response\":\"Hey there! It\u2019s great to connect with you, Tech Reviewer. Let\u2019s level up your content game. Need ideas for your next YouTube video or want to boost engagement on Twitter?\",\"suggestions\":[\"Suggest topics for an engaging YouTube video about upcoming gadgets\",\"Provide ideas for seasonal tech reviews that align with current trends\",\"Discuss strategies to increase Twitter engagement through tech polls\",\"Offer advice for creating a detailed tutorial on using tech tools effectively\"]}"
+    },
+    {
+      "timestamp": "2025-03-26_12-45-56",
+      "query": "remmeber me>",
+      "response": "{\"chat_response\":\"Of course, Tech Reviewer! I see you're focused on producing compelling tech content across platforms like YouTube and Twitter. How can we take your reviews and audience engagement to the next level today?\",\"suggestions\":[\"Suggest trending tech topics for content creation.\",\"Provide tips on engaging Twitter followers effectively.\",\"Recommend creative video formats for reviewing gadgets.\",\"Help develop a promotional strategy for your YouTube channel.\"]}"
+    },
+    {
+      "timestamp": "2025-03-26_12-48-17",
+      "query": "remmeber me>",
+      "response": "{\"chat_response\":\"Of course! You\u2019re Tech Reviewer, managing the popular YouTube channel \\\"TechReviewPro\\\" with an audience of 250,000 subscribers, and an active Twitter presence of 75,000 followers. How can I assist you in creating exciting tech-focused content today?\",\"suggestions\":[\"Suggest engaging tech video ideas for YouTube.\",\"Provide tips for increasing engagement on YouTube.\",\"Offer strategies to grow your Twitter following.\",\"Brainstorm themes for tech-related posts.\"]}"
+    }
+  ]
+}

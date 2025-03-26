@@ -6,10 +6,12 @@ This agent performs advanced, detailed analytics on a user's social media analyt
 from textwrap import dedent
 from typing import Dict, Any, Union, Optional, List
 from datetime import datetime
+import uuid
+import json
 
 from agno.agent import Agent
-from app.config import GROQ_API_KEY, OPENAI_API_KEY
-from agno.models.openai import OpenAIChat
+from app.config import GROQ_API_KEY, OPENAI_API_KEY, OPENAI_API_BASE
+from agno.models.azure import AzureOpenAI
 from agno.models.groq import Groq
 from agno.agent import Agent
 
@@ -52,12 +54,16 @@ class EngagementAnalysis(BaseModel):
     topTrends: List[str]
     engagementScore: int
     scoreExplanation: str
+    additionalInsights: List[str]
+    actionableItems: List[str]
 
 class GrowthStrategyAnalysis(BaseModel):
     topMissedOpportunities: List[str]
     topGrowthStrategies: List[str]
     growthScore: int
     strategyExplanation: str
+    additionalInsights: List[str]
+    actionableItems: List[str]
 
 class ResponseModel(BaseModel):
     id: str = Field(..., description="Unique identifier for the analysis")
@@ -80,7 +86,7 @@ class ResponseModel(BaseModel):
         }
     }
 
-def create_analytics_agents():
+def create_analytics_agents(analytics_context):
     """Create the analytics agents with their prompts."""
     # Load prompts internally
     prompts = {}
@@ -91,7 +97,11 @@ def create_analytics_agents():
 
     # Create the engagement agent
     engagement_agent = Agent(
-        model=Groq(id="llama-3.3-70b-versatile", api_key=GROQ_API_KEY),
+        model=AzureOpenAI(
+            id="gpt-4o",
+            api_key=OPENAI_API_KEY,
+            azure_endpoint=OPENAI_API_BASE
+        ),
         description=dedent("""\
            You are an advanced social media engagement analyst specializing in evaluating audience behavior, engagement trends, and content performance across multiple platforms. 
            Your role is to break down analytics into actionable insights, helping creators understand their audience and improve content strategy.
@@ -99,12 +109,19 @@ def create_analytics_agents():
         instructions=prompts['engagement_instructions'],
         debug_mode=True,
         response_model=EngagementAnalysis,
-        parse_response=True
+        parse_response=True,
+        structured_outputs=True,
+        context=analytics_context,
+         add_context=True
     )
 
     # Create the growth strategy agent
     growth_strategy_agent = Agent(
-        model=Groq(id="llama-3.3-70b-versatile", api_key=GROQ_API_KEY),
+        model=AzureOpenAI(
+            id="gpt-4o",
+            api_key=OPENAI_API_KEY,
+            azure_endpoint=OPENAI_API_BASE
+        ),
         description=dedent("""\
            You are an AI-powered social media strategist who specializes in identifying growth opportunities, optimizing engagement, and providing data-driven strategies for content creators. 
            You analyze patterns, detect gaps, and offer AI-driven recommendations to maximize audience reach and engagement.
@@ -112,46 +129,64 @@ def create_analytics_agents():
         instructions=prompts['growth_strategy_instructions'],
         debug_mode=True,
         response_model=GrowthStrategyAnalysis,
-        parse_response=True
+        parse_response=True,
+        structured_outputs=True,
+        context=analytics_context,
+         add_context=True
     )
 
     return engagement_agent, growth_strategy_agent
 
-def analyze_social_media(user_analytics):
+def analyze_social_media(user_id: str) -> ResponseModel:
     """
-    Analyze a creator's social media analytics and return insights using a workflow pattern.
+    Analyze a user's social media analytics and provide insights.
 
     Args:
-        user_analytics: User analytics data from Convex
+        user_id: The ID of the user to analyze
 
     Returns:
-        ResponseModel: Analysis results
+        ResponseModel containing the analysis results
     """
-    engagement_agent, growth_strategy_agent = create_analytics_agents()
+    # Get user analytics data and parse JSON
+    user_analytics_str = convex_toolkit.get_creator_analytics(user_id)
+    user_analytics = json.loads(user_analytics_str) if isinstance(user_analytics_str, str) else user_analytics_str
     
-    # Step 1: Run engagement analysis
-    engagement_message = f"Analyze the creator's social media engagement metrics: {user_analytics}"
-    engagement_result = engagement_agent.run(message=engagement_message).content
+    # Create context from analytics data
+    analytics_context = {
+        "user_analytics": user_analytics,
+        "platform_stats": {
+            platform: {
+                "followers": stats.get("followers", 0),
+                "posts": stats.get("posts", 0),
+                "engagement": stats.get("engagement", 0.0)
+            }
+            for platform, stats in user_analytics.get("platform_stats", {}).items()
+        },
+        "audience_overview": {
+            "total_followers": sum(stats.get("followers", 0) for stats in user_analytics.get("platform_stats", {}).values()),
+            "total_posts": sum(stats.get("posts", 0) for stats in user_analytics.get("platform_stats", {}).values()),
+            "engagement_rate": sum(stats.get("engagement", 0.0) for stats in user_analytics.get("platform_stats", {}).values()) / len(user_analytics.get("platform_stats", {})) if user_analytics.get("platform_stats") else 0.0
+        }
+    }
     
-    # Step 2: Run growth strategy analysis using engagement results
-    growth_message = f"Based on the engagement analysis: {engagement_result}, provide growth strategies for: {user_analytics}"
-    growth_result = growth_strategy_agent.run(message=growth_message).content
+    engagement_agent, growth_strategy_agent = create_analytics_agents(analytics_context)
     
-    # Combine results into final response
-    overall_score = (engagement_result.engagementScore + growth_result.growthScore) // 2
-    score_explanation = f"Combined analysis of engagement ({engagement_result.engagementScore}) and growth potential ({growth_result.growthScore})"
+    # Run agents with analytics context
+    engagement_result = engagement_agent.run(message="Analyze the engagement metrics and provide insights.").content
+    growth_result = growth_strategy_agent.run(message="Analyze growth opportunities and provide strategic recommendations.").content
     
+    # Combine results into ResponseModel
     return ResponseModel(
-        id="analysis_" + str(hash(str(user_analytics))),
-        timestamp=str(datetime.now()),
-        overallScore=overall_score,
-        scoreExplanation=score_explanation,
+        id=str(uuid.uuid4()),
+        timestamp=datetime.now().isoformat(),
+        overallScore=(engagement_result.engagementScore + growth_result.growthScore) // 2,
+        scoreExplanation=f"{engagement_result.scoreExplanation}\n\n{growth_result.strategyExplanation}",
         topInsights=engagement_result.topInsights,
         topTrends=engagement_result.topTrends,
         topMissedOpportunities=growth_result.topMissedOpportunities,
         topGrowthStrategies=growth_result.topGrowthStrategies,
-        additionalInsights=engagement_result.topInsights + growth_result.topMissedOpportunities,
-        actionableItems=growth_result.topGrowthStrategies
+        additionalInsights=engagement_result.additionalInsights + growth_result.additionalInsights,
+        actionableItems=engagement_result.actionableItems + growth_result.actionableItems
     )
 
 def main():

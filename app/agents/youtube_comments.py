@@ -6,8 +6,8 @@ It uses a custom tool that provides the comments upon running the agent.
 
 """
 
-from agno.models.groq import Groq
-from app.config import GROQ_API_KEY
+from agno.models.azure import AzureOpenAI
+from app.config import OPENAI_API_KEY, OPENAI_API_BASE
 from agno.agent import Agent
 
 from app.youtube_comment_toolkit import YouTubeCommentTools
@@ -98,7 +98,11 @@ def create_youtube_comment_agent(prompts):
     """
     agent = Agent(
         name="Youtube Comment Agent",
-        model=Groq(id="llama-3.3-70b-versatile"),
+        model=AzureOpenAI(
+            id="gpt-4o",
+            api_key=OPENAI_API_KEY,
+            azure_endpoint=OPENAI_API_BASE
+        ),
         instructions=prompts['instructions'],
         description=prompts['description'],
         response_model=CommentAnalysis,

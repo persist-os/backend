@@ -5,8 +5,8 @@ This agent performs advanced, detailed analytics on a user's social media analyt
 """
 
 from agno.agent import Agent
-from app.config import GROQ_API_KEY, OPENAI_API_KEY
-from agno.models.openai import OpenAIChat
+from app.config import GROQ_API_KEY, OPENAI_API_KEY, OPENAI_API_BASE
+from agno.models.azure import AzureOpenAI
 from agno.models.groq import Groq
 from agno.agent import Agent
 from agno.tools.crawl4ai import Crawl4aiTools
@@ -133,7 +133,7 @@ def load_prompts():
 
 link_finder = Agent(
     name="Link Finder",
-    model=OpenAIChat(
+    model=AzureOpenAI(
         id="gpt-4o-mini",
         api_key=OPENAI_API_KEY
     ),
@@ -153,9 +153,10 @@ def create_agent(prompts, user_info, user_analytics):
     """
     agent = Agent(
         name="Audience Agent",
-        model=OpenAIChat(
+        model=AzureOpenAI(
             id="gpt-4o",
-            api_key=OPENAI_API_KEY
+            api_key=OPENAI_API_KEY,
+            azure_endpoint=OPENAI_API_BASE
         ),
         team=[link_finder, youtube_agent],
         instructions=prompts['instructions'],

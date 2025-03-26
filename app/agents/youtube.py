@@ -12,9 +12,9 @@ from app.utility import (
     load_prompt
 )
 from agno.models.groq import Groq
-from app.config import GROQ_API_KEY, OPENAI_API_KEY
+from app.config import GROQ_API_KEY, OPENAI_API_KEY, OPENAI_API_BASE
 from agno.agent import Agent
-from agno.models.openai import OpenAIChat
+from agno.models.azure import AzureOpenAI
 from agno.tools.youtube import YouTubeTools
 from agno.models.openai import OpenAIChat
 
@@ -90,9 +90,10 @@ prompts = load_youtube_prompts()
 
 youtube_agent = Agent(
         name="YouTube Agent",
-        model=OpenAIChat(
+        model=AzureOpenAI(
             id="gpt-4o",
-            api_key=OPENAI_API_KEY
+            api_key=OPENAI_API_KEY,
+            azure_endpoint=OPENAI_API_BASE
         ),
         tools=[YouTubeTools(), YouTubeCommentTools()],
         show_tool_calls=True,
