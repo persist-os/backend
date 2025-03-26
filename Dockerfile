@@ -22,7 +22,7 @@ ENV PORT=8080 \
     PYTHONDONTWRITEBYTECODE=1
 
 # Create necessary directories
-RUN mkdir -p /app/output /app/tmp
+RUN mkdir -p /app/output /app/tmp /app/static
 
 # Run the application with production settings
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "debug"] 

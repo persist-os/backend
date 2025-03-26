@@ -70,8 +70,18 @@ def custom_openapi(app):
     # Add server information with CORS headers
     openapi_schema["servers"] = [
         {
+            "url": "https://backend.divertissement.ai",
+            "description": "Production server (Divertissement)",
+            "variables": {
+                "cors": {
+                    "default": "true",
+                    "description": "CORS is enabled for this server"
+                }
+            }
+        },
+        {
             "url": "https://content-backend-216038426364.us-central1.run.app",
-            "description": "Production server",
+            "description": "Production server (Google Cloud Run)",
             "variables": {
                 "cors": {
                     "default": "true",
