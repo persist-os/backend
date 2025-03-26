@@ -12,7 +12,10 @@ from app.docs_config import custom_openapi
 import weave
 
 # --- Initialize Weave for Monitoring ---
-weave.init("content-backend")
+try:
+    weave.init("content-backend")
+except Exception as e:
+    logging.warning(f"Failed to initialize Weave monitoring: {e}")
 
 # --- Log Capturing Setup ---
 log_queue = queue.Queue()
@@ -89,9 +92,3 @@ async def health_check():
         "status": "healthy",
         "version": "1.0.0"
     }
-
-# --- Run the Server ---
-if __name__ == '__main__':
-    port = int(os.getenv("PORT", "8080"))
-    host = os.getenv("HOST", "0.0.0.0")
-    uvicorn.run("app.main:app", host=host, port=port, reload=True)
