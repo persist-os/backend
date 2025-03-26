@@ -109,6 +109,12 @@ python test_chat.py
 - Convex for database operations
 - YouTube API integration for content analysis
 
+Deploying to Cloud Run:
+
+``` bash
+gcloud run deploy content-backend --source . --platform managed --region us-central1
+```
+
 ## API Documentation
 
 Once the server is running, you can access:
@@ -122,7 +128,3 @@ Once the server is running, you can access:
 2. Make your changes
 3. Run tests to ensure everything works
 4. Submit a pull request
-
-## License
-
-[Add your license information here]

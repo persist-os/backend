@@ -155,10 +155,10 @@ def get_or_create_agent(user_id: str, session_id: Optional[str] = None, user_inf
 
 
 def run_orchestrator(input_text: str, user_id: str, user_info: Optional[str] = None,
-                     is_first_message: bool = False) -> str:
+                     is_first_message: bool = False, session_id: Optional[str] = None) -> str:
     try:
-        print(f"[run_orchestrator] Running for user_id={user_id}, input_text='{input_text[:50]}...")
-        agent = get_or_create_agent(user_id, user_info=user_info if is_first_message else None)
+        print(f"[run_orchestrator] Running for user_id={user_id}, session_id={session_id}, input_text='{input_text[:50]}...")
+        agent = get_or_create_agent(user_id, session_id, user_info=user_info if is_first_message else None)
 
         # Only include user info in the message if it's not already in the context
         enhanced_input = input_text
@@ -210,15 +210,28 @@ class ChatRequest(BaseModel):
     user_id: str
     query: str
     is_first_message: bool = False
+    session_id: Optional[str] = None
 
+    def validate(self):
+        if self.is_first_message and self.session_id is not None:
+            raise ValueError("session_id must be None for first messages")
+        if not self.is_first_message and self.session_id is None:
+            raise ValueError("session_id is required for non-first messages")
+        return True
 
 @router.post("/chat")
 async def chat_with_agent(request: ChatRequest):
     try:
-        print(f"[chat_with_agent] Received request from user_id={request.user_id}")
+        print(f"[chat_with_agent] Received request from user_id={request.user_id}, session_id={request.session_id}")
 
         if not validate_required_fields(request.dict(), ['user_id', 'query']):
             return {"response": "Invalid request parameters", "status": "error"}
+
+        # Validate session_id rules
+        try:
+            request.validate()
+        except ValueError as e:
+            return {"response": str(e), "status": "error"}
 
         user_info = None
         if request.is_first_message:
@@ -228,7 +241,7 @@ async def chat_with_agent(request: ChatRequest):
             except Exception as e:
                 print(f"[chat_with_agent] Error fetching user info: {e}")
 
-        response = run_orchestrator(request.query, request.user_id, user_info, request.is_first_message)
+        response = run_orchestrator(request.query, request.user_id, user_info, request.is_first_message, request.session_id)
 
         history_file = DATA_DIR / f"chat_history_{request.user_id}.json"
         history_entry = {"timestamp": get_timestamp(), "query": request.query, "response": response}
@@ -241,7 +254,15 @@ async def chat_with_agent(request: ChatRequest):
         except Exception as e:
             print(f"[chat_with_agent] Error saving chat history: {e}")
 
-        return {"response": response, "status": "success"}
+        # Get the session_id from the agent
+        agent = get_or_create_agent(request.user_id, request.session_id)
+        session_id = agent.session_id if agent else None
+
+        return {
+            "response": response, 
+            "status": "success",
+            "session_id": session_id
+        }
     except Exception as e:
         print(f"[chat_with_agent] Error processing request: {e}")
         return {"response": "Something went wrong. Please try again later.", "error": str(e)}

@@ -28,6 +28,28 @@ def custom_openapi(app):
         This API supports CORS for the following origins:
         - Local development: http://localhost:8080, http://localhost:3000
         - Production: https://content-backend-216038426364.us-central1.run.app
+
+        ## Chat Sessions
+        The chat endpoint supports persistent sessions through the `session_id` parameter:
+
+        ### First Message
+        - Set `is_first_message: true`
+        - Do not include `session_id` (it must be null)
+        - The response will include a `session_id` that you should use for subsequent messages
+
+        ### Subsequent Messages
+        - Set `is_first_message: false`
+        - Include the `session_id` received from the first message
+        - The response will include the same `session_id`
+
+        ### Response Format
+        ```json
+        {
+            "response": "string",
+            "status": "success",
+            "session_id": "string"  // Included in all responses
+        }
+        ```
         """,
         routes=app.routes,
     )
