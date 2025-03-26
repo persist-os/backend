@@ -80,7 +80,7 @@ def custom_openapi(app):
             }
         },
         {
-            "url": "http://localhost:8080",
+            "url": "http://127.0.0.1:8000",
             "description": "Local development server",
             "variables": {
                 "cors": {
