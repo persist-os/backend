@@ -115,6 +115,14 @@ Deploying to Cloud Run:
 gcloud run deploy content-backend --source . --platform managed --region us-central1
 ```
 
+Getting token for Google Cloud Run:
+
+``` bash
+gcloud auth print-identity-token
+```
+
+Put this token in the Authorization header of the request to the backend.
+
 ## API Documentation
 
 Once the server is running, you can access:

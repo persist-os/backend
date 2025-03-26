@@ -45,7 +45,6 @@ def load_prompts():
     for prompt_name in required_prompts:
         try:
             prompts[prompt_name] = load_prompt(f"{path}/{prompt_name}")
-            print(f"Loaded prompt: {prompt_name}")
         except FileNotFoundError as e:
             print(f"Error: Required prompt file '{prompt_name}' not found")
             raise
@@ -56,9 +55,7 @@ def create_categorization_agent(prompts):
     return Agent(
         name="Categorization Analysis Agent",
         role="Analyze and categorize content",
-        model=OpenAIChat(
-            id="gpt-4o",
-            api_key=OPENAI_API_KEY),
+        model=Groq(id="llama-3.3-70b-versatile", api_key=GROQ_API_KEY),
         instructions=prompts['categorization_analysis_instructions'],
         description="You analyze and categorize content, providing detailed insights and trends.",
         response_model=CategorizationAnalysisOutput,
@@ -72,9 +69,7 @@ def create_platform_optimization_agent(prompts):
     return Agent(
         name="Platform Optimization Agent",
         role="Optimize content for platforms",
-        model=OpenAIChat(
-            id="gpt-4o",
-            api_key=OPENAI_API_KEY),
+        model=Groq(id="llama-3.3-70b-versatile", api_key=GROQ_API_KEY),
         instructions=prompts['platform_optimization_instructions'] + "\n\nIMPORTANT: All JSON fields must be valid JSON strings. For example:\n" +
         """platform_strategies_data: '{"strategy1": {"details": "..."}, "strategy2": {"details": "..."}}'
         cross_platform_strategy_data: '{"recommendations": ["rec1", "rec2"], "details": "..."}'
@@ -91,9 +86,7 @@ def create_production_planning_agent(prompts):
     return Agent(
         name="Production Planning Agent",
         role="Plan content production",
-        model=OpenAIChat(
-            id="gpt-4o",
-            api_key=OPENAI_API_KEY),
+        model=Groq(id="llama-3.3-70b-versatile", api_key=GROQ_API_KEY),
         instructions=prompts['production_planning_instructions'] + "\n\nIMPORTANT: All JSON fields must be valid JSON strings. For example:\n" +
         """workflow_data: '{"steps": ["step1", "step2"], "timeline": "..."}'
         resources_data: '{"required": ["resource1", "resource2"], "optional": ["resource3"]}'""",
@@ -109,9 +102,7 @@ def create_monetization_agent(prompts):
     return Agent(
         name="Monetization Growth Agent",
         role="Optimize revenue and growth",
-        model=OpenAIChat(
-            id="gpt-4o",
-            api_key=OPENAI_API_KEY),
+        model=Groq(id="llama-3.3-70b-versatile", api_key=GROQ_API_KEY),
         instructions=prompts['monetization_growth_instructions'] + "\n\nIMPORTANT: All JSON fields must be valid JSON strings. For example:\n" +
         """growth_strategy_data: '{"strategies": ["strategy1", "strategy2"], "timeline": "..."}'
         direct_revenue_data: '{"sources": ["source1", "source2"], "projections": {...}}'""",
@@ -129,7 +120,8 @@ def create_references_agent(prompts):
         role="Generate AI insights and references",
         model=OpenAIChat(
             id="gpt-4o",
-            api_key=OPENAI_API_KEY),
+            api_key=OPENAI_API_KEY
+        ),
         instructions=prompts['references_instructions'] + "\n\nIMPORTANT: All JSON fields must be valid JSON strings. For example:\n" +
         """references: '{"references": [{"type": "ai_insight", "content": "Based on your engagement patterns..."}]}'""",
         description="You analyze outputs from other agents to generate valuable AI insights and references.",
@@ -258,19 +250,21 @@ def safe_get_recommendations(strategy_dict, field_name="unknown"):
         print(f"Warning: Error processing recommendations in {field_name}: {str(e)}")
         return []
 
-def process_note(note: str, user_data: str, prompts: dict):
+def process_note(note: str, user_data: str):
     """
     Process a content creator's note by running each specialized agent independently.
     
     Args:
         note: The content creator's note to analyze
-        user_data: User-specific context information (only used for first agent)
-        prompts: Dictionary containing all agent prompts
+        user_data: User-specific context information
     
     Returns:
         SmartNotesResponse: Comprehensive analysis from all agents
     """
     try:
+        # Load prompts internally
+        prompts = load_prompts()
+        
         # Create all agents
         categorization_agent = create_categorization_agent(prompts)
         platform_agent = create_platform_optimization_agent(prompts)
@@ -377,27 +371,8 @@ Format your response exactly as specified in the instructions.
 
             # Extract and validate platform strategies
             platform_strategies = safe_get_value(plat_response_dict, "platform_strategies", "{}")
-            if isinstance(platform_strategies, str):
-                try:
-                    platform_strategies = json.loads(platform_strategies)
-                except json.JSONDecodeError:
-                    platform_strategies = {}
-            
-            # Extract and validate growth strategy
             growth_strategy = safe_get_value(mon_response_dict, "growth_strategy", "{}")
-            if isinstance(growth_strategy, str):
-                try:
-                    growth_strategy = json.loads(growth_strategy)
-                except json.JSONDecodeError:
-                    growth_strategy = {}
-            
-            # Extract and validate performance metrics
             performance_metrics = safe_get_value(plat_response_dict, "performance_metrics", "{}")
-            if isinstance(performance_metrics, str):
-                try:
-                    performance_metrics = json.loads(performance_metrics)
-                except json.JSONDecodeError:
-                    performance_metrics = {}
             
             final_report = {
                 "contentStrategy": {
@@ -539,47 +514,15 @@ Format your response exactly as specified in the instructions.
         raise
 
 def main():
-    # Load all prompts
-    prompts = load_prompts()
+    # Example usage
+    note = "Example note content"
+    user_data = convex_toolkit.get_creator_by_id("j973xtdbf2b11wd9f0b14hy5dx7bs3v0")
     
-    # Get user-specific data
-    user_info = convex_toolkit.get_creator_by_id("j97ccja7xdmwnjjktj5k1rnwah7bsz4e")
-
-    sample_note = """
-
-   title: "Summer Capsule Wardrobe Series",
-  content: `Series Idea: 10 Pieces, 30 Outfits
-
-Quick thoughts:
-- Focus on sustainable brands
-- Mix high-low pieces
-- Show styling for different occasions
-  * Work from home
-  * Casual outings
-  * Weekend brunch
-  * Date night
-
-Need to film:
-- Try-on session
-- Styling tips
-- Packing demo
-
-#fashion #sustainable #capsulewardrobe`,
-  type: "idea",
-  tags: ["fashion", "sustainable", "series"]
-
-    """
-
     try:
-        response = process_note(
-            note=sample_note,
-            user_data=user_info,
-            prompts=prompts
-        )
-        print("\nProcessing complete!")
-
+        result = process_note(note, user_data)
+        print(result)
     except Exception as e:
-        print(f"Error analyzing note: {str(e)}")
+        print(f"Error processing note: {str(e)}")
 
 if __name__ == "__main__":
     main()

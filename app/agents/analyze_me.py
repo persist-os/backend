@@ -92,33 +92,26 @@ class AnalyzeMeResponse(BaseModel):
     predictions: Predictions
 
 
-def load_prompts():
-    """Load the required prompts for the YouTube agent."""
-    required_prompts = ['description', 'instructions']
-    prompts = {}
-    for prompt_name in required_prompts:
-        try:
-            prompts[prompt_name] = load_prompt(f"analyze_me/{prompt_name}")
-            print(f"Loaded prompt: {prompt_name}")
-        except FileNotFoundError as e:
-            print(f"Error: Required prompt file '{prompt_name}' not found in /app/prompts/youtube/")
-            raise
-    return prompts
-
-
-def create_analyze_me_agent(prompts, user_info, user_analytics):
+def create_analyze_me_agent(user_info, user_analytics):
     """
     Create an Analyze Me agent.
+
+    Args:
+        user_info: User information from Convex
+        user_analytics: User analytics data from Convex
 
     Returns:
         Agent: A new Analyze Me agent
     """
+    # Load prompts internally
+    prompts = {}
+    required_prompts = ['description', 'instructions']
+    for prompt_name in required_prompts:
+        prompts[prompt_name] = load_prompt(f"analyze_me/{prompt_name}")
+
     agent = Agent(
         name="Analyze Me Agent",
-        model=OpenAIChat(
-            id="gpt-4o",
-            api_key=OPENAI_API_KEY
-        ),
+        model=Groq(id="llama-3.3-70b-versatile", api_key=GROQ_API_KEY),
         instructions=prompts['instructions'],
         description=prompts['description'],
         response_model=AnalyzeMeResponse,
@@ -129,24 +122,31 @@ def create_analyze_me_agent(prompts, user_info, user_analytics):
 
     return agent
 
+def analyze_creator(user_info, user_analytics):
+    """
+    Analyze a creator's data and return insights.
+
+    Args:
+        user_info: User information from Convex
+        user_analytics: User analytics data from Convex
+
+    Returns:
+        AnalyzeMeResponse: Analysis results
+    """
+    agent = create_analyze_me_agent(user_info, user_analytics)
+    message = f"Analyze me please, return json: User Info: {user_info} User Analytics: {user_analytics}"
+    return agent.run(message=message)
+
 def main():
-    # Load prompts and create agent
-    prompts = load_prompts()
+    # Example usage
     user_info = convex_toolkit.get_creator_by_id("j973xtdbf2b11wd9f0b14hy5dx7bs3v0")
     user_analytics = convex_toolkit.get_creator_analytics("j973xtdbf2b11wd9f0b14hy5dx7bs3v0")
-    agent = create_analyze_me_agent(prompts, user_info, user_analytics)
-
-    message = f"Analyze me please, return json: User Info: {user_info} User Analytics: {user_analytics}"
-
+    
     try:
-        agent.run(
-           message=message,
-            stream=True,
-        )
-
+        result = analyze_creator(user_info, user_analytics)
+        print(result)
     except Exception as e:
-        print(f"Error analyzing video: {str(e)}")
-
+        print(f"Error analyzing creator: {str(e)}")
 
 if __name__ == "__main__":
     main()
