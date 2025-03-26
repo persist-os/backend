@@ -59,16 +59,19 @@ origins = [
     "http://127.0.0.1:8080",
     "http://localhost:3000",  # For frontend development
     "http://127.0.0.1:3000",  # For frontend development
-    "https://content-backend-216038426364.us-central1.run.app",  # Production
+    "https://content-backend-216038426364.us-central1.run.app",  # Production HTTPS
+    "http://content-backend-216038426364.us-central1.run.app",   # Production HTTP
+    "content-backend-216038426364.us-central1.run.app",          # Production without protocol
 ]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allow all origins for development
+    allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["*"]
+    expose_headers=["*"],
+    max_age=3600,  # Cache preflight requests for 1 hour
 )
 
 # --- API Routes ---

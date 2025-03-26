@@ -54,6 +54,11 @@
       "timestamp": "2025-03-23_14-42-24",
       "query": "hello",
       "response": "{\"chat_response\":\"Hey there, Fitness Journey! \ud83c\udf1f With a booming presence on Instagram and TikTok, I bet you're inspiring a lot of people to get moving. How can I assist you today in crafting some engaging content or optimizing your strategy? Let's make sure your journey stays strong and impactful!\",\"suggestions\":[\"Share tips for creating engaging fitness content\",\"Ask for advice on increasing TikTok engagement\",\"Learn ways to collaborate with other fitness influencers\",\"Explore strategies to boost Instagram story views\"]}"
+    },
+    {
+      "timestamp": "2025-03-24_10-12-27",
+      "query": "hi",
+      "response": "{\"chat_response\":\"Hey there, Fitness Journey! With impressive followings on Instagram and TikTok, it looks like you're making waves in the fitness community. How can I help you level up your content today? Let's get those endorphins\u2014not just your followers\u2014pumping!\",\"suggestions\":[\"Give me tips on increasing my Instagram engagement\",\"Suggest ideas for a TikTok fitness challenge\",\"How can I make my fitness content more engaging?\",\"What are the best practices for monetizing my fitness content?\"]}"
     }
   ]
 }
