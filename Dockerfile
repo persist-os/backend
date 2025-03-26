@@ -25,4 +25,4 @@ ENV PORT=8080 \
 RUN mkdir -p /app/output /app/tmp
 
 # Run the application with production settings
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "debug"] 
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "debug"] 
