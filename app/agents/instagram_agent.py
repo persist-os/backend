@@ -2,12 +2,16 @@
 
 import os
 import httpx
+import logging
 from typing import List, Optional
 from agno.models.azure import AzureOpenAI
 from pydantic import BaseModel, Field
 
 from agno.agent import Agent
 from app.config import OPENAI_API_KEY, OPENAI_API_BASE
+
+# Set up logger for this module
+logger = logging.getLogger("instagram_agent")
 
 class InstagramData(BaseModel):
     access_token: str = Field(..., description="The Instagram access token")
@@ -40,28 +44,57 @@ class InstagramAgent:
         try:
             # Exchange code for short-lived access token
             token_url = "https://api.instagram.com/oauth/access_token"
+            
+            client_id = os.environ.get("INSTAGRAM_CLIENT_ID")
+            client_secret = os.environ.get("INSTAGRAM_CLIENT_SECRET")
+            redirect_uri = os.environ.get("INSTAGRAM_REDIRECT_URI")
+            
+            # Log the parameters (with some data masked for security)
+            logger.info(f"Instagram API exchange - client_id: {client_id}")
+            logger.info(f"Instagram API exchange - redirect_uri: {redirect_uri}")
+            logger.info(f"Instagram API exchange - code length: {len(code)}")
+            print(f"Instagram API exchange - client_id: {client_id}")
+            print(f"Instagram API exchange - redirect_uri: {redirect_uri}")
+            print(f"Instagram API exchange - code length: {len(code)}")
+            
             token_data = {
-                "client_id": os.environ.get("INSTAGRAM_CLIENT_ID"),
-                "client_secret": os.environ.get("INSTAGRAM_CLIENT_SECRET"),
+                "client_id": client_id,
+                "client_secret": client_secret,
                 "grant_type": "authorization_code",
-                "redirect_uri": os.environ.get("INSTAGRAM_REDIRECT_URI"),
+                "redirect_uri": redirect_uri,
                 "code": code
             }
+            
             async with httpx.AsyncClient() as client:
+                logger.info(f"Sending POST request to {token_url}")
+                print(f"Sending POST request to {token_url}")
                 token_response = await client.post(token_url, data=token_data)
+                
+                if not token_response.is_success:
+                    error_text = token_response.text
+                    logger.error(f"Error from Instagram API: {error_text}")
+                    print(f"Error from Instagram API: {error_text}")
+                    logger.error(f"Status code: {token_response.status_code}")
+                    print(f"Status code: {token_response.status_code}")
+                
                 token_response.raise_for_status()
                 token_json = token_response.json()
 
             access_token = token_json.get("access_token")
 
             if not access_token:
-                raise Exception("Failed to retrieve access token from Instagram API")
+                logger.error("No access token in Instagram API response")
+                print("No access token in Instagram API response")
+                raise Exception("Failed to retrieve access_token from Instagram API")
+
+            logger.info("Successfully obtained short-lived access token")
+            print("Successfully obtained short-lived access token")
 
             # Exchange short-lived token for long-lived token
             long_lived_token_url = "https://graph.instagram.com/access_token"
             long_lived_token_params = {
                 "grant_type": "ig_exchange_token",
-                "client_secret": os.environ.get("INSTAGRAM_CLIENT_SECRET"),
+                "client_secret": client_secret,
                 "access_token": access_token,
             }
             async with httpx.AsyncClient() as client:
@@ -105,8 +138,12 @@ class InstagramAgent:
             )
 
         except httpx.HTTPStatusError as e:
+            logger.error(f"HTTP error: {e}")
+            print(f"HTTP error: {e}")
             raise Exception(f"HTTP error: {e}")
         except Exception as e:
+            logger.error(f"Error: {e}")
+            print(f"Error: {e}")
             raise Exception(f"Error: {e}")
 
 instagram_agent = InstagramAgent()
