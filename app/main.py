@@ -109,16 +109,8 @@ async def root_instagram_callback(code: str):
     logging.info(f"Code (truncated): {safe_code}")
     print(f"Code (truncated): {safe_code}")
     
+    
     try:
-        # Verify redirect URI matches what Instagram expects
-        expected_redirect = os.environ.get("INSTAGRAM_REDIRECT_URI")
-        logging.info(f"Expected redirect URI: {expected_redirect}")
-        print(f"Expected redirect URI: {expected_redirect}")
-        
-        if not expected_redirect or not expected_redirect.endswith("/instagram-callback"):
-            logging.error(f"Redirect URI mismatch. Expected to end with /instagram-callback but got: {expected_redirect}")
-            print(f"Redirect URI mismatch. Expected to end with /instagram-callback but got: {expected_redirect}")
-        
         from app.agents.instagram_agent import instagram_agent
         logging.info("Processing Instagram code using the agent")
         # Process the code directly
@@ -137,11 +129,6 @@ async def root_instagram_callback(code: str):
         error_message = str(e)
         logging.error(f"Error in root Instagram callback: {error_message}")
         print(f"Error in root Instagram callback: {error_message}")
-        
-        # Check for common Instagram API errors
-        if "400 Bad Request" in error_message:
-            logging.error("Instagram 400 error detected - likely redirect URI mismatch or expired code")
-            print("Instagram 400 error detected - likely redirect URI mismatch or expired code")
         
         from fastapi import HTTPException, status
         raise HTTPException(
