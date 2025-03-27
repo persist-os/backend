@@ -104,12 +104,6 @@ async def root_instagram_callback(code: str):
     logging.info(f"Received callback at root /instagram-callback with code length: {len(code)}")
     print(f"Received callback at root /instagram-callback with code length: {len(code)}")
     
-    # Only print the first few characters for security
-    safe_code = code[:10] + "..." if len(code) > 10 else code
-    logging.info(f"Code (truncated): {safe_code}")
-    print(f"Code (truncated): {safe_code}")
-    
-    
     try:
         from app.agents.instagram_agent import instagram_agent
         logging.info("Processing Instagram code using the agent")
