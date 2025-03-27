@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import uvicorn
-from app.routes import chat, content
+from app.routes import chat, content, ig_api
 from app.docs_config import custom_openapi
 
 import weave
@@ -43,12 +43,12 @@ app = FastAPI(
     openapi_url="/openapi.json"
 )
 
+port = int(os.environ.get("PORT", 8080))
+
 # Set custom OpenAPI schema
 app.openapi = lambda: custom_openapi(app)
 
 # Include routers
-from app.routes import ig_api
-
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(content.router, prefix="/api/v1", tags=["Content"])
 app.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
@@ -95,3 +95,6 @@ async def health_check():
         "status": "healthy",
         "version": "1.0.0"
     }
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=port)
