@@ -93,3 +93,29 @@ async def health_check():
         "status": "healthy",
         "version": "1.0.0"
     }
+
+# Special route for Instagram OAuth callback without the /api/v1 prefix
+@app.get("/instagram-callback")
+async def root_instagram_callback(code: str):
+    """
+    Special route for Instagram callback to handle OAuth redirects without the /api/v1 prefix.
+    This directly processes the Instagram code using the Instagram agent.
+    """
+    from app.agents.instagram_agent import instagram_agent
+    try:
+        # Process the code directly
+        instagram_data = await instagram_agent.get_instagram_data(code)
+        
+        # Return data as JSON
+        return {
+            "access_token": instagram_data.access_token,
+            "user_id": instagram_data.user_id,
+            "username": instagram_data.username,
+            "user_data": instagram_data.user_data,
+            "media_data": instagram_data.media_data
+        }
+    except Exception as e:
+        from fastapi import HTTPException, status
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
+        )
