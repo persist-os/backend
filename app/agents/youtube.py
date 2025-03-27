@@ -121,7 +121,7 @@ def run_youtube_agent(video_url: str):
         print(f"Error analyzing video: {str(e)}")
 
 def main():
-    run_youtube_agent("https://www.youtube.com/watch?v=EWvNQjAaOHw")
+    run_youtube_agent("https://youtu.be/aVFL1BuDAss")
 
 if __name__ == "__main__":
     main()

@@ -3,7 +3,8 @@ from app.convex_toolkit.api import (
     list_creators,
     get_creator_social_presence,
     search_creators,
-    get_creator_analytics
+    get_creator_analytics,
+    create_creator
 )
 import json
 from typing import Any, Dict
@@ -143,6 +144,24 @@ def test_creator_analytics():
     check_response(result, "get_creator_analytics for last 30 days")
     print_response("get_creator_analytics (last 30 days)", result)
 
+def test_create_creator():
+    """Test creating a new creator with different data combinations."""
+    # Test with minimal required fields - Gaming Streamer
+    print("\nTesting create_creator")
+    result = create_creator(
+        name="Alex Rivera",
+        email="alex.rivera@example.com",
+        api_key="gaming_stream_2024_xyz789",
+        bio="Gaming streamer and content creator",
+        avatar="https://example.com/avatars/alex.png",
+        is_active=True
+    )
+    print_response("create_creator", result)
+    assert result["success"] is True, "Expected success to be True"
+    assert "data" in result, "Expected data field in response"
+    assert "creatorId" in result["data"], "Expected creatorId in response data"
+    assert isinstance(result["data"]["creatorId"], str), "Expected creatorId to be a string"
+
 def run_all_tests():
     """Run all test functions."""
     print("\n=== Starting Convex API Tests ===\n")
@@ -152,7 +171,8 @@ def run_all_tests():
         test_list_creators,
         test_creator_social_presence,
         test_search_creators,
-        test_creator_analytics
+        test_creator_analytics,
+        test_create_creator
     ]
     
     failed_tests = []
