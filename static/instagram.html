@@ -16,7 +16,7 @@
           const formData = new FormData();
           formData.append("code", code);
 
-          fetch("/instagram-token", {
+          fetch("/api/v1/instagram-token", {
             method: "POST",
             body: formData,
           })
