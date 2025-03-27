@@ -8,7 +8,13 @@ from agno.models.azure import AzureOpenAI
 from pydantic import BaseModel, Field
 
 from agno.agent import Agent
-from app.config import OPENAI_API_KEY, OPENAI_API_BASE
+from app.config import (
+    OPENAI_API_KEY, 
+    OPENAI_API_BASE,
+    INSTAGRAM_CLIENT_ID,
+    INSTAGRAM_CLIENT_SECRET,
+    INSTAGRAM_REDIRECT_URI
+)
 
 # Set up logger for this module
 logger = logging.getLogger("instagram_agent")
@@ -45,13 +51,14 @@ class InstagramAgent:
             # Exchange code for short-lived access token
             token_url = "https://api.instagram.com/oauth/access_token"
             
-            client_id = os.environ.get("INSTAGRAM_CLIENT_ID")
-            client_secret = os.environ.get("INSTAGRAM_CLIENT_SECRET")
-            redirect_uri = os.environ.get("INSTAGRAM_REDIRECT_URI")
+            # Use credentials from centralized config
+            client_id = INSTAGRAM_CLIENT_ID
+            client_secret = INSTAGRAM_CLIENT_SECRET
+            redirect_uri = INSTAGRAM_REDIRECT_URI
             
             # Safety check - ensure redirect URI ends with /instagram-callback
             # This is critical for Instagram OAuth to work correctly
-            if not redirect_uri or not redirect_uri.endswith("/instagram-callback"):
+            if not redirect_uri.endswith("/instagram-callback"):
                 error_msg = f"Invalid redirect URI: {redirect_uri}. Must end with /instagram-callback"
                 logger.error(error_msg)
                 print(error_msg)
