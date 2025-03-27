@@ -101,11 +101,30 @@ async def root_instagram_callback(code: str):
     Special route for Instagram callback to handle OAuth redirects without the /api/v1 prefix.
     This directly processes the Instagram code using the Instagram agent.
     """
-    from app.agents.instagram_agent import instagram_agent
+    logging.info(f"Received callback at root /instagram-callback with code length: {len(code)}")
+    print(f"Received callback at root /instagram-callback with code length: {len(code)}")
+    
+    # Only print the first few characters for security
+    safe_code = code[:10] + "..." if len(code) > 10 else code
+    logging.info(f"Code (truncated): {safe_code}")
+    print(f"Code (truncated): {safe_code}")
+    
     try:
+        # Verify redirect URI matches what Instagram expects
+        expected_redirect = os.environ.get("INSTAGRAM_REDIRECT_URI")
+        logging.info(f"Expected redirect URI: {expected_redirect}")
+        print(f"Expected redirect URI: {expected_redirect}")
+        
+        if not expected_redirect or not expected_redirect.endswith("/instagram-callback"):
+            logging.error(f"Redirect URI mismatch. Expected to end with /instagram-callback but got: {expected_redirect}")
+            print(f"Redirect URI mismatch. Expected to end with /instagram-callback but got: {expected_redirect}")
+        
+        from app.agents.instagram_agent import instagram_agent
+        logging.info("Processing Instagram code using the agent")
         # Process the code directly
         instagram_data = await instagram_agent.get_instagram_data(code)
         
+        logging.info(f"Successfully retrieved data for user: {instagram_data.username}")
         # Return data as JSON
         return {
             "access_token": instagram_data.access_token,
@@ -115,7 +134,16 @@ async def root_instagram_callback(code: str):
             "media_data": instagram_data.media_data
         }
     except Exception as e:
+        error_message = str(e)
+        logging.error(f"Error in root Instagram callback: {error_message}")
+        print(f"Error in root Instagram callback: {error_message}")
+        
+        # Check for common Instagram API errors
+        if "400 Bad Request" in error_message:
+            logging.error("Instagram 400 error detected - likely redirect URI mismatch or expired code")
+            print("Instagram 400 error detected - likely redirect URI mismatch or expired code")
+        
         from fastapi import HTTPException, status
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=error_message
         )
