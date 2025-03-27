@@ -49,6 +49,14 @@ class InstagramAgent:
             client_secret = os.environ.get("INSTAGRAM_CLIENT_SECRET")
             redirect_uri = os.environ.get("INSTAGRAM_REDIRECT_URI")
             
+            # Safety check - ensure redirect URI ends with /instagram-callback
+            # This is critical for Instagram OAuth to work correctly
+            if not redirect_uri or not redirect_uri.endswith("/instagram-callback"):
+                error_msg = f"Invalid redirect URI: {redirect_uri}. Must end with /instagram-callback"
+                logger.error(error_msg)
+                print(error_msg)
+                raise Exception(error_msg)
+            
             # Log the parameters (with some data masked for security)
             logger.info(f"Instagram API exchange - client_id: {client_id}")
             logger.info(f"Instagram API exchange - redirect_uri: {redirect_uri}")
@@ -57,6 +65,7 @@ class InstagramAgent:
             print(f"Instagram API exchange - redirect_uri: {redirect_uri}")
             print(f"Instagram API exchange - code length: {len(code)}")
             
+            # Important: Instagram expects this data in application/x-www-form-urlencoded format
             token_data = {
                 "client_id": client_id,
                 "client_secret": client_secret,
@@ -65,10 +74,26 @@ class InstagramAgent:
                 "code": code
             }
             
+            # Log the exact data being sent (masking sensitive info)
+            token_data_log = token_data.copy()
+            token_data_log["client_secret"] = "***********"
+            token_data_log["code"] = token_data_log["code"][:10] + "..." if len(token_data_log["code"]) > 10 else token_data_log["code"]
+            logger.info(f"Token request data: {token_data_log}")
+            print(f"Token request data: {token_data_log}")
+            
             async with httpx.AsyncClient() as client:
                 logger.info(f"Sending POST request to {token_url}")
                 print(f"Sending POST request to {token_url}")
-                token_response = await client.post(token_url, data=token_data)
+                
+                # Ensure correct content type and encoding for Instagram API
+                headers = {"Content-Type": "application/x-www-form-urlencoded"}
+                
+                # Make the request with proper headers and encoded form data
+                token_response = await client.post(
+                    token_url, 
+                    data=token_data,
+                    headers=headers
+                )
                 
                 if not token_response.is_success:
                     error_text = token_response.text
