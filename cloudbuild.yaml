@@ -31,7 +31,6 @@ steps:
       - "--platform"
       - "managed"
       - "--allow-unauthenticated"
-      - "--startup-timeout=360" # Increase startup timeout to 6 minutes
 
 images:
   - "us-central1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/content-backend"
