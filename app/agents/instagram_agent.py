@@ -16,8 +16,6 @@ from app.config import (
     INSTAGRAM_REDIRECT_URI
 )
 
-# Set up logger for this module
-logger = logging.getLogger("instagram_agent")
 
 class InstagramData(BaseModel):
     access_token: str = Field(..., description="The Instagram access token")
@@ -55,23 +53,7 @@ class InstagramAgent:
             client_id = INSTAGRAM_CLIENT_ID
             client_secret = INSTAGRAM_CLIENT_SECRET
             redirect_uri = INSTAGRAM_REDIRECT_URI
-            
-            # Safety check - ensure redirect URI ends with /instagram-callback
-            # This is critical for Instagram OAuth to work correctly
-            if not redirect_uri.endswith("/instagram-callback"):
-                error_msg = f"Invalid redirect URI: {redirect_uri}. Must end with /instagram-callback"
-                logger.error(error_msg)
-                print(error_msg)
-                raise Exception(error_msg)
-            
-            # Log the parameters (with some data masked for security)
-            logger.info(f"Instagram API exchange - client_id: {client_id}")
-            logger.info(f"Instagram API exchange - redirect_uri: {redirect_uri}")
-            logger.info(f"Instagram API exchange - code length: {len(code)}")
-            print(f"Instagram API exchange - client_id: {client_id}")
-            print(f"Instagram API exchange - redirect_uri: {redirect_uri}")
-            print(f"Instagram API exchange - code length: {len(code)}")
-            
+
             # Important: Instagram expects this data in application/x-www-form-urlencoded format
             token_data = {
                 "client_id": client_id,
@@ -85,11 +67,9 @@ class InstagramAgent:
             token_data_log = token_data.copy()
             token_data_log["client_secret"] = "***********"
             token_data_log["code"] = token_data_log["code"][:10] + "..." if len(token_data_log["code"]) > 10 else token_data_log["code"]
-            logger.info(f"Token request data: {token_data_log}")
             print(f"Token request data: {token_data_log}")
             
             async with httpx.AsyncClient() as client:
-                logger.info(f"Sending POST request to {token_url}")
                 print(f"Sending POST request to {token_url}")
                 
                 # Ensure correct content type and encoding for Instagram API
@@ -104,10 +84,6 @@ class InstagramAgent:
                 
                 if not token_response.is_success:
                     error_text = token_response.text
-                    logger.error(f"Error from Instagram API: {error_text}")
-                    print(f"Error from Instagram API: {error_text}")
-                    logger.error(f"Status code: {token_response.status_code}")
-                    print(f"Status code: {token_response.status_code}")
                 
                 token_response.raise_for_status()
                 token_json = token_response.json()
@@ -115,12 +91,7 @@ class InstagramAgent:
             access_token = token_json.get("access_token")
 
             if not access_token:
-                logger.error("No access token in Instagram API response")
-                print("No access token in Instagram API response")
                 raise Exception("Failed to retrieve access_token from Instagram API")
-
-            logger.info("Successfully obtained short-lived access token")
-            print("Successfully obtained short-lived access token")
 
             # Exchange short-lived token for long-lived token
             long_lived_token_url = "https://graph.instagram.com/access_token"
@@ -170,12 +141,8 @@ class InstagramAgent:
             )
 
         except httpx.HTTPStatusError as e:
-            logger.error(f"HTTP error: {e}")
-            print(f"HTTP error: {e}")
             raise Exception(f"HTTP error: {e}")
         except Exception as e:
-            logger.error(f"Error: {e}")
-            print(f"Error: {e}")
             raise Exception(f"Error: {e}")
 
 instagram_agent = InstagramAgent()
