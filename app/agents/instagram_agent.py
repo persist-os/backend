@@ -1,0 +1,112 @@
+"""Instagram API Agent"""
+
+import os
+import httpx
+from typing import List, Optional
+from openai import AzureOpenAI
+from pydantic import BaseModel, Field
+
+from agno.agent import Agent
+from app.config import OPENAI_API_KEY, OPENAI_API_BASE
+
+class InstagramData(BaseModel):
+    access_token: str = Field(..., description="The Instagram access token")
+    user_id: str = Field(..., description="The Instagram user ID")
+    username: str = Field(..., description="The Instagram username")
+    user_data: dict = Field(..., description="The Instagram user data")
+    media_data: dict = Field(..., description="The Instagram media data")
+
+class InstagramAgent:
+    def __init__(self):
+        self.agent = Agent(
+            name="Instagram API Agent",
+            model=AzureOpenAI(
+                id="gpt-4o",
+                api_key=OPENAI_API_KEY,
+                azure_endpoint=OPENAI_API_BASE
+            ),
+            instructions="You are an agent that interacts with the Instagram API to retrieve user data.",
+            description="This agent takes an Instagram code as input and returns the access token and user data.",
+            response_model=InstagramData,
+            structured_outputs=True,
+            parse_response=True,
+            debug_mode=True
+        )
+
+    async def get_instagram_data(self, code: str) -> InstagramData:
+        """
+        Exchanges the Instagram code for a long-lived access token and fetches user data.
+        """
+        try:
+            # Exchange code for short-lived access token
+            token_url = "https://api.instagram.com/oauth/access_token"
+            token_data = {
+                "client_id": os.environ.get("INSTAGRAM_CLIENT_ID"),
+                "client_secret": os.environ.get("INSTAGRAM_CLIENT_SECRET"),
+                "grant_type": "authorization_code",
+                "redirect_uri": os.environ.get("INSTAGRAM_REDIRECT_URI"),
+                "code": code
+            }
+            async with httpx.AsyncClient() as client:
+                token_response = await client.post(token_url, data=token_data)
+                token_response.raise_for_status()
+                token_json = token_response.json()
+
+            access_token = token_json.get("access_token")
+
+            if not access_token:
+                raise Exception("Failed to retrieve access token from Instagram API")
+
+            # Exchange short-lived token for long-lived token
+            long_lived_token_url = "https://graph.instagram.com/access_token"
+            long_lived_token_params = {
+                "grant_type": "ig_exchange_token",
+                "client_secret": os.environ.get("INSTAGRAM_CLIENT_SECRET"),
+                "access_token": access_token,
+            }
+            async with httpx.AsyncClient() as client:
+                long_lived_token_response = await client.get(
+                    long_lived_token_url, params=long_lived_token_params
+                )
+                long_lived_token_response.raise_for_status()
+                long_lived_token_data = long_lived_token_response.json()
+
+            long_lived_access_token = long_lived_token_data.get("access_token")
+
+            if not long_lived_access_token:
+                raise Exception("Failed to retrieve long-lived access token from Instagram API")
+
+            # Get User ID and Username
+            user_url = "https://graph.instagram.com/me"
+            user_fields = "id,user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count"
+            user_params = {"fields": user_fields, "access_token": long_lived_access_token}
+
+            async with httpx.AsyncClient() as client:
+                user_response = await client.get(user_url, params=user_params)
+                user_response.raise_for_status()
+                user_data = user_response.json()
+
+            # Get User Media
+            media_url = "https://graph.instagram.com/me/media"
+            media_fields = "id,caption,media_type,media_url,permalink,thumbnail_url,username"
+            media_params = {"fields": media_fields, "access_token": long_lived_access_token}
+
+            async with httpx.AsyncClient() as client:
+                media_response = await client.get(media_url, params=media_params)
+                media_response.raise_for_status()
+                media_data = media_response.json()
+
+            return InstagramData(
+                access_token=long_lived_access_token,
+                user_id=user_data.get("id"),
+                username=user_data.get("username"),
+                user_data=user_data,
+                media_data=media_data
+            )
+
+        except httpx.HTTPStatusError as e:
+            raise Exception(f"HTTP error: {e}")
+        except Exception as e:
+            raise Exception(f"Error: {e}")
+
+instagram_agent = InstagramAgent()
