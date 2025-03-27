@@ -125,10 +125,12 @@ Put this token in the Authorization header of the request to the backend.
 
 ## API Documentation
 
+The live API documentation is available at https://backend.hicontent.co/docs
+
 Once the server is running, you can access:
 
-- Swagger UI: `http://localhost:8000/docs`
-- ReDoc: `http://localhost:8000/redoc`
+- Swagger UI: `baseurl/docs`
+- ReDoc: `baseurl/redoc`
 
 ## Contributing
 
