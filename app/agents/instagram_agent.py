@@ -3,7 +3,7 @@
 import os
 import httpx
 from typing import List, Optional
-from openai import AzureOpenAI
+from agno.models.azure import AzureOpenAI
 from pydantic import BaseModel, Field
 
 from agno.agent import Agent
