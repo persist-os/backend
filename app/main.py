@@ -43,8 +43,6 @@ app = FastAPI(
     openapi_url="/openapi.json"
 )
 
-port = int(os.environ.get("PORT", 8080))
-
 # Set custom OpenAPI schema
 app.openapi = lambda: custom_openapi(app)
 
@@ -95,6 +93,3 @@ async def health_check():
         "status": "healthy",
         "version": "1.0.0"
     }
-
-if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=port)
