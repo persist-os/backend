@@ -36,7 +36,6 @@ class InstagramAgent:
             instructions="You are an agent that interacts with the Instagram API to retrieve user data.",
             description="This agent takes an Instagram code as input and returns the access token and user data.",
             response_model=InstagramData,
-            structured_outputs=True,
             parse_response=True,
             debug_mode=True
         )

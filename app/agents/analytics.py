@@ -110,7 +110,6 @@ def create_analytics_agents(analytics_context):
         debug_mode=True,
         response_model=EngagementAnalysis,
         parse_response=True,
-        structured_outputs=True,
         context=analytics_context,
          add_context=True
     )
@@ -130,7 +129,6 @@ def create_analytics_agents(analytics_context):
         debug_mode=True,
         response_model=GrowthStrategyAnalysis,
         parse_response=True,
-        structured_outputs=True,
         context=analytics_context,
          add_context=True
     )

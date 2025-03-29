@@ -163,7 +163,6 @@ def create_agent(prompts, user_info, user_analytics):
         description=prompts['description'],
         response_model=AudienceAnalysisResponse,
         parse_response=True,
-        structured_outputs=True,
         debug_mode=True
     )
 

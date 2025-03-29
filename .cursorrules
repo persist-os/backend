@@ -161,7 +161,6 @@ Before implementing changes:
 
    ```python
    response_model=SmartNotesResponse,
-   structured_outputs=True,
    parse_response=True,
    ```
 

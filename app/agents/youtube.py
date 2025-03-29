@@ -102,7 +102,6 @@ youtube_agent = Agent(
         add_datetime_to_instructions=True,
         response_model=YouTubeAnalysisResponse,
         parse_response=True,
-        structured_outputs=True,
         debug_mode=True
     )
 

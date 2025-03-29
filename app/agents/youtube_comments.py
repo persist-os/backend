@@ -107,7 +107,6 @@ def create_youtube_comment_agent(prompts):
         description=prompts['description'],
         response_model=CommentAnalysis,
         parse_response=True,
-        structured_outputs=True,
         debug_mode=True
     )
 

@@ -114,7 +114,6 @@ class ChatAgent:
                 ),
                 tools=[convex_toolkit],
                 response_model=ChatResponse,
-                structured_outputs=True,
                 parse_response=True,
                 user_id=user_id,
                 description=prompts['description'],
