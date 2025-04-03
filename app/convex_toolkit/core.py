@@ -8,7 +8,9 @@ from .api import (
     list_creators,
     get_creator_social_presence,
     search_creators,
-    get_creator_analytics
+    get_creator_analytics,
+    save_instagram_token,
+    get_instagram_token
 )
 from app.config import CONVEX_HTTP_URL
 
@@ -133,19 +135,38 @@ class ConvexToolkit(Toolkit):
         self.register(self.get_creator_social_presence)
         self.register(self.search_creators)
         self.register(self.get_creator_analytics)
+        self.register(self.save_instagram_token)
+        self.register(self.get_instagram_token)
 
     def process_response(self, response: Union[str, Dict]) -> str:
-        """
-        Process API response and return formatted string for agent.
-        
-        Args:
-            response: Raw response from API
-            
-        Returns:
-            str: Formatted string for agent consumption
-        """
         parsed = self.response_handler.parse_response(response)
         return parsed.to_agent_string()
+
+    def save_instagram_token(
+        self,
+        user_id: str,
+        instagram_id: str,
+        username: str,
+        access_token: str,
+        refresh_token: str,
+    ) -> str:
+        response = save_instagram_token(
+            user_id=user_id,
+            instagram_id=instagram_id,
+            username=username,
+            access_token=access_token,
+            refresh_token=refresh_token,
+        )
+        return self.process_response(response)
+
+    def get_instagram_token(
+        self,
+        user_id: str,
+    ) -> str:
+        response = get_instagram_token(
+            user_id=user_id,
+        )
+        return self.process_response(response)
 
     def get_creator_by_id(self, user_id: str) -> str:
         """
