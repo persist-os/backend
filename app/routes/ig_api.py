@@ -46,7 +46,7 @@ async def get_instagram_token(
     
     try:
         logger.info("Calling Instagram agent to process code")
-        instagram_data = await instagram_agent.get_instagram_data(actual_code)
+        instagram_data = await instagram_agent.store_instagram_data(actual_code)
         logger.info(f"Successfully retrieved data for user: {instagram_data.username}")
         return {
             "access_token": instagram_data.access_token,
@@ -57,6 +57,21 @@ async def get_instagram_token(
         }
     except Exception as e:
         logger.error(f"Error processing Instagram token: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
+        )
+
+@router.get("/instagram-analytics")
+async def get_instagram_analytics():
+    """
+    Fetches and analyzes Instagram data using the Instagram API agent.
+    """
+    try:
+        # Call the analyze_instagram function to get the data
+        access_token = await instagram_agent.analyze_instagram(user_id="test_user") # Replace with actual user ID
+        return {"access_token": access_token}
+    except Exception as e:
+        logger.error(f"Error fetching Instagram analytics: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
         )
@@ -78,7 +93,7 @@ async def instagram_callback(code: str):
     try:
         logger.info("Directly processing Instagram code")
         # Directly process the Instagram code
-        instagram_data = await instagram_agent.get_instagram_data(code)
+        instagram_data = await instagram_agent.store_instagram_data(code)
         
         logger.info(f"Successfully retrieved data for user: {instagram_data.username}")
         # Return the data as JSON
