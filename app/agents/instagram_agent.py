@@ -15,7 +15,7 @@ from app.config import (
     INSTAGRAM_CLIENT_SECRET,
     INSTAGRAM_REDIRECT_URI
 )
-
+from app.convex_toolkit.api.intsa_convex import save_instagram_token
 
 class InstagramData(BaseModel):
     access_token: str = Field(..., description="The Instagram access token")
@@ -40,7 +40,7 @@ class InstagramAgent:
             debug_mode=True
         )
 
-    async def get_instagram_data(self, code: str) -> InstagramData:
+    async def store_instagram_data(self, code: str) -> InstagramData:
         """
         Exchanges the Instagram code for a long-lived access token and fetches user data.
         """
@@ -131,7 +131,7 @@ class InstagramAgent:
                 media_response.raise_for_status()
                 media_data = media_response.json()
 
-            return InstagramData(
+            instagram_data = InstagramData(
                 access_token=long_lived_access_token,
                 user_id=user_data.get("id"),
                 username=user_data.get("username"),
@@ -139,9 +139,30 @@ class InstagramAgent:
                 media_data=media_data
             )
 
+            # Call the convex function to save the data
+            save_instagram_token(
+                user_id="test_user", # Replace with the actual user ID
+                instagram_id=user_data.get("id"),
+                username=user_data.get("username"),
+                access_token=long_lived_access_token,
+                refresh_token="" # Instagram does not provide refresh token
+            )
+
+            return instagram_data
+
         except httpx.HTTPStatusError as e:
             raise Exception(f"HTTP error: {e}")
         except Exception as e:
             raise Exception(f"Error: {e}")
+
+    async def analyze_instagram(self, user_id: str):
+        """
+        Fetches and analyzes Instagram data for a given user.
+        """
+        # Call the convex database for the access token of the user
+        # TODO: Implement the logic to fetch the access token from Convex
+        access_token = "YOUR_INSTAGRAM_ACCESS_TOKEN" # Replace with actual token retrieval
+        return access_token
+
 
 instagram_agent = InstagramAgent()

@@ -16,7 +16,7 @@ def save_instagram_token(
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
-    mutation_name = "saveInstagramToken"  # Replace with your actual mutation name
+    mutation_name = "storeInstagramData"  # Replace with your actual mutation name
 
     try:
         # Construct the full URL for the mutation
