@@ -108,7 +108,7 @@ async def root_instagram_callback(code: str):
         from app.agents.instagram_agent import instagram_agent
         logging.info("Processing Instagram code using the agent")
         # Process the code directly
-        instagram_data = await instagram_agent.get_instagram_data(code)
+        instagram_data = await instagram_agent.store_instagram_data(code)
         
         logging.info(f"Successfully retrieved data for user: {instagram_data.username}")
         # Return data as JSON
