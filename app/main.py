@@ -50,7 +50,7 @@ app.openapi = lambda: custom_openapi(app)
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(content.router, prefix="/api/v1", tags=["Content"])
 app.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
-app.include_router(smart_note.router)  # Smart note routes are already prefixed with /api/smart-note
+app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
 
 # Get the absolute path to the static directory
 static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
