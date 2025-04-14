@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException
 from typing import Dict, Any
+from pydantic import BaseModel, Field
 from app.agents.smart_note_gemini import SmartNoteGemini
 
 router = APIRouter(
@@ -8,13 +9,23 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 
+class SmartNoteRequest(BaseModel):
+    content_note: str = Field(..., description="The content creator's note to analyze")
+
+    model_config = {
+        "json_schema_extra": {
+            "required": ["content_note"],
+            "additionalProperties": False
+        }
+    }
+
 @router.post("/analyze")
-async def analyze_content(content_note: str) -> Dict[str, Any]:
+async def analyze_content(request: SmartNoteRequest) -> Dict[str, Any]:
     """
     Analyze content using the SmartNoteGemini agent.
     
     Args:
-        content_note: The content creator's note to analyze
+        request: The request containing the content note to analyze
         
     Returns:
         Dict containing the structured analysis
@@ -24,7 +35,7 @@ async def analyze_content(content_note: str) -> Dict[str, Any]:
     """
     try:
         analyzer = SmartNoteGemini()
-        result = analyzer.analyze_content(content_note)
+        result = analyzer.analyze_content(request.content_note)
         return {
             "success": True,
             "data": result,
@@ -37,19 +48,19 @@ async def analyze_content(content_note: str) -> Dict[str, Any]:
         )
 
 @router.post("/analyze/stream")
-async def analyze_content_stream(content_note: str):
+async def analyze_content_stream(request: SmartNoteRequest):
     """
     Stream the analysis of content using the SmartNoteGemini agent.
     
     Args:
-        content_note: The content creator's note to analyze
+        request: The request containing the content note to analyze
         
     Returns:
         StreamingResponse with the analysis results
     """
     try:
         analyzer = SmartNoteGemini()
-        return analyzer.analyze_content_stream(content_note)
+        return analyzer.analyze_content_stream(request.content_note)
     except Exception as e:
         raise HTTPException(
             status_code=500,

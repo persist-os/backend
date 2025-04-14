@@ -1,12 +1,40 @@
 from google import genai
 from google.genai import types
 import os
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Union, Generator
 from dotenv import load_dotenv
 from app.utility.google_credentials import get_credentials
+from pydantic import BaseModel, Field
+from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 
 # Load environment variables
 load_dotenv()
+
+class SmartNoteRequest(BaseModel):
+    """Request model for smart note analysis."""
+    content_note: str = Field(..., description="The content creator's note to analyze")
+    note_type: str = Field(..., description="Type of the content note")
+    content_category: str = Field(..., description="Category of the content")
+    
+    model_config = {
+        "json_schema_extra": {
+            "required": ["content_note", "note_type", "content_category"],
+            "additionalProperties": False
+        }
+    }
+
+class SmartNoteResponse(BaseModel):
+    """Response model for smart note analysis."""
+    status: str = Field(..., description="Status of the analysis")
+    analysis: Dict[str, Any] = Field(..., description="The structured analysis result")
+    
+    model_config = {
+        "json_schema_extra": {
+            "required": ["status", "analysis"],
+            "additionalProperties": False
+        }
+    }
 
 class SmartNoteGemini:
     def __init__(self):
@@ -22,7 +50,7 @@ class SmartNoteGemini:
         
     def _get_system_instruction(self) -> str:
         """Returns the system instruction for the content strategist role."""
-        return """You are a Content Strategist. Your task is to analyze raw content creator notes and develop a comprehensive content strategy, including platform optimization, production planning, and monetization strategies. You have access to a "news agent" teammate to help you with Google searches for trend analysis. Use the following instructions and the provided JSON template to structure your output."""
+        return """You are a Content Strategist. Your task is to analyze raw content creator notes and develop a comprehensive content strategy, including platform optimization, production planning, and monetization strategies. Use the following instructions and the provided JSON template to structure your output."""
 
     def _get_prompt_template(self) -> str:
         """Returns the prompt template for content analysis."""
@@ -37,7 +65,6 @@ Workflow Process:
     * Core Themes
     * Content Type (from the provided list)
     * Content Stage (from the provided list)
-    * Trend Analysis (using your news agent teammate and any other available data)
     * Target Audience
     * Competitive Landscape
 
@@ -68,7 +95,6 @@ Workflow Process:
       "stage": string
     },
     "marketAnalysis": {
-      "trends": object[],
       "audience": object,
       "competition": object
     }
@@ -103,15 +129,13 @@ Workflow Process:
 
 Note Types and Categories:  (As provided in the user intent)
 
-Instructions for your news agent teammate: (As provided in the user intent)
-
 Integration Guidelines: (As provided in the user intent)
 
 Make your insights: (As provided in the user intent)
 
 DO NOT: (As provided in the user intent)
 
-Remember to strictly adhere to the JSON format and provide specific, actionable, data-driven insights. Use your news agent teammate effectively for trend analysis."""
+Remember to strictly adhere to the JSON format and provide specific, actionable, data-driven insights."""
 
     def _get_generation_config(self) -> types.GenerateContentConfig:
         """Returns the configuration for content generation."""
@@ -126,23 +150,32 @@ Remember to strictly adhere to the JSON format and provide specific, actionable,
                 types.SafetySetting(category="HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold="OFF"),
                 types.SafetySetting(category="HARM_CATEGORY_HARASSMENT", threshold="OFF")
             ],
-            tools=[types.Tool(google_search=types.GoogleSearch())],
             system_instruction=[types.Part.from_text(text=self._get_system_instruction())],
         )
 
-    def analyze_content(self, content_note: str) -> Dict[str, Any]:
+    def analyze_content(self, content_note: Union[str, SmartNoteRequest]) -> SmartNoteResponse:
         """
         Analyzes the content note and returns a structured analysis.
         
         Args:
-            content_note: The content creator's note to analyze
+            content_note: Either a string containing the content note or a SmartNoteRequest object
             
         Returns:
-            Dict containing the structured analysis
+            SmartNoteResponse containing the structured analysis
+            
+        Raises:
+            HTTPException: If there's an error in the analysis process
         """
         try:
-            # Prepare the content
-            text_part = types.Part.from_text(text=self._get_prompt_template() + "\n\nContent Creator Note:\n" + content_note)
+            # Handle both string and SmartNoteRequest inputs
+            if isinstance(content_note, str):
+                prompt = self._get_prompt_template() + "\n\nContent Creator Note:\n" + content_note
+            else:
+                prompt = self._get_prompt_template() + "\n\nContent Creator Note:\n" + content_note.content_note
+                prompt += f"\nNote Type: {content_note.note_type}"
+                prompt += f"\nContent Category: {content_note.content_category}"
+            
+            text_part = types.Part.from_text(text=prompt)
             contents = [types.Content(role="user", parts=[text_part])]
             
             # Generate content
@@ -154,23 +187,36 @@ Remember to strictly adhere to the JSON format and provide specific, actionable,
             
             # Process the response
             if not response.candidates or not response.candidates[0].content or not response.candidates[0].content.parts:
-                raise ValueError("No valid response generated from Gemini")
+                raise HTTPException(status_code=404, detail="No valid response generated from Gemini")
                 
-            return response.candidates[0].content.parts[0].text
+            return SmartNoteResponse(
+                status="success",
+                analysis=response.candidates[0].content.parts[0].text
+            )
             
         except Exception as e:
-            raise Exception(f"Error analyzing content: {str(e)}")
+            raise HTTPException(status_code=500, detail=f"Error analyzing content: {str(e)}")
 
-    def analyze_content_stream(self, content_note: str) -> None:
+    def _stream_generator(self, content_note: Union[str, SmartNoteRequest]) -> Generator[str, None, None]:
         """
-        Analyzes the content note and streams the response.
+        Generator function that yields chunks of the analysis.
         
         Args:
-            content_note: The content creator's note to analyze
+            content_note: Either a string containing the content note or a SmartNoteRequest object
+            
+        Yields:
+            str: Chunks of the analysis text
         """
         try:
-            # Prepare the content
-            text_part = types.Part.from_text(text=self._get_prompt_template() + "\n\nContent Creator Note:\n" + content_note)
+            # Handle both string and SmartNoteRequest inputs
+            if isinstance(content_note, str):
+                prompt = self._get_prompt_template() + "\n\nContent Creator Note:\n" + content_note
+            else:
+                prompt = self._get_prompt_template() + "\n\nContent Creator Note:\n" + content_note.content_note
+                prompt += f"\nNote Type: {content_note.note_type}"
+                prompt += f"\nContent Category: {content_note.content_category}"
+            
+            text_part = types.Part.from_text(text=prompt)
             contents = [types.Content(role="user", parts=[text_part])]
             
             # Stream the response
@@ -181,13 +227,42 @@ Remember to strictly adhere to the JSON format and provide specific, actionable,
             ):
                 if not chunk.candidates or not chunk.candidates[0].content or not chunk.candidates[0].content.parts:
                     continue
-                print(chunk.text, end="")
+                yield chunk.text
                 
         except Exception as e:
-            raise Exception(f"Error streaming content analysis: {str(e)}")
+            raise HTTPException(status_code=500, detail=f"Error streaming content analysis: {str(e)}")
+
+    def analyze_content_stream(self, content_note: Union[str, SmartNoteRequest]) -> StreamingResponse:
+        """
+        Analyzes the content note and returns a streaming response.
+        
+        Args:
+            content_note: Either a string containing the content note or a SmartNoteRequest object
+            
+        Returns:
+            StreamingResponse that yields chunks of the analysis
+            
+        Raises:
+            HTTPException: If there's an error in the streaming process
+        """
+        return StreamingResponse(
+            self._stream_generator(content_note),
+            media_type="text/plain"
+        )
 
 # Example usage
 if __name__ == "__main__":
     analyzer = SmartNoteGemini()
+    # Example with string input
     test_note = "I want to create a series of educational videos about Python programming for beginners."
-    analyzer.analyze_content_stream(test_note)
+    response = analyzer.analyze_content(test_note)
+    print(response)
+    
+    # Example with SmartNoteRequest input
+    test_request = SmartNoteRequest(
+        content_note="I want to create a series of educational videos about Python programming for beginners.",
+        note_type="video_series",
+        content_category="educational"
+    )
+    response = analyzer.analyze_content(test_request)
+    print(response)
