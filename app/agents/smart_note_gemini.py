@@ -3,6 +3,7 @@ from google.genai import types
 import os
 from typing import Optional, Dict, Any
 from dotenv import load_dotenv
+from app.utility.google_credentials import get_credentials
 
 # Load environment variables
 load_dotenv()
@@ -10,10 +11,12 @@ load_dotenv()
 class SmartNoteGemini:
     def __init__(self):
         """Initialize the Gemini client with environment variables."""
+        credentials = get_credentials()
         self.client = genai.Client(
             vertexai=True,
             project=os.getenv("GOOGLE_PROJECT_ID", "content-454219"),
             location=os.getenv("GOOGLE_LOCATION", "us-central1"),
+            credentials=credentials
         )
         self.model = "gemini-2.0-flash-001"
         
