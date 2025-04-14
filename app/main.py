@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import uvicorn
-from app.routes import chat, content, ig_api
+from app.routes import chat, content, ig_api, smart_note
 from app.docs_config import custom_openapi
 
 import weave
@@ -50,6 +50,7 @@ app.openapi = lambda: custom_openapi(app)
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(content.router, prefix="/api/v1", tags=["Content"])
 app.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
+app.include_router(smart_note.router)  # Smart note routes are already prefixed with /api/smart-note
 
 # Get the absolute path to the static directory
 static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
@@ -66,6 +67,9 @@ origins = [
     "https://content-backend-216038426364.us-central1.run.app",  # Production HTTPS
     "http://content-backend-216038426364.us-central1.run.app",   # Production HTTP
     "content-backend-216038426364.us-central1.run.app",          # Production without protocol
+    "https://backend.hicontent.co",                              # Production Content domain
+    "http://backend.hicontent.co",                               # Production Content domain HTTP
+    "backend.hicontent.co",                                      # Production Content domain without protocol
 ]
 
 app.add_middleware(
