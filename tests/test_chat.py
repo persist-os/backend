@@ -1,6 +1,5 @@
 import sys
 import os
-import pytest
 import json
 
 # Add parent directory to path before imports
@@ -10,17 +9,25 @@ from fastapi.testclient import TestClient
 from app.main import app
 from unittest.mock import patch
 
+# Only import pytest if we're running tests
+try:
+    import pytest
+    TESTING = True
+except ImportError:
+    TESTING = False
+
 client = TestClient(app)
 
 # Test root endpoint
-def test_root():
-    response = client.get("/")
-    assert response.status_code == 200
-    assert response.json() == {
-        "message": "Content Backend API",
-        "version": "1.0.0",
-        "status": "running"
-    }
+if TESTING:
+    def test_root():
+        response = client.get("/")
+        assert response.status_code == 200
+        assert response.json() == {
+            "message": "Content Backend API",
+            "version": "1.0.0",
+            "status": "running"
+        }
 
 
 def interactive_chat(user_id: str = "j973xtdbf2b11wd9f0b14hy5dx7bs3v0"):

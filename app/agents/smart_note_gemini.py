@@ -7,6 +7,7 @@ from app.utility.google_credentials import get_credentials
 from pydantic import BaseModel, Field
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
+from google.auth import default
 
 # Load environment variables
 load_dotenv()
@@ -39,13 +40,29 @@ class SmartNoteResponse(BaseModel):
 class SmartNoteGemini:
     def __init__(self):
         """Initialize the Gemini client with environment variables."""
-        credentials = get_credentials()
-        self.client = genai.Client(
-            vertexai=True,
-            project=os.getenv("GOOGLE_PROJECT_ID", "content-454219"),
-            location=os.getenv("GOOGLE_LOCATION", "us-central1"),
-            credentials=credentials
-        )
+        try:
+            # Try to get default credentials first (for Cloud Run)
+            credentials, project = default()
+            self.client = genai.Client(
+                vertexai=True,
+                project=project or os.getenv("GOOGLE_PROJECT_ID", "content-454219"),
+                location=os.getenv("GOOGLE_LOCATION", "us-central1"),
+                credentials=credentials
+            )
+        except Exception as e:
+            # Fall back to service account credentials if default credentials fail
+            credentials = get_credentials()
+            if credentials is None:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to initialize Gemini client: {str(e)}"
+                )
+            self.client = genai.Client(
+                vertexai=True,
+                project=os.getenv("GOOGLE_PROJECT_ID", "content-454219"),
+                location=os.getenv("GOOGLE_LOCATION", "us-central1"),
+                credentials=credentials
+            )
         self.model = "gemini-2.0-flash-001"
         
     def _get_system_instruction(self) -> str:

@@ -21,11 +21,17 @@ steps:
       - '--platform'
       - 'managed'
       - '--allow-unauthenticated'
-      - '--set-secrets'
-      - 'GOOGLE_APPLICATION_CREDENTIALS=google-credentials:latest'
+      - '--service-account'
+      - '$_SERVICE_ACCOUNT_EMAIL'
+      - '--set-env-vars'
+      - 'GOOGLE_CREDENTIALS_JSON=$_GOOGLE_CREDENTIALS_JSON'
 
 images:
   - 'gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA'
 
 options:
   logging: CLOUD_LOGGING_ONLY
+
+substitutions:
+  _GOOGLE_CREDENTIALS_JSON: ''  # This will be replaced with the actual credentials during deployment
+  _SERVICE_ACCOUNT_EMAIL: ''    # This will be replaced with the service account email during deployment
