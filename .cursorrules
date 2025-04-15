@@ -2,230 +2,265 @@
 
 This is the backend system for a comprehensive AI content creation support app called Content. It is built with FastAPI and uses the Agno framework for the AI agents. All of the tests are in the tests directory. It contains all the code for the agents in the app directory.
 
-## File Structure
+## Project Structure
 
-This is how files are set up in the app folder
-
+```
 app/
-├── agents/
-│ ├── this is where individual models are stored. each one has its own main for testing purposes.
-├── models/
-│ ├── this is where the pydantic models are (unless they are directly in the agent file)
-├── prompts/
-│ ├── this is where the prompts are stored for each agent. use the functions in utility/util_functions correctly to load in the prompts for each agent.
-├── main.py
-│ ├── this is the main file that is used to run the app. this is where all routes should eventually be linked to.
-├── routes/
-│ ├── this is where the routes are stored for the fastapi app. they should be imported in main.py
-├── utility/
-│ ├── this is where the utility functions are stored. they should be imported when necessary
-├── convex_toolkit/
-│ ├── this is a toolkit to access the main convex database that stores all user information. make sure it is used correctly.
-├── youtube_comment_toolkit/
-│ ├── this is a toolkit to access the youtube comments of a specific video. make sure it is used correctly.
+├── agents/              # Individual agent implementations
+│   ├── base_agent.py   # Base agent class and common functionality
+│   └── [agent_name]/   # Each agent has its own directory
+│       ├── main.py     # Testing entry point
+│       ├── model.py    # Agent-specific models
+│       └── prompts/    # Agent-specific prompts
+├── models/             # Shared Pydantic models
+├── prompts/            # Shared prompt templates
+├── main.py            # FastAPI application entry point
+├── routes/            # API route definitions
+├── utility/           # Shared utility functions
+├── convex_toolkit/    # Convex database integration
+└── youtube_comment_toolkit/  # YouTube API integration
+```
 
-## Agent System Investigation Rules
+## Agent System Rules
 
-Before modifying any agent-related code:
+### Base Agent Implementation
 
-1. Check Base Agent Implementation:
+```python
+from agno.agent import Agent
+from typing import List, Dict, Optional
 
-   ```python
-   from agno.agent import Agent
-   ```
+class BaseAgent(Agent):
+    def __init__(self, model: str = "groq"):
+        super().__init__()
+        self.model = model  # Default to Groq, use OpenAI when necessary
+```
 
-   - Verify agent creation pattern in app/agents/
-   - Look at multiple agents to understand how to create the new agent properly.
-   - Click on the Agent definition to see the full definition of the agent, accessing the Agno documentation. THIS IS WHAT I MEAN WHEN I SAY CHECK DOCUMENTAITON.
-   - Note agent team structure (search_agent, etc.)
-   - Check model backend (Groq vs OpenAI. Use Groq when possible, OpenAI when necessary)
+#### Agent Creation Guidelines
 
-2. Verify Agent Components
+1. Always inherit from BaseAgent
+2. Use Groq as default model backend
+3. Only use OpenAI when Groq is insufficient
+4. Implement proper error handling
+5. Include comprehensive logging
+6. Add type hints for all methods
+
+### Agent Components
+
+1. Model Definition:
+   - Define input/output models
+   - Use Pydantic for validation
+   - Include proper type hints
+
+2. Prompt Management:
+   - Store prompts in separate files
+   - Use template variables
+   - Include examples in prompts
+
+3. Tool Integration:
+   - Define tool interfaces
+   - Handle tool errors gracefully
+   - Include proper documentation
 
 ## Model Definition Rules
 
-When modifying Pydantic models:
+### Base Model Structure
 
-1. Check Model Inheritance:
+```python
+from pydantic import BaseModel, Field
+from typing import List, Optional
 
-   ```python
-   from pydantic import BaseModel, Field
-   ```
+class BaseResponse(BaseModel):
+    success: bool = Field(..., description="Operation success status")
+    message: str = Field(..., description="Response message")
+    data: Optional[Dict] = Field(None, description="Response data")
 
-   - All models must inherit from BaseModel
-   - Use Field for additional validation
+    model_config = {
+        "json_schema_extra": {
+            "required": ["success", "message"],
+            "additionalProperties": False
+        }
+    }
+```
 
-- # DO
+### DO
 
 - Use simple, flat models
 - List all fields in required
 - Use basic types
 - Set additionalProperties: False
 - Use string fields for complex data
-from typing import List
-from pydantic import BaseModel, Field
+- Include field descriptions
+- Use proper type hints
+- Validate all inputs
 
-Example of a reliable model:
-
-class ReliableModel(BaseModel):
-    # Simple required fields
-    name: str
-    description: str
-    
-    # List of simple type
-    tags: List[str]
-    
-    # Complex data as JSON string
-    metadata: str = Field(..., alias="metaData")
-    
-    # Simple numeric type
-    score: float
-
-    model_config = {
-        "json_schema_extra": {
-            "required": ["name", "description", "tags", "metaData", "score"],
-            "additionalProperties": False
-        }
-    }
-
-# DON'T
+### DON'T
 
 - Use nested models
 - Use Dict[str, Any]
 - Use default values with Field(default_factory=...)
 - Define complex schema validation
 - Use Optional[] without good reason
-
-2. Required Fields Pattern:
-
-   ```python
-   model_config = {
-       "json_schema_extra": {
-           "required": ["field1", "field2"]
-       }
-   }
-   ```
-
-3. Type Hints:
-
-   ```python
-   from typing import List, Optional, Dict, Union
-   ```
-
-   - Always use proper type hints
-   - Use Optional for nullable fields
-   - Use Union for multiple type
+- Skip type hints
+- Skip validation
 
 ## Response Model Rules
 
-When working with response models:
+### Standard Response Format
 
-1. Check Model Hierarchy:
+```python
+class APIResponse(BaseModel):
+    status: str = Field(..., description="Response status")
+    data: Optional[Dict] = Field(None, description="Response data")
+    error: Optional[str] = Field(None, description="Error message if any")
+    timestamp: str = Field(..., description="Response timestamp")
 
-   ```python
-   class SmartNotesResponse(BaseModel):
-       status: str
-       originalNote: str
-       categorizationAnalysis: Dict[...]
-       platformOptimization: Dict[...]
-       productionPlanning: Dict[...]
-       monetizationGrowth: Dict[...]
-       finalReport: Dict[...]
-   ```
+    model_config = {
+        "json_schema_extra": {
+            "required": ["status", "timestamp"],
+            "additionalProperties": False
+        }
+    }
+```
 
-2. Validate Field Types:
-   - Use specific types over Any
-   - Use enums for fixed choices
-   - Use nested models for complex structures
+### Field Type Guidelines
+
+1. Use specific types over Any
+2. Use enums for fixed choices
+3. Use proper validation
+4. Include field descriptions
+5. Handle null values properly
 
 ## Tool Integration Rules
 
-When working with tools:
+### Tool Implementation
 
-1. Check Tool Configuration:
+```python
+from typing import Protocol
 
-   ```python
-   from app.convex_toolkit import ConvexToolkit
-   from app.youtube_comment_toolkit import YouTubeCommentTools
-   ```
+class BaseTool(Protocol):
+    async def execute(self, *args, **kwargs) -> Dict:
+        """Execute the tool operation"""
+        pass
 
-   - Verify tool initialization
-   - Check tool permissions
-   - Validate tool responses
+    def validate(self, *args, **kwargs) -> bool:
+        """Validate tool inputs"""
+        pass
+```
+
+### Tool Guidelines
+
+1. Implement proper error handling
+2. Include input validation
+3. Add comprehensive logging
+4. Document all methods
+5. Include type hints
+6. Handle timeouts
+7. Implement retry logic
 
 ## Testing Rules
 
-Before implementing changes:
+### Test Structure
 
-1. Response Validation:
+```python
+from fastapi.testclient import TestClient
+from app.main import app
 
-   ```python
-   response_model=SmartNotesResponse,
-   parse_response=True,
-   ```
+def test_endpoint():
+    client = TestClient(app)
+    response = client.post("/endpoint", json={"data": "test"})
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+```
 
-   - Verify model validation
-   - Check structured output format
-   - Test parsing behavior
+### Testing Guidelines
+
+1. Write tests for all endpoints
+2. Include error cases
+3. Test edge cases
+4. Use proper fixtures
+5. Mock external services
+6. Include performance tests
+7. Document test cases
 
 ## Error Handling Rules
 
-Maintain consistent error patterns:
+### Error Response Format
 
-1. API Errors:
+```python
+class ErrorResponse(BaseModel):
+    code: str = Field(..., description="Error code")
+    message: str = Field(..., description="Error message")
+    details: Optional[Dict] = Field(None, description="Additional error details")
+    timestamp: str = Field(..., description="Error timestamp")
+```
 
-   ```python
-   {
-       "success": bool,
-       "data": Optional[Any],
-       "message": str
-   }
-   ```
+### Error Handling Guidelines
 
-2. Agent Errors:
-   - Use proper error models
-   - Include error context
-   - Maintain error hierarchy
+1. Use consistent error codes
+2. Include detailed messages
+3. Log all errors
+4. Handle timeouts
+5. Implement retry logic
+6. Include error context
+7. Maintain error hierarchy
 
 ## Documentation Rules
 
-Follow consistent documentation:
+### Module Documentation
 
-1. Module Docstrings:
+```python
+"""
+Module Name
 
-   ```python
-   """
-   Module Name
-   
-   This module contains...
-   """
-   ```
+This module provides functionality for [purpose].
 
-2. Class/Function Docstrings:
+Key Features:
+- Feature 1
+- Feature 2
 
-   ```python
-   def function_name():
-       """
-       Function description.
-       
-       Args:
-           arg1: description
-           
-       Returns:
-           return_type: description
-       """
-   ```
+Usage:
+    Example usage code
+
+Dependencies:
+    - Dependency 1
+    - Dependency 2
+"""
+```
+
+### Documentation Guidelines
+
+1. Include module docstrings
+2. Document all classes
+3. Document all methods
+4. Include examples
+5. Document parameters
+6. Document return values
+7. Include usage examples
 
 ## Version Control Rules
 
-When making changes:
+### Change Management
 
-1. Check Dependencies:
+1. Code Review:
+   - Review all changes
+   - Check for breaking changes
+   - Verify tests
+   - Check documentation
+
+2. Versioning:
+   - Follow semantic versioning
+   - Update changelog
+   - Tag releases
+   - Document breaking changes
+
+3. Dependencies:
    - Verify model relationships
    - Check agent dependencies
    - Validate tool requirements
+   - Update requirements.txt
 
-2. Maintain Compatibility:
+4. Compatibility:
    - Check API contracts
    - Verify response formats
    - Test backward compatibility
+   - Update documentation
