@@ -26,7 +26,7 @@ def save_instagram_token(
 
     try:
         # Call the Convex API using the generic function
-        response = call_convex_api("saveInstagramToken", method="POST", args=args)
+        response = call_convex_api("api/saveInstagramToken", method="POST", args=args)
 
         # Return the response
         return response
