@@ -188,10 +188,29 @@ Remember to strictly adhere to the JSON format and provide specific, actionable,
             # Process the response
             if not response.candidates or not response.candidates[0].content or not response.candidates[0].content.parts:
                 raise HTTPException(status_code=404, detail="No valid response generated from Gemini")
+            
+            # Extract the response text
+            response_text = response.candidates[0].content.parts[0].text
+            
+            # Try to parse the JSON response
+            try:
+                import json
+                # Find the JSON part in the response
+                start_idx = response_text.find('{')
+                end_idx = response_text.rfind('}') + 1
+                if start_idx != -1 and end_idx != 0:
+                    json_str = response_text[start_idx:end_idx]
+                    analysis_dict = json.loads(json_str)
+                else:
+                    # If no JSON found, create a simple dictionary with the response
+                    analysis_dict = {"raw_response": response_text}
+            except json.JSONDecodeError:
+                # If JSON parsing fails, create a simple dictionary with the response
+                analysis_dict = {"raw_response": response_text}
                 
             return SmartNoteResponse(
                 status="success",
-                analysis=response.candidates[0].content.parts[0].text
+                analysis=analysis_dict
             )
             
         except Exception as e:

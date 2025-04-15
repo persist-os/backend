@@ -4,8 +4,8 @@ from pydantic import BaseModel, Field
 from app.agents.smart_note_gemini import SmartNoteGemini
 
 router = APIRouter(
-    prefix="/api/smart-note",
-    tags=["smart-note"],
+    prefix="/smart-note",
+    tags=["Smart Note"],
     responses={404: {"description": "Not found"}},
 )
 

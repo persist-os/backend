@@ -14,11 +14,11 @@ class NoteRequest(BaseModel):
 
 class AnalysisRequest(BaseModel):
     user_id: str
-
-@router.post("/analyze-note", response_model=SmartNotesResponse)
-async def analyze_note(request: NoteRequest):
-    result = process_note(request.note, request.user_id)
-    return result
+# 
+# @router.post("/analyze-note", response_model=SmartNotesResponse)
+# async def analyze_note(request: NoteRequest):
+    # result = process_note(request.note, request.user_id)
+    # return result
 
 @router.post("/analyze-creator", response_model=AnalyzeMeResponse)
 async def analyze_creator_route(request: AnalysisRequest):
