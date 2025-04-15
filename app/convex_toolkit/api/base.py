@@ -56,7 +56,7 @@ def call_convex_api(path: str, method: str = "GET", args: Dict[str, Any] = None)
         path = path.lstrip('/')
         
         # Construct the full URL by joining the base URL and path
-        full_url = f"{CONVEX_HTTP_URL.rstrip('/')}/{path}"
+        full_url = f"{CONVEX_HTTP_URL.rstrip('/')}/api/{path}"
         
         logger.info(f"Calling Convex API at {full_url} with method {method}")
         
