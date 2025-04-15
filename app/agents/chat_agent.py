@@ -8,13 +8,12 @@ while providing personalized responses based on user information and previous in
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Optional, List
+from typing import Dict, Optional
 import json
 
 from agno.agent import Agent
 from agno.models.azure import AzureOpenAI
 from agno.storage.agent.sqlite import SqliteAgentStorage
-from pydantic import BaseModel
 
 from app.config import OPENAI_API_KEY, OPENAI_API_BASE
 from app.convex_toolkit import ConvexToolkit
@@ -40,10 +39,6 @@ agent_storage = SqliteAgentStorage(
 agent_storage.create()
 
 convex_toolkit = ConvexToolkit()
-
-class ChatResponse(BaseModel):
-    chat_response: str
-    suggestions: List[str]
 
 class ChatAgent:
     def __init__(self):
@@ -113,8 +108,6 @@ class ChatAgent:
                     azure_endpoint=OPENAI_API_BASE
                 ),
                 tools=[convex_toolkit],
-                response_model=ChatResponse,
-                parse_response=True,
                 user_id=user_id,
                 description=prompts['description'],
                 instructions=prompts['instructions'],

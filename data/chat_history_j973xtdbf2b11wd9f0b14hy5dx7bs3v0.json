@@ -64,6 +64,11 @@
       "timestamp": "2025-03-26_13-20-15",
       "query": "hello do you remember me?",
       "response": "{\"chat_response\":\"Hey, Fitness Journey! Great to see you back. With your vibrant Instagram and TikTok accounts, let's dive into what we can do to amplify your fitness content and engage your growing audience even better.\",\"suggestions\":[\"Suggest workout challenges for Instagram reels\",\"Brainstorm TikTok fitness trends\",\"Provide content ideas for boosting engagement\",\"Help create a monthly content calendar\"]}"
+    },
+    {
+      "timestamp": "2025-04-14_17-28-56",
+      "query": "hi",
+      "response": "{\n  \"chat_response\": \"Hey there! Let\u2019s dive into some content creation ideas today. What are you working on right now? Need help brainstorming, improving engagement, or analyzing strategies?\",\n  \"suggestions\": [\n    \"Share your current content type (e.g., video, blog, social media post) for tailored ideas.\",\n    \"Ask for strategies to engage your audience more effectively.\",\n    \"Seek advice on optimizing content for different platforms.\",\n    \"Request help brainstorming fresh content ideas for your brand or niche.\"\n  ]\n}"
     }
   ]
 }

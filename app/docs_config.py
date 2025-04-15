@@ -17,6 +17,7 @@ def custom_openapi(app):
         - Chat with AI agents
         - Content analysis and optimization
         - Platform-specific content recommendations
+        - Smart note analysis with streaming support
 
         ## Authentication
         API endpoints require a Bearer token (Google Cloud ID Token).
@@ -28,6 +29,39 @@ def custom_openapi(app):
         This API supports CORS for the following origins:
         - Local development: http://localhost:8080, http://localhost:3000
         - Production: https://content-backend-216038426364.us-central1.run.app
+
+        ## Smart Note Analysis
+        The smart note endpoints provide AI-powered analysis of content creator notes:
+
+        ### Non-Streaming Analysis
+        - Endpoint: `/api/smart-note/analyze`
+        - Returns complete analysis as JSON
+        - Best for when you need the full analysis at once
+        - Response format:
+        ```json
+        {
+            "success": true,
+            "data": {
+                "status": "success",
+                "analysis": "string"  // Structured analysis in JSON format
+            },
+            "message": "Content analyzed successfully"
+        }
+        ```
+
+        ### Streaming Analysis
+        - Endpoint: `/api/smart-note/analyze/stream`
+        - Provides real-time feedback as analysis is generated
+        - Best for interactive applications
+        - Returns a streaming response with chunks of analysis
+
+        ### Request Format
+        Both endpoints accept the same request format:
+        ```json
+        {
+            "content_note": "string"  // The content creator's note to analyze
+        }
+        ```
 
         ## Chat Sessions
         The chat endpoint supports persistent sessions through the `session_id` parameter:
@@ -49,7 +83,6 @@ def custom_openapi(app):
             "status": "success",
             "session_id": "string"  // Included in all responses
         }
-        ```
         """,
         routes=app.routes,
     )
