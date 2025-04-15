@@ -19,9 +19,6 @@ def set_up():
     # print("🔑 Loaded DEEPSEEK_API_KEY:", DEEPSEEK_API_KEY)
     # print("🔑 Loaded OPENAI_API_BASE:", OPENAI_API_BASE)
 
-    if not GROQ_API_KEY or not CONVEX_HTTP_URL:
-        raise ValueError("❌ Missing required environment variables!")
-
     return GROQ_API_KEY, CONVEX_HTTP_URL, OPENAI_API_KEY, DEEPSEEK_API_KEY, OPENAI_API_BASE, INSTAGRAM_CLIENT_ID,  INSTAGRAM_CLIENT_SECRET, INSTAGRAM_REDIRECT_URI
 
 # Load and verify environment variables at import
