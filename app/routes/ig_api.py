@@ -15,7 +15,7 @@ from fastapi import Form, Query
 # Set up a logger for this module
 logger = logging.getLogger("ig_api")
 
-@router.post("/instagram-token")
+@router.post("/instagram-callback")
 async def get_instagram_token(
     code: Optional[str] = Form(None),
     code_json: Optional[Dict[str, Any]] = Body(None)
@@ -36,8 +36,8 @@ async def get_instagram_token(
             detail="Code is required"
         )
     
-    logger.info(f"Received request at /instagram-token with code length: {len(actual_code)}")
-    print(f"Received request at /instagram-token with code length: {len(actual_code)}")
+    logger.info(f"Received request at /instagram-callback with code length: {len(actual_code)}")
+    print(f"Received request at /instagram-callback with code length: {len(actual_code)}")
     
     # Only print the first few characters for security
     safe_code = actual_code[:10] + "..." if len(actual_code) > 10 else actual_code
@@ -76,38 +76,5 @@ async def get_instagram_analytics():
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
         )
 
-@router.get("/instagram-callback")
-async def instagram_callback(code: str):
-    """
-    This endpoint handles the redirect from Instagram after the user authorizes the app.
-    It directly processes the code and returns the Instagram data as JSON.
-    """
-    logger.info(f"Received callback at /instagram-callback with code length: {len(code)}")
-    print(f"Received callback at /instagram-callback with code length: {len(code)}")
-    
-    # Only print the first few characters for security
-    safe_code = code[:10] + "..." if len(code) > 10 else code
-    logger.info(f"Code (truncated): {safe_code}")
-    print(f"Code (truncated): {safe_code}")
-    
-    try:
-        logger.info("Directly processing Instagram code")
-        # Directly process the Instagram code
-        instagram_data = await instagram_agent.store_instagram_data(code)
-        
-        logger.info(f"Successfully retrieved data for user: {instagram_data.username}")
-        # Return the data as JSON
-        return {
-            "access_token": instagram_data.access_token,
-            "user_id": instagram_data.user_id,
-            "username": instagram_data.username,
-            "user_data": instagram_data.user_data,
-            "media_data": instagram_data.media_data
-        }
-    except Exception as e:
-        logger.error(f"Error in Instagram callback: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
-        )
 
 from fastapi.responses import RedirectResponse
