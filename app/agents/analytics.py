@@ -10,7 +10,7 @@ import uuid
 import json
 
 from agno.agent import Agent
-from app.config import GROQ_API_KEY, OPENAI_API_KEY, OPENAI_API_BASE
+from app.config import OPENAI_API_KEY, OPENAI_API_BASE
 from agno.models.azure import AzureOpenAI
 from agno.models.groq import Groq
 from agno.agent import Agent

@@ -5,10 +5,9 @@ This agent takes in the user's information and analyzes it to provide insights a
 """
 
 from agno.agent import Agent
-from app.config import GROQ_API_KEY, OPENAI_API_KEY, OPENAI_API_BASE
+from app.config import OPENAI_API_KEY, OPENAI_API_BASE
 from agno.models.azure import AzureOpenAI
 from agno.models.groq import Groq
-from app.config import GROQ_API_KEY
 from agno.agent import Agent
 
 from app.utility import load_prompt
