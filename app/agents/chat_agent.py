@@ -11,14 +11,25 @@ from pathlib import Path
 from typing import Dict, Optional, List
 import json
 
+import os
+from dotenv import load_dotenv
+# Load environment variables
+load_dotenv()
+
+project = os.getenv("GOOGLE_PROJECT_ID")
+location = os.getenv("GOOGLE_LOCATION")
+
 from agno.agent import Agent
-from agno.models.azure import AzureOpenAI
 from agno.storage.agent.sqlite import SqliteAgentStorage
 from pydantic import BaseModel
 
-from app.config import OPENAI_API_KEY, OPENAI_API_BASE
 from app.convex_toolkit import ConvexToolkit
 from app.utility import load_prompts, safe_json_load, safe_json_save, get_timestamp
+
+from app.utility.google_credentials import get_credentials
+from agno.models.google import Gemini
+import os
+from google import genai
 
 # Setup paths
 BASE_DIR = Path(__file__).parent.parent.parent
@@ -106,15 +117,18 @@ class ChatAgent:
                 context["info"] = user_info[:500] if len(user_info) > 500 else user_info
 
         try:
+
+            credentials = get_credentials()
+            client = genai.Client(
+                vertexai=True,
+                project=project,
+                location=location,
+                credentials=credentials
+            )
             agent = Agent(
-                model=AzureOpenAI(
-                    id="gpt-4o",
-                    api_key=OPENAI_API_KEY,
-                    azure_endpoint=OPENAI_API_BASE
-                ),
+                model=Gemini(id="gemini-2.0-flash", vertexai=True, project_id=project, location=location,
+                             client=client),
                 tools=[convex_toolkit],
-                response_model=ChatResponse,
-                parse_response=True,
                 user_id=user_id,
                 description=prompts['description'],
                 instructions=prompts['instructions'],

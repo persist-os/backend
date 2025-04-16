@@ -1,9 +1,8 @@
 ---
-description: Rules for Agno Framework Implementation
-globs: ["**/agents/*.py", "**/models/*.py"]
-alwaysApply: true
+description: Rules for Agno Framework Implementation, use for anything Agno related
+globs: 
+alwaysApply: false
 ---
-
 # Agno Framework Implementation Rules
 
 ## Overview
@@ -12,29 +11,41 @@ This ruleset provides guidelines for working with the Agno framework in the Cont
 
 ## Key Resources
 
-- [Agno Framework Documentation](https://docs.agno.ai/)
-- [Agno GitHub Repository](https://github.com/agno-ai/agno)
-- [Agno Agent Design Patterns](https://docs.agno.ai/design-patterns)
-- [Agno Model Integration Guide](https://docs.agno.ai/models)
+- [Google Vertex AI Documentation](https://cloud.google.com/vertex-ai/docs)
+- [Gemini API Documentation](https://cloud.google.com/vertex-ai/docs/generative-ai/model-reference/gemini)
 
 ## Implementation Standards
 
 1. **Agent Structure**:
    - Each agent should inherit from `agno.agent.Agent`
-   - Implement proper initialization with model, tools, and configuration
+   - Implement proper initialization with Gemini model, tools, and configuration
    - Use appropriate response models for structured outputs
-   - Follow the @app/agents/chat_agent.py and @app/agents/smart_note.py as reference implementations
+   - Follow @app/agents/gemini_agno.py as the reference implementation
 
 2. **Model Configuration**:
-   - Use the appropriate model class (AzureOpenAI, Groq, etc.)
-   - Configure with proper API keys from @app/config.py
-   - Set appropriate model parameters (temperature, max_tokens, etc.)
+   - Use the Gemini model class from `agno.models.google`
+   - Configure with proper Google Cloud credentials using @app/utility/google_credentials.py
+   - Set appropriate project and location from environment variables
    - Example: 
      ```python
-     model = AzureOpenAI(
-         id="gpt-4o",
-         api_key=OPENAI_API_KEY,
-         azure_endpoint=OPENAI_API_BASE
+     from agno.models.google import Gemini
+     from google import genai
+     from app.utility.google_credentials import get_credentials
+     
+     credentials = get_credentials()
+     client = genai.Client(
+         vertexai=True,
+         project=os.getenv("GOOGLE_PROJECT_ID"),
+         location=os.getenv("GOOGLE_LOCATION"),
+         credentials=credentials
+     )
+     
+     model = Gemini(
+         id="gemini-2.0-flash",
+         vertexai=True,
+         project_id=os.getenv("GOOGLE_PROJECT_ID"),
+         location=os.getenv("GOOGLE_LOCATION"),
+         client=client
      )
      ```
 
@@ -42,44 +53,59 @@ This ruleset provides guidelines for working with the Agno framework in the Cont
    - Create custom tools by extending `agno.tools.Toolkit`
    - Register tool functions with proper documentation
    - Handle tool responses appropriately
-   - Reference @app/convex_toolkit and @app/youtube_comment_toolkit for examples
+   - Ensure tools are compatible with Gemini's response format
 
 4. **Response Handling**:
    - Define Pydantic models for structured responses
    - Use `parse_response=True` for automatic parsing
-   - Handle streaming responses appropriately
+   - Handle streaming responses with `stream=True`
    - Implement proper error handling for failed responses
+   - Use `markdown=True` for formatted output when needed
 
 5. **Context Management**:
    - Use the context parameter to provide agent with relevant information
    - Set `add_context=True` to include context in messages
-   - Update context as needed during agent execution
+   - Use `add_datetime_to_instructions=True` when temporal context is important
    - Maintain state across multiple interactions when needed
 
 6. **Memory and Storage**:
    - Configure appropriate storage backends for agent memory
    - Use `add_to_memory=True` when running agents to preserve history
    - Implement proper session management
-   - Reference @app/agents/chat_agent.py for examples
+   - Consider Gemini's context window limitations when managing memory
 
 ## Code Examples
 
-### Creating an Agent
+### Creating a Gemini Agent
 
 ```python
 from agno.agent import Agent
-from agno.models.azure import AzureOpenAI
+from agno.models.google import Gemini
+from google import genai
 from pydantic import BaseModel
+from app.utility.google_credentials import get_credentials
 
 class ResponseModel(BaseModel):
     analysis: str
     recommendations: list[str]
 
+# Initialize Google client
+credentials = get_credentials()
+client = genai.Client(
+    vertexai=True,
+    project=os.getenv("GOOGLE_PROJECT_ID"),
+    location=os.getenv("GOOGLE_LOCATION"),
+    credentials=credentials
+)
+
+# Create agent
 agent = Agent(
-    model=AzureOpenAI(
-        id="gpt-4o",
-        api_key=OPENAI_API_KEY,
-        azure_endpoint=OPENAI_API_BASE
+    model=Gemini(
+        id="gemini-2.0-flash",
+        vertexai=True,
+        project_id=os.getenv("GOOGLE_PROJECT_ID"),
+        location=os.getenv("GOOGLE_LOCATION"),
+        client=client
     ),
     tools=[my_toolkit],
     response_model=ResponseModel,
@@ -87,13 +113,21 @@ agent = Agent(
     description=prompts['description'],
     instructions=prompts['instructions'],
     debug_mode=True,
-    add_context=True
+    add_context=True,
+    add_datetime_to_instructions=True
 )
 ```
 
-### Running an Agent
+### Running a Gemini Agent
 
 ```python
+response = agent.print_response(
+    message=user_input,
+    stream=True,
+    markdown=True
+)
+
+# Or for programmatic access
 response = agent.run(
     message=user_input,
     stream=False,
@@ -129,4 +163,4 @@ class MyCustomToolkit(Toolkit):
         """
         # Implementation
         return f"Processed {param1} with {param2}"
-```
+``` 

@@ -4,6 +4,16 @@
       "timestamp": "2025-03-25_22-03-34",
       "query": "string",
       "response": "{\"chat_response\":\"It looks like something might have gone astray here! I specialize in helping content creators like yourself brainstorm content ideas, improve engagement, and analyze performance. If you\u2019d like to share more about the type of content you create or any specific challenges you\u2019re facing, I\u2019m here to help! Let\u2019s focus on creating exciting and engaging content together.\",\"suggestions\":[\"Share your content type or niche\",\"Discuss a challenge you're facing\",\"Brainstorm content ideas for social media\",\"Improve audience engagement strategies\"]}"
+    },
+    {
+      "timestamp": "2025-04-15_20-14-19",
+      "query": "string",
+      "response": "[process_message] Error during agent run: <Response [400 Bad Request]>"
+    },
+    {
+      "timestamp": "2025-04-15_20-14-59",
+      "query": "string",
+      "response": "```json\n{\n  \"chat_response\": \"Hey there! Ready to brainstorm some killer content? I'm here to help you come up with fresh ideas, analyze your performance, and boost your engagement. Let's make some magic happen!\",\n  \"suggestions\": [\n    \"Give me some ideas for my next YouTube video.\",\n    \"Help me analyze my recent TikTok performance.\",\n    \"What are some trending topics I should cover?\",\n    \"How can I improve my Instagram engagement?\"\n  ]\n}\n```"
     }
   ]
 }
