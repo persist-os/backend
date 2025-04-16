@@ -1,0 +1,97 @@
+---
+description: Rules for Gemini and Vertex AI Integration
+globs: ["**/gemini_*.py", "**/vertex_*.py", "**/image_generator*.py"]
+alwaysApply: true
+---
+
+# Gemini and Vertex AI Integration Rules
+
+## Overview
+
+This ruleset provides guidelines for working with Google's Gemini models and Vertex AI platform in the Content Backend System.
+
+## Key Resources
+
+- [Vertex AI Documentation](https://cloud.google.com/vertex-ai/docs)
+- [Gemini API Documentation](https://cloud.google.com/vertex-ai/docs/generative-ai/model-reference/gemini)
+- [Imagen API Documentation](https://cloud.google.com/vertex-ai/docs/generative-ai/image/image-generation)
+- [Google Cloud Authentication](https://cloud.google.com/docs/authentication/getting-started)
+
+## Implementation Standards
+
+1. **Authentication**:
+   - Use @app/utility/google_credentials.py for credential management
+   - Never hardcode API keys or credentials
+   - Use environment variables loaded through @app/config.py
+
+2. **Model Configuration**:
+   - Use the latest stable model versions (e.g., "gemini-1.5-pro", "imagen-3.0-generate-002")
+   - Configure appropriate safety settings for content generation
+   - Set reasonable token limits and temperature settings
+
+3. **Prompt Engineering**:
+   - Store all prompts in @app/prompts/ directory
+   - Follow Google's best practices for prompt design
+   - Include clear instructions and context in prompts
+
+4. **Error Handling**:
+   - Implement proper error handling for API rate limits
+   - Handle content safety filter rejections gracefully
+   - Provide meaningful error messages to users
+
+5. **Image Generation**:
+   - Use the @app/agents/gemini_image_generator.py as reference
+   - Follow image generation best practices from Google
+   - Implement proper image size and format handling
+   - Respect content safety guidelines
+
+6. **Response Processing**:
+   - Properly parse and validate model responses
+   - Handle multi-part responses correctly
+   - Implement fallback mechanisms for failed generations
+
+## Code Examples
+
+### Initializing Gemini Client
+
+```python
+from google.genai import models, types
+from google import genai
+import os
+from app.utility.google_credentials import get_credentials
+
+credentials = get_credentials()
+client = genai.Client(
+    vertexai=True,
+    project=os.getenv("GOOGLE_PROJECT_ID"),
+    location=os.getenv("GOOGLE_LOCATION"),
+    credentials=credentials
+)
+```
+
+### Generating Images
+
+```python
+def generate_image(prompt: str, size: str = "1024x1024"):
+    response = client.models.generate_images(
+        model="imagen-3.0-generate-002",
+        prompt=prompt,
+        config=types.GenerateImagesConfig(
+            number_of_images=1,
+            include_rai_reason=True
+        )
+    )
+    
+    if response.generated_images:
+        return response.generated_images[0].image.url
+    return None
+```
+
+### Text Generation
+
+```python
+def generate_text(prompt: str):
+    model = client.models.get("gemini-1.5-pro")
+    response = model.generate_content(prompt)
+    return response.text
+```

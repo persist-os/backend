@@ -1,0 +1,132 @@
+---
+description: Rules for Agno Framework Implementation
+globs: ["**/agents/*.py", "**/models/*.py"]
+alwaysApply: true
+---
+
+# Agno Framework Implementation Rules
+
+## Overview
+
+This ruleset provides guidelines for working with the Agno framework in the Content Backend System. Agno is the framework used for building and managing AI agents in this project.
+
+## Key Resources
+
+- [Agno Framework Documentation](https://docs.agno.ai/)
+- [Agno GitHub Repository](https://github.com/agno-ai/agno)
+- [Agno Agent Design Patterns](https://docs.agno.ai/design-patterns)
+- [Agno Model Integration Guide](https://docs.agno.ai/models)
+
+## Implementation Standards
+
+1. **Agent Structure**:
+   - Each agent should inherit from `agno.agent.Agent`
+   - Implement proper initialization with model, tools, and configuration
+   - Use appropriate response models for structured outputs
+   - Follow the @app/agents/chat_agent.py and @app/agents/smart_note.py as reference implementations
+
+2. **Model Configuration**:
+   - Use the appropriate model class (AzureOpenAI, Groq, etc.)
+   - Configure with proper API keys from @app/config.py
+   - Set appropriate model parameters (temperature, max_tokens, etc.)
+   - Example: 
+     ```python
+     model = AzureOpenAI(
+         id="gpt-4o",
+         api_key=OPENAI_API_KEY,
+         azure_endpoint=OPENAI_API_BASE
+     )
+     ```
+
+3. **Tool Integration**:
+   - Create custom tools by extending `agno.tools.Toolkit`
+   - Register tool functions with proper documentation
+   - Handle tool responses appropriately
+   - Reference @app/convex_toolkit and @app/youtube_comment_toolkit for examples
+
+4. **Response Handling**:
+   - Define Pydantic models for structured responses
+   - Use `parse_response=True` for automatic parsing
+   - Handle streaming responses appropriately
+   - Implement proper error handling for failed responses
+
+5. **Context Management**:
+   - Use the context parameter to provide agent with relevant information
+   - Set `add_context=True` to include context in messages
+   - Update context as needed during agent execution
+   - Maintain state across multiple interactions when needed
+
+6. **Memory and Storage**:
+   - Configure appropriate storage backends for agent memory
+   - Use `add_to_memory=True` when running agents to preserve history
+   - Implement proper session management
+   - Reference @app/agents/chat_agent.py for examples
+
+## Code Examples
+
+### Creating an Agent
+
+```python
+from agno.agent import Agent
+from agno.models.azure import AzureOpenAI
+from pydantic import BaseModel
+
+class ResponseModel(BaseModel):
+    analysis: str
+    recommendations: list[str]
+
+agent = Agent(
+    model=AzureOpenAI(
+        id="gpt-4o",
+        api_key=OPENAI_API_KEY,
+        azure_endpoint=OPENAI_API_BASE
+    ),
+    tools=[my_toolkit],
+    response_model=ResponseModel,
+    parse_response=True,
+    description=prompts['description'],
+    instructions=prompts['instructions'],
+    debug_mode=True,
+    add_context=True
+)
+```
+
+### Running an Agent
+
+```python
+response = agent.run(
+    message=user_input,
+    stream=False,
+    add_to_memory=True
+)
+
+if response:
+    parsed_response = response.get_parsed_content()
+    analysis = parsed_response.analysis
+    recommendations = parsed_response.recommendations
+```
+
+### Creating a Custom Tool
+
+```python
+from agno.tools import Toolkit
+
+class MyCustomToolkit(Toolkit):
+    def __init__(self):
+        super().__init__(name="my_custom_toolkit")
+        self.register(self.my_tool_function)
+    
+    def my_tool_function(self, param1: str, param2: int) -> str:
+        """
+        Description of what this tool function does.
+        
+        Args:
+            param1: Description of param1
+            param2: Description of param2
+            
+        Returns:
+            Description of the return value
+        """
+        # Implementation
+        return f"Processed {param1} with {param2}"
+```
