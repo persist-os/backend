@@ -118,7 +118,6 @@ def create_youtube_comment_agent(prompts):
             location=GOOGLE_LOCATION,   # Pass location from config
             client=client            # Pass the initialized client
         ),
-        # model=gemini_model, # Use the configured Gemini model - replaced above
         instructions=prompts['instructions'],
         description=prompts['description'],
         response_model=CommentAnalysis,
