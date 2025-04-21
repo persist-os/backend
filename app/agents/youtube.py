@@ -138,163 +138,177 @@ def get_video_id_from_url(url: str) -> Optional[str]:
 
 
 def run_youtube_agent(video_url: str, user_id: str = "jK1kZhEM1ATjSiF9HPRPoM2Zhdu1"):
-    print(f"\nAnalyzing video: {video_url}")
+    """
+    Analyzes a YouTube video using captions, comments, and analytics data.
+
+    Args:
+        video_url (str): The URL of the YouTube video.
+        user_id (str): The ID of the user requesting the analysis.
+
+    Returns:
+        dict: The analysis result dictionary, or an error dictionary.
+    """
+    print(f"\n▶️ Starting analysis for video: {video_url} (User: {user_id})")
 
     video_id = get_video_id_from_url(video_url)
     if not video_id:
-        print(f"Error: Could not extract video ID from URL: {video_url}")
-        return
+        error_msg = f"❌ Error: Could not extract video ID from URL: {video_url}"
+        print(error_msg)
+        return {"error": error_msg}
 
     # Instantiate tools
     youtube_toolkit = YoutubeToolkit()
 
+    # --- 1. Fetch Data ---
+    print("\n--- 📊 Fetching YouTube Data ---")
+    comments, captions, analytics = "No comments found or error.", "No captions found or error.", "No analytics found or error."
     try:
-        print("\n--- Fetching YouTube Data ---")
-        test_user_id = "jK1kZhEM1ATjSiF9HPRPoM2Zhdu1"
-        print(f"\nAnalyzing video: {video_url} for user: {test_user_id}")
+        # Fetch comments
+        print("Fetching comments...")
+        comments = youtube_toolkit.get_comments(url=video_url, user_id=user_id, max_results=50)
+        print(f"Comments fetched (first 100 chars): {comments[:100]}...")
 
-        # Fetch comments using the updated toolkit method, which requires a user_id
-        comments = youtube_toolkit.get_comments(url=video_url, user_id=test_user_id, max_results=50)
+        # Fetch captions
+        print("Fetching captions...")
+        captions = youtube_toolkit.get_captions(url=video_url, user_id=user_id)
+        print(f"Captions fetched (first 100 chars): {captions[:100]}...")
 
-        captions = youtube_toolkit.get_captions(url=video_url, user_id=test_user_id)
+        # Fetch analytics
+        print("Fetching analytics...")
+        analytics = youtube_toolkit.get_video_analytics(url=video_url, user_id=user_id)
+        print(f"Analytics fetched: {analytics}")
 
-        print("---------------------------\n")
+        print("✅ Data fetching complete.")
 
-        # Construct the prompt with fetched data
-        agent_input = f"""Analyze this video: {video_url}
+    except Exception as data_error:
+        print(f"❌ Error fetching YouTube data: {data_error}")
+        # Decide if you want to proceed with partial data or return an error
+        # For now, we'll proceed with whatever data was fetched before the error
+        # The default error strings for comments/captions/analytics will be used if fetching failed
 
-Here is the data retrieved from the tools:
+    print("--------------------------------\n")
 
-Captions:
+    # --- 2. Construct Agent Input ---
+    agent_input = f"""Analyze the YouTube video based on the provided data.
+Video URL: {video_url}
+
+Video Analytics Data:
+{analytics}
+
+Video Captions/Transcript:
 {captions}
 
-Comments:
+Video Comments:
 {comments}
 
-Please perform the analysis based on this data and follow the JSON format specified in your instructions."""
+Please perform a comprehensive analysis following the JSON format specified in your instructions."""
 
-        print("\n--- Calling YouTube Agent ---")
+    # --- 3. Run Agent Analysis ---
+    print("\n--- 🤖 Calling YouTube Agent ---")
+    ai_analysis_dict = None
+    try:
         # Use the agent to analyze (non-streaming) and get parsed response
-        analysis_result = None
-        try:
-            analysis_result = youtube_agent.run(
-                agent_input,
-                stream=False
-            )
-            print("Agent analysis completed.")
-        except Exception as agent_error:
-            print(f"Error during agent execution: {agent_error}")
-            # Optionally decide if you want to proceed without AI analysis
-            analysis_result = None # Ensure it's None if agent run fails
+        analysis_result = youtube_agent.run(
+            agent_input,
+            stream=False # Ensure non-streaming for structured output
+        )
+        print("Agent analysis completed.")
 
-        # --- Debugging agent response type ---
-        print(f"Type of analysis_result: {type(analysis_result)}")
-        # --------------------------------------
-
-        print("\n--- Agent Response ---")
+        # --- 4. Parse Agent Response ---
+        print("\n--- 📄 Parsing Agent Response ---")
         if isinstance(analysis_result, YouTubeAnalysisResponse):
-            print(analysis_result.model_dump_json(indent=2))
+            print("Agent returned the expected Pydantic model.")
             ai_analysis_dict = analysis_result.model_dump()
-        elif hasattr(analysis_result, 'content') and analysis_result.content:
-            # Handle RunResponse object from Agno
-            print(f"Extracting data from RunResponse object")
-            if hasattr(analysis_result.content, 'model_dump'):
-                # If content is a Pydantic model
-                ai_analysis_dict = analysis_result.content.model_dump()
-                print(json.dumps(ai_analysis_dict, indent=2))
-            else:
-                # If content is raw data
-                print(f"Raw response content: {analysis_result.content}")
-                try:
-                    if isinstance(analysis_result.content, str):
-                        ai_analysis_dict = json.loads(analysis_result.content)
-                    else:
-                        ai_analysis_dict = analysis_result.content
-                except json.JSONDecodeError:
-                    print("Failed to parse content as JSON")
-                    ai_analysis_dict = {"error": "Failed to parse content", "raw_response": str(analysis_result.content)}
-        elif isinstance(analysis_result, (dict, str)):
-             print(f"Agent returned raw data (parsing might have failed):\n{analysis_result}")
-             # Attempt to parse if it's a string that looks like JSON
-             if isinstance(analysis_result, str):
+        elif hasattr(analysis_result, 'content'): # Handle Agno RunResponse object
+            print("Agent returned a RunResponse object. Extracting content.")
+            content = analysis_result.content
+            if isinstance(content, YouTubeAnalysisResponse):
+                 ai_analysis_dict = content.model_dump()
+                 print("Extracted Pydantic model from RunResponse content.")
+            elif isinstance(content, dict):
+                 ai_analysis_dict = content
+                 print("Extracted dict from RunResponse content.")
+            elif isinstance(content, str):
                  try:
-                     ai_analysis_dict = json.loads(analysis_result)
+                     ai_analysis_dict = json.loads(content)
+                     print("Parsed JSON string from RunResponse content.")
                  except json.JSONDecodeError:
-                     print("Failed to parse agent's string response as JSON.")
-                     ai_analysis_dict = {"error": "Failed to parse agent response", "raw_response": analysis_result}
-             else:
-                 ai_analysis_dict = analysis_result # It's already a dict
+                     print("❌ Failed to parse JSON string from RunResponse content.")
+                     ai_analysis_dict = {"error": "Agent returned non-JSON string", "raw_response": content}
+            else:
+                 print(f"❌ Unexpected content type in RunResponse: {type(content)}")
+                 ai_analysis_dict = {"error": "Unexpected agent response content type", "raw_response": str(content)}
+        elif isinstance(analysis_result, dict):
+             print("Agent returned a dictionary directly.")
+             ai_analysis_dict = analysis_result
+        elif isinstance(analysis_result, str):
+             print("Agent returned a raw string. Attempting to parse as JSON.")
+             try:
+                 ai_analysis_dict = json.loads(analysis_result)
+             except json.JSONDecodeError:
+                 print("❌ Failed to parse agent's string response as JSON.")
+                 ai_analysis_dict = {"error": "Failed to parse agent response string", "raw_response": analysis_result}
         else:
-            print("Agent did not return a valid analysis.")
-            print(f"Available attributes on response: {dir(analysis_result)}")
-            # Try to extract any useful data from the object
-            ai_analysis_dict = {}
-            for attr in ['json', 'data', 'result', 'response', 'output']:
-                if hasattr(analysis_result, attr):
-                    value = getattr(analysis_result, attr)
-                    print(f"Found attribute '{attr}': {value}")
-                    if value:
-                        try:
-                            if isinstance(value, str):
-                                ai_analysis_dict = json.loads(value)
-                            elif hasattr(value, 'model_dump'):
-                                ai_analysis_dict = value.model_dump()
-                            else:
-                                ai_analysis_dict = value
-                            break
-                        except:
-                            pass
+            print(f"❌ Agent returned an unexpected type: {type(analysis_result)}")
+            ai_analysis_dict = {"error": "Unexpected agent response type", "raw_response": str(analysis_result)}
 
-            if not ai_analysis_dict:
-                ai_analysis_dict = {"error": "No valid analysis extracted", "object_type": str(type(analysis_result))}
+        # Optionally print the parsed dictionary
+        if ai_analysis_dict and "error" not in ai_analysis_dict:
+            print("✅ Successfully parsed agent response:")
+            # print(json.dumps(ai_analysis_dict, indent=2)) # Uncomment for full output
+        elif ai_analysis_dict:
+            print(f"Parsed response contains an error: {ai_analysis_dict.get('error')}")
 
-        print("\n--------------------")
+    except Exception as agent_error:
+        print(f"❌ Error during agent execution or response parsing: {agent_error}")
+        ai_analysis_dict = {"error": f"Agent execution failed: {str(agent_error)}"}
 
-        # Prepare only essential analysis data for storage to reduce payload size
+    print("---------------------------\n")
+
+    # --- 5. Store Analysis ---
+    if ai_analysis_dict and "error" not in ai_analysis_dict: # Only store if analysis was successful
+        print(f"--- 💾 Storing Analysis to Convex ---")
         analysis_data_payload = {
             "aiAnalysis": ai_analysis_dict,
             "metadata": {
                 "videoId": video_id,
-                "userId": user_id,
-                "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
+                "userId": user_id, # Use the actual user_id passed to the function
+                "timestamp": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()) # Use UTC time
             }
         }
+        print(f"Video ID: {video_id}, User ID: {user_id}")
 
-        print(f"--- Storing Analysis to Convex ---")
-        print(f"Video ID: {video_id}")
-        print(f"User ID: {user_id}")
-
-        # Clean implementation to store data in Convex using the toolkit
         try:
-            # Use the proper toolkit function to store data
             response = store_video_analysis(
-                user_id=user_id,
+                user_id=user_id, # Use the actual user_id
                 video_id=video_id,
                 analysis_data=analysis_data_payload
             )
 
-            # Check the response and handle errors properly
             if response and response.get("success"):
-                print(f"✅ Successfully stored analysis in Convex")
+                print(f"✅ Successfully stored analysis in Convex.")
             else:
-                error_message = response.get("message", "Unknown error")
-                print(f"❌ Error from Convex: {error_message}")
+                error_message = response.get("message", "Unknown Convex error")
+                print(f"❌ Error storing analysis in Convex: {error_message}")
+                # Optionally add Convex error to the returned dict
+                ai_analysis_dict["storage_error"] = error_message
 
-        except Exception as e:
-            print(f"❌ Error storing to Convex: {str(e)}")
+        except Exception as store_error:
+            print(f"❌ Exception while storing to Convex: {str(store_error)}")
+            # Optionally add storage exception to the returned dict
+            ai_analysis_dict["storage_error"] = f"Exception: {str(store_error)}"
+    else:
+        print("--- ⚠️ Skipping storage due to previous errors ---")
 
-        print("-----------------------------")
-        print("YouTube analysis complete!")
-        return ai_analysis_dict
+    print("\n-----------------------------")
+    print("🏁 YouTube analysis process finished!")
+    return ai_analysis_dict if ai_analysis_dict else {"error": "Analysis could not be completed."}
 
-    except Exception as e:
-        # Catch errors from initial data fetching phase or other unexpected issues
-        print(f"An overall error occurred in run_youtube_agent for video {video_url}: {str(e)}")
 
 def main():
     try:
         print("Starting YouTube agent test...")
-        result = run_youtube_agent("https://youtu.be/qtb8Zgc8knA")
+        result = run_youtube_agent("https://www.youtube.com/watch?v=hWpUNxVcpWk")
         print("YouTube agent test completed successfully!")
     except Exception as e:
         print(f"Error in main function: {e}")
