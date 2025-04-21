@@ -119,32 +119,35 @@ def store_video_analysis(
                 else:
                     minimal_data[field] = analysis_data[field]
     
-    # Prepare the arguments for the mutation
-    args = {
+    # Prepare the arguments for the mutation body
+    # The Hono endpoint expects userId and analysisData in the body
+    args_body = {
         "userId": user_id,
-        "videoId": video_id,
         "analysisData": minimal_data
     }
 
-    # Log payload size
-    payload_size = len(json.dumps(args))
+    # Construct the correct Hono endpoint path including the videoId
+    path = f"/api/videos/{video_id}/analysis"
+
+    # Log payload size (using the body arguments)
+    payload_size = len(json.dumps(args_body))
     print(f"Payload size: {payload_size / 1000:.2f} KB")
-    
+
     try:
         # First try a small test request to verify connectivity
         test_response = call_convex_api("api/health", method="GET")
         if not test_response.get("success"):
             print("Warning: Basic connectivity test to Convex failed")
-        
-        # Call the Convex API with the minimal data
+
+        # Call the Convex API using the correct Hono endpoint path and body arguments
         response = call_convex_api(
-            "api/youtube/storeVideoAnalysis", 
-            method="POST", 
-            args=args,
+            path, # Use the constructed Hono path
+            method="POST",
+            args=args_body, # Send the expected body
             timeout=60  # Increase timeout for large payloads
         )
         return response
 
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
-        return format_api_response(False, error=error_msg) 
+        return format_api_response(False, error=error_msg)
