@@ -1,166 +1,196 @@
 import json
-import os # Import the os module
+import os
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlencode, urlparse
-from datetime import datetime, timedelta # Import datetime
+from datetime import datetime, timedelta, timezone
 
 from agno.tools import Toolkit
 from agno.utils.log import logger
 from googleapiclient.discovery import build
 from google.oauth2.credentials import Credentials
-from googleapiclient.errors import HttpError # Import HttpError for specific API error handling
+from googleapiclient.errors import HttpError
 
-# Revert back to using get_youtube_token
 from app.convex_toolkit.api.youtube_convex import get_youtube_token
-# from app.convex_toolkit.api.youtube_convex import get_youtube_credentials
 
 class YoutubeToolkit(Toolkit):
+    """
+    A toolkit for interacting with the YouTube Data API v3 and YouTube Analytics API v2.
+
+    Provides methods to fetch video comments, captions, public statistics,
+    and private analytics data using user-specific credentials obtained via Convex.
+
+    Requires the following environment variables to be set:
+        - YOUTUBE_CLIENT_ID: Your Google Cloud project's OAuth 2.0 Client ID.
+        - YOUTUBE_CLIENT_SECRET: Your Google Cloud project's OAuth 2.0 Client Secret.
+
+    Requires the user to have authenticated via OAuth with the necessary scopes:
+        - https://www.googleapis.com/auth/youtube.force-ssl (for Data API: comments, captions, public stats)
+        - https://www.googleapis.com/auth/yt-analytics.readonly (for Analytics API: private stats)
+    """
     def __init__(self):
+        """Initializes the YoutubeToolkit and registers its methods."""
         super().__init__(name="youtube_toolkit")
         self.register(self.get_comments)
         self.register(self.test_toolkit)
-        self.register(self.get_captions) # Register the new function
-        self.register(self.get_video_analytics) # Register the analytics function
+        self.register(self.get_captions)
+        self.register(self.get_video_analytics)
+        self.register(self.get_public_video_stats)
 
     def _get_youtube_credentials(self, user_id: str) -> Credentials:
         """
-        Get authenticated YouTube credentials using tokens from Convex.
+        Retrieves authenticated YouTube API credentials for a given user.
+
+        Fetches OAuth tokens stored in Convex for the specified user_id and
+        constructs a google.oauth2.credentials.Credentials object.
 
         Args:
-            user_id (str): The user's ID in our system
+            user_id: The unique identifier for the user in the Convex database.
 
         Returns:
-            google.oauth2.credentials.Credentials: Authenticated credentials object
+            A Credentials object ready for use with Google API client libraries.
+
+        Raises:
+            ValueError: If fetching tokens from Convex fails, or if
+                        YOUTUBE_CLIENT_ID/YOUTUBE_CLIENT_SECRET environment
+                        variables are not set.
         """
-        # Get tokens from Convex using the original function name
         token_response = get_youtube_token(user_id)
-        # token_response = get_youtube_credentials(user_id)
-        # Check the structure returned by get_youtube_token
-        # Assuming it returns { "success": bool, "data": { "accessToken": ..., "refreshToken": ... } }
         if not token_response or not token_response.get("success"):
             error_message = token_response.get("message", "Unknown error") if token_response else "No response"
             raise ValueError(f"Failed to get YouTube tokens for user {user_id}: {error_message}")
 
         token_data = token_response.get("data", {})
+        access_token = token_data.get("accessToken")
+        refresh_token = token_data.get("refreshToken")
 
-        # Retrieve client ID and secret from environment variables
+        if not access_token:
+             raise ValueError(f"Missing accessToken for user {user_id} in Convex response.")
+
         client_id = os.environ.get("YOUTUBE_CLIENT_ID")
         client_secret = os.environ.get("YOUTUBE_CLIENT_SECRET")
 
         if not client_id or not client_secret:
             raise ValueError("YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET environment variables must be set.")
 
-        # Create credentials from token data, including client_id and client_secret
-        # Ensure correct scopes are requested during the initial OAuth flow.
-        # For Analytics API, 'https://www.googleapis.com/auth/yt-analytics.readonly' is needed.
-        # For Monetary Analytics, 'https://www.googleapis.com/auth/yt-analytics-monetary.readonly' is needed.
-        # The current scope might be insufficient. Add required scopes here if known,
-        # otherwise, ensure the token obtained via OAuth has them.
+        # The scopes listed here primarily inform the Credentials object about potential
+        # refresh needs but DON'T grant permissions the underlying token lacks.
+        # The token fetched from Convex must have been originally granted these scopes.
         credentials = Credentials(
-            token=token_data.get("accessToken"),
-            refresh_token=token_data.get("refreshToken"),
-            token_uri="https://oauth2.googleapis.com/token", # Standard Google token URI
-            client_id=client_id,             # Your application's client ID
-            client_secret=client_secret,     # Your application's client secret
+            token=access_token,
+            refresh_token=refresh_token,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=client_id,
+            client_secret=client_secret,
             scopes=["https://www.googleapis.com/auth/youtube.force-ssl",
-                    "https://www.googleapis.com/auth/yt-analytics.readonly"] # Added analytics scope
+                    "https://www.googleapis.com/auth/yt-analytics.readonly"]
         )
-
-        # Return the credentials object
         return credentials
 
-    def _extract_video_id(self, url: str) -> str:
+    def _extract_video_id(self, url: str) -> Optional[str]:
         """
-        Extract video ID from a YouTube URL.
-        
+        Extracts the YouTube video ID from various URL formats.
+
+        Supports standard watch URLs (youtube.com/watch?v=...), short URLs (youtu.be/...),
+        and potentially other formats.
+
         Args:
-            url (str): YouTube video URL
-            
+            url: The YouTube video URL string.
+
         Returns:
-            str: Video ID
+            The extracted video ID string, or None if the URL is invalid or
+            the ID cannot be parsed.
         """
-        parsed = urlparse(url)
-        if parsed.hostname in ["www.youtube.com", "youtube.com"]:
-            return parse_qs(parsed.query).get("v", [None])[0]
-        elif parsed.hostname in ["youtu.be"]:
-            return parsed.path.strip("/")
+        try:
+            parsed = urlparse(url)
+            if parsed.hostname in ["www.youtube.com", "youtube.com", "m.youtube.com"]:
+                if parsed.path == "/watch":
+                    return parse_qs(parsed.query).get("v", [None])[0]
+                # Add other path checks if needed (e.g., /embed/, /v/)
+            elif parsed.hostname in ["youtu.be"]:
+                return parsed.path.strip("/")
+        except Exception as e:
+            logger.warning(f"Could not parse video ID from URL '{url}': {e}")
         return None
 
     def get_comments(self, url: str, user_id: str, max_results: int = 30) -> str:
         """
-        Get comments from a YouTube video using the official API.
+        Fetches top-level comments for a given YouTube video using the Data API v3.
+
+        Retrieves comments sorted by relevance.
 
         Args:
-            url (str): YouTube video URL
-            user_id (str): The user's ID in our system
-            max_results (int): Maximum number of comments to retrieve (default: 30)
+            url: The URL of the YouTube video.
+            user_id: The Convex user ID for fetching credentials.
+            max_results: The maximum number of comment threads to retrieve (up to 100).
 
         Returns:
-            str: Formatted string containing comments
+            A formatted string containing the fetched comments and their authors,
+            or an error message string if fetching fails.
         """
         try:
-            # Extract video ID
             video_id = self._extract_video_id(url)
             if not video_id:
-                return "Error: Invalid YouTube URL"
+                return "Error: Invalid YouTube URL provided."
 
-            # Get authenticated credentials
             credentials = self._get_youtube_credentials(user_id)
-            # Build the YouTube Data API client
             youtube = build("youtube", "v3", credentials=credentials)
 
-            # Get comments
             request = youtube.commentThreads().list(
                 part="snippet",
                 videoId=video_id,
-                maxResults=min(max_results, 100),  # API limit is 100
-                order="relevance"  # Sort by relevance
+                maxResults=min(max_results, 100),
+                order="relevance"
             )
             response = request.execute()
 
-            # Format comments
-            comments = []
+            comments_list = []
             for item in response.get("items", []):
-                comment = item["snippet"]["topLevelComment"]["snippet"]
-                author = comment.get("authorDisplayName", "Anonymous")
-                text = comment["textDisplay"]
-                comments.append(f"{author}: {text}")
+                comment_snippet = item.get("snippet", {}).get("topLevelComment", {}).get("snippet", {})
+                author = comment_snippet.get("authorDisplayName", "Anonymous")
+                text = comment_snippet.get("textDisplay", "")
+                comments_list.append(f"{author}: {text}")
 
-            # Build response string
-            response = f"Found {len(comments)} comments for video {url}\n\n"
-            response += "\n".join(comments)
+            if not comments_list:
+                 return f"No comments found for video {url} (or comments are disabled)."
 
-            return response
+            result_str = f"Found {len(comments_list)} comments for video {url}\n\n"
+            result_str += "\n".join(comments_list)
+            return result_str
 
+        except HttpError as e:
+            error_details = json.loads(e.content.decode())
+            error_message = error_details.get("error", {}).get("message", str(e))
+            logger.error(f"API Error getting YouTube comments for {url}: {error_message}")
+            return f"Error fetching comments: {error_message}"
         except Exception as e:
-            logger.error(f"Error getting YouTube comments: {str(e)}")
-            return f"Error: {str(e)}"
+            logger.error(f"Error getting YouTube comments for {url}: {str(e)}")
+            # Catch potential credential errors from _get_youtube_credentials
+            return f"Error fetching comments: {str(e)}"
 
     def get_captions(self, url: str, user_id: str) -> str:
         """
-        Get captions (subtitles) from a YouTube video using the official API.
-        Prioritizes English captions ('en') if available, otherwise fetches the first available track.
-        Returns captions in SRT format.
+        Fetches captions (subtitles) for a YouTube video using the Data API v3.
+
+        Prioritizes English ('en') captions if available, otherwise fetches the
+        first available caption track. Returns captions in SRT format.
 
         Args:
-            url (str): YouTube video URL
-            user_id (str): The user's ID in our system
+            url: The URL of the YouTube video.
+            user_id: The Convex user ID for fetching credentials.
 
         Returns:
-            str: Caption content in SRT format, or an error message.
+            A string containing the caption content in SRT format, prefixed with
+            metadata, or an error message string if fetching fails or no captions
+            are available/enabled.
         """
         try:
-            # Extract video ID
             video_id = self._extract_video_id(url)
             if not video_id:
-                return "Error: Invalid YouTube URL"
+                return "Error: Invalid YouTube URL provided."
 
-            # Get authenticated credentials
             credentials = self._get_youtube_credentials(user_id)
-            # Build the YouTube Data API client
             youtube = build("youtube", "v3", credentials=credentials)
 
-            # List available caption tracks
             list_request = youtube.captions().list(
                 part="snippet",
                 videoId=video_id
@@ -168,100 +198,98 @@ class YoutubeToolkit(Toolkit):
             list_response = list_request.execute()
 
             caption_id = None
+            caption_lang = None
             items = list_response.get("items", [])
 
-            # Prioritize English captions
             for item in items:
-                if item["snippet"]["language"] == "en":
-                    caption_id = item["id"]
+                lang = item.get("snippet", {}).get("language")
+                if lang == "en":
+                    caption_id = item.get("id")
+                    caption_lang = lang
                     break
 
-            # If no English captions, take the first available one
             if not caption_id and items:
-                caption_id = items[0]["id"]
+                first_item = items[0]
+                caption_id = first_item.get("id")
+                caption_lang = first_item.get("snippet", {}).get("language", "unknown")
 
             if not caption_id:
                 return f"No captions found for video {url}"
 
-            # Download the selected caption track in SRT format
             download_request = youtube.captions().download(
                 id=caption_id,
-                tfmt="srt"  # Specify SRT format
+                tfmt="srt"
             )
-            # Note: download() returns the raw caption content directly, not JSON
             caption_content = download_request.execute()
 
-            # The response from download() is bytes, decode it to string
             if isinstance(caption_content, bytes):
                  caption_content = caption_content.decode('utf-8')
 
-            return f"Captions for video {url} (SRT format):\n\n{caption_content}"
+            return f"Captions for video {url} (Language: {caption_lang}, Format: SRT):\n\n{caption_content}"
 
-        except Exception as e:
-            # Check for specific API errors if needed, e.g., captions disabled
-            error_message = str(e)
+        except HttpError as e:
+            error_details = json.loads(e.content.decode())
+            error_message = error_details.get("error", {}).get("message", str(e))
             if "captions are disabled" in error_message.lower():
                  return f"Captions are disabled for video {url}"
-            logger.error(f"Error getting YouTube captions for {url}: {error_message}")
+            logger.error(f"API Error getting YouTube captions for {url}: {error_message}")
             return f"Error fetching captions: {error_message}"
+        except Exception as e:
+            logger.error(f"Error getting YouTube captions for {url}: {str(e)}")
+            return f"Error fetching captions: {str(e)}"
 
 
     def get_video_analytics(self, url: str, user_id: str) -> str:
         """
-        Get basic video analytics (views, likes, comments, etc.) for a YouTube video
-        using the YouTube Analytics API. Fetches data for the video's lifetime.
+        Fetches detailed private video analytics using the YouTube Analytics API v2.
+
+        Retrieves lifetime statistics (views, likes, dislikes, comments, shares,
+        watch time, average view duration) for a specific video.
 
         Args:
-            url (str): YouTube video URL
-            user_id (str): The user's ID in our system
+            url: The URL of the YouTube video.
+            user_id: The Convex user ID for fetching credentials. This user MUST
+                     have granted the 'yt-analytics.readonly' scope and have
+                     permission to view analytics for the video (e.g., be the owner).
 
         Returns:
-            str: Formatted string containing video analytics, or an error message.
+            A formatted string summarizing the video's lifetime analytics, or an
+            error message string if fetching fails (e.g., due to permissions,
+            lack of data, or API errors).
         """
         try:
-            # Extract video ID
             video_id = self._extract_video_id(url)
             if not video_id:
-                return "Error: Invalid YouTube URL"
+                return "Error: Invalid YouTube URL provided."
 
-            # Get authenticated credentials
-            # Note: Ensure the user granted the 'https://www.googleapis.com/auth/yt-analytics.readonly' scope.
             credentials = self._get_youtube_credentials(user_id)
-
-            # Build the YouTube Analytics API client
             youtube_analytics = build("youtubeAnalytics", "v2", credentials=credentials)
 
-            # Define the date range for the report (lifetime)
-            # YouTube Analytics API requires start and end dates.
-            # Using YouTube's launch date as a proxy for the start of time.
-            start_date = "2005-02-14"
-            end_date = datetime.utcnow().strftime('%Y-%m-%d')
+            start_date = "2005-02-14" # YouTube launch date as a proxy for start
+            end_date = datetime.now(timezone.utc).strftime('%Y-%m-%d')
 
-            # Define the metrics to retrieve
             metrics = "views,comments,likes,dislikes,shares,estimatedMinutesWatched,averageViewDuration"
-            # Note: subscribersGained/Lost are channel metrics, not video specific in this basic report.
-            # Revenue metrics require 'yt-analytics-monetary.readonly' scope.
 
-            # Query the Analytics API
             request = youtube_analytics.reports().query(
-                ids="channel==MINE", # Required, even when filtering by video
+                ids="channel==MINE", # Required by API, filters apply below
                 startDate=start_date,
                 endDate=end_date,
                 metrics=metrics,
-                filters=f"video=={video_id}" # Filter by the specific video ID
-                # dimensions can be added here if needed, e.g., 'day'
+                filters=f"video=={video_id}"
             )
             response = request.execute()
 
-            # Format the results
             result_str = f"Analytics for video {url} (Lifetime):\n\n"
             headers = [header['name'] for header in response.get('columnHeaders', [])]
             rows = response.get('rows', [])
 
             if not rows:
-                return f"No analytics data found for video {url}. This might be due to permissions, processing time, or the video having no views."
+                # Provide more context for why data might be missing
+                return (f"No analytics data found for video {url}. "
+                        f"Possible reasons: video has no views, data is still processing, "
+                        f"or the authenticated user ({user_id}) lacks permissions "
+                        f"for this video's analytics.")
 
-            # Assuming one row for lifetime stats when no dimensions are used
             data_row = rows[0]
             analytics_data = dict(zip(headers, data_row))
 
@@ -271,7 +299,7 @@ class YoutubeToolkit(Toolkit):
             result_str += f"- Comments: {analytics_data.get('comments', 'N/A')}\n"
             result_str += f"- Shares: {analytics_data.get('shares', 'N/A')}\n"
             result_str += f"- Estimated Minutes Watched: {analytics_data.get('estimatedMinutesWatched', 'N/A')}\n"
-            # Format averageViewDuration (seconds) into minutes:seconds
+
             avg_duration_sec = analytics_data.get('averageViewDuration', 0)
             avg_duration_min_sec = f"{int(avg_duration_sec // 60)}:{int(avg_duration_sec % 60):02d}" if avg_duration_sec else "N/A"
             result_str += f"- Average View Duration: {avg_duration_min_sec}\n"
@@ -281,11 +309,17 @@ class YoutubeToolkit(Toolkit):
         except HttpError as e:
             error_details = json.loads(e.content.decode())
             error_message = error_details.get("error", {}).get("message", str(e))
-            # Check for common errors like insufficient permissions
-            if e.resp.status == 403:
-                 error_message = f"Permission denied. Ensure the user granted the YouTube Analytics scope. Original error: {error_message}"
-            elif "channel==MINE" in error_message: # Heuristic for common setup issue
-                 error_message = f"Analytics query failed. Ensure the authenticated user owns the channel or has analytics access. Original error: {error_message}"
+            status_code = e.resp.status
+            if status_code == 403:
+                 error_message = (f"Permission denied (403). Ensure user {user_id} granted the "
+                                  f"'yt-analytics.readonly' scope and has access to this video's analytics. "
+                                  f"Original error: {error_message}")
+            elif status_code == 400 and "channel==MINE" in error_message:
+                 error_message = (f"Bad Request (400). Often indicates the authenticated user ({user_id}) "
+                                  f"does not own the channel associated with the video. "
+                                  f"Original error: {error_message}")
+            else:
+                 error_message = f"API Error ({status_code}): {error_message}"
 
             logger.error(f"Error getting YouTube analytics for {url}: {error_message}")
             return f"Error fetching analytics: {error_message}"
@@ -294,53 +328,209 @@ class YoutubeToolkit(Toolkit):
             return f"Error fetching analytics: {str(e)}"
 
 
-    def test_toolkit(self) -> Dict[str, Any]:
+    def get_public_video_stats(self, url: str, user_id: str) -> str:
         """
-        Test function to verify the YouTube comment toolkit is working correctly.
-        
+        Fetches publicly available video statistics using the YouTube Data API v3.
+
+        Retrieves view count, like count, and comment count. Note that like and
+        comment counts may be hidden by the video creator. Requires only the
+        'youtube.force-ssl' or 'youtube.readonly' scope.
+
+        Args:
+            url: The URL of the YouTube video.
+            user_id: The Convex user ID for fetching credentials.
+
         Returns:
-            Dict[str, Any]: Test results
+            A formatted string containing the public video statistics (view, like,
+            comment counts) and the video title, or an error message string if
+            fetching fails or the video is not found/available.
         """
         try:
-            test_url = "https://youtu.be/it71ifbWUuQ"
-            test_user_id = "test_user"  # Replace with a real test user ID
-            logger.info(f"Testing YouTube comment toolkit with URL: {test_url}")
-            
-            comments_str = self.get_comments(test_url, test_user_id)
-            
-            result = {
-                "status": "success",
-                "message": "Successfully retrieved comments",
-                "comments": comments_str,
-                "sample_size": comments_str.count("\n")  # Count number of comments
-            }
-            logger.info("YouTube comment toolkit test completed successfully")
-            
+            video_id = self._extract_video_id(url)
+            if not video_id:
+                return "Error: Invalid YouTube URL provided."
+
+            credentials = self._get_youtube_credentials(user_id)
+            youtube = build("youtube", "v3", credentials=credentials)
+
+            request = youtube.videos().list(
+                part="statistics,snippet", # snippet for title
+                id=video_id
+            )
+            response = request.execute()
+
+            items = response.get("items", [])
+            if not items:
+                return f"Error: Video not found or unavailable (ID: {video_id})"
+
+            video_item = items[0]
+            stats = video_item.get("statistics", {})
+            snippet = video_item.get("snippet", {})
+            title = snippet.get("title", "N/A")
+
+            result_str = f"Public Stats for video '{title}' ({url}):\n\n"
+            result_str += f"- View Count: {stats.get('viewCount', 'N/A')}\n"
+            result_str += f"- Like Count: {stats.get('likeCount', 'N/A (or hidden)')}\n"
+            result_str += f"- Comment Count: {stats.get('commentCount', 'N/A (or disabled)')}\n"
+
+            return result_str
+
+        except HttpError as e:
+            error_details = json.loads(e.content.decode())
+            error_message = error_details.get("error", {}).get("message", str(e))
+            logger.error(f"API Error getting YouTube public video stats for {url}: {error_message}")
+            return f"Error fetching public video stats: {error_message}"
         except Exception as e:
-            result = {
-                "status": "error",
-                "message": f"Error during testing: {str(e)}",
-                "comments": None,
-                "sample_size": 0
-            }
-            logger.error(f"YouTube comment toolkit test failed: {str(e)}")
-            
-        return result
+            logger.error(f"Error getting YouTube public video stats for {url}: {str(e)}")
+            return f"Error fetching public video stats: {str(e)}"
+
+    def test_toolkit(self, user_id: str) -> Dict[str, Any]:
+        """
+        Runs a series of tests against the toolkit's public methods.
+
+        Uses a predefined test video URL and the provided user_id to call
+        get_comments, get_captions, get_public_video_stats, and get_video_analytics.
+        Logs results and returns a summary dictionary.
+
+        Args:
+            user_id: The Convex user ID with linked YouTube credentials to use for testing.
+
+        Returns:
+            A dictionary containing the test results, including overall status
+            and details for each function call.
+        """
+        # Consider making the test URL configurable or using multiple URLs
+        test_url = "https://www.youtube.com/watch?v=hWpUNxVcpWk"
+        logger.info(f"Starting YouTube toolkit test for user: {user_id} with URL: {test_url}")
+
+        results = {
+            "user_id": user_id,
+            "test_url": test_url,
+            "status": "error", # Default to error until success is proven
+            "details": {}
+        }
+        success_count = 0
+        test_count = 0
+
+        # --- Test get_comments ---
+        test_count += 1
+        try:
+            logger.info("Testing get_comments...")
+            comments_str = self.get_comments(test_url, user_id, max_results=5)
+            if "Error fetching comments:" in comments_str:
+                 raise RuntimeError(comments_str) # Treat returned errors as exceptions here
+            results["details"]["get_comments"] = {"status": "success", "output_preview": comments_str[:200] + "..."}
+            logger.info("get_comments test successful.")
+            success_count += 1
+        except Exception as e:
+            error_msg = f"get_comments failed: {str(e)}"
+            results["details"]["get_comments"] = {"status": "error", "message": error_msg}
+            logger.error(error_msg)
+
+        # --- Test get_captions ---
+        test_count += 1
+        try:
+            logger.info("Testing get_captions...")
+            captions_str = self.get_captions(test_url, user_id)
+            if "Error fetching captions:" in captions_str or "No captions found" in captions_str or "Captions are disabled" in captions_str:
+                 # Treat known non-error but non-success states appropriately
+                 if "No captions found" in captions_str or "Captions are disabled" in captions_str:
+                     results["details"]["get_captions"] = {"status": "warning", "message": captions_str, "output_preview": ""}
+                     logger.warning(f"get_captions test completed: {captions_str}")
+                 else: # Actual error
+                     raise RuntimeError(captions_str)
+            else:
+                results["details"]["get_captions"] = {"status": "success", "output_preview": captions_str[:200] + "..."}
+                logger.info("get_captions test successful.")
+                success_count += 1
+        except Exception as e:
+            error_msg = f"get_captions failed: {str(e)}"
+            results["details"]["get_captions"] = {"status": "error", "message": error_msg}
+            logger.error(error_msg)
+
+        # --- Test get_public_video_stats ---
+        test_count += 1
+        try:
+            logger.info("Testing get_public_video_stats...")
+            stats_str = self.get_public_video_stats(test_url, user_id)
+            if "Error fetching public video stats:" in stats_str or "Error: Video not found" in stats_str:
+                 raise RuntimeError(stats_str)
+            results["details"]["get_public_video_stats"] = {"status": "success", "output": stats_str}
+            logger.info("get_public_video_stats test successful.")
+            success_count += 1
+        except Exception as e:
+            error_msg = f"get_public_video_stats failed: {str(e)}"
+            results["details"]["get_public_video_stats"] = {"status": "error", "message": error_msg}
+            logger.error(error_msg)
+
+        # --- Test get_video_analytics ---
+        test_count += 1
+        try:
+            logger.info("Testing get_video_analytics (may require ownership/permissions)...")
+            analytics_str = self.get_video_analytics(test_url, user_id)
+            # Check for expected non-success messages (permissions, no data) vs actual errors
+            if "Error fetching analytics:" in analytics_str or "No analytics data found" in analytics_str:
+                 status = "warning"
+                 message = "Analytics API returned expected non-success message (likely permission/ownership issue or no data)."
+                 logger.warning(f"get_video_analytics test completed: {message} Output: {analytics_str}")
+                 # Don't increment success_count for warnings, but don't mark as outright error unless it's unexpected
+            else:
+                 status = "success"
+                 message = "Analytics data retrieved successfully."
+                 logger.info("get_video_analytics test successful.")
+                 success_count += 1 # Count actual success
+            results["details"]["get_video_analytics"] = {"status": status, "message": message, "output": analytics_str}
+
+        except Exception as e:
+            # This catches errors during the call itself (e.g., credential failure)
+            error_msg = f"get_video_analytics failed: {str(e)}"
+            results["details"]["get_video_analytics"] = {"status": "error", "message": error_msg}
+            logger.error(error_msg)
+
+
+        # Determine overall status
+        if success_count == test_count:
+            results["status"] = "success"
+        elif success_count > 0 or any(d.get("status") == "warning" for d in results["details"].values()):
+             # Consider partial success if at least one worked OR if there were only warnings/successes
+             results["status"] = "partial"
+        else:
+            results["status"] = "error" # Only errors occurred
+
+        logger.info(f"YouTube toolkit test completed. Overall status: {results['status']} ({success_count}/{test_count} successful, {len(results['details']) - success_count - list(results['details'].values()).count({'status': 'error'})} warnings)")
+
+        return results
 
 if __name__ == "__main__":
-    # Initialize the toolkit
+    # Hardcoded user ID for simplified testing via direct script execution
+    test_user_id = "jK1kZhEM1ATjSiF9HPRPoM2Zhdu1"
+
+    print(f"Initializing YouTube Toolkit...")
     toolkit = YoutubeToolkit()
-    
-    # Run the test
-    print("Running YouTube Comment Toolkit Test...")
-    test_results = toolkit.test_toolkit()
-    
-    # Pretty print the results
-    print("\nTest Results:")
-    print(f"Status: {test_results['status']}")
-    print(f"Message: {test_results['message']}")
-    print(f"Number of comments found: {test_results['sample_size']}")
-    
-    if test_results['comments']:
-        print("\nComments:")
-        print(test_results['comments'])
+
+    print(f"\nRunning YouTube Toolkit Test for hardcoded user: {test_user_id}...")
+    test_results = toolkit.test_toolkit(user_id=test_user_id)
+
+    # --- Pretty Print Test Results ---
+    print("\n--- YouTube Toolkit Test Results ---")
+    print(f"Overall Status: {test_results['status']}")
+    print(f"User ID Tested: {test_results['user_id']}")
+    print(f"Test Video URL: {test_results['test_url']}")
+    print("\nFunction Call Details:")
+    print("----------------------------------------")
+    for func_name, detail in test_results['details'].items():
+        print(f"  Function: {func_name}")
+        print(f"    Status: {detail['status'].upper()}")
+        if "message" in detail and detail["message"]:
+            print(f"    Message: {detail['message']}")
+        if "output_preview" in detail and detail["output_preview"]:
+            print(f"    Output Preview: {detail['output_preview']}")
+        if "output" in detail and detail["output"]:
+             # Indent multi-line output for clarity
+             output_lines = detail['output'].splitlines()
+             print(f"    Output:")
+             for line in output_lines:
+                 print(f"      {line}")
+        print("----------------------------------------")
+
+    print("Test finished.")

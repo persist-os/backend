@@ -161,30 +161,66 @@ def run_youtube_agent(video_url: str, user_id: str = "jK1kZhEM1ATjSiF9HPRPoM2Zhd
 
     # --- 1. Fetch Data ---
     print("\n--- 📊 Fetching YouTube Data ---")
-    comments, captions, analytics = "No comments found or error.", "No captions found or error.", "No analytics found or error."
+    # Initialize variables for all data points
+    comments, captions, analytics, public_stats = (
+        "No comments found or error.",
+        "No captions found or error.",
+        "No analytics found or error.",
+        "No public stats found or error."
+    )
     try:
         # Fetch comments
         print("Fetching comments...")
-        comments = youtube_toolkit.get_comments(url=video_url, user_id=user_id, max_results=50)
-        print(f"Comments fetched (first 100 chars): {comments[:100]}...")
+        # Add specific error handling for scope issues if desired, otherwise keep general
+        try:
+            comments = youtube_toolkit.get_comments(url=video_url, user_id=user_id, max_results=50)
+            print(f"Comments fetched (first 100 chars): {comments[:100]}...")
+        except Exception as e:
+            error_str = str(e)
+            print(f"❌ Error fetching comments: {error_str}")
+            comments = f"Error fetching comments: {error_str}" # Store error message
 
         # Fetch captions
         print("Fetching captions...")
-        captions = youtube_toolkit.get_captions(url=video_url, user_id=user_id)
-        print(f"Captions fetched (first 100 chars): {captions[:100]}...")
+        try:
+            captions = youtube_toolkit.get_captions(url=video_url, user_id=user_id)
+            print(f"Captions fetched (first 100 chars): {captions[:100]}...")
+        except Exception as e:
+            error_str = str(e)
+            print(f"❌ Error fetching captions: {error_str}")
+            captions = f"Error fetching captions: {error_str}" # Store error message
 
-        # Fetch analytics
-        print("Fetching analytics...")
-        analytics = youtube_toolkit.get_video_analytics(url=video_url, user_id=user_id)
-        print(f"Analytics fetched: {analytics}")
+        # Fetch detailed private analytics (requires yt-analytics.readonly scope and ownership)
+        print("Fetching detailed analytics (Analytics API)...")
+        try:
+            analytics = youtube_toolkit.get_video_analytics(url=video_url, user_id=user_id)
+            print(f"Detailed analytics fetched: {analytics}")
+        except Exception as e:
+            error_str = str(e)
+            print(f"❌ Error fetching detailed analytics: {error_str}")
+            analytics = f"Error fetching detailed analytics: {error_str}" # Store error message
+
+        # Fetch public video statistics (Data API)
+        print("Fetching public video stats (Data API)...")
+        try:
+            public_stats = youtube_toolkit.get_public_video_stats(url=video_url, user_id=user_id)
+            print(f"Public stats fetched: {public_stats}")
+        except Exception as e:
+            error_str = str(e)
+            print(f"❌ Error fetching public stats: {error_str}")
+            public_stats = f"Error fetching public stats: {error_str}" # Store error message
+
 
         print("✅ Data fetching complete.")
 
-    except Exception as data_error:
-        print(f"❌ Error fetching YouTube data: {data_error}")
-        # Decide if you want to proceed with partial data or return an error
-        # For now, we'll proceed with whatever data was fetched before the error
-        # The default error strings for comments/captions/analytics will be used if fetching failed
+    except Exception as data_error: # Catch potential errors in the overall try block if needed
+        print(f"❌ An unexpected error occurred during data fetching setup: {data_error}")
+        # Ensure default error strings are used if something goes wrong before individual fetches
+        comments = comments if comments != "No comments found or error." else f"Error: {str(data_error)}"
+        captions = captions if captions != "No captions found or error." else f"Error: {str(data_error)}"
+        analytics = analytics if analytics != "No analytics found or error." else f"Error: {str(data_error)}"
+        public_stats = public_stats if public_stats != "No public stats found or error." else f"Error: {str(data_error)}"
+
 
     print("--------------------------------\n")
 
@@ -192,7 +228,10 @@ def run_youtube_agent(video_url: str, user_id: str = "jK1kZhEM1ATjSiF9HPRPoM2Zhd
     agent_input = f"""Analyze the YouTube video based on the provided data.
 Video URL: {video_url}
 
-Video Analytics Data:
+Public Video Statistics (Data API):
+{public_stats}
+
+Detailed Private Analytics (Analytics API - if available/authorized):
 {analytics}
 
 Video Captions/Transcript:

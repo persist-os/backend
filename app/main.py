@@ -6,16 +6,9 @@ from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import uvicorn
-from app.routes import chat, content, ig_api, smart_note
+from app.routes import chat, content, smart_note, ig_api, youtube # Import the new youtube router
 from app.docs_config import custom_openapi
 
-import weave
-
-# --- Initialize Weave for Monitoring ---
-try:
-    weave.init("content-backend")
-except Exception as e:
-    logging.warning(f"Failed to initialize Weave monitoring: {e}")
 
 # --- Log Capturing Setup ---
 log_queue = queue.Queue()
@@ -51,6 +44,8 @@ app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(content.router, prefix="/api/v1", tags=["Content"])
 app.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
 app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
+# Add prefix and tags here if desired
+app.include_router(youtube.router, prefix="/api/v1", tags=["YouTube Analysis"])
 
 # Get the absolute path to the static directory
 static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
