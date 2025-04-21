@@ -13,17 +13,16 @@ from agno.tools.crawl4ai import Crawl4aiTools
 
 from app.utility import load_prompt
 from typing import List, Optional
-from app.youtube_comment_toolkit import YouTubeCommentTools
+from app.youtube_toolkit import YoutubeToolkit
 from pydantic import BaseModel
 from app.convex_toolkit import ConvexToolkit
 
 from pydantic import BaseModel, Field
 from typing import List, Optional
 
-from youtube import youtube_agent
 
 convex_toolkit = ConvexToolkit()
-youtube_comment_toolkit = YouTubeCommentTools()
+youtube_comment_toolkit = YoutubeToolkit()
 
 
 from pydantic import BaseModel

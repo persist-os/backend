@@ -1,10 +1,11 @@
 import os
+import time
 from typing import Dict, Any
 import requests
 from agno.utils.log import logger
 from app.config import CONVEX_HTTP_URL
 
-CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
+
 
 def format_api_response(success: bool, data: Any = None, error: str = None) -> Dict[str, Any]:
     """
@@ -31,18 +32,29 @@ def format_api_response(success: bool, data: Any = None, error: str = None) -> D
             "message": f"Error: {error}"
         }
 
-def call_convex_api(path: str, method: str = "GET", args: Dict[str, Any] = None) -> Dict[str, Any]:
+def call_convex_api(
+    path: str, 
+    method: str = "GET", 
+    args: Dict[str, Any] = None,
+    timeout: int = 30,
+    max_retries: int = 3,
+    retry_delay: int = 2
+) -> Dict[str, Any]:
     """
-    Generic function to call any Convex API endpoint.
+    Generic function to call any Convex API endpoint with retry logic.
     
     Args:
         path (str): The API endpoint path
         method (str): The HTTP method to use (GET, POST, PUT, DELETE)
         args (Dict[str, Any]): The arguments to send (as query params for GET, as JSON body for others)
+        timeout (int): Request timeout in seconds
+        max_retries (int): Maximum number of retry attempts for transient errors
+        retry_delay (int): Delay between retries in seconds
     
     Returns:
         Dict[str, Any]: The JSON response from the API or an error dict
     """
+
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
     
@@ -51,33 +63,61 @@ def call_convex_api(path: str, method: str = "GET", args: Dict[str, Any] = None)
         
     headers = {"accept": "application/json"}
     
-    try:
-        # Remove any leading slashes from the path
-        path = path.lstrip('/')
-        
-        # Construct the full URL by joining the base URL and path
-        full_url = f"{CONVEX_HTTP_URL.rstrip('/')}/{path}"
-        
-        logger.info(f"Calling Convex API at {full_url} with method {method}")
-        
-        if method.upper() == "GET":
-            response = requests.get(full_url, headers=headers, params=args)
-        else:
-            response = requests.request(
-                method=method.upper(),
-                url=full_url,
-                headers=headers,
-                json=args
-            )
-        
-        if response.status_code == 200:
-            return format_api_response(True, data=response.json())
-        else:
-            error_msg = f"Request failed with status code {response.status_code}: {response.text}"
-            logger.error(error_msg)
-            return format_api_response(False, error=error_msg)
+    # Remove any leading slashes from the path
+    path = path.lstrip('/')
+    
+    # Construct the full URL by joining the base URL and path
+    full_url = f"{CONVEX_HTTP_URL.rstrip('/')}/{path}"
+    
+    logger.info(f"Calling Convex API at {full_url} with method {method}")
+    
+    attempts = 0
+    last_error = None
+    
+    while attempts < max_retries:
+        attempts += 1
+        try:
+            if method.upper() == "GET":
+                response = requests.get(
+                    full_url, 
+                    headers=headers, 
+                    params=args, 
+                    timeout=timeout
+                )
+            else:
+                response = requests.request(
+                    method=method.upper(),
+                    url=full_url,
+                    headers=headers,
+                    json=args,
+                    timeout=timeout
+                )
             
-    except Exception as e:
-        error_msg = f"Error calling Convex API: {str(e)}"
-        logger.error(error_msg)
-        return format_api_response(False, error=error_msg) 
+            if response.status_code == 200:
+                return format_api_response(True, data=response.json())
+            
+            # Don't retry for client errors (4xx) except 429 (rate limiting)
+            if 400 <= response.status_code < 500 and response.status_code != 429:
+                error_msg = f"Request failed with status code {response.status_code}: {response.text}"
+                logger.error(error_msg)
+                return format_api_response(False, error=error_msg)
+                
+            # For 5xx server errors and 429 rate limiting, retry
+            last_error = f"Request failed with status code {response.status_code}: {response.text}"
+            
+        except requests.exceptions.Timeout:
+            last_error = f"Request timed out after {timeout} seconds"
+        except requests.exceptions.ConnectionError:
+            last_error = "Connection error, unable to reach the server"
+        except Exception as e:
+            last_error = f"Error calling Convex API: {str(e)}"
+        
+        # Log the retry attempt
+        if attempts < max_retries:
+            logger.warning(f"Attempt {attempts} failed: {last_error}. Retrying in {retry_delay} seconds...")
+            time.sleep(retry_delay)
+        else:
+            logger.error(f"All {max_retries} attempts failed. Last error: {last_error}")
+            
+    # If we've exhausted all retries, return the error
+    return format_api_response(False, error=last_error) 

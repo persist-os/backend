@@ -10,7 +10,7 @@ from agno.tools.googlesearch import GoogleSearchTools
 
 from app.config import OPENAI_API_KEY, OPENAI_API_BASE
 from app.utility import load_prompt
-from app.youtube_comment_toolkit import YouTubeCommentTools
+from app.youtube_toolkit import YoutubeToolkit
 from app.convex_toolkit import ConvexToolkit
 from app.models.smart_note import (
     SmartNotesResponse,
@@ -26,7 +26,7 @@ from agno.models.azure import AzureOpenAI
 
 # Initialize toolkits
 convex_toolkit = ConvexToolkit()
-youtube_comment_toolkit = YouTubeCommentTools()
+youtube_comment_toolkit = YoutubeToolkit()
 
 def load_prompts():
     """Load the required prompts for all agents."""
@@ -188,11 +188,11 @@ def print_section_header(title):
 def safe_json_dumps(obj, field_name="unknown"):
     """
     Safely convert an object to a JSON string with detailed error reporting.
-    
+
     Args:
         obj: Object to convert to JSON
         field_name: Name of the field for error reporting
-    
+
     Returns:
         JSON string or empty JSON object string on error
     """
@@ -200,7 +200,7 @@ def safe_json_dumps(obj, field_name="unknown"):
         if obj is None:
             print(f"Warning: {field_name} is None")
             return "{}"
-            
+
         if isinstance(obj, str):
             # Handle potential nested JSON strings
             try:
@@ -222,7 +222,7 @@ def safe_json_dumps(obj, field_name="unknown"):
             except json.JSONDecodeError as e:
                 print(f"Warning: Invalid JSON string in {field_name}: {str(e)}")
                 return "{}"
-        
+
         if isinstance(obj, dict):
             try:
                 # Ensure all values are JSON serializable
@@ -230,7 +230,7 @@ def safe_json_dumps(obj, field_name="unknown"):
             except TypeError as e:
                 print(f"Warning: Dict in {field_name} contains non-serializable values: {str(e)}")
                 return "{}"
-            
+
         if hasattr(obj, "model_dump"):
             try:
                 dump = obj.model_dump()
@@ -242,7 +242,7 @@ def safe_json_dumps(obj, field_name="unknown"):
             except Exception as e:
                 print(f"Warning: Error in model_dump() for {field_name}: {str(e)}")
                 return "{}"
-            
+
         print(f"Warning: Unexpected type for {field_name}: {type(obj)}")
         return "{}"
     except Exception as e:
@@ -252,11 +252,11 @@ def safe_json_dumps(obj, field_name="unknown"):
 def safe_get_recommendations(strategy_dict, field_name="unknown"):
     """
     Safely get recommendations from a strategy dictionary with error reporting.
-    
+
     Args:
         strategy_dict: Dictionary or JSON string containing recommendations
         field_name: Name of the field for error reporting
-    
+
     Returns:
         List of recommendations or empty list on error
     """
@@ -264,23 +264,23 @@ def safe_get_recommendations(strategy_dict, field_name="unknown"):
         if strategy_dict is None:
             print(f"Warning: {field_name} is None")
             return []
-            
+
         if isinstance(strategy_dict, str):
             try:
                 strategy_dict = json.loads(strategy_dict)
             except json.JSONDecodeError as e:
                 print(f"Warning: Invalid JSON in {field_name}: {str(e)}")
                 return []
-                
+
         if not isinstance(strategy_dict, dict):
             print(f"Warning: Expected dict for {field_name}, got {type(strategy_dict)}")
             return []
-            
+
         recommendations = strategy_dict.get("recommendations", [])
         if not isinstance(recommendations, list):
             print(f"Warning: Recommendations in {field_name} is not a list, got {type(recommendations)}")
             return []
-            
+
         return recommendations
     except Exception as e:
         print(f"Warning: Error processing recommendations in {field_name}: {str(e)}")
@@ -335,36 +335,36 @@ def process_note(note: str, user_id: str) -> SmartNotesResponse:
     try:
         # Get user info from Convex
         user_info = convex_toolkit.get_creator_by_id(user_id)
-        
+
         # Load all required prompts
         prompts = load_prompts()
-        
+
         # Create all specialized agents with user info context
         categorization_agent = create_categorization_agent(prompts, user_info)
         platform_agent = create_platform_optimization_agent(prompts, user_info)
         production_agent = create_production_planning_agent(prompts, user_info)
         monetization_agent = create_monetization_agent(prompts, user_info)
         references_agent = create_references_agent(prompts, user_info)
-        
+
         # Run each agent in sequence
         print("\nRunning Categorization Analysis...")
         categorization_message = f"Note: {note}"
         categorization_result = categorization_agent.run(message=categorization_message).content
         print(f"✓ Categorization Analysis Complete")
-        
+
         print("\nRunning Platform Optimization...")
         platform_result = platform_agent.run(message=note).content
         print(f"✓ Platform Optimization Complete")
-        
+
         print("\nRunning Production Planning...")
         production_message = f"Note: {note}"
         production_result = production_agent.run(message=production_message).content
         print(f"✓ Production Planning Complete")
-        
+
         print("\nRunning Monetization Analysis...")
         monetization_result = monetization_agent.run(message=note).content
         print(f"✓ Monetization Analysis Complete")
-        
+
         # Generate references using all previous results
         print("\nGenerating AI References and Insights...")
         references_message = f"""Analyze the following agent outputs to generate data-driven insights:
@@ -396,14 +396,14 @@ Each insight should include specific numbers, timing recommendations, or platfor
 """
         references_result = references_agent.run(message=references_message).content
         print(f"✓ References Generation Complete")
-        
+
         # Convert Pydantic model outputs to dictionaries
         categorization_dict = categorization_result.model_dump() if hasattr(categorization_result, 'model_dump') else {}
         platform_dict = platform_result.model_dump() if hasattr(platform_result, 'model_dump') else {}
         production_dict = production_result.model_dump() if hasattr(production_result, 'model_dump') else {}
         monetization_dict = monetization_result.model_dump() if hasattr(monetization_result, 'model_dump') else {}
         references_dict = references_result.model_dump() if hasattr(references_result, 'model_dump') else {}
-        
+
         # Create final report combining all results
         final_report = {
             "contentStrategy": categorization_dict,
@@ -412,7 +412,7 @@ Each insight should include specific numbers, timing recommendations, or platfor
             "growthStrategy": monetization_dict,
             "recommendations": references_dict
         }
-        
+
         # Convert all results to JSON strings
         return SmartNotesResponse(
             status="success",
@@ -424,7 +424,7 @@ Each insight should include specific numbers, timing recommendations, or platfor
             references=json.dumps(references_dict),
             finalReport=json.dumps(final_report)
         )
-        
+
     except Exception as e:
         print(f"Error processing note: {str(e)}")
         # Return error response with empty JSON objects
@@ -443,7 +443,7 @@ def main():
     # Example usage
     note = "Example note content"
     user_id = "j973xtdbf2b11wd9f0b14hy5dx7bs3v0"
-    
+
     try:
         result = process_note(note, user_id)
         print(result)

@@ -10,7 +10,9 @@ from .api import (
     search_creators,
     get_creator_analytics,
     save_instagram_token,
-    get_instagram_token
+    get_instagram_token,
+    save_youtube_token,
+    get_youtube_token
 )
 from app.config import CONVEX_HTTP_URL
 
@@ -137,6 +139,8 @@ class ConvexToolkit(Toolkit):
         self.register(self.get_creator_analytics)
         self.register(self.save_instagram_token)
         self.register(self.get_instagram_token)
+        self.register(self.save_youtube_token)
+        self.register(self.get_youtube_token)
 
     def process_response(self, response: Union[str, Dict]) -> str:
         parsed = self.response_handler.parse_response(response)
@@ -263,5 +267,53 @@ class ConvexToolkit(Toolkit):
             user_id=user_id,
             start_time=start_time,
             end_time=end_time
+        )
+        return self.process_response(response)
+
+    def save_youtube_token(
+        self,
+        user_id: str,
+        youtube_id: str,
+        username: str,
+        access_token: str,
+        refresh_token: str,
+    ) -> str:
+        """
+        Save YouTube OAuth tokens to Convex.
+        
+        Args:
+            user_id (str): The user's ID in our system
+            youtube_id (str): The YouTube channel ID
+            username (str): The YouTube channel name
+            access_token (str): The OAuth access token
+            refresh_token (str): The OAuth refresh token
+            
+        Returns:
+            str: Response from Convex as a formatted string
+        """
+        response = save_youtube_token(
+            user_id=user_id,
+            youtube_id=youtube_id,
+            username=username,
+            access_token=access_token,
+            refresh_token=refresh_token,
+        )
+        return self.process_response(response)
+
+    def get_youtube_token(
+        self,
+        user_id: str,
+    ) -> str:
+        """
+        Get YouTube OAuth tokens from Convex.
+        
+        Args:
+            user_id (str): The user's ID in our system
+            
+        Returns:
+            str: Response containing the tokens as a formatted string
+        """
+        response = get_youtube_token(
+            user_id=user_id,
         )
         return self.process_response(response)

@@ -16,12 +16,12 @@ from agno.models.groq import Groq
 from agno.agent import Agent
 
 from app.utility import load_prompt
-from app.youtube_comment_toolkit import YouTubeCommentTools
+from app.youtube_toolkit import YoutubeToolkit
 from pydantic import BaseModel, Field
 from app.convex_toolkit import ConvexToolkit
 
 convex_toolkit = ConvexToolkit()
-youtube_comment_toolkit = YouTubeCommentTools()
+youtube_comment_toolkit = YoutubeToolkit()
 
 class PlatformStats(BaseModel):
     followers: int
