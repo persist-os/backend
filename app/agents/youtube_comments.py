@@ -133,16 +133,19 @@ def main():
     prompts = load_youtube_prompts()
     agent = create_youtube_comment_agent(prompts)
 
-    video_url = "https://youtu.be/I5ej-8Nf2Hc"
+    video_url = "https://youtu.be/mepmOKuUxdA"
     test_user_id = "jK1kZhEM1ATjSiF9HPRPoM2Zhdu1"  
     print(f"\nAnalyzing video: {video_url} for user: {test_user_id}")
 
     # Fetch comments using the updated toolkit method, which requires a user_id
     comments = youtube_toolkit.get_comments(url=video_url, user_id=test_user_id, max_results=50)
+    
+    captions = youtube_toolkit.get_captions(url=video_url, user_id=test_user_id)
+    print(f"\nCaptions: {captions}")
 
     try:
         agent.run(
-            f"Analyze these comments, return json: {comments}",
+            f"Analyze these comments and captions, return json: comments: {comments} and captions {captions}",
             stream=True,
 
         )

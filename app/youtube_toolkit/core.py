@@ -1,4 +1,5 @@
 import json
+import os # Import the os module
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -16,6 +17,7 @@ class YoutubeToolkit(Toolkit):
         super().__init__(name="youtube_toolkit")
         self.register(self.get_comments)
         self.register(self.test_toolkit)
+        self.register(self.get_captions) # Register the new function
 
     def _get_youtube_client(self, user_id: str):
         """
@@ -36,16 +38,27 @@ class YoutubeToolkit(Toolkit):
             error_message = token_response.get("message", "Unknown error") if token_response else "No response"
             raise ValueError(f"Failed to get YouTube tokens for user {user_id}: {error_message}")
 
-        token_data = token_response.get("data", {}) 
+        token_data = token_response.get("data", {})
 
-        # Create credentials from token data
+        # --- Start Edit (This is the necessary part based on the error) ---
+        # Retrieve client ID and secret from environment variables
+        client_id = os.environ.get("YOUTUBE_CLIENT_ID")
+        client_secret = os.environ.get("YOUTUBE_CLIENT_SECRET")
+
+        if not client_id or not client_secret:
+            raise ValueError("YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET environment variables must be set.")
+
+        # Create credentials from token data, including client_id and client_secret
         credentials = Credentials(
             token=token_data.get("accessToken"),
-            refresh_token=token_data.get("refreshToken"), 
-            token_uri="https://oauth2.googleapis.com/token",
-            scopes=["https://www.googleapis.com/auth/youtube.force-ssl"]
+            refresh_token=token_data.get("refreshToken"),
+            token_uri="https://oauth2.googleapis.com/token", # Standard Google token URI
+            client_id=client_id,             # Your application's client ID
+            client_secret=client_secret,     # Your application's client secret
+            scopes=["https://www.googleapis.com/auth/youtube.force-ssl"] # Ensure correct scopes
         )
-        
+        # --- End Edit ---
+
         # Build and return the YouTube client
         return build("youtube", "v3", credentials=credentials)
 
@@ -113,6 +126,74 @@ class YoutubeToolkit(Toolkit):
         except Exception as e:
             logger.error(f"Error getting YouTube comments: {str(e)}")
             return f"Error: {str(e)}"
+
+    def get_captions(self, url: str, user_id: str) -> str:
+        """
+        Get captions (subtitles) from a YouTube video using the official API.
+        Prioritizes English captions ('en') if available, otherwise fetches the first available track.
+        Returns captions in SRT format.
+
+        Args:
+            url (str): YouTube video URL
+            user_id (str): The user's ID in our system
+
+        Returns:
+            str: Caption content in SRT format, or an error message.
+        """
+        try:
+            # Extract video ID
+            video_id = self._extract_video_id(url)
+            if not video_id:
+                return "Error: Invalid YouTube URL"
+
+            # Get authenticated client
+            youtube = self._get_youtube_client(user_id)
+
+            # List available caption tracks
+            list_request = youtube.captions().list(
+                part="snippet",
+                videoId=video_id
+            )
+            list_response = list_request.execute()
+
+            caption_id = None
+            items = list_response.get("items", [])
+
+            # Prioritize English captions
+            for item in items:
+                if item["snippet"]["language"] == "en":
+                    caption_id = item["id"]
+                    break
+
+            # If no English captions, take the first available one
+            if not caption_id and items:
+                caption_id = items[0]["id"]
+
+            if not caption_id:
+                return f"No captions found for video {url}"
+
+            # Download the selected caption track in SRT format
+            download_request = youtube.captions().download(
+                id=caption_id,
+                tfmt="srt"  # Specify SRT format
+            )
+            # Note: download() returns the raw caption content directly, not JSON
+            caption_content = download_request.execute()
+
+            # The response from download() is bytes, decode it to string
+            if isinstance(caption_content, bytes):
+                 caption_content = caption_content.decode('utf-8')
+
+            return f"Captions for video {url} (SRT format):\n\n{caption_content}"
+
+        except Exception as e:
+            # Check for specific API errors if needed, e.g., captions disabled
+            error_message = str(e)
+            if "captions are disabled" in error_message.lower():
+                 return f"Captions are disabled for video {url}"
+            logger.error(f"Error getting YouTube captions for {url}: {error_message}")
+            return f"Error fetching captions: {error_message}"
+
 
     def test_toolkit(self) -> Dict[str, Any]:
         """
