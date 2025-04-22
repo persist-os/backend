@@ -2,47 +2,74 @@ import os
 from dotenv import load_dotenv
 
 def set_up():
-    """Loads environment variables from .env and returns them."""
+    """Loads environment variables from .env and returns them as a tuple."""
     load_dotenv()
 
-    # AI API Keys
-    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-
-    # API Endpoints
-    CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
-    OPENAI_API_BASE = os.getenv("OPENAI_API_BASE")
-
-    # Google Cloud Configuration
-    GOOGLE_PROJECT_ID = os.getenv("GOOGLE_PROJECT_ID")
-    GOOGLE_LOCATION = os.getenv("GOOGLE_LOCATION")
-
-    # Instagram Configuration
     INSTAGRAM_CLIENT_ID = os.getenv("INSTAGRAM_CLIENT_ID")
     INSTAGRAM_CLIENT_SECRET = os.getenv("INSTAGRAM_CLIENT_SECRET")
     INSTAGRAM_REDIRECT_URI = os.getenv("INSTAGRAM_REDIRECT_URI")
+    CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
+    GOOGLE_PROJECT_ID = os.getenv("GOOGLE_PROJECT_ID")
+    GOOGLE_LOCATION = os.getenv("GOOGLE_LOCATION")
+    GOOGLE_APPLICATION_CREDENTIALS = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+    YOUTUBE_CLIENT_ID = os.getenv("YOUTUBE_CLIENT_ID")
+    YOUTUBE_CLIENT_SECRET = os.getenv("YOUTUBE_CLIENT_SECRET")
+    GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID").replace('"','') if os.getenv("GOOGLE_CLIENT_ID") else None
+    GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET").replace('"','') if os.getenv("GOOGLE_CLIENT_SECRET") else None
+    REDIS_HOST = os.getenv("REDIS_HOST")
+    REDIS_PORT = os.getenv("REDIS_PORT")
+    RATE_LIMIT_REQUESTS = os.getenv("RATE_LIMIT_REQUESTS")
+    RATE_LIMIT_WINDOW_MINUTES = os.getenv("RATE_LIMIT_WINDOW_MINUTES")
+
+    # Add defaults for compatibility if needed by your codebase
+    PUBLIC_ROUTE_PREFIXES = ["/public", "/health"]
+    TEST_ROUTE_PREFIXES = ["/test"]
+    DEBUG_ROUTE_PREFIXES = ["/debug"]
+    DEFAULT_AUTH_USER_RATE_LIMIT = "100/minute"
+    DEFAULT_UNAUTH_USER_RATE_LIMIT = "10/minute"
 
     return (
-        OPENAI_API_KEY,
-        GEMINI_API_KEY,
-        CONVEX_HTTP_URL,
-        OPENAI_API_BASE,
-        GOOGLE_PROJECT_ID,
-        GOOGLE_LOCATION,
         INSTAGRAM_CLIENT_ID,
         INSTAGRAM_CLIENT_SECRET,
-        INSTAGRAM_REDIRECT_URI
+        INSTAGRAM_REDIRECT_URI,
+        CONVEX_HTTP_URL,
+        GOOGLE_PROJECT_ID,
+        GOOGLE_LOCATION,
+        GOOGLE_APPLICATION_CREDENTIALS,
+        YOUTUBE_CLIENT_ID,
+        YOUTUBE_CLIENT_SECRET,
+        REDIS_HOST,
+        REDIS_PORT,
+        RATE_LIMIT_REQUESTS,
+        RATE_LIMIT_WINDOW_MINUTES,
+        GOOGLE_CLIENT_ID,
+        GOOGLE_CLIENT_SECRET,
+        PUBLIC_ROUTE_PREFIXES,
+        TEST_ROUTE_PREFIXES,
+        DEBUG_ROUTE_PREFIXES,
+        DEFAULT_AUTH_USER_RATE_LIMIT,
+        DEFAULT_UNAUTH_USER_RATE_LIMIT
     )
 
-# Load and verify environment variables at import
 (
-    OPENAI_API_KEY,
-    GEMINI_API_KEY,
-    CONVEX_HTTP_URL,
-    OPENAI_API_BASE,
-    GOOGLE_PROJECT_ID,
-    GOOGLE_LOCATION,
     INSTAGRAM_CLIENT_ID,
     INSTAGRAM_CLIENT_SECRET,
-    INSTAGRAM_REDIRECT_URI
+    INSTAGRAM_REDIRECT_URI,
+    CONVEX_HTTP_URL,
+    GOOGLE_PROJECT_ID,
+    GOOGLE_LOCATION,
+    GOOGLE_APPLICATION_CREDENTIALS,
+    YOUTUBE_CLIENT_ID,
+    YOUTUBE_CLIENT_SECRET,
+    REDIS_HOST,
+    REDIS_PORT,
+    RATE_LIMIT_REQUESTS,
+    RATE_LIMIT_WINDOW_MINUTES,
+    GOOGLE_CLIENT_ID,
+    GOOGLE_CLIENT_SECRET,
+    PUBLIC_ROUTE_PREFIXES,
+    TEST_ROUTE_PREFIXES,
+    DEBUG_ROUTE_PREFIXES,
+    DEFAULT_AUTH_USER_RATE_LIMIT,
+    DEFAULT_UNAUTH_USER_RATE_LIMIT
 ) = set_up()

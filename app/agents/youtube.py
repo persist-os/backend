@@ -11,6 +11,7 @@ It now uses the Google Gemini model via Vertex AI.
 import os
 import requests  # Added
 import json      # Added
+import concurrent.futures
 from urllib.parse import urlparse, parse_qs # Added
 from google import genai
 from app.utility import (
@@ -232,12 +233,12 @@ def get_video_id_from_url(url: str) -> Optional[str]:
 
 def run_youtube_agent(video_url: str, user_id: str) -> Dict:
     """
-    Orchestrates the analysis of a YouTube video.
+    Orchestrates the analysis of a YouTube video using parallel data fetching.
 
     Steps:
     1. Extracts the video ID from the URL.
     2. Initializes the YoutubeToolkit.
-    3. Fetches comments, captions, public stats, and private analytics using the toolkit.
+    3. Fetches comments, captions, public stats, and private analytics *in parallel*.
     4. Constructs the input prompt for the Gemini model.
     5. Runs the analysis using the configured `youtube_agent`.
     6. Parses the structured response (or handles errors).
@@ -260,24 +261,23 @@ def run_youtube_agent(video_url: str, user_id: str) -> Dict:
     if not video_id:
         error_msg = f"❌ Error: Could not extract video ID from URL: {video_url}"
         print(error_msg)
-        return {"error": error_msg, "video_url": video_url, "user_id": user_id}
+        return {"error": error_msg, "video_url": video_url, "user_id": user_id, "video_id": None} # Add video_id=None
 
-    # Instantiate toolkit within the run to ensure fresh state if needed
+    # Instantiate toolkit within the run
     youtube_toolkit = YoutubeToolkit()
 
-    # --- 1. Fetch Data ---
-    print(f"\n--- 📊 [{time.strftime('%H:%M:%S')}] Fetching YouTube Data for Video ID: {video_id} ---")
+    # --- 1. Fetch Data in Parallel ---
+    print(f"\n--- 📊 [{time.strftime('%H:%M:%S')}] Fetching YouTube Data Concurrently for Video ID: {video_id} ---")
     fetch_start_time = time.time()
-    data = {
+    data = { # Initialize with default error messages
         "comments": "Error: Data not fetched.",
         "captions": "Error: Data not fetched.",
         "analytics": "Error: Data not fetched.",
         "public_stats": "Error: Data not fetched."
     }
-
     fetch_errors = []
 
-    # Define fetch operations
+    # Define fetch operations (lambdas now just return the function to call)
     fetch_ops = {
         "comments": lambda: youtube_toolkit.get_comments(url=video_url, user_id=user_id, max_results=50),
         "captions": lambda: youtube_toolkit.get_captions(url=video_url, user_id=user_id),
@@ -285,38 +285,77 @@ def run_youtube_agent(video_url: str, user_id: str) -> Dict:
         "analytics": lambda: youtube_toolkit.get_video_analytics(url=video_url, user_id=user_id) # Private data
     }
 
-    for key, fetch_func in fetch_ops.items():
+    import random
+    def _fetch_data_item(key: str, fetch_func, max_retries=3, base_delay=0.7, jitter=0.3):
         op_start_time = time.time()
-        print(f"Fetching {key.replace('_', ' ')}...")
-        try:
-            result = fetch_func()
-            data[key] = result
-            # Log success/preview, handle potential "Error:" prefixes from toolkit
-            if isinstance(result, str) and result.startswith("Error:"):
-                 print(f"⚠️ Warning fetching {key}: {result}")
-                 fetch_errors.append(f"{key}: {result}")
-            elif isinstance(result, str) and key in ["comments", "captions"]:
-                 print(f"✅ {key.capitalize()} fetched successfully (Preview: {result[:100]}...).")
-            else:
-                 print(f"✅ {key.capitalize()} fetched successfully.")
-        except Exception as e:
-            error_str = f"Exception fetching {key}: {str(e)}"
-            print(f"❌ {error_str}")
-            data[key] = f"Error: {error_str}" # Store the exception message
-            fetch_errors.append(error_str)
-        op_duration = time.time() - op_start_time
-        print(f"Finished fetching {key} in {op_duration:.2f}s.")
+        item_name = key.replace('_', ' ')
+        attempt = 0
+        while attempt <= max_retries:
+            try:
+                if attempt > 0:
+                    print(f"  ⏳ Retrying fetch for {item_name} (attempt {attempt+1}/{max_retries+1})...")
+                result = fetch_func()
+                op_duration = time.time() - op_start_time
+                # Log success/preview, handle potential "Error:" prefixes from toolkit
+                if isinstance(result, str) and result.startswith("Error:"):
+                    print(f"  ⚠️ Warning fetching {item_name} ({op_duration:.2f}s): {result}")
+                    # Retry on transient errors
+                    if ("quota" in result.lower() or "rate limit" in result.lower() or "temporarily unavailable" in result.lower()) and attempt < max_retries:
+                        delay = base_delay * (2 ** attempt) + random.uniform(0, jitter)
+                        time.sleep(delay)
+                        attempt += 1
+                        continue
+                    return key, result, f"{key}: {result}"
+                elif isinstance(result, str) and key in ["comments", "captions"]:
+                    print(f"  ✅ {item_name.capitalize()} fetched successfully ({op_duration:.2f}s) (Preview: {result[:60]}...).")
+                else:
+                    print(f"  ✅ {item_name.capitalize()} fetched successfully ({op_duration:.2f}s).")
+                return key, result, None
+            except Exception as e:
+                op_duration = time.time() - op_start_time
+                error_str = f"Exception fetching {item_name}: {str(e)}"
+                print(f"  ❌ {error_str} ({op_duration:.2f}s)")
+                # Retry on transient errors
+                if attempt < max_retries:
+                    delay = base_delay * (2 ** attempt) + random.uniform(0, jitter)
+                    time.sleep(delay)
+                    attempt += 1
+                    continue
+                return key, f"Error: {error_str}", error_str
+        # Fallback if all retries failed
+        return key, f"Error: {item_name} failed after {max_retries+1} attempts", f"{key}: failed after retries"
+
+
+    # Use ThreadPoolExecutor for concurrent I/O operations
+    # In high-throughput prod, consider reusing a global executor, but per-call is safest for most APIs
+    results = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(fetch_ops), thread_name_prefix="yt-fetch") as executor:
+        future_to_key = {executor.submit(_fetch_data_item, key, func): key for key, func in fetch_ops.items()}
+        for future in concurrent.futures.as_completed(future_to_key):
+            key = future_to_key[future]
+            try:
+                res_key, res_data, res_error = future.result()
+                data[res_key] = res_data
+                if res_error:
+                    fetch_errors.append(res_error)
+            except Exception as exc:
+                error_str = f"Critical error fetching {key}: {exc}"
+                print(f"  💥 {error_str}")
+                data[key] = f"Error: {error_str}"
+                fetch_errors.append(error_str)
+    # Note: ThreadPoolExecutor context manager ensures threads are cleaned up properly.
+
 
     fetch_duration = time.time() - fetch_start_time
     if not fetch_errors:
-        print(f"✅ Data fetching complete in {fetch_duration:.2f}s.")
+        print(f"✅ All data fetching tasks completed in {fetch_duration:.2f}s.")
     else:
-        print(f"⚠️ Data fetching completed with errors in {fetch_duration:.2f}s.")
-        print("Errors encountered:")
-        for err in fetch_errors:
-            print(f"  - {err}")
+        print(f"⚠️ Data fetching completed with {len(fetch_errors)} error(s) in {fetch_duration:.2f}s. Errors: {fetch_errors}")
+        # Errors are already printed individually by _fetch_data_item
+    # Optionally: send metrics/logs to external monitoring here
 
     print("--------------------------------\n")
+
 
     # --- 2. Construct Agent Input ---
     print(f"--- 📝 [{time.strftime('%H:%M:%S')}] Constructing Agent Input ---")
@@ -499,20 +538,30 @@ Please perform a comprehensive analysis following the JSON format specified in y
     final_result = ai_analysis_dict if ai_analysis_dict else {}
     # Ensure essential context is always returned, especially on error
     final_result["video_url"] = video_url
-    final_result["video_id"] = video_id
+    final_result["video_id"] = video_id # Already defined
     final_result["user_id"] = user_id
     if storage_error:
         final_result["storage_error"] = storage_error # Add storage error if it occurred
 
     # If the primary result is missing but we had an error earlier, ensure error is present
-    if "error" not in final_result and (fetch_errors or not ai_analysis_dict):
-         final_result["error"] = final_result.get("error", "Analysis failed or produced no result.")
+    if "error" not in final_result and (fetch_errors or not ai_analysis_dict or (ai_analysis_dict and "error" in ai_analysis_dict)):
+         # Consolidate potential error sources
+         existing_error = ai_analysis_dict.get("error") if ai_analysis_dict else None
+         if existing_error:
+             final_result["error"] = existing_error
+         elif fetch_errors:
+             final_result["error"] = f"Data fetching failed for: {', '.join([e.split(':')[0] for e in fetch_errors])}"
+         else:
+             final_result["error"] = "Analysis failed or produced no result."
+         # Include raw response if available and an error occurred during parsing/validation
+         if ai_analysis_dict and "raw_response" in ai_analysis_dict and "error" in final_result:
+             final_result["raw_response_on_error"] = ai_analysis_dict["raw_response"]
+
 
     return final_result
 
 
 # --- Main Execution Block ---
-
 def main():
     """
     Runs a test execution of the YouTube agent with a predefined video URL
@@ -520,21 +569,21 @@ def main():
     """
     # Consider making the test URL and user ID configurable via args or env vars
     test_video_url = "https://www.youtube.com/watch?v=hWpUNxVcpWk"
-    # Use the default user_id from run_youtube_agent's signature for this test
-    # test_user_id = "jK1kZhEM1ATjSiF9HPRPoM2Zhdu1" # Explicitly stating for clarity
+    # Use a test user ID (ensure this user has necessary permissions if testing private analytics)
+    test_user_id = "jK1kZhEM1ATjSiF9HPRPoM2Zhdu1" # Example User ID
 
     print("--- Starting YouTube Agent Test Run ---")
     try:
-        # Call run_youtube_agent without user_id to use the default
-        result = run_youtube_agent(video_url=test_video_url)
+        result = run_youtube_agent(video_url=test_video_url, user_id=test_user_id)
 
         print("\n--- YouTube Agent Test Result ---")
-        print(json.dumps(result, indent=2)) # Pretty print the final result
+        # Use ensure_ascii=False for potentially non-ASCII characters in analysis
+        print(json.dumps(result, indent=2, ensure_ascii=False))
 
         if "error" in result:
-            print("\n⚠️ Test run completed with errors.")
+            print(f"\n⚠️ Test run completed with error: {result['error']}")
         elif "storage_error" in result:
-            print("\n⚠️ Test run completed, but failed to store results.")
+            print(f"\n⚠️ Test run completed, but failed to store results: {result['storage_error']}")
         else:
             print("\n✅ Test run completed successfully.")
 

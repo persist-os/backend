@@ -112,7 +112,7 @@ def create_youtube_comment_agent(prompts):
         name="Youtube Comment Agent",
         # Initialize Gemini model directly in the agent constructor
         model=Gemini(
-            id="gemini-2.0-flash-exp", 
+            id="gemini-2.0-flash-exp",
             vertexai=True,
             project_id=GOOGLE_PROJECT_ID, # Pass project ID from config
             location=GOOGLE_LOCATION,   # Pass location from config
