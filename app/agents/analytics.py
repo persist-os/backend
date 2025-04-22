@@ -9,19 +9,20 @@ from datetime import datetime
 import uuid
 import json
 
-from agno.agent import Agent
-from app.config import OPENAI_API_KEY, OPENAI_API_BASE
-from agno.models.azure import AzureOpenAI
-from agno.models.groq import Groq
-from agno.agent import Agent
+import os
+from google import genai
+from app.utility.google_credentials import get_credentials
+from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
+from agno.models.google import Gemini
+
 
 from app.utility import load_prompt
-from app.youtube_comment_toolkit import YouTubeCommentTools
+from app.youtube_toolkit import YoutubeToolkit
 from pydantic import BaseModel, Field
 from app.convex_toolkit import ConvexToolkit
 
 convex_toolkit = ConvexToolkit()
-youtube_comment_toolkit = YouTubeCommentTools()
+youtube_comment_toolkit = YoutubeToolkit()
 
 class PlatformStats(BaseModel):
     followers: int
@@ -95,12 +96,23 @@ def create_analytics_agents(analytics_context):
     for prompt_name in required_prompts:
         prompts[prompt_name] = load_prompt(f"{path}/{prompt_name}")
 
+    # Initialize Gemini Client
+    credentials = get_credentials()
+    client = genai.Client(
+        vertexai=True,
+        project=GOOGLE_PROJECT_ID, # Use config value
+        location=GOOGLE_LOCATION,  # Use config value
+        credentials=credentials
+    )
+
     # Create the engagement agent
     engagement_agent = Agent(
-        model=AzureOpenAI(
-            id="gpt-4o",
-            api_key=OPENAI_API_KEY,
-            azure_endpoint=OPENAI_API_BASE
+        model=Gemini(
+            id="gemini-1.5-flash-exp", # Using flash, adjust if needed
+            vertexai=True,
+            project_id=GOOGLE_PROJECT_ID,
+            location=GOOGLE_LOCATION,
+            client=client
         ),
         description=dedent("""\
            You are an advanced social media engagement analyst specializing in evaluating audience behavior, engagement trends, and content performance across multiple platforms. 
@@ -116,10 +128,13 @@ def create_analytics_agents(analytics_context):
 
     # Create the growth strategy agent
     growth_strategy_agent = Agent(
-        model=AzureOpenAI(
-            id="gpt-4o",
-            api_key=OPENAI_API_KEY,
-            azure_endpoint=OPENAI_API_BASE
+        # Reuse the same client and credentials if appropriate
+        model=Gemini(
+            id="gemini-1.5-flash-exp", # Using flash, adjust if needed
+            vertexai=True,
+            project_id=GOOGLE_PROJECT_ID,
+            location=GOOGLE_LOCATION,
+            client=client # Reuse client
         ),
         description=dedent("""\
            You are an AI-powered social media strategist who specializes in identifying growth opportunities, optimizing engagement, and providing data-driven strategies for content creators. 
@@ -189,10 +204,10 @@ def analyze_social_media(user_id: str) -> ResponseModel:
 
 def main():
     # Example usage
-    user_analytics = convex_toolkit.get_creator_analytics("j973xtdbf2b11wd9f0b14hy5dx7bs3v0")
+    user_id = "j973xtdbf2b11wd9f0b14hy5dx7bs3v0" # Use user_id directly
     
     try:
-        result = analyze_social_media(user_analytics)
+        result = analyze_social_media(user_id)
         print(result)
     except Exception as e:
         print(f"Error analyzing social media: {str(e)}")

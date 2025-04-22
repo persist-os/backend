@@ -4,15 +4,17 @@ Analyze me agent
 This agent takes in the user's information and analyzes it to provide insights and recommendations.
 """
 
+import os
+from google import genai
+from app.utility.google_credentials import get_credentials
+# Assuming GOOGLE_PROJECT_ID and GOOGLE_LOCATION are defined in app.config
+from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION 
 from agno.agent import Agent
-from app.config import OPENAI_API_KEY, OPENAI_API_BASE
-from agno.models.azure import AzureOpenAI
-from agno.models.groq import Groq
-from agno.agent import Agent
+from agno.models.google import Gemini
 
 from app.utility import load_prompt
 from typing import List, Optional
-from app.youtube_comment_toolkit import YouTubeCommentTools
+from app.youtube_toolkit import YoutubeToolkit
 from pydantic import BaseModel
 from app.convex_toolkit import ConvexToolkit
 
@@ -91,13 +93,12 @@ class AnalyzeMeResponse(BaseModel):
     predictions: Predictions
 
 
-def create_analyze_me_agent(user_info, user_analytics):
+def create_analyze_me_agent(user_info):
     """
     Create an Analyze Me agent.
 
     Args:
         user_info: User information from Convex
-        user_analytics: User analytics data from Convex
 
     Returns:
         Agent: A new Analyze Me agent
@@ -110,16 +111,26 @@ def create_analyze_me_agent(user_info, user_analytics):
 
     # Create context from user data
     context = {
-        "user_info": user_info,
-        "user_analytics": user_analytics
+        "user_info": user_info
     }
+
+    # Initialize Gemini Client
+    credentials = get_credentials()
+    client = genai.Client(
+        vertexai=True,
+        project=GOOGLE_PROJECT_ID, # Use config value
+        location=GOOGLE_LOCATION,  # Use config value
+        credentials=credentials
+    )
 
     agent = Agent(
         name="Analyze Me Agent",
-        model=AzureOpenAI(
-            id="gpt-4o",
-            api_key=OPENAI_API_KEY,
-            azure_endpoint=OPENAI_API_BASE
+        model=Gemini(
+            id="gemini-2.0-flash-exp", # Using flash for potential cost/speed benefits, adjust if needed
+            vertexai=True,
+            project_id=GOOGLE_PROJECT_ID, # Pass project ID from config
+            location=GOOGLE_LOCATION,   # Pass location from config
+            client=client            # Pass the initialized client
         ),
         instructions=prompts['instructions'],
         description=prompts['description'],
@@ -142,10 +153,9 @@ def analyze_creator(user_id: str) -> AnalyzeMeResponse:
     Returns:
         AnalyzeMeResponse containing the analysis results
     """
-    user_info = convex_toolkit.get_creator_by_id(user_id)
-    user_analytics = convex_toolkit.get_creator_analytics(user_id)
+    user_info = convex_toolkit.get_user_by_id(user_id)
     
-    agent = create_analyze_me_agent(user_info, user_analytics)
+    agent = create_analyze_me_agent(user_info)
     result = agent.run(message="Analyze the creator's data and provide insights.").content
     return result
 

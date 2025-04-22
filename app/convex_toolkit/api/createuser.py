@@ -42,11 +42,11 @@ def create_creator(
     request_data = {k: v for k, v in request_data.items() if v is not None}
     
     print(f"\n=== Calling create_creator ===")
-    print(f"Path: api/creators")
+    print(f"Path: api/users")
     print(f"Request Body: {json.dumps(request_data, indent=2)}")
     
     response = call_convex_api(
-        path="api/creators",
+        path="api/users",
         method="POST",
         args=request_data
     )

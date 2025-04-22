@@ -6,16 +6,19 @@ It uses a custom tool that provides the comments upon running the agent.
 
 """
 
-from agno.models.azure import AzureOpenAI
-from app.config import OPENAI_API_KEY, OPENAI_API_BASE
+import os
+from google import genai
+from app.utility.google_credentials import get_credentials
+from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from agno.agent import Agent
+from agno.models.google import Gemini
 
-from app.youtube_comment_toolkit import YouTubeCommentTools
+from app.youtube_toolkit import YoutubeToolkit
 from app.utility import (
     load_prompt
 )
 
-youtube_toolkit = YouTubeCommentTools()
+youtube_toolkit = YoutubeToolkit()
 
 from pydantic import BaseModel
 from typing import List
@@ -96,12 +99,24 @@ def create_youtube_comment_agent(prompts):
     Returns:
         Agent: A new Youtube comment agent
     """
+    # Initialize Gemini Client
+    credentials = get_credentials()
+    client = genai.Client(
+        vertexai=True,
+        project=GOOGLE_PROJECT_ID, # Use config value
+        location=GOOGLE_LOCATION,  # Use config value
+        credentials=credentials
+    )
+
     agent = Agent(
         name="Youtube Comment Agent",
-        model=AzureOpenAI(
-            id="gpt-4o",
-            api_key=OPENAI_API_KEY,
-            azure_endpoint=OPENAI_API_BASE
+        # Initialize Gemini model directly in the agent constructor
+        model=Gemini(
+            id="gemini-2.0-flash-exp", 
+            vertexai=True,
+            project_id=GOOGLE_PROJECT_ID, # Pass project ID from config
+            location=GOOGLE_LOCATION,   # Pass location from config
+            client=client            # Pass the initialized client
         ),
         instructions=prompts['instructions'],
         description=prompts['description'],
@@ -117,14 +132,19 @@ def main():
     prompts = load_youtube_prompts()
     agent = create_youtube_comment_agent(prompts)
 
-    video_url = "https://www.youtube.com/watch?v=EWvNQjAaOHw"
-    print(f"\nAnalyzing video: {video_url}")
+    video_url = "https://youtu.be/mepmOKuUxdA"
+    test_user_id = "jK1kZhEM1ATjSiF9HPRPoM2Zhdu1"  
+    print(f"\nAnalyzing video: {video_url} for user: {test_user_id}")
 
-    comments = youtube_toolkit.get_number_comments(url=video_url, number=50)
+    # Fetch comments using the updated toolkit method, which requires a user_id
+    comments = youtube_toolkit.get_comments(url=video_url, user_id=test_user_id, max_results=50)
+    
+    captions = youtube_toolkit.get_captions(url=video_url, user_id=test_user_id)
+    print(f"\nCaptions: {captions}")
 
     try:
         agent.run(
-            f"Analyze these comments, return json: {comments}",
+            f"Analyze these comments and captions, return json: comments: {comments} and captions {captions}",
             stream=True,
 
         )

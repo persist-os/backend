@@ -128,7 +128,6 @@ class ChatAgent:
             agent = Agent(
                 model=Gemini(id="gemini-2.0-flash", vertexai=True, project_id=project, location=location,
                              client=client),
-                tools=[convex_toolkit],
                 user_id=user_id,
                 description=prompts['description'],
                 instructions=prompts['instructions'],
@@ -180,26 +179,24 @@ class ChatAgent:
             print(f"[process_message] Running for user_id={user_id}, session_id={session_id}, input_text='{input_text[:50]}...")
             agent = self.get_or_create_agent(user_id, session_id, user_info=user_info if is_first_message else None)
 
-            # Enhance input with user info if needed
+            # Enhance input with user info fetched from Convex if needed
             enhanced_input = input_text
-            if is_first_message and user_info and not agent.context:
+            if is_first_message and not agent.context:
                 try:
-                    user_info_dict = json.loads(user_info)
-                    simplified_user_info = {
-                        "name": user_info_dict.get("name", ""),
-                        "email": user_info_dict.get("email", ""),
-                        "social_accounts": [
-                            {
-                                "platform": account.get("platform", ""),
-                                "username": account.get("username", ""),
-                                "followers": account.get("metadata", {}).get("followers", 0)
-                            }
-                            for account in user_info_dict.get("socialAccounts", [])
-                        ]
-                    }
-                    enhanced_input = f"[User Info: {json.dumps(simplified_user_info)}]\n\n{input_text}"
-                except json.JSONDecodeError:
-                    enhanced_input = f"[User Info: {user_info[:500]}]\n\n{input_text}"
+                    from app.convex_toolkit.api import users as convex_users
+                    user_info_response = convex_users.get_user_by_id(user_id)
+                    if user_info_response.get("success") and user_info_response.get("data"):
+                        user_info_dict = user_info_response["data"]
+                        simplified_user_info = {
+                            "name": user_info_dict.get("name", ""),
+                            "email": user_info_dict.get("email", ""),
+                            "social_accounts": user_info_dict.get("social_accounts", [])
+                        }
+                        enhanced_input = f"[User Info: {json.dumps(simplified_user_info)}]\n\n{input_text}"
+                    else:
+                        enhanced_input = f"[User Info: Not found]\n\n{input_text}"
+                except Exception as ex:
+                    enhanced_input = f"[User Info: Error fetching user info: {str(ex)}]\n\n{input_text}"
 
             print(f"[process_message] Sending input to agent: {enhanced_input[:100]}...")
 

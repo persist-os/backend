@@ -25,3 +25,4 @@ google-genai
 vertexai
 google-cloud-aiplatform
 googlesearch-python
+pytest

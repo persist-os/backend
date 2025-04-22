@@ -1,6 +1,6 @@
 # Content Backend System
 
-This is the backend system for a comprehensive AI content creation support app called Content. It is built with FastAPI and uses the Agno framework for AI agents. The system provides intelligent insights, content analysis, and user engagement features through various AI-powered agents.
+This is the backend system for Content, a comprehensive AI content creation support app. Built with FastAPI and leveraging the Agno framework for AI agents, this system provides intelligent insights, content analysis, and user engagement features. It integrates with various APIs, including YouTube (Data and Analytics) and potentially others, using models like Google Gemini via Vertex AI for advanced analysis.
 
 ## Project Structure
 
