@@ -4,16 +4,13 @@ from dataclasses import dataclass
 
 from agno.tools import Toolkit
 from .api import (
-    get_creator_by_id,
-    list_creators,
-    get_creator_social_presence,
-    search_creators,
-    get_creator_analytics,
     save_instagram_token,
     get_instagram_token,
     save_youtube_token,
-    get_youtube_token
+    get_youtube_token,
+    users as convex_users
 )
+from .api.youtube_convex import store_video_analysis
 from app.config import CONVEX_HTTP_URL
 
 @dataclass
@@ -132,15 +129,17 @@ class ConvexToolkit(Toolkit):
         self.response_handler = ResponseHandler()
         
         # Register all the tool functions
-        self.register(self.get_creator_by_id)
-        self.register(self.list_creators)
-        self.register(self.get_creator_social_presence)
-        self.register(self.search_creators)
-        self.register(self.get_creator_analytics)
+
         self.register(self.save_instagram_token)
         self.register(self.get_instagram_token)
         self.register(self.save_youtube_token)
         self.register(self.get_youtube_token)
+        self.register(self.list_users)
+        self.register(self.get_user_by_id)
+        self.register(self.get_user_by_email)
+        self.register(self.create_user)
+        self.register(self.update_user)
+
 
     def process_response(self, response: Union[str, Dict]) -> str:
         parsed = self.response_handler.parse_response(response)
@@ -169,104 +168,6 @@ class ConvexToolkit(Toolkit):
     ) -> str:
         response = get_instagram_token(
             user_id=user_id,
-        )
-        return self.process_response(response)
-
-    def get_creator_by_id(self, user_id: str) -> str:
-        """
-        Get a single creator by ID, including their social accounts and API keys.
-        
-        Args:
-            user_id (str): The ID of the creator to fetch
-            
-        Returns:
-            str: Creator data as a formatted string
-        """
-        if not user_id:
-            return "Error: user_id is required"
-            
-        response = get_creator_by_id(user_id)
-        return self.process_response(response)
-
-    def list_creators(
-        self,
-        is_active: Optional[bool] = None,
-        limit: Optional[int] = None
-    ) -> str:
-        """
-        List all creators with optional filtering.
-        
-        Args:
-            is_active (Optional[bool]): Filter by active status
-            limit (Optional[int]): Maximum number of creators to return
-            
-        Returns:
-            str: List of creators as a formatted string
-        """
-        if limit is not None and limit <= 0:
-            return "Error: limit must be a positive integer"
-            
-        response = list_creators(is_active=is_active, limit=limit)
-        return self.process_response(response)
-
-    def get_creator_social_presence(self, user_id: str) -> str:
-        """
-        Get creator's social media presence including recent content.
-        
-        Args:
-            user_id (str): The ID of the creator
-            
-        Returns:
-            str: Social media data as a formatted string
-        """
-        if not user_id:
-            return "Error: user_id is required"
-            
-        response = get_creator_social_presence(user_id)
-        return self.process_response(response)
-
-    def search_creators(self, search_term: str) -> str:
-        """
-        Search creators by name.
-        
-        Args:
-            search_term (str): The name to search for
-            
-        Returns:
-            str: Search results as a formatted string
-        """
-        if not search_term:
-            return "Error: search_term is required"
-            
-        response = search_creators(search_term)
-        return self.process_response(response)
-
-    def get_creator_analytics(
-        self,
-        user_id: str,
-        start_time: Optional[int] = None,
-        end_time: Optional[int] = None
-    ) -> str:
-        """
-        Get creator's content analytics.
-        
-        Args:
-            user_id (str): The ID of the creator
-            start_time (Optional[int]): Start timestamp for analytics
-            end_time (Optional[int]): End timestamp for analytics
-            
-        Returns:
-            str: Analytics data as a formatted string
-        """
-        if not user_id:
-            return "Error: user_id is required"
-        if start_time is not None and end_time is not None and start_time > end_time:
-            return "Error: start_time cannot be greater than end_time"
-            
-        response = get_creator_analytics(
-            user_id=user_id,
-            start_time=start_time,
-            end_time=end_time
         )
         return self.process_response(response)
 
@@ -316,4 +217,47 @@ class ConvexToolkit(Toolkit):
         response = get_youtube_token(
             user_id=user_id,
         )
+        return self.process_response(response)
+
+    # --- User Management Functions ---
+    def list_users(self) -> str:
+        """
+        List all users from the Convex backend.
+        """
+        response = convex_users.list_users()
+        return self.process_response(response)
+
+    def get_user_by_id(self, user_id: str) -> str:
+        """
+        Get a user by their ID from the Convex backend.
+        """
+        response = convex_users.get_user_by_id(user_id)
+        return self.process_response(response)
+
+    def get_user_by_email(self, email: str) -> str:
+        """
+        Get a user by their email from the Convex backend.
+        """
+        response = convex_users.get_user_by_email(email)
+        return self.process_response(response)
+
+    def create_user(self, name: str, email: str, image: Optional[str] = None, user_id: Optional[str] = None) -> str:
+        """
+        Create a new user in the Convex backend.
+        """
+        response = convex_users.create_user(name=name, email=email, image=image, user_id=user_id)
+        return self.process_response(response)
+
+    def update_user(self, user_id: str, name: Optional[str] = None, email: Optional[str] = None, image: Optional[str] = None) -> str:
+        """
+        Update a user's information in the Convex backend.
+        """
+        response = convex_users.update_user(user_id=user_id, name=name, email=email, image=image)
+        return self.process_response(response)
+
+    def store_video_analysis(self, user_id: str, video_id: str, analysis_data: dict) -> str:
+        """
+        Store YouTube video analysis data in Convex.
+        """
+        response = store_video_analysis(user_id=user_id, video_id=video_id, analysis_data=analysis_data)
         return self.process_response(response)

@@ -4,12 +4,13 @@ Agent
 This agent performs advanced, detailed analytics on a user's social media analytics, providing specific, detailed insights and predictions based on the user's social media data.
 """
 
+import os
+from google import genai
+from app.utility.google_credentials import get_credentials
+from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from agno.agent import Agent
-from app.config import OPENAI_API_KEY, OPENAI_API_BASE
-from agno.models.azure import AzureOpenAI
-from agno.models.groq import Groq
-from agno.agent import Agent
-from agno.tools.crawl4ai import Crawl4aiTools
+from agno.models.google import Gemini
+
 
 from app.utility import load_prompt
 from typing import List, Optional
@@ -130,18 +131,16 @@ def load_prompts():
     return prompts
 
 
-link_finder = Agent(
-    name="Link Finder",
-    model=AzureOpenAI(
-        id="gpt-4o-mini",
-        api_key=OPENAI_API_KEY
-    ),
-    instructions="Find the correct links to the given username's most recent 5 Youtube Videos. Do not leave Youtube. Do not find any other information. Solely focus on returning links to valid Youtube videos please.",
-    description="This agent finds the correct links to the given username's most recent 5 Youtube Videos",
-    response_model=videoLinks,
-    parse_response=True,
-    tools=[Crawl4aiTools()]
+# Initialize Gemini Client (assuming it's needed for both agents)
+credentials = get_credentials()
+client = genai.Client(
+    vertexai=True,
+    project=GOOGLE_PROJECT_ID, # Use config value
+    location=GOOGLE_LOCATION,  # Use config value
+    credentials=credentials
 )
+
+
 
 def create_agent(prompts, user_info, user_analytics):
     """
@@ -150,14 +149,17 @@ def create_agent(prompts, user_info, user_analytics):
     Returns:
         Agent: A new agent
     """
+    # Note: 'youtube_agent' is referenced below but not defined in the provided snippet.
+    # This might be an existing issue or incomplete code.
     agent = Agent(
         name="Audience Agent",
-        model=AzureOpenAI(
-            id="gpt-4o",
-            api_key=OPENAI_API_KEY,
-            azure_endpoint=OPENAI_API_BASE
+        model=Gemini( 
+            id="gemini-2.0-flash-exp", 
+            vertexai=True,
+            project_id=GOOGLE_PROJECT_ID,
+            location=GOOGLE_LOCATION,
+            client=client 
         ),
-        team=[link_finder, youtube_agent],
         instructions=prompts['instructions'],
         description=prompts['description'],
         response_model=AudienceAnalysisResponse,
@@ -173,8 +175,6 @@ def main():
     prompts = load_prompts()
 
     agent = create_agent(prompts, None, None)
-
-    message = f"Do an audience demographic analysis of TinaKitten on Youtube"
 
     try:
         agent.run(

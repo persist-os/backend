@@ -1,10 +1,9 @@
-from app.convex_toolkit.api import (
-    get_creator_by_id,
-    list_creators,
-    get_creator_social_presence,
-    search_creators,
-    get_creator_analytics,
-    create_creator
+from app.convex_toolkit.api.users import (
+    get_user_by_id,
+    list_users,
+    get_user_by_email,
+    create_user,
+    update_user
 )
 import json
 from typing import Any, Dict
@@ -38,141 +37,40 @@ def print_response(name: str, response: Dict[str, Any]) -> None:
     print(f"\nResponse from {name}:")
     print(json.dumps(response, indent=2))
 
-# Example creator IDs for testing
-EXAMPLE_CREATOR_IDS = [
-    "j973xtdbf2b11wd9f0b14hy5dx7bs3v0",  # Gaming creator
-    "j97ccja7xdmwnjjktj5k1rnwah7bsz4e",  # Tech reviewer
-    "j97fwts5a4wv8xtc8h66chv1x57br006"   # Fitness creator
-]
+# Test user ID for testing
+TEST_USER_ID = "jK1kZhEM1ATjSiF9HPRPoM2Zhdu1"
 
-def test_get_creator_by_id():
-    """Test getting a single creator by ID."""
-    for user_id in EXAMPLE_CREATOR_IDS:
-        print(f"\nTesting with creator ID: {user_id}")
-        result = get_creator_by_id(user_id)
-        check_response(result, f"get_creator_by_id for {user_id}")
-        print_response("get_creator_by_id", result)
+def test_get_user_by_id():
+    """Test getting a single user by ID."""
+    print(f"\nTesting with user ID: {TEST_USER_ID}")
+    result = get_user_by_id(TEST_USER_ID)
+    check_response(result, f"get_user_by_id for {TEST_USER_ID}")
+    print_response("get_user_by_id", result)
 
+def test_get_user_by_email():
+    """Test getting a user by email."""
+    test_email = "ariaxhan@gmail.com"
+    print(f"\nTesting with user email: {test_email}")
+    result = get_user_by_email(test_email)
+    check_response(result, f"get_user_by_email for {test_email}")
+    print_response("get_user_by_email", result)
 
-def test_list_creators():
-    """Test listing creators with different filters."""
-    # Test without filters
-    print("\nTesting without filters")
-    result = list_creators()
-    check_response(result, "list_creators without filters")
-    print_response("list_creators (no filters)", result)
-    assert isinstance(result, dict), "Expected dictionary response"
+def test_list_users():
+    """Test listing users."""
+    print("\nTesting list_users")
+    result = list_users()
+    check_response(result, "list_users")
+    print_response("list_users", result)
 
-    # Test with active filter only
-    print("\nTesting with active filter")
-    result = list_creators(is_active=True)
-    check_response(result, "list_creators with active filter")
-    print_response("list_creators (active only)", result)
-    if result["creators"]:
-        assert all(c.get("isActive", True) for c in result["creators"]), "Found inactive creators in active-only result"
-
-    # Test with limit only
-    print("\nTesting with limit")
-    limit = 1
-    result = list_creators(limit=limit)
-    check_response(result, "list_creators with limit")
-    print_response("list_creators (limit 1)", result)
-    assert len(result["creators"]) <= limit, f"Got more creators than limit: {len(result['creators'])} > {limit}"
-
-def test_creator_social_presence():
-    """Test getting creator's social media presence."""
-    for creator_id in EXAMPLE_CREATOR_IDS:
-        print(f"\nTesting social presence for creator ID: {creator_id}")
-        result = get_creator_social_presence(creator_id)
-        check_response(result, f"get_creator_social_presence for {creator_id}")
-        print_response("get_creator_social_presence", result)
-        
-        # Verify social accounts structure
-        assert "socialAccounts" in result, "Social accounts missing in response"
-        assert isinstance(result["socialAccounts"], list), "Social accounts should be a list"
-        for account in result["socialAccounts"]:
-            assert "platform" in account, "Platform missing in social account"
-            assert "username" in account, "Username missing in social account"
-            assert "metadata" in account, "Metadata missing in social account"
-
-def test_search_creators():
-    """Test searching creators by name."""
-    search_terms = ["Tech", "Gaming", "Fitness"]  # Example search terms matching our test data
-    
-    for term in search_terms:
-        print(f"\nTesting search with term: {term}")
-        result = search_creators(term)
-        check_response(result, f"search_creators with term '{term}'")
-        print_response(f"search_creators ({term})", result)
-
-        assert isinstance(result, dict), "Expected dictionary response"
-        assert "creators" in result, "Expected 'creators' field in response"
-        assert isinstance(result["creators"], list), "Expected creators to be a list"
-
-def test_creator_analytics():
-    """Test getting creator analytics with different time ranges."""
-    creator_id = EXAMPLE_CREATOR_IDS[0]  # Use first creator for analytics tests
-    
-    # Test without time range (should use default values from API)
-    print("\nTesting analytics without time range")
-    result = get_creator_analytics(creator_id)
-    check_response(result, "get_creator_analytics without time range")
-    print_response("get_creator_analytics (no time range)", result)
-    
-    # Test with last 24 hours
-    end_time = int(datetime.now().timestamp() * 1000)
-    start_time = int((datetime.now() - timedelta(days=1)).timestamp() * 1000)
-    
-    print("\nTesting analytics for last 24 hours")
-    result = get_creator_analytics(
-        creator_id,
-        start_time=start_time,
-        end_time=end_time
-    )
-    check_response(result, "get_creator_analytics for last 24 hours")
-    print_response("get_creator_analytics (last 24 hours)", result)
-    
-    # Test with last 30 days
-    start_time = int((datetime.now() - timedelta(days=30)).timestamp() * 1000)
-    
-    print("\nTesting analytics for last 30 days")
-    result = get_creator_analytics(
-        creator_id,
-        start_time=start_time,
-        end_time=end_time
-    )
-    check_response(result, "get_creator_analytics for last 30 days")
-    print_response("get_creator_analytics (last 30 days)", result)
-
-def test_create_creator():
-    """Test creating a new creator with different data combinations."""
-    # Test with minimal required fields - Gaming Streamer
-    print("\nTesting create_creator")
-    result = create_creator(
-        name="Alex Rivera",
-        email="alex.rivera@example.com",
-        api_key="gaming_stream_2024_xyz789",
-        bio="Gaming streamer and content creator",
-        avatar="https://example.com/avatars/alex.png",
-        is_active=True
-    )
-    print_response("create_creator", result)
-    assert result["success"] is True, "Expected success to be True"
-    assert "data" in result, "Expected data field in response"
-    assert "creatorId" in result["data"], "Expected creatorId in response data"
-    assert isinstance(result["data"]["creatorId"], str), "Expected creatorId to be a string"
 
 def run_all_tests():
     """Run all test functions."""
     print("\n=== Starting Convex API Tests ===\n")
     
     test_functions = [
-        test_get_creator_by_id,
-        test_list_creators,
-        test_creator_social_presence,
-        test_search_creators,
-        test_creator_analytics,
-        test_create_creator
+        test_get_user_by_id,
+        test_get_user_by_email,
+        test_list_users
     ]
     
     failed_tests = []

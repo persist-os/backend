@@ -39,7 +39,7 @@ async def chat_with_agent(request: ChatRequest):
         user_info = None
         if request.is_first_message:
             try:
-                user_info = convex_toolkit.get_creator_by_id(request.user_id)
+                user_info = convex_toolkit.get_user_by_id(request.user_id)
                 print(f"[chat_with_agent] Retrieved user info: {user_info}")
             except Exception as e:
                 print(f"[chat_with_agent] Error fetching user info: {e}")

@@ -4,13 +4,15 @@ import os
 import httpx
 import logging
 from typing import List, Optional
-from agno.models.azure import AzureOpenAI
 from pydantic import BaseModel, Field
+from google import genai
 
 from agno.agent import Agent
+from agno.models.google import Gemini
+from app.utility.google_credentials import get_credentials
 from app.config import (
-    OPENAI_API_KEY, 
-    OPENAI_API_BASE,
+    GOOGLE_PROJECT_ID,
+    GOOGLE_LOCATION,
     INSTAGRAM_CLIENT_ID,
     INSTAGRAM_CLIENT_SECRET,
     INSTAGRAM_REDIRECT_URI
@@ -26,12 +28,23 @@ class InstagramData(BaseModel):
 
 class InstagramAgent:
     def __init__(self):
+        # Initialize Gemini Client
+        credentials = get_credentials()
+        client = genai.Client(
+            vertexai=True,
+            project=GOOGLE_PROJECT_ID,
+            location=GOOGLE_LOCATION,
+            credentials=credentials
+        )
+        
         self.agent = Agent(
             name="Instagram API Agent",
-            model=AzureOpenAI(
-                id="gpt-4o",
-                api_key=OPENAI_API_KEY,
-                azure_endpoint=OPENAI_API_BASE
+            model=Gemini(
+                id="gemini-2.0-flash-exp", 
+                vertexai=True,
+                project_id=GOOGLE_PROJECT_ID,
+                location=GOOGLE_LOCATION,
+                client=client
             ),
             instructions="You are an agent that interacts with the Instagram API to retrieve user data.",
             description="This agent takes an Instagram code as input and returns the access token and user data.",
@@ -47,7 +60,7 @@ class InstagramAgent:
         try:
             # Exchange code for short-lived access token
             token_url = "https://api.instagram.com/oauth/access_token"
-            
+
             # Use credentials from centralized config
             client_id = INSTAGRAM_CLIENT_ID
             client_secret = INSTAGRAM_CLIENT_SECRET
@@ -61,29 +74,29 @@ class InstagramAgent:
                 "redirect_uri": redirect_uri,
                 "code": code
             }
-            
+
             # Log the exact data being sent (masking sensitive info)
             token_data_log = token_data.copy()
             token_data_log["client_secret"] = "***********"
             token_data_log["code"] = token_data_log["code"][:10] + "..." if len(token_data_log["code"]) > 10 else token_data_log["code"]
             print(f"Token request data: {token_data_log}")
-            
+
             async with httpx.AsyncClient() as client:
                 print(f"Sending POST request to {token_url}")
-                
+
                 # Ensure correct content type and encoding for Instagram API
                 headers = {"Content-Type": "application/x-www-form-urlencoded"}
-                
+
                 # Make the request with proper headers and encoded form data
                 token_response = await client.post(
-                    token_url, 
+                    token_url,
                     data=token_data,
                     headers=headers
                 )
-                
+
                 if not token_response.is_success:
                     error_text = token_response.text
-                
+
                 token_response.raise_for_status()
                 token_json = token_response.json()
 
