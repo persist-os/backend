@@ -1,244 +1,184 @@
 import os
-import logging
-from typing import Optional, Dict, Any
-import json
 import time
-from datetime import datetime # Added: Used in _log_violation_to_storage
-import redis.asyncio as redis # Added: Used in ProductionRateLimitMiddleware.__init__ type hint
+import json
+import asyncio
+import logging
+from datetime import datetime
+from typing import Optional, Dict, Any, Tuple
 
-from fastapi import FastAPI, Request, Response, HTTPException, status
-from fastapi.responses import JSONResponse # Added: Used in dispatch
+import redis.asyncio as redis
+from fastapi import FastAPI, Request, Response, status
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
-# Removed jwt and PyJWTError imports
 
-from .core import RateLimiter, RateLimitMiddleware, create_rate_limiter # Added RateLimiter: Used in ProductionRateLimitMiddleware.__init__ type hint
-from .redis_client import get_redis_client
-# Import the combined authentication helper
-from .auth_helpers import authenticate_request
+from .core import RateLimiter, create_rate_limiter, InMemoryRateLimitStrategy
+from .redis_client import get_redis_client, execute_with_retry
+from .auth_helpers import authenticate_request, _get_client_ip
 
 logger = logging.getLogger("rate_limiter")
 
-# Define the ProductionRateLimitMiddleware class first so it's in scope for configure_rate_limiter
-class ProductionRateLimitMiddleware(RateLimitMiddleware):
+# Global telemetry counter for reporting usage
+request_counters = {"total": 0, "allowed": 0, "blocked": 0, "errors": 0, "auth_failures": 0}
+
+# Global rate limiter instance that will be updated during startup
+_rate_limiter = RateLimiter(InMemoryRateLimitStrategy())
+_redis_client = None
+
+class RateLimitMiddleware(BaseHTTPMiddleware):
     """
-    Production-ready middleware combining Authentication and Rate Limiting.
-    Features:
-    - User ID extraction from API Key (x-api-key) or JWT (Authorization: Bearer).
-    - Authentication check for non-public paths.
-    - Rate limiting based on the extracted user ID or fallback to IP address.
-    - Violation logging to Redis.
-    - Configurable exemptions for specific users or roles (via overriding methods).
+    Middleware for authenticating requests and enforcing per-user or per-IP rate limits.
+    Integrates with Redis for distributed rate limiting and provides circuit breaker fallback.
     """
-    def __init__(self, app, rate_limiter: RateLimiter, redis_client: Optional[redis.Redis]):
-        super().__init__(app, rate_limiter)
-        # Store redis client specifically for logging violations
+    def __init__(self, app: FastAPI, rate_limiter: RateLimiter, redis_client: Optional[redis.Redis] = None):
+        super().__init__(app)
+        self.rate_limiter = rate_limiter
         self.redis_client = redis_client
+        self._auth_circuit_open = False
+        self._last_auth_failure = 0
+        self._auth_failure_count = 0
+        self._auth_circuit_reset_time = 30  # seconds
+        self._auth_failure_threshold = 5
+        asyncio.create_task(self._start_telemetry())
 
     async def dispatch(self, request: Request, call_next) -> Response:
-        # Skip processing for public paths (like /docs, /health)
-        # Uses _is_public_path defined in the base RateLimitMiddleware (core.py)
+        global _redis_client
         if self._is_public_path(request.url.path):
-            logger.debug(f"Skipping auth/rate limit for public path: {request.url.path}")
             return await call_next(request)
-            
-        # Log all API requests - helps with debugging
-        if request.url.path.startswith('/api/'):
-            logger.debug(f"Processing API request: {request.method} {request.url.path}")
 
-        # --- Authentication and User ID Extraction ---
-        user_id = await self._get_user_id(request)
+        request_counters["total"] += 1
+        user_id = await self._get_user_id_with_fallback(request)
 
-        # If authentication failed or was missing for a protected route, deny access
         if not user_id:
-            logger.warning(f"Authentication failed or missing for protected path: {request.url.path}")
+            request_counters["auth_failures"] += 1
             return JSONResponse(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                content={
-                    "error": "Authentication required",
-                    "detail": "Valid API key or Bearer token is required for this endpoint."
-                },
-                # Indicate required auth methods
-                headers={"WWW-Authenticate": "Bearer error=\"invalid_token\", Bearer error=\"invalid_request\""} 
+                content={"error": "Authentication required", "detail": "Valid API key or token is required."},
+                headers={"WWW-Authenticate": "Bearer error=\"invalid_token\""}
             )
-        
-        # Store the validated user_id in request state for potential use in endpoints
-        request.state.user_id = user_id
-        logger.debug(f"Authenticated request for user: {user_id}, path: {request.url.path}")
 
-        # --- Rate Limiting ---
-        # Now that we have a valid user_id (could be api_key:<id>, user:<id>, or ip:<ip>)
-        is_allowed, retry_after, remaining = await self.rate_limiter.check_rate_limit(
-            user_id, request.url.path
-        )
+        request.state.user_id = user_id
+
+        try:
+            is_allowed, retry_after, remaining = await self.rate_limiter.check_rate_limit(user_id, request.url.path)
+        except Exception as e:
+            logger.error(f"Rate limiter error: {e}")
+            request_counters["errors"] += 1
+            is_allowed, retry_after, remaining = True, 0, 0
 
         if not is_allowed:
-            # Log the violation
-            violation_data = {
-                "user_id": user_id,
-                "path": request.url.path,
-                "timestamp": datetime.utcnow().isoformat(),
-                "retry_after": retry_after
-            }
-            await self._log_violation_to_storage(violation_data)
-            logger.warning(f"Rate limit exceeded for user: {user_id}, path: {request.url.path}")
-
-            # Return 429 Too Many Requests
+            request_counters["blocked"] += 1
+            await self._log_violation(user_id, request.url.path, retry_after)
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={
-                    "error": f"Rate limit exceeded. Try again in {retry_after} seconds."
-                },
+                content={"error": f"Rate limit exceeded. Try again in {retry_after} seconds."},
                 headers={
                     "Retry-After": str(retry_after),
                     "X-RateLimit-Limit": str(self.rate_limiter.requests_per_window),
                     "X-RateLimit-Remaining": "0",
-                    # Estimate reset time based on when the window likely clears
-                    "X-RateLimit-Reset": str(int(time.time()) + retry_after) 
+                    "X-RateLimit-Reset": str(int(time.time()) + retry_after)
                 }
             )
 
-        # --- Process Request and Add Headers ---
-        # If allowed, proceed with the request
+        request_counters["allowed"] += 1
         response = await call_next(request)
-
-        # Add rate limit headers to the successful response
-        response.headers["X-RateLimit-Limit"] = str(self.rate_limiter.requests_per_window)
-        response.headers["X-RateLimit-Remaining"] = str(remaining)
-        # Calculate approximate time when the window resets fully
-        # Note: This is an estimate; the actual reset depends on the sliding window
-        reset_time_estimate = int(time.time() + self.rate_limiter.window_minutes * 60)
-        response.headers["X-RateLimit-Reset"] = str(reset_time_estimate)
-
+        response.headers.update({
+            "X-RateLimit-Limit": str(self.rate_limiter.requests_per_window),
+            "X-RateLimit-Remaining": str(remaining),
+            "X-RateLimit-Reset": str(int(time.time() + self.rate_limiter.window_minutes * 60))
+        })
         return response
 
-    async def _log_violation_to_storage(self, violation_data: Dict[str, Any]) -> None:
-        """
-        Store rate limit violation details in Redis.
-        
-        Args:
-            violation_data: Dictionary with violation details.
-        """
-        if not self.redis_client:
-            logger.warning(f"Redis client not available. Skipping violation storage for user: {violation_data.get('user_id')}")
-            return
+    async def _get_user_id_with_fallback(self, request: Request) -> Optional[str]:
+        now = time.time()
+        if self._auth_circuit_open:
+            if now - self._last_auth_failure > self._auth_circuit_reset_time:
+                self._auth_circuit_open = False
+                self._auth_failure_count = 0
+            else:
+                return self._fallback_to_ip(request)
+
         try:
-            log_key = "rate_limit_violations"
-            violation_json = json.dumps(violation_data)
-            # Add to the head of the list
-            await self.redis_client.lpush(log_key, violation_json)
-            # Keep only the most recent 1000 violations
-            await self.redis_client.ltrim(log_key, 0, 999)
-            logger.debug(f"Stored rate limit violation in Redis for user: {violation_data.get('user_id')}")
+            return await self._extract_user_id(request)
         except Exception as e:
-            # Log error but don't fail the request
-            logger.error(f"Failed to store rate limit violation in Redis: {str(e)}", exc_info=True)
-            
-    async def _get_user_id(self, request: Request) -> Optional[str]:
-        """
-        Extracts User ID for rate limiting using the authenticate_request helper.
-        This centralizes the logic for API Key, JWT, and IP fallback.
-        
-        Args:
-            request: FastAPI request object.
-        
-        Returns:
-            Optional[str]: A prefixed identifier (e.g., 'api_key:<id>', 'user:<id>', 'ip:<ip>') 
-                           or None if authentication failed or identifier couldn't be determined.
-        """
+            self._auth_failure_count += 1
+            self._last_auth_failure = now
+            logger.error(f"Auth error: {e}")
+            if self._auth_failure_count >= self._auth_failure_threshold:
+                self._auth_circuit_open = True
+            return self._fallback_to_ip(request)
+
+    async def _extract_user_id(self, request: Request) -> Optional[str]:
         try:
-            # --- Call Combined Authentication Helper --- 
-            # This handles API Key, JWT, and IP fallback logic
             identifier, _ = await authenticate_request(request)
-            # The second return value (api_key_data) is ignored here, 
-            # as we only need the final identifier for rate limiting.
-            
-            # If authenticate_request returns None, it means authentication failed 
-            # (e.g., invalid key/token) or IP couldn't be determined.
-            if not identifier:
-                logger.warning("Authentication failed or identifier could not be determined.")
-                # Returning None here will trigger the 401 Unauthorized response in the dispatch method
-                return None
-            
-            logger.debug(f"Using identifier for rate limiting: {identifier}")
-            return identifier
-            
+            return identifier if identifier else None
         except Exception as e:
-            # Catch-all for unexpected errors during ID extraction
-            logger.error(f"Unexpected error extracting user ID: {str(e)}", exc_info=True)
-            return None # Fail securely
-            
-    def _is_test_route(self, path: str) -> bool:
-        """Check if the path is a test/development route allowing alternative auth methods."""
-        # Keep this for potential testing overrides, but ensure it's not exploitable in production.
-        return False
+            logger.error(f"Failed to extract user ID: {e}", exc_info=True)
+            return None
 
+    def _fallback_to_ip(self, request: Request) -> Optional[str]:
+        try:
+            ip = _get_client_ip(request)
+            return f"ip:{ip}" if ip and ip != "unknown" else None
+        except Exception as e:
+            logger.error(f"Fallback IP error: {e}")
+            return None
 
-def configure_rate_limiter(app: FastAPI) -> None:
-    """
-    Configure the rate limiter middleware structure for the FastAPI application.
-    This must be called during application creation, before the app is started.
+    async def _log_violation(self, user_id: str, path: str, retry_after: int):
+        global _redis_client
+        if not _redis_client:
+            return
+        data = {
+            "user_id": user_id,
+            "path": path,
+            "timestamp": datetime.utcnow().isoformat(),
+            "retry_after": retry_after
+        }
+        async def _store(redis_client):
+            await redis_client.lpush("rate_limit_violations", json.dumps(data))
+            await redis_client.ltrim("rate_limit_violations", 0, 999)
+        await execute_with_retry(_store, _redis_client)
+
+    def _is_public_path(self, path: str) -> bool:
+        return path.startswith("/docs") or path == "/health"
+
+    async def _start_telemetry(self):
+        """Report telemetry data periodically"""
+        while True:
+            try:
+                await asyncio.sleep(60)
+                logger.info(f"Rate Limit Telemetry: {request_counters}")
+            except Exception as e:
+                logger.error(f"Telemetry error: {e}")
+                await asyncio.sleep(60)  # Still sleep on error
+
+def configure_rate_limiter(app: FastAPI):
+    """Configure the rate limiter middleware for the application"""
+    # Add middleware with the global limiter
+    app.add_middleware(
+        RateLimitMiddleware, 
+        rate_limiter=_rate_limiter, 
+        redis_client=None
+    )
     
-    Args:
-        app: FastAPI application instance
-    """
-    from .core import RateLimiter, InMemoryRateLimitStrategy
+    @app.on_event("startup")
+    async def startup():
+        """Initialize the rate limiter with Redis on startup"""
+        global _rate_limiter, _redis_client
+        try:
+            _redis_client = await get_redis_client()
+            if _redis_client:
+                real_limiter = await create_rate_limiter(_redis_client)
+                # Update the global rate limiter's strategy
+                _rate_limiter.strategy = real_limiter.strategy
+                logger.info("Rate limiter initialized with Redis")
+            else:
+                logger.warning("Redis unavailable, using in-memory rate limiting")
+        except Exception as e:
+            logger.error(f"Error initializing rate limiter: {e}")
     
-    # Initially set up with a dummy in-memory rate limiter that will be replaced at startup
-    # Create a simple in-memory rate limiter directly (not using async create_rate_limiter)
-    strategy = InMemoryRateLimitStrategy()
-    dummy_rate_limiter = RateLimiter(strategy)
-    
-    # Add the middleware with the initial dummy rate limiter
-    app.add_middleware(ProductionRateLimitMiddleware, 
-                       rate_limiter=dummy_rate_limiter, 
-                       redis_client=None)
-    
-    # Register Redis close handler for app shutdown
     @app.on_event("shutdown")
-    async def shutdown_redis():
-        # Close Redis connections
+    async def shutdown():
+        """Close Redis connections on shutdown"""
         from app.rate_limiter.redis_client import close_redis_client
         await close_redis_client()
-        logger.info("Rate limiter connections closed during shutdown")
-    
-    # Real initialization happens during startup
-    @app.on_event("startup")
-    async def initialize_rate_limiter():
-        # Get configuration from environment variables, or use defaults
-        requests_per_window = int(os.getenv("RATE_LIMIT_REQUESTS", "100"))
-        window_minutes = int(os.getenv("RATE_LIMIT_WINDOW_MINUTES", "15"))
-        
-        # Log configuration
-        logger.info(f"Initializing rate limiter: {requests_per_window} requests per {window_minutes} minutes")
-        
-        # Connect to Redis if available
-        redis_client = await get_redis_client()
-        if redis_client:
-            logger.info("Using Redis for distributed rate limiting")
-        else:
-            logger.warning("Redis unavailable, falling back to in-memory rate limiting")
-            
-        # Create the real rate limiter instance with the connected Redis client
-        real_rate_limiter = await create_rate_limiter(redis_client)
-        
-        # Update the middleware with the real rate limiter
-        # This is a bit of a hack but works because we're targeting the first instance of our middleware class
-        for middleware in app.user_middleware:
-            if hasattr(middleware, 'cls') and middleware.cls == ProductionRateLimitMiddleware:
-                # Get the instance from middleware
-                if hasattr(middleware, 'app'):
-                    # Find our middleware in the middleware stack
-                    current_app = middleware.app
-                    while hasattr(current_app, 'app'):
-                        if isinstance(current_app, ProductionRateLimitMiddleware):
-                            # Update the rate limiter and redis client
-                            current_app.rate_limiter = real_rate_limiter
-                            current_app.redis_client = redis_client
-                            logger.info("Rate limiter middleware updated with real implementation")
-                            break
-                        current_app = current_app.app
-                break
-        
-        logger.info("Rate limiter initialization complete")
-    
-    logger.info("Combined authentication and rate limiting middleware configured.")
+        logger.info("Rate limiter shutdown complete.")

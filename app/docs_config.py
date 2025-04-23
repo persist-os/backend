@@ -19,7 +19,29 @@ def custom_openapi(app):
         - Platform-specific content recommendations
 
         ## Authentication
-        API endpoints require a Bearer token (Google Cloud ID Token).
+        API endpoints require authentication. Choose ONE of these methods:
+        
+        ### Option 1: API Key (Recommended)
+        1. Click the "Authorize" button (🔓) at the top right
+        2. In the "ApiKeyAuth (apiKey)" section:
+           - Enter your API key exactly as-is
+           - Do NOT add any prefix or quotes
+        3. Click "Authorize"
+        4. Click "Close"
+        
+        ### Option 2: Bearer Token
+        1. Click the "Authorize" button (🔓) at the top right
+        2. In the "bearerAuth (HTTP)" section:
+           - Enter your JWT token exactly as-is
+           - Do NOT add the "Bearer" prefix
+        3. Click "Authorize"
+        4. Click "Close"
+
+        Note: If you're getting 401 Unauthorized errors:
+        - Make sure you've clicked "Authorize"
+        - Check that you entered the key/token exactly as provided
+        - Ensure you're not adding any prefixes or quotes
+        - Try logging out (click "Authorize" then "Logout") and logging in again
 
         ## Rate Limiting
         Please refer to the rate limits in the response headers.
@@ -53,22 +75,53 @@ def custom_openapi(app):
         """,
         routes=app.routes,
     )
-
-    # Add bearer token security scheme for Google Cloud Run
+    
+    # Add security schemes to the OpenAPI schema
+    openapi_schema["components"] = openapi_schema.get("components", {})
     openapi_schema["components"]["securitySchemes"] = {
+        "ApiKeyAuth": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "X-API-Key",
+            "description": """Enter your API key exactly as provided (no quotes or prefixes).
+            
+The API key can be provided in any of these header variations:
+- X-API-Key (recommended)
+- x-api-key
+- API-Key
+- api-key
+- ApiKey
+- apikey
+
+The header name is case-insensitive."""
+        },
         "bearerAuth": {
             "type": "http",
             "scheme": "bearer",
             "bearerFormat": "JWT",
-            "description": "Google Cloud ID token (JWT) for authentication"
+            "description": "Enter your JWT token exactly as provided (no 'Bearer' prefix)"
         }
     }
-
-    # Apply the bearer token scheme globally
-    openapi_schema["security"] = [{"bearerAuth": []}]
+    
+    # Apply security globally to all endpoints
+    # This configuration allows EITHER an API key OR a bearer token
+    openapi_schema["security"] = [
+        {"ApiKeyAuth": []},
+        {"bearerAuth": []}
+    ]
 
     # Add server information with CORS headers
     openapi_schema["servers"] = [
+        {
+            "url": "http://127.0.0.1:8000",
+            "description": "Local development server",
+            "variables": {
+                "cors": {
+                    "default": "true",
+                    "description": "CORS is enabled for this server"
+                }
+            }
+        },
         {
             "url": "https://backend.hicontent.co",
             "description": "Production server (Content)",
@@ -82,16 +135,6 @@ def custom_openapi(app):
         {
             "url": "https://content-backend-216038426364.us-central1.run.app",
             "description": "Production server (Google Cloud Run)",
-            "variables": {
-                "cors": {
-                    "default": "true",
-                    "description": "CORS is enabled for this server"
-                }
-            }
-        },
-        {
-            "url": "http://127.0.0.1:8000",
-            "description": "Local development server",
             "variables": {
                 "cors": {
                     "default": "true",

@@ -14,6 +14,21 @@
       "timestamp": "2025-04-15_20-14-59",
       "query": "string",
       "response": "```json\n{\n  \"chat_response\": \"Hey there! Ready to brainstorm some killer content? I'm here to help you come up with fresh ideas, analyze your performance, and boost your engagement. Let's make some magic happen!\",\n  \"suggestions\": [\n    \"Give me some ideas for my next YouTube video.\",\n    \"Help me analyze my recent TikTok performance.\",\n    \"What are some trending topics I should cover?\",\n    \"How can I improve my Instagram engagement?\"\n  ]\n}\n```"
+    },
+    {
+      "timestamp": "2025-04-22_12-59-11",
+      "query": "string",
+      "response": "```json\n{\n  \"chat_response\": \"Hey there! I'm Content, your AI sidekick for all things content creation. Ready to brainstorm some killer ideas and boost your engagement? Let's make some magic happen!\",\n  \"suggestions\": [\n    \"What kind of content are you working on right now?\",\n    \"What are your biggest challenges when it comes to content creation?\",\n    \"What platforms are you focusing on?\",\n    \"What are your goals for your content?\"\n  ]\n}\n```"
+    },
+    {
+      "timestamp": "2025-04-22_15-29-16",
+      "query": "string",
+      "response": "```json\n{\n  \"chat_response\": \"Hey there! Ready to brainstorm some killer content? I'm here to help you spark ideas, boost engagement, and fine-tune your creative process. What's on your mind today?\",\n  \"suggestions\": [\n    \"What kind of content are you looking to create today?\",\n    \"What platform are you focused on?\",\n    \"Do you have any specific goals for your content?\",\n    \"Is there a specific topic you'd like to explore?\"\n  ]\n}\n```"
+    },
+    {
+      "timestamp": "2025-04-22_15-34-25",
+      "query": "string",
+      "response": "```json\n{\n  \"chat_response\": \"Hey there, content creator! \ud83d\udc4b I'm Content, your AI sidekick for all things content. Super excited to help you brainstorm, refine, and amplify your creative ideas. Let's make some magic happen! \u2728\\n\\nTo kick things off, what's on your mind today? Got a specific project you're working on, or are you just looking for some fresh inspiration?\",\n  \"suggestions\": [\n    \"What kind of content are you hoping to create?\",\n    \"What platforms are you focusing on right now?\",\n    \"Who is your target audience?\"\n  ]\n}\n```"
     }
   ]
 }

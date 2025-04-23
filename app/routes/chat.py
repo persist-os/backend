@@ -1,10 +1,13 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, Dict, Any
 from app.agents.chat_agent import chat_agent
 from app.convex_toolkit import ConvexToolkit
 from app.utility import validate_required_fields
+from app.auth.dependencies import get_authenticated_user_id
+import json
 
+# Apply authentication to all routes in this router
 router = APIRouter()
 convex_toolkit = ConvexToolkit()
 
@@ -21,13 +24,46 @@ class ChatRequest(BaseModel):
             raise ValueError("session_id is required for non-first messages")
         return True
 
+def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
+    """Helper function to fetch and format user info from Convex."""
+    try:
+        response = convex_toolkit.get_user_by_id(user_id)
+        if isinstance(response, str):
+            # Parse the response if it's a JSON string
+            try:
+                parsed = json.loads(response)
+                if parsed.get("success") and parsed.get("data"):
+                    return parsed["data"]
+            except json.JSONDecodeError:
+                print(f"[get_user_info] Failed to parse user info response: {response}")
+                return None
+        elif isinstance(response, dict):
+            if response.get("success") and response.get("data"):
+                return response["data"]
+        print(f"[get_user_info] Invalid response format: {response}")
+        return None
+    except Exception as e:
+        print(f"[get_user_info] Error fetching user info: {e}")
+        return None
+
 @router.post("/chat")
-async def chat_with_agent(request: ChatRequest):
+async def chat_with_agent(
+    request: ChatRequest,
+    authenticated_user_id: str = Depends(get_authenticated_user_id)
+):
     try:
         print(f"[chat_with_agent] Received request from user_id={request.user_id}, session_id={request.session_id}")
 
         if not validate_required_fields(request.dict(), ['user_id', 'query']):
             return {"response": "Invalid request parameters", "status": "error"}
+            
+        # Security check: Ensure authenticated user can only access their own data
+        if authenticated_user_id != request.user_id:
+            print(f"[chat_with_agent] Authentication mismatch: {authenticated_user_id} tried to access {request.user_id}'s data")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only access your own chat data"
+            )
 
         # Validate session_id rules
         try:
@@ -38,17 +74,17 @@ async def chat_with_agent(request: ChatRequest):
         # Get user info for first message
         user_info = None
         if request.is_first_message:
-            try:
-                user_info = convex_toolkit.get_user_by_id(request.user_id)
-                print(f"[chat_with_agent] Retrieved user info: {user_info}")
-            except Exception as e:
-                print(f"[chat_with_agent] Error fetching user info: {e}")
+            user_info = get_user_info(request.user_id)
+            if user_info:
+                print(f"[chat_with_agent] Retrieved user info successfully")
+            else:
+                print(f"[chat_with_agent] Failed to retrieve user info")
 
         # Process the message using the chat agent
         result = chat_agent.process_message(
             input_text=request.query,
             user_id=request.user_id,
-            user_info=user_info,
+            user_info=json.dumps(user_info) if user_info else None,
             is_first_message=request.is_first_message,
             session_id=request.session_id
         )

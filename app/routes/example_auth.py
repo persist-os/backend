@@ -224,3 +224,40 @@ async def delete_api_key(
         success=True,
         data=result
     )
+
+
+@router.get("/test-generate-api-key/{user_id}")
+async def generate_test_api_key(user_id: str):
+    """
+    Generate a test API key for development purposes.
+    This endpoint is for development testing only.
+    
+    IMPORTANT: This endpoint should never be enabled in production.
+    
+    Args:
+        user_id: The user ID to generate the key for
+        
+    Returns:
+        The generated API key details
+    """
+    # Check if we're in development mode
+    if os.getenv("ENVIRONMENT", "development").lower() != "development":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This endpoint is only available in development mode"
+        )
+    
+    # Generate API key for testing
+    result = await generate_api_key(
+        user_id=user_id, 
+        scopes=["all"], 
+        rate_tier="unlimited"
+    )
+    
+    if "error" in result:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate API key: {result.get('error')}"
+        )
+    
+    return result

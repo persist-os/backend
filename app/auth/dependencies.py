@@ -7,10 +7,12 @@ from jwt.exceptions import PyJWTError
 import os
 
 # Import the authentication helpers
-from app.rate_limiter.auth_helpers import validate_api_key_with_cache, validate_jwt
+from app.rate_limiter.api_utility import validate_api_key_with_cache
+from app.rate_limiter.jwt_utility import validate_jwt
 
 # Configure logger
 logger = logging.getLogger("auth")
+logger.setLevel(logging.DEBUG)  # Ensure debug logs are enabled
 
 # Create security scheme
 security = HTTPBearer(auto_error=False)
@@ -19,12 +21,31 @@ security = HTTPBearer(auto_error=False)
 class APIKeyHeader:
     def __init__(self, name: str = "x-api-key"):
         self.name = name
+        self.possible_header_names = [
+            "x-api-key", "X-API-Key", "x-api-key",
+            "api-key", "Api-Key", "API-Key",
+            "apikey", "ApiKey", "APIKey"
+        ]
 
     async def __call__(self, request: Request) -> Optional[str]:
-        api_key = request.headers.get(self.name)
-        if not api_key:
-            return None
-        return api_key
+        logger.debug(f"🔍 Checking for API key in headers: {dict(request.headers)}")
+        
+        # First try exact header name matches
+        for header_name in self.possible_header_names:
+            api_key = request.headers.get(header_name)
+            if api_key:
+                logger.info(f"✅ Found API key in header '{header_name}' (prefix: {api_key[:8]}...)")
+                return api_key
+        
+        # Then try case-insensitive matching for all headers
+        for header_name, value in request.headers.items():
+            header_lower = header_name.lower()
+            if header_lower in ["x-api-key", "api-key", "apikey"]:
+                logger.info(f"✅ Found API key in case-insensitive header '{header_name}' (prefix: {value[:8]}...)")
+                return value
+        
+        logger.warning("❌ No API key found in any known header variations")
+        return None
 
 api_key_header = APIKeyHeader()
 
@@ -52,32 +73,55 @@ async def get_authenticated_user_id(
     user_id = None
     auth_method = None
     
+    logger.debug(f"🔐 Starting authentication for request to {request.url.path}")
+    logger.debug(f"📨 Headers received: {dict(request.headers)}")
+    
     # First check API Key (preferred method)
     if api_key:
         try:
+            # Import here to avoid circular imports
+            from app.rate_limiter.api_utility import validate_api_key_with_cache
+            
+            logger.info(f"🔑 Attempting to validate API key (prefix: {api_key[:8]}...)")
             # Always force validation for route-level auth
             is_valid, key_data = await validate_api_key_with_cache(api_key, force_validation=True)
+            
             if is_valid and key_data and "user_id" in key_data:
                 user_id = key_data["user_id"]
                 auth_method = "api_key"
-                logger.info(f"User authenticated via API key: {user_id}")
+                logger.info(f"✅ User authenticated via API key: {user_id}")
+            else:
+                logger.warning(f"❌ API key validation failed. Valid: {is_valid}, Data: {key_data}")
         except Exception as e:
-            logger.error(f"API key validation error: {str(e)}")
+            logger.error(f"💥 API key validation error: {str(e)}", exc_info=True)
+    else:
+        logger.debug("ℹ️ No API key found in request")
     
     # If API key didn't work, check JWT token
     if not user_id and credentials:
         try:
             token = credentials.credentials
+            logger.info(f"🎟️ Found bearer token (prefix: {token[:8]}...)")
+            
+            # Import here to avoid circular imports
+            from app.rate_limiter.jwt_utility import validate_jwt
+            
             is_valid, jwt_user_id = await validate_jwt(token)
             if is_valid and jwt_user_id:
                 user_id = jwt_user_id
                 auth_method = "jwt"
-                logger.info(f"User authenticated via JWT: {user_id}")
+                logger.info(f"✅ User authenticated via JWT: {user_id}")
+            else:
+                logger.warning(f"❌ JWT validation failed. Valid: {is_valid}, User ID: {jwt_user_id}")
         except Exception as e:
-            logger.error(f"JWT validation error: {str(e)}")
+            logger.error(f"💥 JWT validation error: {str(e)}", exc_info=True)
+    elif not credentials:
+        logger.debug("ℹ️ No bearer token found in request")
     
     # If no valid authentication found, raise 401 Unauthorized
     if not user_id:
+        logger.warning("❌ Authentication failed - no valid credentials found")
+        logger.debug(f"📨 Final headers state: {dict(request.headers)}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication credentials or missing authentication",
@@ -88,6 +132,7 @@ async def get_authenticated_user_id(
     request.state.user_id = user_id
     request.state.auth_method = auth_method
     
+    logger.info(f"✅ Authentication successful - User: {user_id}, Method: {auth_method}")
     return user_id
 
 

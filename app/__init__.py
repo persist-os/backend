@@ -1,7 +1,6 @@
 """
-This file makes the app directory a Python package and exports necessary components.
+This file makes the app directory a Python package.
 """
 
-from app.main import app
-
-__all__ = ['app'] 
+# Initialize package without importing app
+__version__ = '0.0.1' 

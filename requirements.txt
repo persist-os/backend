@@ -25,4 +25,9 @@ google-genai
 vertexai
 google-cloud-aiplatform
 googlesearch-python
-pytest
+redis
+asyncio
+pytest-asyncio
+PyJWT>=2.6.0
+httpx
+bcrypt

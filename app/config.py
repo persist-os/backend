@@ -16,8 +16,10 @@ def set_up():
     YOUTUBE_CLIENT_SECRET = os.getenv("YOUTUBE_CLIENT_SECRET")
     GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID").replace('"','') if os.getenv("GOOGLE_CLIENT_ID") else None
     GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET").replace('"','') if os.getenv("GOOGLE_CLIENT_SECRET") else None
-    REDIS_HOST = os.getenv("REDIS_HOST")
-    REDIS_PORT = os.getenv("REDIS_PORT")
+    
+    # Google Cloud Redis configuration
+    REDIS_HOST = os.getenv("REDIS_HOST", "10.70.222.107")  # Direct VPC IP
+    REDIS_PORT = os.getenv("REDIS_PORT", "6379")
     RATE_LIMIT_REQUESTS = os.getenv("RATE_LIMIT_REQUESTS")
     RATE_LIMIT_WINDOW_MINUTES = os.getenv("RATE_LIMIT_WINDOW_MINUTES")
 
