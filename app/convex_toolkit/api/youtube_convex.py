@@ -120,14 +120,13 @@ def store_video_analysis(
                     minimal_data[field] = analysis_data[field]
     
     # Prepare the arguments for the mutation body
-    # The Hono endpoint expects userId and analysisData in the body
+    # The Hono endpoint expects only analysisData in the body, userId and videoId are path params
     args_body = {
-        "userId": user_id,
         "analysisData": minimal_data
     }
 
-    # Construct the correct Hono endpoint path including the videoId
-    path = f"/api/videos/{video_id}/analysis"
+    # Construct the correct Hono endpoint path including userId and videoId
+    path = f"/api/users/{user_id}/youtube/videos/{video_id}/analysis"
 
     # Log payload size (using the body arguments)
     payload_size = len(json.dumps(args_body))

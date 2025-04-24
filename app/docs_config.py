@@ -82,12 +82,12 @@ def custom_openapi(app):
         "ApiKeyAuth": {
             "type": "apiKey",
             "in": "header",
-            "name": "X-API-Key",
+            "name": "x-api-key",
             "description": """Enter your API key exactly as provided (no quotes or prefixes).
             
 The API key can be provided in any of these header variations:
-- X-API-Key (recommended)
-- x-api-key
+- x-api-key (recommended)
+- X-API-Key
 - API-Key
 - api-key
 - ApiKey
@@ -95,7 +95,7 @@ The API key can be provided in any of these header variations:
 
 The header name is case-insensitive."""
         },
-        "bearerAuth": {
+        "BearerAuth": {
             "type": "http",
             "scheme": "bearer",
             "bearerFormat": "JWT",
@@ -107,7 +107,7 @@ The header name is case-insensitive."""
     # This configuration allows EITHER an API key OR a bearer token
     openapi_schema["security"] = [
         {"ApiKeyAuth": []},
-        {"bearerAuth": []}
+        {"BearerAuth": []}
     ]
 
     # Add server information with CORS headers

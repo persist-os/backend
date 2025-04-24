@@ -54,37 +54,71 @@ class YoutubeToolkit(Toolkit):
                         YOUTUBE_CLIENT_ID/YOUTUBE_CLIENT_SECRET environment
                         variables are not set.
         """
-        token_response = get_youtube_token(user_id)
-        if not token_response or not token_response.get("success"):
-            error_message = token_response.get("message", "Unknown error") if token_response else "No response"
+        logger.info(f"Attempting to get YouTube token for user {user_id} from Convex.")
+        try:
+            token_response = get_youtube_token(user_id)
+        except Exception as e:
+             logger.error(f"Exception occurred during get_youtube_token call for user {user_id}: {e}", exc_info=True)
+             raise ValueError(f"Failed to call YouTube token endpoint for user {user_id}: {e}") from e
+
+        logger.debug(f"Received token_response from Convex for user {user_id}: {token_response}")
+
+        # Explicitly check if token_response is None (it shouldn't be based on call_convex_api)
+        if token_response is None:
+             logger.error(f"get_youtube_token returned None for user {user_id}. This is unexpected.")
+             raise ValueError(f"Received None response when fetching YouTube tokens for user {user_id}.")
+
+        # Check if the call was successful according to the response structure
+        if not token_response.get("success"):
+            error_message = token_response.get("message", "Unknown error in Convex response")
+            logger.error(f"Failed to get YouTube tokens for user {user_id} from Convex. Response: {token_response}")
             raise ValueError(f"Failed to get YouTube tokens for user {user_id}: {error_message}")
 
-        token_data = token_response.get("data", {})
+        # Proceed only if success is True
+        token_data = token_response.get("data")
+
+        # Check if data exists and is a dictionary
+        if not token_data or not isinstance(token_data, dict):
+             logger.error(f"Invalid or missing 'data' field in successful Convex response for user {user_id}. Response: {token_response}")
+             raise ValueError(f"Invalid token data structure received for user {user_id}.")
+
         access_token = token_data.get("accessToken")
         refresh_token = token_data.get("refreshToken")
 
         if not access_token:
+             logger.error(f"Missing 'accessToken' in Convex response data for user {user_id}. Data: {token_data}")
              raise ValueError(f"Missing accessToken for user {user_id} in Convex response.")
+
+        # Refresh token might be optional depending on initial grant, handle missing gracefully if needed
+        # if not refresh_token:
+        #     logger.warning(f"Missing 'refreshToken' in Convex response data for user {user_id}. Data: {token_data}")
+             # Decide if this is a fatal error or not
 
         client_id = os.environ.get("YOUTUBE_CLIENT_ID")
         client_secret = os.environ.get("YOUTUBE_CLIENT_SECRET")
 
         if not client_id or not client_secret:
+            logger.error("YOUTUBE_CLIENT_ID or YOUTUBE_CLIENT_SECRET environment variables are not set.")
             raise ValueError("YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET environment variables must be set.")
 
         # The scopes listed here primarily inform the Credentials object about potential
         # refresh needs but DON'T grant permissions the underlying token lacks.
         # The token fetched from Convex must have been originally granted these scopes.
-        credentials = Credentials(
-            token=access_token,
-            refresh_token=refresh_token,
-            token_uri="https://oauth2.googleapis.com/token",
-            client_id=client_id,
-            client_secret=client_secret,
-            scopes=["https://www.googleapis.com/auth/youtube.force-ssl",
-                    "https://www.googleapis.com/auth/yt-analytics.readonly"]
-        )
-        return credentials
+        try:
+            credentials = Credentials(
+                token=access_token,
+                refresh_token=refresh_token,
+                token_uri="https://oauth2.googleapis.com/token",
+                client_id=client_id,
+                client_secret=client_secret,
+                scopes=["https://www.googleapis.com/auth/youtube.force-ssl",
+                        "https://www.googleapis.com/auth/yt-analytics.readonly"]
+            )
+            logger.info(f"Successfully created Credentials object for user {user_id}.")
+            return credentials
+        except Exception as e:
+             logger.error(f"Error creating Credentials object for user {user_id}: {e}", exc_info=True)
+             raise ValueError(f"Could not create credentials object: {e}") from e
 
     def _extract_video_id(self, url: str) -> Optional[str]:
         """

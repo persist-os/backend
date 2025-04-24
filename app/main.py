@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 
 # --- Security dependencies ---
-api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+api_key_header = APIKeyHeader(name="x-api-key", auto_error=False)
 bearer_scheme = HTTPBearer(auto_error=False)
 
 # For development/test ease of use only
@@ -120,7 +120,8 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc",
     openapi_url="/openapi.json",
-    dependencies=[Depends(get_api_key_or_token)]
+    dependencies=[Depends(get_api_key_or_token)],
+    swagger_ui_parameters={"persistAuthorization": True}
 )
 
 # Custom OpenAPI schema
