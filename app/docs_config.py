@@ -1,5 +1,6 @@
 from typing import List
 from fastapi.openapi.utils import get_openapi
+from fastapi import FastAPI
 
 def custom_openapi(app):
     if app.openapi_schema:
@@ -146,3 +147,13 @@ The header name is case-insensitive."""
 
     app.openapi_schema = openapi_schema
     return app.openapi_schema
+
+def setup_docs(app: FastAPI):
+    """
+    Register the custom OpenAPI schema with the FastAPI application.
+    This ensures security schemes are properly applied in the documentation.
+    
+    Args:
+        app: FastAPI application instance
+    """
+    app.openapi = lambda: custom_openapi(app)

@@ -1,5 +1,4 @@
 from fastapi.applications import FastAPI
-from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
@@ -9,11 +8,8 @@ import os
 import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
-from app.routes import chat, content, smart_note, ig_api, youtube, example_auth
-from app.docs_config import custom_openapi
-from app.rate_limiter.middleware import RateLimitMiddleware, configure_rate_limiter
-from app.rate_limiter.redis_client import get_redis_client
-from app.rate_limiter.core import create_rate_limiter, InMemoryRateLimitStrategy, RateLimiter
+from app.routes import chat, content, smart_note, ig_api, youtube, api_keys
+from app.docs_config import setup_docs
 
 # Configure logging at the start
 logging.basicConfig(
@@ -36,6 +32,12 @@ DEV_MODE_BYPASS_AUTH = os.getenv("DEV_MODE_BYPASS_AUTH", "false").lower() == "tr
 async def get_api_key_or_token(request: Request, api_key: str = Depends(api_key_header), bearer_token: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
     """Global authentication dependency that checks for API key or bearer token."""
     logger.debug(f"🔐 Authentication check for {request.method} {request.url.path}")
+    
+    # Check if user is already authenticated by the rate limiter middleware
+    if hasattr(request.state, "user_id") and request.state.user_id:
+        logger.info(f"✅ User already authenticated by middleware: {request.state.user_id}")
+        return {"user_id": request.state.user_id, "from_middleware": True}
+    
     logger.debug(f"📨 Request headers: {dict(request.headers)}")
     
     # In development, we can bypass auth completely if the env var is set
@@ -69,7 +71,7 @@ async def get_api_key_or_token(request: Request, api_key: str = Depends(api_key_
     if api_key:
         logger.info(f"🔑 Attempting to validate API key (prefix: {api_key[:8]}...)")
         # Import here to avoid circular imports
-        from app.rate_limiter.api_utility import validate_api_key_with_cache
+        from app.auth.api_keys.validation_utility import validate_api_key_with_cache
         
         try:
             is_valid, key_data = await validate_api_key_with_cache(api_key)
@@ -124,8 +126,8 @@ app = FastAPI(
     swagger_ui_parameters={"persistAuthorization": True}
 )
 
-# Custom OpenAPI schema
-app.openapi = lambda: custom_openapi(app)
+# Custom OpenAPI schema with security settings
+setup_docs(app)
 
 # --- Mount Static Files ---
 static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
@@ -203,7 +205,8 @@ app.include_router(content.router, prefix="/api/v1", tags=["Content"])
 app.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
 app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
 app.include_router(youtube.router, prefix="/api/v1", tags=["YouTube Analysis"])
-app.include_router(example_auth.router, prefix="/api/v1/auth", tags=["Authentication"])
+
+app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
 
 
 # Special route for Instagram OAuth callback without the /api/v1 prefix

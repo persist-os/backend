@@ -3,9 +3,9 @@ from .core import (
     InMemoryRateLimitStrategy,
     RedisRateLimitStrategy,
     RateLimiter,
-    RateLimitMiddleware,
     create_rate_limiter
 )
+from .middleware import RateLimitMiddleware
 
 __all__ = [
     "RateLimitStrategy",

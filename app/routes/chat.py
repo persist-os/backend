@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Request, HTTPException, status
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
 from app.agents.chat_agent import chat_agent
 from app.convex_toolkit import ConvexToolkit
 from app.utility import validate_required_fields
-from app.auth.dependencies import get_authenticated_user_id
+from app.auth.auth_service import auth_service
 import json
 
 # Apply authentication to all routes in this router
@@ -49,13 +49,23 @@ def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
 @router.post("/chat")
 async def chat_with_agent(
     request: ChatRequest,
-    authenticated_user_id: str = Depends(get_authenticated_user_id)
+    http_request: Request
 ):
     try:
         print(f"[chat_with_agent] Received request from user_id={request.user_id}, session_id={request.session_id}")
 
         if not validate_required_fields(request.dict(), ['user_id', 'query']):
             return {"response": "Invalid request parameters", "status": "error"}
+            
+        # Get the authenticated user ID from request state (set by middleware)
+        # This avoids redundant authentication as rate_limiter middleware already authenticated
+        if hasattr(http_request.state, "user_id") and http_request.state.user_id:
+            authenticated_user_id = http_request.state.user_id
+            print(f"[chat_with_agent] Using already authenticated user_id: {authenticated_user_id}")
+        else:
+            # Fallback authentication if middleware didn't run for some reason
+            print(f"[chat_with_agent] No authenticated user in request state, performing authentication")
+            authenticated_user_id = await auth_service.authenticate_request(http_request)
             
         # Security check: Ensure authenticated user can only access their own data
         if authenticated_user_id != request.user_id:

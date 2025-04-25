@@ -4,7 +4,7 @@ import json
 import asyncio
 import logging
 from datetime import datetime
-from typing import Optional, Dict, Any, Tuple
+from typing import Optional, Dict, Any
 
 import redis.asyncio as redis
 from fastapi import FastAPI, Request, Response, status
@@ -13,172 +13,211 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from .core import RateLimiter, create_rate_limiter, InMemoryRateLimitStrategy
 from .redis_client import get_redis_client, execute_with_retry
-from .auth_helpers import authenticate_request, _get_client_ip
+from app.auth.auth_service import auth_service
 
 logger = logging.getLogger("rate_limiter")
 
 # Global telemetry counter for reporting usage
 request_counters = {"total": 0, "allowed": 0, "blocked": 0, "errors": 0, "auth_failures": 0}
 
-# Global rate limiter instance that will be updated during startup
-_rate_limiter = RateLimiter(InMemoryRateLimitStrategy())
-_redis_client = None
+# Global rate limiter instance - initialized with default in-memory
+_rate_limiter: Optional[RateLimiter] = None
+_redis_client: Optional[redis.Redis] = None
+
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """
-    Middleware for authenticating requests and enforcing per-user or per-IP rate limits.
-    Integrates with Redis for distributed rate limiting and provides circuit breaker fallback.
+    Middleware for authenticating requests and enforcing per-user rate limits.
+    Integrates with Redis for distributed rate limiting if available.
+    
+    IMPORTANT: This middleware uses the user_id as the single source of truth for rate limiting,
+    NOT the API key itself. This ensures consistent rate limiting even when API keys are rotated
+    or when users have multiple keys, all mapping back to the same user identity.
     """
-    def __init__(self, app: FastAPI, rate_limiter: RateLimiter, redis_client: Optional[redis.Redis] = None):
+    def __init__(self, app: FastAPI):
         super().__init__(app)
-        self.rate_limiter = rate_limiter
-        self.redis_client = redis_client
-        self._auth_circuit_open = False
-        self._last_auth_failure = 0
-        self._auth_failure_count = 0
-        self._auth_circuit_reset_time = 30  # seconds
-        self._auth_failure_threshold = 5
-        asyncio.create_task(self._start_telemetry())
+        # Note: Rate limiter and Redis client will be initialized during startup
+        # We don't set them here as they may not be available yet
+        asyncio.create_task(self._start_telemetry_reporter())
 
     async def dispatch(self, request: Request, call_next) -> Response:
-        global _redis_client
-        if self._is_public_path(request.url.path):
+        # Use the globally configured rate limiter, which will be set during startup
+        current_rate_limiter = _rate_limiter
+        if not current_rate_limiter:
+            # This will happen until startup is complete
+            logger.debug("Rate limiter not initialized yet. Allowing request.")
+            return await call_next(request)
+
+        path = request.url.path
+        method = request.method
+
+        if self._is_public_path(path):
+            logger.debug(f"Skipping rate limit for public path: {method} {path}")
             return await call_next(request)
 
         request_counters["total"] += 1
-        user_id = await self._get_user_id_with_fallback(request)
-
-        if not user_id:
+        user_id = None
+        try:
+            # Extract user ID using the auth service
+            # The auth_service.authenticate_request internally:
+            # 1. Gets API key from request header
+            # 2. Hashes the API key
+            # 3. Looks up the hashed key in Convex
+            # 4. Retrieves the associated user_id
+            # This ensures we rate limit by user identity, not by API key
+            user_id = await auth_service.authenticate_request(request)
+            if not user_id:
+                raise ValueError("Authentication service returned None user ID.")
+            logger.debug(f"Authenticated user ID: {user_id} for {method} {path}")
+        except Exception as auth_error:
+            logger.warning(f"Authentication failed for {method} {path}: {auth_error}")
             request_counters["auth_failures"] += 1
+            # Let the auth dependency handle the response ideally, but provide fallback
             return JSONResponse(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                content={"error": "Authentication required", "detail": "Valid API key or token is required."},
+                content={"error": "Authentication required", "detail": str(auth_error) or "Valid API key or token required.", "path": path},
                 headers={"WWW-Authenticate": "Bearer error=\"invalid_token\""}
             )
 
+        # Attach user_id to request state for potential use in route handlers
         request.state.user_id = user_id
 
+        # Get current date in YYYYMMDD format for daily rate limiting
+        today_date = datetime.utcnow().strftime("%Y%m%d")
+        
+        # Use user_id and date for rate limiting to enforce daily user limits
+        # Format: ratelimit:{user_id}:{date}
+        rate_limit_key = f"{user_id}:{today_date}"
+
         try:
-            is_allowed, retry_after, remaining = await self.rate_limiter.check_rate_limit(user_id, request.url.path)
-        except Exception as e:
-            logger.error(f"Rate limiter error: {e}")
+            # Check rate limit using the configured strategy and the user-date composite key
+            # This ensures all API keys for the same user contribute to the same rate limit counter
+            is_allowed, retry_after, remaining = await current_rate_limiter.check_rate_limit(rate_limit_key, path)
+        except Exception as limiter_error:
+            # This catches errors from RateLimiter.check_rate_limit itself (which already logs strategy errors)
+            logger.error(f"RateLimiter check failed for user {user_id}, path {path}. Allowing request (fail-open). Error: {limiter_error}")
             request_counters["errors"] += 1
-            is_allowed, retry_after, remaining = True, 0, 0
+            # Fail open: Allow the request but use default headers indicating potential issue
+            response = await call_next(request)
+            response.headers.update({
+                "X-RateLimit-Limit": str(current_rate_limiter.requests_per_window),
+                "X-RateLimit-Remaining": "0", # Indicate potential issue
+                "X-RateLimit-Reset": str(int(time.time() + current_rate_limiter.window_minutes * 60))
+            })
+            return response
 
         if not is_allowed:
             request_counters["blocked"] += 1
-            await self._log_violation(user_id, request.url.path, retry_after)
+            await self._log_violation_to_redis(user_id, path, retry_after)
+            logger.warning(f"Rate limit blocked for user {user_id}, path: {method} {path}. Retry after: {retry_after}s")
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={"error": f"Rate limit exceeded. Try again in {retry_after} seconds."},
+                content={"error": f"Rate limit exceeded. Try again in {retry_after} seconds.", "path": path},
                 headers={
                     "Retry-After": str(retry_after),
-                    "X-RateLimit-Limit": str(self.rate_limiter.requests_per_window),
+                    "X-RateLimit-Limit": str(current_rate_limiter.requests_per_window),
                     "X-RateLimit-Remaining": "0",
                     "X-RateLimit-Reset": str(int(time.time()) + retry_after)
                 }
             )
 
+        # Request allowed
         request_counters["allowed"] += 1
+        logger.debug(f"Rate limit allowed for user {user_id}, path: {method} {path}. Remaining: {remaining}")
         response = await call_next(request)
         response.headers.update({
-            "X-RateLimit-Limit": str(self.rate_limiter.requests_per_window),
+            "X-RateLimit-Limit": str(current_rate_limiter.requests_per_window),
             "X-RateLimit-Remaining": str(remaining),
-            "X-RateLimit-Reset": str(int(time.time() + self.rate_limiter.window_minutes * 60))
+            "X-RateLimit-Reset": str(int(time.time() + current_rate_limiter.window_minutes * 60))
         })
         return response
 
-    async def _get_user_id_with_fallback(self, request: Request) -> Optional[str]:
-        now = time.time()
-        if self._auth_circuit_open:
-            if now - self._last_auth_failure > self._auth_circuit_reset_time:
-                self._auth_circuit_open = False
-                self._auth_failure_count = 0
-            else:
-                return self._fallback_to_ip(request)
+    def _is_public_path(self, path: str) -> bool:
+        """Checks if the path is considered public (no auth/rate limiting needed)."""
+        # Updated list of common public paths
+        public_prefixes = ["/docs", "/redoc", "/openapi.json", "/static", "/health", "/instagram-callback"]
+        
+        # Allow API key creation without authentication
+        if path == "/api-keys" or path == "/api/v1/api-keys" or path == "/api/v1/api-keys/":
+            logger.debug(f"Allowing API key creation endpoint: {path}")
+            return True
+            
+        return path == "/" or any(path.startswith(prefix) for prefix in public_prefixes)
 
-        try:
-            return await self._extract_user_id(request)
-        except Exception as e:
-            self._auth_failure_count += 1
-            self._last_auth_failure = now
-            logger.error(f"Auth error: {e}")
-            if self._auth_failure_count >= self._auth_failure_threshold:
-                self._auth_circuit_open = True
-            return self._fallback_to_ip(request)
+    async def _start_telemetry_reporter(self):
+        """Background task to report telemetry data periodically."""
+        while True:
+            await asyncio.sleep(60) # Report every 60 seconds
+            try:
+                # Log telemetry data (could also send to monitoring system)
+                logger.info(f"Rate Limit Telemetry (last 60s): {request_counters}")
+                # Optionally reset counters here if reporting interval totals
+                # for key in request_counters: request_counters[key] = 0
+            except Exception as e:
+                logger.error(f"Telemetry reporting error: {e}")
+                # Avoid tight loop on error
+                await asyncio.sleep(60)
 
-    async def _extract_user_id(self, request: Request) -> Optional[str]:
-        try:
-            identifier, _ = await authenticate_request(request)
-            return identifier if identifier else None
-        except Exception as e:
-            logger.error(f"Failed to extract user ID: {e}", exc_info=True)
-            return None
-
-    def _fallback_to_ip(self, request: Request) -> Optional[str]:
-        try:
-            ip = _get_client_ip(request)
-            return f"ip:{ip}" if ip and ip != "unknown" else None
-        except Exception as e:
-            logger.error(f"Fallback IP error: {e}")
-            return None
-
-    async def _log_violation(self, user_id: str, path: str, retry_after: int):
-        global _redis_client
+    async def _log_violation_to_redis(self, user_id: str, path: str, retry_after: int):
+        """Logs rate limit violation details to Redis if available."""
+        # Use the globally stored Redis client
         if not _redis_client:
+            logger.debug("Redis client not available, skipping violation logging to Redis.")
             return
-        data = {
+
+        violation_data = {
             "user_id": user_id,
             "path": path,
-            "timestamp": datetime.utcnow().isoformat(),
-            "retry_after": retry_after
+            "timestamp_utc": datetime.utcnow().isoformat(),
+            "retry_after_seconds": retry_after
         }
+        log_key = "rate_limit_violations"
+        max_log_entries = 1000 # Keep the last 1000 violations
+
         async def _store(redis_client):
-            await redis_client.lpush("rate_limit_violations", json.dumps(data))
-            await redis_client.ltrim("rate_limit_violations", 0, 999)
-        await execute_with_retry(_store, _redis_client)
+            # LPUSH adds to the head, LTRIM keeps the newest entries
+            await redis_client.lpush(log_key, json.dumps(violation_data))
+            await redis_client.ltrim(log_key, 0, max_log_entries - 1)
+            logger.debug(f"Logged rate limit violation to Redis list '{log_key}' for user {user_id}")
 
-    def _is_public_path(self, path: str) -> bool:
-        return path.startswith("/docs") or path == "/health"
-
-    async def _start_telemetry(self):
-        """Report telemetry data periodically"""
-        while True:
-            try:
-                await asyncio.sleep(60)
-                logger.info(f"Rate Limit Telemetry: {request_counters}")
-            except Exception as e:
-                logger.error(f"Telemetry error: {e}")
-                await asyncio.sleep(60)  # Still sleep on error
+        try:
+            # Use the retry utility for potential transient Redis issues
+            await execute_with_retry(_store, _redis_client)
+        except Exception as e:
+            logger.error(f"Failed to log rate limit violation to Redis for user {user_id}: {e}")
 
 def configure_rate_limiter(app: FastAPI):
-    """Configure the rate limiter middleware for the application"""
-    # Add middleware with the global limiter
-    app.add_middleware(
-        RateLimitMiddleware, 
-        rate_limiter=_rate_limiter, 
-        redis_client=None
-    )
+    """Configures rate limiting middleware and initializes resources on startup/shutdown."""
     
+    # Add the middleware BEFORE the startup event
+    app.add_middleware(RateLimitMiddleware)
+    logger.info("Rate limiter middleware added successfully.")
+
     @app.on_event("startup")
-    async def startup():
-        """Initialize the rate limiter with Redis on startup"""
+    async def startup_event():
+        """Initialize Redis client and rate limiter strategy on application startup."""
         global _rate_limiter, _redis_client
+        logger.info("Rate limiter startup sequence initiated.")
         try:
+            # Attempt to get Redis client
             _redis_client = await get_redis_client()
-            if _redis_client:
-                real_limiter = await create_rate_limiter(_redis_client)
-                # Update the global rate limiter's strategy
-                _rate_limiter.strategy = real_limiter.strategy
-                logger.info("Rate limiter initialized with Redis")
-            else:
-                logger.warning("Redis unavailable, using in-memory rate limiting")
+
+            # Create the rate limiter (will use Redis if client available, else in-memory)
+            _rate_limiter = await create_rate_limiter(_redis_client)
+            logger.info("Rate limiter initialized successfully.")
+
         except Exception as e:
-            logger.error(f"Error initializing rate limiter: {e}")
-    
+            logger.error(f"FATAL: Error during rate limiter startup: {e}. Rate limiting might not function correctly.")
+            # If Redis connection fails, create_rate_limiter falls back to in-memory,
+            # but we ensure _rate_limiter is at least the default in-memory if create fails entirely.
+            if not _rate_limiter:
+                _rate_limiter = RateLimiter(InMemoryRateLimitStrategy())
+                logger.warning("Ensured fallback to default in-memory rate limiter due to startup error.")
+
     @app.on_event("shutdown")
-    async def shutdown():
-        """Close Redis connections on shutdown"""
+    async def shutdown_event():
+        """Cleanly close Redis connection pool on application shutdown."""
+        logger.info("Rate limiter shutdown sequence initiated.")
         from app.rate_limiter.redis_client import close_redis_client
         await close_redis_client()
-        logger.info("Rate limiter shutdown complete.")
+        logger.info("Redis client closed. Rate limiter shutdown complete.")

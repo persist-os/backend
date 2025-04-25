@@ -7,19 +7,21 @@ import os
 import redis.asyncio as redis
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
+from abc import ABC, abstractmethod
 
 # Configure logger
 logger = logging.getLogger("rate_limiter")
 
 
-class RateLimitStrategy:
+class RateLimitStrategy(ABC):
     """Base strategy for rate limiting implementations"""
 
-    async def check_rate_limit(self, user_id: str, route: str) -> Tuple[bool, int]:
+    @abstractmethod
+    async def check_rate_limit(self, rate_limit_key: str, route: str) -> Tuple[bool, int]:
         """Check if a user has exceeded their rate limit
 
         Args:
-            user_id: The user's unique identifier
+            rate_limit_key: The unique identifier for rate limiting (format: user_id:date)
             route: The API route being accessed
 
         Returns:
@@ -27,11 +29,12 @@ class RateLimitStrategy:
         """
         raise NotImplementedError()
 
-    async def get_remaining(self, user_id: str) -> int:
-        """Get remaining requests for a user
+    @abstractmethod
+    async def get_remaining(self, rate_limit_key: str) -> int:
+        """Get remaining requests for a rate limit key
 
         Args:
-            user_id: The user's unique identifier
+            rate_limit_key: The unique identifier for rate limiting (format: user_id:date)
 
         Returns:
             int: Number of remaining requests
@@ -45,40 +48,49 @@ class InMemoryRateLimitStrategy(RateLimitStrategy):
     def __init__(self, requests_per_window: int = 100, window_minutes: int = 15):
         self.requests_per_window = requests_per_window
         self.window_seconds = window_minutes * 60
-        # Dict to store user request timestamps: {user_id: [timestamp1, timestamp2, ...]}
+        # Dict to store request timestamps: {rate_limit_key: [timestamp1, timestamp2, ...]}
         self.request_log: Dict[str, list] = {}
+        logger.debug(f"InMemoryRateLimitStrategy initialized: {requests_per_window} req/{window_minutes} min")
 
-    async def check_rate_limit(self, user_id: str, route: str) -> Tuple[bool, int]:
+    async def check_rate_limit(self, rate_limit_key: str, route: str) -> Tuple[bool, int]:
         current_time = time.time()
         window_start_time = current_time - self.window_seconds
 
-        # Initialize user's request log if not exists
-        if user_id not in self.request_log:
-            self.request_log[user_id] = []
+        # Initialize rate limit key's request log if not exists
+        if rate_limit_key not in self.request_log:
+            self.request_log[rate_limit_key] = []
 
         # Remove timestamps outside the current window
-        self.request_log[user_id] = [t for t in self.request_log[user_id] if t > window_start_time]
+        self.request_log[rate_limit_key] = [t for t in self.request_log[rate_limit_key] if t > window_start_time]
 
         # Check if user has exceeded their limit
-        if len(self.request_log[user_id]) >= self.requests_per_window:
+        if len(self.request_log[rate_limit_key]) >= self.requests_per_window:
             # Calculate retry-after in seconds
-            oldest_timestamp = min(self.request_log[user_id])
-            retry_after = int(oldest_timestamp + self.window_seconds - current_time) + 1
+            oldest_timestamp = min(self.request_log[rate_limit_key])
+            retry_after = max(1, int(oldest_timestamp + self.window_seconds - current_time))
+            logger.warning(
+                f"Rate limit exceeded (in-memory) for key: {rate_limit_key}, path: {route}. "
+                f"Limit: {self.requests_per_window}/{self.window_seconds}s. Retry after: {retry_after}s"
+            )
             return False, retry_after
 
         # Add current request timestamp to log
-        self.request_log[user_id].append(current_time)
+        self.request_log[rate_limit_key].append(current_time)
+        logger.debug(f"Request allowed (in-memory) for key: {rate_limit_key}, path: {route}")
         return True, 0
 
-    async def get_remaining(self, user_id: str) -> int:
-        if user_id not in self.request_log:
-            return self.requests_per_window
+    async def get_remaining(self, rate_limit_key: str) -> int:
+        if rate_limit_key not in self.request_log:
+            remaining = self.requests_per_window
+        else:
+            current_time = time.time()
+            window_start_time = current_time - self.window_seconds
+            # Count requests in current window
+            valid_requests = [t for t in self.request_log[rate_limit_key] if t > window_start_time]
+            remaining = max(0, self.requests_per_window - len(valid_requests))
 
-        current_time = time.time()
-        window_start_time = current_time - self.window_seconds
-        # Count requests in current window
-        valid_requests = [t for t in self.request_log[user_id] if t > window_start_time]
-        return max(0, self.requests_per_window - len(valid_requests))
+        logger.debug(f"Remaining requests (in-memory) for key {rate_limit_key}: {remaining}")
+        return remaining
 
 
 class RedisRateLimitStrategy(RateLimitStrategy):
@@ -88,53 +100,91 @@ class RedisRateLimitStrategy(RateLimitStrategy):
         self.redis = redis_client
         self.requests_per_window = requests_per_window
         self.window_seconds = window_minutes * 60
+        logger.debug(f"RedisRateLimitStrategy initialized: {requests_per_window} req/{window_minutes} min")
 
-    async def check_rate_limit(self, user_id: str, route: str) -> Tuple[bool, int]:
+    async def check_rate_limit(self, rate_limit_key: str, route: str) -> Tuple[bool, int]:
         # Use Redis sorted set to store timestamps of user requests
-        # The user_id may contain api_key information if it was passed
-        key = f"ratelimit:{user_id}"
+        # Format the Redis key to include the 'ratelimit:' prefix
+        key = f"ratelimit:{rate_limit_key}"
         now = time.time()
         window_start = now - self.window_seconds
 
-        # Multi-operation atomic transaction
-        tr = self.redis.pipeline()
+        try:
+            # Multi-operation atomic transaction
+            async with self.redis.pipeline(transaction=True) as tr:
+                # Remove expired timestamps (outside current window)
+                await tr.zremrangebyscore(key, 0, window_start)
+                # Count number of requests in current window
+                await tr.zcard(key)
+                # Get the oldest timestamp if any exist
+                await tr.zrange(key, 0, 0, withscores=True)
+                # Add current request timestamp
+                await tr.zadd(key, {str(now): now})
+                # Set expiry on the sorted set - ensuring it doesn't stay forever if inactive
+                await tr.expire(key, self.window_seconds)
+                # Execute pipeline
+                results = await tr.execute()
 
-        # Remove expired timestamps (outside current window)
-        await tr.zremrangebyscore(key, 0, window_start)
+            # Unpack results
+            _, current_count, oldest_result, _, _ = results
 
-        # Count number of requests in current window
-        await tr.zcard(key)
+            # Check if rate limit exceeded
+            if current_count >= self.requests_per_window:
+                # Calculate retry-after in seconds
+                if oldest_result and oldest_result[0]: # Ensure oldest_result and its score exist
+                    oldest_score = oldest_result[0][1]
+                    retry_after = max(1, int(self.window_seconds - (now - oldest_score))) # Ensure retry_after >= 1
+                else:
+                    # If no oldest timestamp (e.g., all expired or first request over limit),
+                    # use the full window duration as a safe default retry_after.
+                    retry_after = self.window_seconds
 
-        # Get the oldest timestamp if any exist
-        await tr.zrange(key, 0, 0, withscores=True)
+                # Log the violation attempt before returning False
+                logger.warning(
+                    f"Rate limit exceeded (Redis) for key: {rate_limit_key}, path: {route}. "
+                    f"Limit: {self.requests_per_window}/{self.window_seconds}s. Retry after: {retry_after}s"
+                )
+                return False, retry_after
 
-        # Add current request timestamp
-        await tr.zadd(key, {str(now): now})
+            logger.debug(f"Request allowed (Redis) for key: {rate_limit_key}, path: {route}")
+            return True, 0
 
-        # Set expiry on the sorted set
-        await tr.expire(key, self.window_seconds)
+        except redis.RedisError as e:
+            logger.error(f"Redis error during rate limit check for key {rate_limit_key}, path: {route}. Allowing request (fail-open). Error: {e}")
+            # Fail open: Allow the request but log the error
+            return True, 0
+        except Exception as e:
+            logger.error(f"Unexpected error during rate limit check for key {rate_limit_key}, path: {route}. Allowing request (fail-open). Error: {e}")
+            # Fail open: Allow the request but log the error
+            return True, 0
 
-        # Execute pipeline
-        _, current_count, oldest, _ = await tr.execute()
-
-        # Check if rate limit exceeded
-        if current_count >= self.requests_per_window:
-            # Calculate retry-after in seconds
-            retry_after = int(self.window_seconds - (now - oldest[0][1])) if oldest else self.window_seconds
-            return False, retry_after + 1
-
-        return True, 0
-
-    async def get_remaining(self, user_id: str) -> int:
-        key = f"ratelimit:{user_id}"
+    async def get_remaining(self, rate_limit_key: str) -> int:
+        key = f"ratelimit:{rate_limit_key}"
         now = time.time()
         window_start = now - self.window_seconds
 
-        # Remove expired timestamps and count remaining
-        await self.redis.zremrangebyscore(key, 0, window_start)
-        count = await self.redis.zcard(key)
+        try:
+            # Use a pipeline for atomic execution (though less critical than check_rate_limit)
+            async with self.redis.pipeline(transaction=False) as pipe:
+                # Remove expired timestamps
+                await pipe.zremrangebyscore(key, 0, window_start)
+                # Count remaining
+                await pipe.zcard(key)
+                results = await pipe.execute()
 
-        return max(0, self.requests_per_window - count)
+            count = results[1] # zcard result
+            remaining = max(0, self.requests_per_window - count)
+            logger.debug(f"Remaining requests (Redis) for key {rate_limit_key}: {remaining}")
+            return remaining
+
+        except redis.RedisError as e:
+            logger.error(f"Redis error getting remaining count for key {rate_limit_key}. Returning 0 (fail-safe). Error: {e}")
+            # Return a safe default (0) on error
+            return 0
+        except Exception as e:
+            logger.error(f"Unexpected error getting remaining count for key {rate_limit_key}. Returning 0 (fail-safe). Error: {e}")
+            # Return a safe default (0) on error
+            return 0
 
 
 class RateLimiter:
@@ -144,178 +194,44 @@ class RateLimiter:
                  strategy: RateLimitStrategy,
                  requests_per_window: int = 100,
                  window_minutes: int = 15):
+
+        if not isinstance(strategy, RateLimitStrategy):
+            raise TypeError("Strategy must be an instance of RateLimitStrategy")
+
         self.strategy = strategy
         self.requests_per_window = requests_per_window
         self.window_minutes = window_minutes
         self.redis_client = None
+        logger.info(f"RateLimiter initialized with strategy: {type(strategy).__name__}, Limit: {requests_per_window} req/{window_minutes} min")
 
-        # If strategy is Redis-based, store the client for logging
-        if isinstance(strategy, RedisRateLimitStrategy):
-            self.redis_client = strategy.redis
+        # Check if strategy is Redis-based (optional, for potential future use)
+        # if isinstance(strategy, RedisRateLimitStrategy):
+        #     self.redis_client = strategy.redis
 
-    async def check_rate_limit(self, user_id: str, route: str) -> Tuple[bool, int, int]:
+    async def check_rate_limit(self, rate_limit_key: str, route: str) -> Tuple[bool, int, int]:
         """Check if a request should be rate limited
 
         Args:
-            user_id: The user's unique identifier
+            rate_limit_key: The unique identifier for rate limiting (format: user_id:date)
             route: The API route being accessed
 
         Returns:
             Tuple[bool, int, int]: (is_allowed, retry_after_seconds, remaining_requests)
         """
-        # Check if user has exceeded rate limit
-        is_allowed, retry_after = await self.strategy.check_rate_limit(user_id, route)
-        remaining = await self.strategy.get_remaining(user_id)
-
-        # Violation logging is handled by the middleware
-        return is_allowed, retry_after, remaining
-
-
-class RateLimitMiddleware(BaseHTTPMiddleware):
-    """FastAPI middleware for user-based rate limiting"""
-
-    def __init__(self, app, rate_limiter: RateLimiter):
-        super().__init__(app)
-        self.rate_limiter = rate_limiter
-
-    async def dispatch(self, request: Request, call_next) -> Response:
-        # Skip rate limiting for certain paths
-        if self._should_skip_path(request.url.path):
-            return await call_next(request)
-
-        # Extract user ID from request
-        user_id = await self._get_user_id(request)
-
-        # If no valid user ID found and this is not a public path,
-        # return 401 Unauthorized
-        if not user_id and not self._is_public_path(request.url.path):
-            from fastapi.responses import JSONResponse
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "error": "Authentication required",
-                    "detail": "Valid authentication is required for this endpoint"
-                },
-                headers={"WWW-Authenticate": "Bearer"}
-            )
-
-        # For public paths or paths with valid user ID, proceed with rate limiting
-        if user_id:
-            # Check rate limit
-            is_allowed, retry_after, remaining = await self.rate_limiter.check_rate_limit(
-                user_id, request.url.path
-            )
-
-        if not is_allowed:
-            # Return 429 Too Many Requests
-            from fastapi.responses import JSONResponse
-            violation_data = {
-                "user_id": user_id,
-                "path": request.url.path,
-                "timestamp": datetime.utcnow().isoformat(),
-                "retry_after": retry_after
-            }
-            # Logging should be handled by the specific middleware implementation
-            # (e.g., ProductionRateLimitMiddleware._log_violation_to_storage)
-            # This base class does not log.
-
-            return JSONResponse(
-                status_code=429,
-                content={
-                    "error": f"Rate limit exceeded. Try again in {retry_after} seconds."
-                },
-                headers={
-                    "Retry-After": str(retry_after),
-                    "X-RateLimit-Limit": str(self.rate_limiter.requests_per_window),
-                    "X-RateLimit-Remaining": "0",
-                    "X-RateLimit-Reset": str(int(time.time()) + retry_after)
-                }
-            )
-
-        # Process the request
-        response = await call_next(request)
-
-        # Add rate limit headers to response if user_id exists
-        if user_id:
-            response.headers["X-RateLimit-Limit"] = str(self.rate_limiter.requests_per_window)
-            response.headers["X-RateLimit-Remaining"] = str(remaining)
-            response.headers["X-RateLimit-Reset"] = str(int(time.time()) + self.rate_limiter.window_minutes * 60)
-
-        return response
-
-    async def _log_violation_to_storage(self, violation_data: Dict[str, Any]) -> None:
-        """Store rate limit violation in persistent storage
-
-        This is overridden in the ProductionRateLimitMiddleware class
-        to store violations in Redis or other databases.
-
-        Args:
-            violation_data: Dictionary with violation details
-        """
-        # Base implementation does nothing. Override in subclasses.
-        pass
-
-    async def _get_user_id(self, request: Request) -> Optional[str]:
-        """Extract user ID from request
-
-        Extract user ID from request.
-
-        NOTE: This base implementation is intended for development/testing ONLY.
-        It defaults to using the client's IP address if no other identifier is found.
-        Production environments should override this method with robust authentication logic.
-
-        Args:
-            request: FastAPI request object
-
-        Returns:
-            Optional[str]: User ID (e.g., 'ip_127.0.0.1') or None on error.
-        """
-        # This base implementation defaults to IP address for rate limiting.
-        # Override in production middleware (like ProductionRateLimitMiddleware).
         try:
-            forwarded_for = request.headers.get("X-Forwarded-For")
-            if forwarded_for:
-                client_ip = forwarded_for.split(",")[0].strip()
-            else:
-                client_ip = request.client.host if request.client else "unknown"
-            return f"ip_{client_ip}"
+            # Check if user has exceeded rate limit using the strategy
+            is_allowed, retry_after = await self.strategy.check_rate_limit(rate_limit_key, route)
+            # Avoid calling get_remaining if already denied, slightly more efficient
+            remaining = 0
+            if is_allowed:
+                 remaining = await self.strategy.get_remaining(rate_limit_key)
+            return is_allowed, retry_after, remaining
         except Exception as e:
-            logger.error(f"Error extracting user ID in base middleware: {str(e)}")
-            return None
-
-    def _should_skip_path(self, path: str) -> bool:
-        """Check if rate limiting should be skipped for this path
-
-        Args:
-            path: The request path
-
-        Returns:
-            bool: True if rate limiting should be skipped
-        """
-        # Skip rate limiting for documentation and health check endpoints
-        return self._is_public_path(path)
-
-    def _is_public_path(self, path: str) -> bool:
-        """Check if the path is public and doesn't require authentication
-
-        Args:
-            path: The request path
-
-        Returns:
-            bool: True if the path is public
-        """
-        # Public paths that don't need authentication
-        public_paths = [
-            "/docs",
-            "/redoc",
-            "/openapi.json",
-            "/health",
-            "/static/",
-            "/",  # Root endpoint
-            "/instagram-callback"  # OAuth callback for Instagram
-        ]
-
-        return any(path.startswith(prefix) for prefix in public_paths)
+            # Log unexpected errors from strategy methods
+            logger.error(f"Error during strategy execution ({type(self.strategy).__name__}) for key {rate_limit_key}, path: {route}. Allowing request (fail-open). Error: {e}")
+            # Fail open principle: If the rate limiter itself fails, allow the request
+            # but return default values indicating potential issue (e.g., 0 remaining).
+            return True, 0, 0
 
 
 async def create_rate_limiter(redis_client: Optional[redis.Redis] = None) -> RateLimiter:
@@ -329,24 +245,39 @@ async def create_rate_limiter(redis_client: Optional[redis.Redis] = None) -> Rat
         RateLimiter: Configured rate limiter instance
     """
     # Get configuration from environment variables or use defaults
-    requests_per_window = int(os.getenv("RATE_LIMIT_REQUESTS", "100"))
-    window_minutes = int(os.getenv("RATE_LIMIT_WINDOW_MINUTES", "15"))
-
     try:
-        if redis_client:
+        requests_per_window = int(os.getenv("RATE_LIMIT_REQUESTS", "100"))
+        window_minutes = int(os.getenv("RATE_LIMIT_WINDOW_MINUTES", "15"))
+        if requests_per_window <= 0 or window_minutes <= 0:
+            raise ValueError("Rate limit requests and window must be positive integers")
+    except (ValueError, TypeError) as e:
+        logger.error(f"Invalid rate limit configuration from environment variables: {e}. Using defaults.")
+        requests_per_window = 100
+        window_minutes = 15
+
+    strategy: RateLimitStrategy
+    if redis_client:
+        try:
+            # Test connection
+            await redis_client.ping()
             # Use Redis-based implementation
             strategy = RedisRateLimitStrategy(redis_client, requests_per_window, window_minutes)
             logger.info(
                 f"Using Redis-based rate limiting strategy: {requests_per_window} requests per {window_minutes} minutes")
-        else:
-            # Fall back to in-memory implementation
+        except (redis.RedisError, ConnectionRefusedError, TimeoutError) as e:
+            logger.warning(f"Redis connection failed: {e}. Falling back to in-memory rate limiting.")
             strategy = InMemoryRateLimitStrategy(requests_per_window, window_minutes)
             logger.info(
                 f"Using in-memory rate limiting strategy: {requests_per_window} requests per {window_minutes} minutes")
-
-        return RateLimiter(strategy, requests_per_window, window_minutes)
-    except Exception as e:
-        # Fall back to in-memory implementation on Redis connection failure
-        logger.warning(f"Failed to initialize Redis rate limiter: {str(e)}. Falling back to in-memory implementation")
+        except Exception as e: # Catch other potential Redis init errors
+            logger.error(f"Failed to initialize Redis rate limiter: {e}. Falling back to in-memory implementation")
+            strategy = InMemoryRateLimitStrategy(requests_per_window, window_minutes)
+            logger.info(
+                f"Using in-memory rate limiting strategy: {requests_per_window} requests per {window_minutes} minutes")
+    else:
+        # Use in-memory implementation if no Redis client provided
         strategy = InMemoryRateLimitStrategy(requests_per_window, window_minutes)
-        return RateLimiter(strategy, requests_per_window, window_minutes)
+        logger.info(
+            f"Using in-memory rate limiting strategy: {requests_per_window} requests per {window_minutes} minutes")
+
+    return RateLimiter(strategy, requests_per_window, window_minutes)
