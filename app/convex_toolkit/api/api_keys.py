@@ -28,6 +28,10 @@ CONVEX_API_KEY_VALIDATE_ENDPOINT = "/api/api-keys/validate"
 CONVEX_API_KEY_USER_KEYS_ENDPOINT = "/api/api-keys/user" 
 CONVEX_API_KEY_DELETE_ENDPOINT = "/api/api-keys/delete"
 DEFAULT_TIMEOUT = 10.0  # Default timeout for HTTP requests in seconds
+
+# Use longer timeout in Cloud Run environments to handle network conditions
+from app.config import IS_CLOUD_RUN
+CLOUD_RUN_TIMEOUT = 30.0  # Extended timeout for Cloud Run environments
 # ---
 
 async def insert_api_key(user_id: str, key_hash: str, key_id: Optional[str] = None, 

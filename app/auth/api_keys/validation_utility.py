@@ -1,15 +1,8 @@
 import logging
-import os
 from typing import Optional, Tuple, Dict, Any
 import asyncio
-import time
-
-# Add imports for JWT validation and settings
-
-# Add json import
 import json
 
-# Add import for hash_api_key
 from app.auth.api_keys.generate import hash_api_key
 
 logger = logging.getLogger(__name__)
@@ -101,10 +94,16 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
                             return True, key_data
                         else:
                             logger.warning(f"⚠️ Invalid data format in Redis cache: {cached_status}")
+                            # Mark cache check as unsuccessful so we try Convex
+                            redis_cache_checked = False
                     except json.JSONDecodeError:
                         logger.warning(f"⚠️ Failed to decode JSON from Redis cache: {cached_status}")
+                        # Mark cache check as unsuccessful so we try Convex
+                        redis_cache_checked = False
                 else:
                     logger.debug("ℹ️ Key not found in Redis cache")
+                    # Key not found - mark cache check as unsuccessful so we try Convex
+                    redis_cache_checked = False
             except asyncio.TimeoutError:
                 logger.error(f"⏱️ Redis cache check timed out after {REDIS_SHORT_TIMEOUT}s")
                 # Continue to Convex validation as fallback
@@ -125,21 +124,30 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
             if is_valid and key_data and redis_client:
                 try:
                     cache_key = f"{API_KEY_CACHE_PREFIX}{key_prefix}"
-                    # Try set with timeout
+                    cache_data = json.dumps(key_data)
+                    
+                    # Simple direct set with timeout
                     try:
-                        set_task = redis_client.set(
-                            cache_key,
-                            json.dumps(key_data),
-                            ex=API_KEY_CACHE_TTL_SECONDS
+                        # Direct Redis operation with timeout
+                        cache_result = await asyncio.wait_for(
+                            redis_client.setex(
+                                cache_key,
+                                API_KEY_CACHE_TTL_SECONDS,
+                                cache_data
+                            ),
+                            timeout=REDIS_SHORT_TIMEOUT
                         )
-                        await asyncio.wait_for(set_task, timeout=REDIS_SHORT_TIMEOUT)
-                        logger.debug(f"📝 Updated Redis cache for API key (prefix: {key_prefix})")
+                        if cache_result:
+                            logger.info(f"✅ Successfully cached API key in Redis (prefix: {key_prefix})")
+                        else:
+                            logger.warning(f"⚠️ Redis cache update returned unexpected result")
                     except asyncio.TimeoutError:
                         logger.warning(f"⏱️ Redis cache update timed out after {REDIS_SHORT_TIMEOUT}s")
-                    except Exception as set_error:
-                        logger.warning(f"⚠️ Failed during Redis set operation: {str(set_error)}")
+                    except Exception as redis_error:
+                        logger.warning(f"⚠️ Failed to cache API key in Redis: {str(redis_error)}")
                 except Exception as cache_error:
                     logger.warning(f"⚠️ Failed to update Redis cache: {str(cache_error)}")
+                    # Continue with validation result even if caching fails
             
             return is_valid, key_data
         except Exception as convex_error:
