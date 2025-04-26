@@ -37,14 +37,28 @@ async def get_redis_client() -> Optional[redis.Redis]:
         logger.info("Redis is disabled via configuration. Skipping connection.")
         return None
     
-    # If we've had persistent connection issues, fail fast
-    if _connection_error and _connection_attempts > 5:
+    # If we've had persistent connection issues, fail fast but only in development
+    # In production (Cloud Run), we'll keep trying occasionally but with longer timeouts
+    from app.config import IS_CLOUD_RUN
+    if _connection_error and _connection_attempts > (10 if IS_CLOUD_RUN else 5):
         logger.warning("Skipping Redis connection attempt due to persistent connection issues")
         return None
     
     if _redis_client is not None:
-        logger.debug("Returning existing Redis client instance.")
-        return _redis_client
+        # Check if connection is still healthy with a lightweight operation
+        try:
+            if _connection_attempts > 0:  # Only test occasionally to avoid overhead
+                is_connected = await _check_redis_health(_redis_client)
+                if is_connected:
+                    return _redis_client
+                else:
+                    logger.warning("Existing Redis client failed health check, creating new connection")
+                    await _cleanup_client()
+            else:
+                return _redis_client
+        except Exception as e:
+            logger.warning(f"Error checking Redis health: {str(e)}. Reconnecting...")
+            await _cleanup_client()
         
     # Skip connection if host is not configured
     if not REDIS_HOST:
@@ -55,22 +69,26 @@ async def get_redis_client() -> Optional[redis.Redis]:
     # Convert port to integer
     redis_port = int(REDIS_PORT) if REDIS_PORT else 6379
     
+    # In Cloud Run, use longer timeouts for more reliability through VPC connectors
+    effective_timeout = REDIS_TIMEOUT * 2 if IS_CLOUD_RUN else REDIS_TIMEOUT
+    
     logger.info(f"Attempting to connect to Google Cloud Redis at {REDIS_HOST}:{redis_port} via VPC (Attempt: {_connection_attempts + 1})")
     
     try:
         # Create Redis client with optimized configuration for Google Cloud Run
+        # Use TCP keepalive for better connection stability in Cloud Run
         connection_pool = redis.ConnectionPool(
             host=REDIS_HOST,
             port=redis_port,
-            socket_timeout=REDIS_TIMEOUT,
-            socket_connect_timeout=REDIS_TIMEOUT,
+            socket_timeout=effective_timeout,
+            socket_connect_timeout=effective_timeout,
             socket_keepalive=True,
             retry_on_timeout=True,
             max_connections=REDIS_MAX_CONNECTIONS,
-            health_check_interval=30,
-            client_name="content-api-rate-limiter"
+            health_check_interval=30
         )
         
+        # Create Redis client with simpler configuration that works across Redis versions
         _redis_client = redis.Redis(
             connection_pool=connection_pool,
             decode_responses=True,
@@ -79,13 +97,15 @@ async def get_redis_client() -> Optional[redis.Redis]:
         
         # Test the connection with timeout
         try:
-            await asyncio.wait_for(_redis_client.ping(), timeout=REDIS_TIMEOUT)
+            # Use slightly longer timeout for ping in Cloud Run
+            ping_timeout = effective_timeout * 1.5
+            await asyncio.wait_for(_redis_client.ping(), timeout=ping_timeout)
             _connection_attempts = 0  # Reset attempts on success
             _connection_error = False  # Reset error flag
             logger.info(f"✅ Successfully connected and pinged Google Cloud Redis at {REDIS_HOST}:{redis_port}")
             return _redis_client
         except asyncio.TimeoutError:
-            logger.error(f"❌ Redis connection successful, but ping timed out after {REDIS_TIMEOUT} seconds.")
+            logger.error(f"❌ Redis connection successful, but ping timed out after {ping_timeout} seconds.")
             _connection_error = True
             await _cleanup_client()
             raise TimeoutError("Redis ping timed out")
@@ -99,6 +119,26 @@ async def get_redis_client() -> Optional[redis.Redis]:
         await _cleanup_client()
         await asyncio.sleep(backoff)
         return None
+
+async def _check_redis_health(client: redis.Redis) -> bool:
+    """Check if Redis client is healthy by performing a lightweight operation
+    
+    Args:
+        client: Redis client to check
+        
+    Returns:
+        bool: True if client is healthy, False otherwise
+    """
+    try:
+        # Use a short timeout to avoid blocking if Redis is unresponsive
+        result = await asyncio.wait_for(client.ping(), timeout=1.0)
+        return result
+    except (redis.RedisError, ConnectionError, TimeoutError, asyncio.TimeoutError) as e:
+        logger.warning(f"Redis health check failed: {str(e)}")
+        return False
+    except Exception as e:
+        logger.error(f"Unexpected error during Redis health check: {str(e)}", exc_info=True)
+        return False
 
 async def _cleanup_client():
     """Clean up the Redis client instance."""

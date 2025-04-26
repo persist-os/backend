@@ -235,14 +235,16 @@ class RateLimiter:
 
 
 async def create_rate_limiter(redis_client: Optional[redis.Redis] = None) -> RateLimiter:
-    """Factory function to create a RateLimiter instance
+    """Factory function to create a RateLimiter instance with proper fallback strategy
 
+    Implements a cascade of fallbacks: Redis -> Convex -> In-Memory
+    
     Args:
         redis_client: Optional Redis client instance. If provided, use Redis implementation
-                     otherwise fall back to in-memory implementation
+                     otherwise attempt to use Convex, then fallback to in-memory
 
     Returns:
-        RateLimiter: Configured rate limiter instance
+        RateLimiter: Configured rate limiter instance with the appropriate strategy
     """
     # Get configuration from environment variables or use defaults
     try:
@@ -255,7 +257,13 @@ async def create_rate_limiter(redis_client: Optional[redis.Redis] = None) -> Rat
         requests_per_window = 100
         window_minutes = 15
 
+    # Import here to avoid circular imports
+    from app.config import CONVEX_HTTP_URL, IS_CLOUD_RUN
+    from .convex_strategy import ConvexRateLimitStrategy
+    
     strategy: RateLimitStrategy
+    
+    # Attempt Redis first if client is provided
     if redis_client:
         try:
             # Test connection
@@ -264,20 +272,33 @@ async def create_rate_limiter(redis_client: Optional[redis.Redis] = None) -> Rat
             strategy = RedisRateLimitStrategy(redis_client, requests_per_window, window_minutes)
             logger.info(
                 f"Using Redis-based rate limiting strategy: {requests_per_window} requests per {window_minutes} minutes")
-        except (redis.RedisError, ConnectionRefusedError, TimeoutError) as e:
-            logger.warning(f"Redis connection failed: {e}. Falling back to in-memory rate limiting.")
-            strategy = InMemoryRateLimitStrategy(requests_per_window, window_minutes)
+            return RateLimiter(strategy, requests_per_window, window_minutes)
+        except (redis.RedisError, ConnectionRefusedError, TimeoutError, asyncio.TimeoutError) as e:
+            logger.warning(f"Redis connection failed: {e}. Trying Convex fallback.")
+            # Continue to Convex fallback
+        except Exception as e:  # Catch other potential Redis init errors
+            logger.error(f"Failed to initialize Redis rate limiter: {e}. Trying Convex fallback.")
+            # Continue to Convex fallback
+    elif IS_CLOUD_RUN:
+        logger.warning("No Redis client provided in Cloud Run environment. This is unusual and may indicate a configuration issue.")
+    
+    # Attempt Convex fallback if available
+    if CONVEX_HTTP_URL:
+        try:
+            # Use Convex-based implementation
+            strategy = ConvexRateLimitStrategy(requests_per_window, window_minutes)
             logger.info(
-                f"Using in-memory rate limiting strategy: {requests_per_window} requests per {window_minutes} minutes")
-        except Exception as e: # Catch other potential Redis init errors
-            logger.error(f"Failed to initialize Redis rate limiter: {e}. Falling back to in-memory implementation")
-            strategy = InMemoryRateLimitStrategy(requests_per_window, window_minutes)
-            logger.info(
-                f"Using in-memory rate limiting strategy: {requests_per_window} requests per {window_minutes} minutes")
+                f"Using Convex-based rate limiting strategy: {requests_per_window} requests per {window_minutes} minutes")
+            return RateLimiter(strategy, requests_per_window, window_minutes)
+        except Exception as e:
+            logger.error(f"Failed to initialize Convex rate limiter: {e}. Falling back to in-memory implementation")
+            # Continue to in-memory fallback
     else:
-        # Use in-memory implementation if no Redis client provided
-        strategy = InMemoryRateLimitStrategy(requests_per_window, window_minutes)
-        logger.info(
-            f"Using in-memory rate limiting strategy: {requests_per_window} requests per {window_minutes} minutes")
+        logger.warning("CONVEX_HTTP_URL not configured. Skipping Convex fallback.")
+    
+    # Final fallback to in-memory implementation
+    strategy = InMemoryRateLimitStrategy(requests_per_window, window_minutes)
+    logger.info(
+        f"Using in-memory rate limiting strategy (last resort): {requests_per_window} requests per {window_minutes} minutes")
 
     return RateLimiter(strategy, requests_per_window, window_minutes)

@@ -238,8 +238,10 @@ def configure_rate_limiter(app: FastAPI):
 
     @app.on_event("shutdown")
     async def shutdown_event():
-        """Cleanly close Redis connection pool on application shutdown."""
+        """Cleanly close Redis and Convex connections on application shutdown."""
         logger.info("Rate limiter shutdown sequence initiated.")
+        
+        # Close Redis client if it exists
         try:
             from app.rate_limiter.redis_client import close_redis_client
             await asyncio.wait_for(close_redis_client(), timeout=3.0)
@@ -248,5 +250,16 @@ def configure_rate_limiter(app: FastAPI):
             logger.warning("Timeout while closing Redis client during shutdown.")
         except Exception as e:
             logger.error(f"Error closing Redis client: {e}")
-        finally:
-            logger.info("Rate limiter shutdown complete.")
+            
+        # Close Convex HTTP client if using ConvexRateLimitStrategy
+        if _rate_limiter and hasattr(_rate_limiter.strategy, "cleanup"):
+            try:
+                logger.info("Closing Convex rate limiter HTTP client...")
+                await asyncio.wait_for(_rate_limiter.strategy.cleanup(), timeout=3.0)
+                logger.info("Convex HTTP client closed successfully.")
+            except asyncio.TimeoutError:
+                logger.warning("Timeout while closing Convex HTTP client during shutdown.")
+            except Exception as e:
+                logger.error(f"Error closing Convex HTTP client: {e}")
+        
+        logger.info("Rate limiter shutdown complete.")

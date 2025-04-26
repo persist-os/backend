@@ -49,21 +49,6 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
 
     logger.debug(f"🔑 Starting API key validation (prefix: {api_key[:8]}...)")
 
-    # For development/testing, accept hardcoded test keys
-    if os.getenv("ENVIRONMENT", "development").lower() == "development":
-        test_keys = {
-            "c56c37cd-b99d-48da-7ea7-e6e8ea85b9e3-fd5dc890-7c20-4edf-77aa-7c4d6475839b": {
-                "user_id": "jK1kZhEM1ATjSiF9HPRPoM2Zhdu1",
-                "key_id": "test_key_1",
-                "rate_limit": "unlimited"
-            }
-        }
-        if api_key in test_keys:
-            logger.info(f"✅ Using test API key for user {test_keys[api_key]['user_id']}")
-            return True, test_keys[api_key]
-        else:
-            logger.debug(f"ℹ️ API key not found in test keys (prefix: {api_key[:8]}...)")
-
     # Use prefix for lookups and tracking
     key_prefix = api_key[:8]
 
