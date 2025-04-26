@@ -14,7 +14,7 @@ from fastapi import Depends, HTTPException, Request, status
 
 # --- Firebase Setup ---
 # Flag to track if Firebase Admin SDK is properly initialized
-FIREBASE_INITIALIZED = False
+FIREBASE_INITIALIZED = True
 FIREBASE_KEY_PATH = os.getenv("FIREBASE_ADMIN_SDK_KEY_PATH")
 
 if not firebase_admin._apps:
