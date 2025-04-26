@@ -24,6 +24,9 @@ request_counters = {"total": 0, "allowed": 0, "blocked": 0, "errors": 0, "auth_f
 _rate_limiter: Optional[RateLimiter] = None
 _redis_client: Optional[redis.Redis] = None
 
+# Constants
+REDIS_SHORT_TIMEOUT = 2.0  # Short timeout for Redis operations
+
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """
@@ -175,14 +178,22 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         max_log_entries = 1000 # Keep the last 1000 violations
 
         async def _store(redis_client):
-            # LPUSH adds to the head, LTRIM keeps the newest entries
-            await redis_client.lpush(log_key, json.dumps(violation_data))
-            await redis_client.ltrim(log_key, 0, max_log_entries - 1)
-            logger.debug(f"Logged rate limit violation to Redis list '{log_key}' for user {user_id}")
+            try:
+                # LPUSH adds to the head, LTRIM keeps the newest entries
+                await redis_client.lpush(log_key, json.dumps(violation_data))
+                await redis_client.ltrim(log_key, 0, max_log_entries - 1)
+                logger.debug(f"Logged rate limit violation to Redis list '{log_key}' for user {user_id}")
+                return True
+            except Exception as e:
+                logger.warning(f"Error in Redis violation logging operation: {str(e)}")
+                return False
 
         try:
-            # Use the retry utility for potential transient Redis issues
-            await execute_with_retry(_store, _redis_client)
+            # Use the retry utility with timeout for potential transient Redis issues
+            store_task = execute_with_retry(_store, _redis_client, max_retries=1)
+            await asyncio.wait_for(store_task, timeout=REDIS_SHORT_TIMEOUT)
+        except asyncio.TimeoutError:
+            logger.warning(f"Timeout logging rate limit violation to Redis for user {user_id}")
         except Exception as e:
             logger.error(f"Failed to log rate limit violation to Redis for user {user_id}: {e}")
 
@@ -198,26 +209,44 @@ def configure_rate_limiter(app: FastAPI):
         """Initialize Redis client and rate limiter strategy on application startup."""
         global _rate_limiter, _redis_client
         logger.info("Rate limiter startup sequence initiated.")
+        
+        # Always ensure a default rate limiter is set immediately
+        _rate_limiter = RateLimiter(InMemoryRateLimitStrategy())
+        logger.info("Default in-memory rate limiter initialized as fallback.")
+        
         try:
-            # Attempt to get Redis client
-            _redis_client = await get_redis_client()
-
-            # Create the rate limiter (will use Redis if client available, else in-memory)
-            _rate_limiter = await create_rate_limiter(_redis_client)
-            logger.info("Rate limiter initialized successfully.")
-
+            # Attempt to get Redis client with timeout
+            try:
+                redis_client_task = get_redis_client()
+                _redis_client = await asyncio.wait_for(redis_client_task, timeout=5.0)
+                
+                if _redis_client:
+                    # Create the Redis-based rate limiter 
+                    redis_rate_limiter = await create_rate_limiter(_redis_client)
+                    # Only replace the default if Redis connection succeeded
+                    _rate_limiter = redis_rate_limiter
+                    logger.info("Redis-based rate limiter initialized successfully.")
+                else:
+                    logger.warning("Redis client not available. Using default in-memory rate limiter.")
+            except asyncio.TimeoutError:
+                logger.error("Timeout connecting to Redis during startup. Using default in-memory rate limiter.")
+            except Exception as redis_error:
+                logger.error(f"Redis connection failed during startup: {redis_error}. Using default in-memory rate limiter.")
+                
         except Exception as e:
-            logger.error(f"FATAL: Error during rate limiter startup: {e}. Rate limiting might not function correctly.")
-            # If Redis connection fails, create_rate_limiter falls back to in-memory,
-            # but we ensure _rate_limiter is at least the default in-memory if create fails entirely.
-            if not _rate_limiter:
-                _rate_limiter = RateLimiter(InMemoryRateLimitStrategy())
-                logger.warning("Ensured fallback to default in-memory rate limiter due to startup error.")
+            logger.error(f"Error during rate limiter startup: {e}. Using default in-memory rate limiter.")
 
     @app.on_event("shutdown")
     async def shutdown_event():
         """Cleanly close Redis connection pool on application shutdown."""
         logger.info("Rate limiter shutdown sequence initiated.")
-        from app.rate_limiter.redis_client import close_redis_client
-        await close_redis_client()
-        logger.info("Redis client closed. Rate limiter shutdown complete.")
+        try:
+            from app.rate_limiter.redis_client import close_redis_client
+            await asyncio.wait_for(close_redis_client(), timeout=3.0)
+            logger.info("Redis client closed successfully.")
+        except asyncio.TimeoutError:
+            logger.warning("Timeout while closing Redis client during shutdown.")
+        except Exception as e:
+            logger.error(f"Error closing Redis client: {e}")
+        finally:
+            logger.info("Rate limiter shutdown complete.")

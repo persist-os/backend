@@ -1,6 +1,8 @@
 import logging
 import os
 from typing import Optional, Tuple, Dict, Any
+import asyncio
+import time
 
 # Add imports for JWT validation and settings
 
@@ -34,6 +36,7 @@ except ImportError:
 API_KEY_CACHE_PREFIX = "api_key:"
 API_KEY_CACHE_TTL_SECONDS = 3600  # Cache valid keys for 1 hour
 API_KEY_INVALID_CACHE_TTL_SECONDS = 60 # Cache invalid keys for 1 minute to prevent hammering
+REDIS_SHORT_TIMEOUT = 2.0  # Short timeout for Redis operations to fail fast
 
 
 async def validate_api_key_with_cache(api_key: str, force_validation: bool = False) -> Tuple[bool, Optional[Dict[str, Any]]]:
@@ -64,25 +67,42 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
     # Use prefix for lookups and tracking
     key_prefix = api_key[:8]
 
-    # Check if this prefix has had too many failures
+    # Check if this prefix has had too many failures - with timeout
     try:
-        if await track_auth_failure(f"api_key:{key_prefix}"):
+        auth_failure_task = track_auth_failure(f"api_key:{key_prefix}")
+        has_failures = await asyncio.wait_for(auth_failure_task, timeout=REDIS_SHORT_TIMEOUT)
+        if has_failures:
             logger.warning(f"🚫 Blocking API key validation due to excessive failures: {key_prefix}")
             return False, None
+    except asyncio.TimeoutError:
+        logger.warning(f"⏱️ Timeout checking auth failures for key {key_prefix}, continuing with validation")
     except Exception as e:
         logger.warning(f"⚠️ Error checking auth failures, continuing: {str(e)}")
 
     redis_cache_checked = False
+    redis_client = None
     
+    # Try to get Redis client with timeout
     try:
-        # Try to get result from Redis cache first
-        redis_client = await get_redis_client()
-        if redis_client and not force_validation:
+        redis_client_task = get_redis_client()
+        redis_client = await asyncio.wait_for(redis_client_task, timeout=REDIS_SHORT_TIMEOUT)
+    except asyncio.TimeoutError:
+        logger.warning("⏱️ Timeout getting Redis client, skipping cache check")
+        redis_client = None
+    except Exception as e:
+        logger.error(f"💥 Error getting Redis client: {str(e)}")
+        redis_client = None
+
+    # Try cache check if we have a client and not forcing validation
+    if redis_client and not force_validation:
+        try:
+            cache_key = f"{API_KEY_CACHE_PREFIX}{key_prefix}"
+            logger.debug(f"🔍 Checking Redis cache for key: {cache_key}")
+            
+            # Get from cache with timeout
             try:
-                cache_key = f"{API_KEY_CACHE_PREFIX}{key_prefix}"
-                logger.debug(f"🔍 Checking Redis cache for key: {cache_key}")
-                
-                cached_status = await redis_client.get(cache_key)
+                get_task = redis_client.get(cache_key)
+                cached_status = await asyncio.wait_for(get_task, timeout=REDIS_SHORT_TIMEOUT)
                 redis_cache_checked = True
                 
                 if cached_status:
@@ -100,12 +120,15 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
                         logger.warning(f"⚠️ Failed to decode JSON from Redis cache: {cached_status}")
                 else:
                     logger.debug("ℹ️ Key not found in Redis cache")
+            except asyncio.TimeoutError:
+                logger.error(f"⏱️ Redis cache check timed out after {REDIS_SHORT_TIMEOUT}s")
+                # Continue to Convex validation as fallback
             except Exception as redis_error:
                 logger.error(f"💥 Redis cache check failed: {str(redis_error)}")
                 # Continue to Convex validation as fallback
-    except Exception as e:
-        logger.error(f"💥 Error getting Redis client: {str(e)}")
-        # Will continue to Convex validation as fallback
+        except Exception as e:
+            logger.error(f"💥 Error during Redis cache flow: {str(e)}")
+            # Will continue to Convex validation as fallback
 
     # If not in cache, cache check failed, or force validation, check with Convex
     if not redis_cache_checked or force_validation:
@@ -117,12 +140,19 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
             if is_valid and key_data and redis_client:
                 try:
                     cache_key = f"{API_KEY_CACHE_PREFIX}{key_prefix}"
-                    await redis_client.set(
-                        cache_key,
-                        json.dumps(key_data),
-                        ex=API_KEY_CACHE_TTL_SECONDS
-                    )
-                    logger.debug(f"📝 Updated Redis cache for API key (prefix: {key_prefix})")
+                    # Try set with timeout
+                    try:
+                        set_task = redis_client.set(
+                            cache_key,
+                            json.dumps(key_data),
+                            ex=API_KEY_CACHE_TTL_SECONDS
+                        )
+                        await asyncio.wait_for(set_task, timeout=REDIS_SHORT_TIMEOUT)
+                        logger.debug(f"📝 Updated Redis cache for API key (prefix: {key_prefix})")
+                    except asyncio.TimeoutError:
+                        logger.warning(f"⏱️ Redis cache update timed out after {REDIS_SHORT_TIMEOUT}s")
+                    except Exception as set_error:
+                        logger.warning(f"⚠️ Failed during Redis set operation: {str(set_error)}")
                 except Exception as cache_error:
                     logger.warning(f"⚠️ Failed to update Redis cache: {str(cache_error)}")
             
@@ -197,8 +227,8 @@ async def get_api_key_from_bearer_header(request: Request) -> Optional[str]:
         if api_key.startswith("heycontent_"):
             return api_key
         else:
-            logger.debug("Bearer token does not match expected API key prefix 'heycontent_'. Treating as JWT.")
-            return None  # Indicate it's likely a JWT, not our API key
+            logger.debug("Bearer token does not match expected API key prefix 'heycontent_'.")
+            return None  # Not our API key, don't make assumptions about type
     logger.debug("ℹ️ No Authorization: Bearer header found or format incorrect.")
     return None
 
@@ -217,103 +247,3 @@ async def validate_api_key_with_convex(key_hash: str) -> Optional[str]:
     except Exception as e:  # Catch potential exceptions from the toolkit call itself
         logger.error(f"💥 Unexpected error calling Convex toolkit for API key validation: {e}", exc_info=True)
         return None
-
-
-# --- Universal Authentication Dependency ---
-
-async def get_authenticated_user_id(
-        request: Request,
-        # Try getting API key from Bearer header first
-        api_key: Optional[str] = Depends(get_api_key_from_bearer_header),
-        # Fallback to standard Bearer credentials for JWT
-        credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)
-) -> str:
-    """
-    Universal authentication dependency that checks API key (via Convex) first, then JWT token.
-    This should be used in all API routes requiring authentication.
-
-    Authentication Methods Priority:
-    1. API Key (from Authorization: Bearer heycontent_... header, validated via Convex)
-    2. JWT (from Authorization: Bearer <jwt_token> header)
-
-    Args:
-        request: FastAPI request object
-        api_key: API key extracted from Bearer header (if format matches)
-        credentials: Bearer token credentials (used if api_key is None or invalid)
-
-    Returns:
-        str: Authenticated user ID
-
-    Raises:
-        HTTPException: If no valid authentication credentials are provided or validation fails.
-    """
-    user_id = None
-    auth_method = None
-
-    logger.debug(f"🔐 Starting authentication for request to {request.url.path}")
-    logger.debug(f"📨 Headers received: {dict(request.headers)}")
-
-    # 1. Try API Key validation via Convex
-    if api_key:
-        logger.info(f"🔑 Attempting API key validation via Convex (prefix: {api_key[:8]}...)")
-        key_hash = hash_api_key(api_key)
-        validated_user_id = await validate_api_key_with_convex(key_hash)
-        if validated_user_id:
-            user_id = validated_user_id
-            auth_method = "api_key_convex"
-            logger.info(f"✅ User authenticated via Convex API key: {user_id}")
-        else:
-            logger.warning(f"❌ Convex API key validation failed for key prefix {api_key[:8]}...")
-            # Don't immediately fail, allow fallback to JWT if applicable
-            # A failed API key check *could* mean it was actually a JWT in the Bearer header
-
-    # 2. If API key didn't work or wasn't provided in correct format, check JWT token
-    # We rely on `credentials` being populated only if `get_api_key_from_bearer_header` returned None
-    # OR if the Bearer token was present but didn't look like an API key.
-    # However, the Depends logic might provide credentials even if api_key was found.
-    # Let's refine: only check JWT if user_id is *not* set yet.
-    if not user_id and credentials:
-        try:
-            token = credentials.credentials
-            # Check if the token we are trying as JWT is the same one we tried as API key
-            if token == api_key:
-                logger.debug(
-                    "ℹ️ Token previously failed Convex API key validation, skipping JWT attempt for the same token.")
-            else:
-                logger.info(f"🎟️ Attempting JWT validation (prefix: {token[:8]}...)")
-
-                # Import the new validation function
-                from app.auth.api_keys.jwt_utils import validate_firebase_jwt
-
-                # Call the new function (it's async)
-                is_valid, jwt_user_id = await validate_firebase_jwt(token)
-
-                if is_valid and jwt_user_id:
-                    user_id = jwt_user_id
-                    auth_method = "jwt"
-                    logger.info(f"✅ User authenticated via JWT: {user_id}")
-                else:
-                    logger.warning(f"❌ JWT validation failed. Valid: {is_valid}, User ID: {jwt_user_id}")
-        except ImportError:
-            logger.error("💥 Failed to import jwt_utility for JWT validation.")
-            # Fail gracefully if JWT utility isn't available? Or raise 500?
-        except Exception as e:
-            logger.error(f"💥 JWT validation error: {str(e)}", exc_info=True)
-
-    # If no valid authentication found after checking both methods, raise 401
-    if not user_id:
-        logger.warning("❌ Authentication failed - no valid API key (via Convex) or JWT found")
-        logger.debug(f"📨 Final headers state: {dict(request.headers)}")
-        # Include ApiKey in WWW-Authenticate if we expect API keys via Bearer
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing authentication credentials",
-            headers={"WWW-Authenticate": "Bearer"},  # Primarily Bearer, covers both key and JWT
-        )
-
-    # Store auth info in request state for potential use in endpoints
-    request.state.user_id = user_id
-    request.state.auth_method = auth_method
-
-    logger.info(f"✅ Authentication successful - User: {user_id}, Method: {auth_method}")
-    return user_id

@@ -184,16 +184,40 @@ class ChatAgent:
             if is_first_message:
                 if user_info:
                     try:
-                        user_info_dict = json.loads(user_info)
+                        user_info_dict = json.loads(user_info) if isinstance(user_info, str) else user_info
+                        
+                        # Extract user profile data
+                        name = user_info_dict.get("name", "")
+                        email = user_info_dict.get("email", "")
+                        
+                        # Extract social accounts with different possible structures
+                        social_accounts = []
+                        
+                        # Try standard socialAccounts field
+                        if "socialAccounts" in user_info_dict:
+                            social_accounts = [
+                                {
+                                    "platform": account.get("platform", ""),
+                                    "username": account.get("username", ""),
+                                    "followers": account.get("metadata", {}).get("followers", 0)
+                                }
+                                for account in user_info_dict.get("socialAccounts", [])
+                            ]
+                        # Try alternative social_accounts field
+                        elif "social_accounts" in user_info_dict:
+                            social_accounts = user_info_dict.get("social_accounts", [])
+                            
                         simplified_user_info = {
-                            "name": user_info_dict.get("name", ""),
-                            "email": user_info_dict.get("email", ""),
-                            "social_accounts": user_info_dict.get("social_accounts", [])
+                            "name": name,
+                            "email": email,
+                            "social_accounts": social_accounts
                         }
+                        
+                        print(f"[process_message] Parsed user info: {simplified_user_info}")
                         enhanced_input = f"[User Info: {json.dumps(simplified_user_info)}]\n\n{input_text}"
-                    except json.JSONDecodeError as e:
-                        print(f"[process_message] Error parsing user info: {e}")
-                        enhanced_input = f"[User Info: Error parsing user data]\n\n{input_text}"
+                    except Exception as e:
+                        print(f"[process_message] Error processing user info: {e}")
+                        enhanced_input = f"[User Info: Error processing user data]\n\n{input_text}"
                 else:
                     enhanced_input = f"[User Info: Not provided]\n\n{input_text}"
 

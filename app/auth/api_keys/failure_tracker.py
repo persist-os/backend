@@ -31,29 +31,43 @@ async def track_auth_failure(key: str) -> bool:
             logger.warning("Redis client not available for tracking auth failures.")
             return False
             
-        # Maximum number of failures allowed within window
-        max_failures = 10
-        # Window in seconds (10 minutes)
-        window_seconds = 600
+        # Use environment variables or fallback to defaults
+        max_failures = AUTH_FAILURE_THRESHOLD
+        window_seconds = AUTH_FAILURE_WINDOW_SECONDS
+        
+        # Create a proper key with prefix
+        track_key = f"{FAILURE_TRACKING_PREFIX}{key}"
         
         async def _increment_and_check(client):
-            # Increment counter
-            current_failures = await client.incr(key)
-            
-            # Set expiry on first increment
-            if int(current_failures) == 1:
-                await client.expire(key, window_seconds)
+            try:
+                # Increment counter and ensure we get an integer back
+                current_failures = await client.incr(track_key)
                 
-            # Return True if threshold exceeded
-            return int(current_failures) > max_failures
+                # Convert to int explicitly and safely
+                failure_count = int(current_failures) if current_failures is not None else 1
+                
+                # Set expiry on first increment
+                if failure_count == 1:
+                    await client.expire(track_key, window_seconds)
+                    
+                # Return True if threshold exceeded
+                return failure_count > max_failures
+            except (ValueError, TypeError) as e:
+                logger.error(f"Error processing Redis response in failure tracking: {e}")
+                # Fail open in case of data conversion errors
+                return False
         
-        # Use the execute_with_retry utility with explicit client instance
-        threshold_exceeded = await execute_with_retry(_increment_and_check, redis_client)
-        
-        if threshold_exceeded:
-            logger.warning(f"Authentication failure threshold exceeded for '{key}'")
-        
-        return threshold_exceeded
+        # Execute with proper error handling and retry
+        try:
+            threshold_exceeded = await execute_with_retry(_increment_and_check, redis_client)
+            
+            if threshold_exceeded:
+                logger.warning(f"Authentication failure threshold exceeded for '{key}'")
+            
+            return threshold_exceeded
+        except Exception as e:
+            logger.error(f"Error executing Redis operation for failure tracking: {e}")
+            return False
         
     except Exception as e:
         logger.error(f"Error tracking authentication failure for '{key}' in Redis: {e}")

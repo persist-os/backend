@@ -73,11 +73,11 @@ def test_hash_api_key_difference():
 
 # --- Integration Tests for API Endpoint ---
 
-@patch('app.auth.api_keys.validation_utility.get_authenticated_user_id', return_value=MOCK_USER_ID)
+@patch('app.auth.auth_service.authenticate_request', return_value=MOCK_USER_ID)
 @patch('app.routes.api_keys.generate_raw_api_key', return_value=MOCK_RAW_KEY)
 @patch('app.routes.api_keys.hash_api_key', return_value=MOCK_HASHED_KEY)
 @pytest.mark.asyncio # Mark test as async to use await
-async def test_create_api_key_success_live(mock_hash_key: MagicMock, mock_generate_key: MagicMock, mock_get_user: MagicMock, client: TestClient):
+async def test_create_api_key_success_live(mock_hash_key: MagicMock, mock_generate_key: MagicMock, mock_authenticate: MagicMock, client: TestClient):
     """Test successful API key creation with LIVE Convex interaction."""
     response = client.post("/api/create-api-key") # FastAPI TestClient handles async endpoint correctly
 
@@ -85,7 +85,7 @@ async def test_create_api_key_success_live(mock_hash_key: MagicMock, mock_genera
     assert response.json() == {"api_key": MOCK_RAW_KEY}
 
     # Verify mocks for non-Convex parts were called
-    mock_get_user.assert_called_once()
+    mock_authenticate.assert_called_once()
     mock_generate_key.assert_called_once()
     mock_hash_key.assert_called_once_with(MOCK_RAW_KEY)
 
@@ -97,8 +97,8 @@ async def test_create_api_key_success_live(mock_hash_key: MagicMock, mock_genera
     validated_user_id = await validate_api_key(MOCK_HASHED_KEY)
     assert validated_user_id == MOCK_USER_ID, f"Live Convex validation failed for hash {MOCK_HASHED_KEY}"
 
-@patch('app.auth.api_keys.validation_utility.get_authenticated_user_id', side_effect=HTTPException(status_code=401, detail="Not authenticated"))
-def test_create_api_key_unauthenticated(mock_get_user: MagicMock, client: TestClient):
+@patch('app.auth.auth_service.authenticate_request', side_effect=HTTPException(status_code=401, detail="Not authenticated"))
+def test_create_api_key_unauthenticated(mock_authenticate: MagicMock, client: TestClient):
     """Test API key creation when user is not authenticated."""
     # Side effect is already set in the patch decorator
 
@@ -106,19 +106,19 @@ def test_create_api_key_unauthenticated(mock_get_user: MagicMock, client: TestCl
 
     assert response.status_code == 401
     assert "Not authenticated" in response.json()["detail"]
-    mock_get_user.assert_called_once()
+    mock_authenticate.assert_called_once()
 
-@patch('app.auth.api_keys.validation_utility.get_authenticated_user_id', return_value=MOCK_USER_ID)
+@patch('app.auth.auth_service.authenticate_request', return_value=MOCK_USER_ID)
 @patch('app.routes.api_keys.generate_raw_api_key', return_value=MOCK_RAW_KEY)
 @patch('app.routes.api_keys.hash_api_key', return_value=MOCK_HASHED_KEY)
-def test_create_api_key_valid_user_data(mock_hash_key: MagicMock, mock_generate_key: MagicMock, mock_get_user: MagicMock, client: TestClient):
+def test_create_api_key_valid_user_data(mock_hash_key: MagicMock, mock_generate_key: MagicMock, mock_authenticate: MagicMock, client: TestClient):
     """Test API key creation succeeds when dependency provides a valid user ID."""
     response = client.post("/api/create-api-key")
 
     # Expect success now
     assert response.status_code == 200 
     assert response.json() == {"api_key": MOCK_RAW_KEY}
-    mock_get_user.assert_called_once()
+    mock_authenticate.assert_called_once()
     mock_generate_key.assert_called_once()
     mock_hash_key.assert_called_once_with(MOCK_RAW_KEY)
 

@@ -10,7 +10,15 @@ from typing import Optional, Dict, Any, Callable, Awaitable
 import redis.asyncio as redis
 from redis.exceptions import RedisError, ConnectionError, TimeoutError
 import asyncio
-from app.config import REDIS_HOST, REDIS_PORT
+from app.config import (
+    REDIS_HOST, 
+    REDIS_PORT, 
+    REDIS_ENABLED, 
+    REDIS_MAX_CONNECTIONS, 
+    REDIS_TIMEOUT, 
+    REDIS_RETRY_LIMIT,
+    REDIS_POOL_TIMEOUT
+)
 
 logger = logging.getLogger("rate_limiter.redis")
 
@@ -18,57 +26,94 @@ logger = logging.getLogger("rate_limiter.redis")
 _redis_client: Optional[redis.Redis] = None
 _connection_attempts = 0
 _max_retry_delay = 30  # Maximum backoff in seconds
+_connection_error = False  # Flag to track persistent connection issues
 
 async def get_redis_client() -> Optional[redis.Redis]:
     """Get or create Redis client with connection pooling for Google Cloud Redis."""
-    global _redis_client, _connection_attempts
+    global _redis_client, _connection_attempts, _connection_error
+    
+    # Check if Redis is disabled in configuration
+    if not REDIS_ENABLED:
+        logger.info("Redis is disabled via configuration. Skipping connection.")
+        return None
+    
+    # If we've had persistent connection issues, fail fast
+    if _connection_error and _connection_attempts > 5:
+        logger.warning("Skipping Redis connection attempt due to persistent connection issues")
+        return None
     
     if _redis_client is not None:
         logger.debug("Returning existing Redis client instance.")
         return _redis_client
         
-    # Use configuration from config.py
-    redis_host = REDIS_HOST
+    # Skip connection if host is not configured
+    if not REDIS_HOST:
+        logger.info("Redis host not configured. Skipping connection attempt.")
+        _connection_error = True
+        return None
+    
+    # Convert port to integer
     redis_port = int(REDIS_PORT) if REDIS_PORT else 6379
     
-    logger.info(f"Attempting to connect to Google Cloud Redis at {redis_host}:{redis_port} via VPC (Attempt: {_connection_attempts + 1})")
+    logger.info(f"Attempting to connect to Google Cloud Redis at {REDIS_HOST}:{redis_port} via VPC (Attempt: {_connection_attempts + 1})")
     
     try:
-        # Create Redis client with optimized configuration for Google Cloud Redis
-        _redis_client = redis.Redis(
-            host=redis_host,
+        # Create Redis client with optimized configuration for Google Cloud Run
+        connection_pool = redis.ConnectionPool(
+            host=REDIS_HOST,
             port=redis_port,
-            socket_timeout=10.0,
-            socket_connect_timeout=5.0,
+            socket_timeout=REDIS_TIMEOUT,
+            socket_connect_timeout=REDIS_TIMEOUT,
             socket_keepalive=True,
             retry_on_timeout=True,
-            decode_responses=True,
+            max_connections=REDIS_MAX_CONNECTIONS,
             health_check_interval=30,
-            client_name="content-api-rate-limiter",
-            ssl=False,
+            client_name="content-api-rate-limiter"
+        )
+        
+        _redis_client = redis.Redis(
+            connection_pool=connection_pool,
+            decode_responses=True,
+            auto_close_connection_pool=True
         )
         
         # Test the connection with timeout
         try:
-            await asyncio.wait_for(_redis_client.ping(), timeout=5.0)
+            await asyncio.wait_for(_redis_client.ping(), timeout=REDIS_TIMEOUT)
             _connection_attempts = 0  # Reset attempts on success
-            logger.info("✅ Successfully connected and pinged Google Cloud Redis")
+            _connection_error = False  # Reset error flag
+            logger.info(f"✅ Successfully connected and pinged Google Cloud Redis at {REDIS_HOST}:{redis_port}")
             return _redis_client
         except asyncio.TimeoutError:
-            logger.error("❌ Redis connection successful, but ping timed out after 5 seconds.")
+            logger.error(f"❌ Redis connection successful, but ping timed out after {REDIS_TIMEOUT} seconds.")
+            _connection_error = True
+            await _cleanup_client()
             raise TimeoutError("Redis ping timed out")
             
     except Exception as e:
         _connection_attempts += 1
+        _connection_error = True
         backoff = min(_max_retry_delay, 2 ** _connection_attempts)  # Exponential backoff
         logger.error(f"❌ Failed to connect to Google Cloud Redis (attempt {_connection_attempts}): {str(e)}", exc_info=True)
         logger.info(f"Retrying connection in {backoff} seconds...")
+        await _cleanup_client()
         await asyncio.sleep(backoff)
         return None
 
+async def _cleanup_client():
+    """Clean up the Redis client instance."""
+    global _redis_client
+    if _redis_client:
+        try:
+            await _redis_client.close()
+        except Exception as e:
+            logger.warning(f"Error while cleaning up Redis client: {str(e)}")
+        finally:
+            _redis_client = None
+
 async def close_redis_client():
     """Close the Redis client connection pool."""
-    global _redis_client
+    global _redis_client, _connection_error
     if _redis_client:
         logger.info("Attempting to close Redis connection pool...")
         try:
@@ -78,19 +123,26 @@ async def close_redis_client():
             logger.error(f"Error closing Redis connection: {str(e)}")
         finally:
             _redis_client = None
+            _connection_error = False
 
-async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]], max_retries: int = 3) -> Any:
+async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]], client: Optional[redis.Redis] = None, max_retries: int = None) -> Any:
     """Execute a Redis operation with retry logic.
     
     Args:
         operation: Async function that takes a Redis client and returns a value
-        max_retries: Maximum number of retry attempts
+        client: Optional redis client to use (will get a new one if None)
+        max_retries: Maximum number of retry attempts, defaults to REDIS_RETRY_LIMIT
         
     Returns:
         The result of the operation or None if all retries fail
     """
-    client = await get_redis_client()
-    if not client:
+    # Use configured retry limit if not provided
+    if max_retries is None:
+        max_retries = REDIS_RETRY_LIMIT
+        
+    # Use provided client or get a new one
+    redis_client = client or await get_redis_client()
+    if not redis_client:
         logger.error("Cannot execute Redis operation: client is not available.")
         return None
         
@@ -99,10 +151,10 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
 
     for attempt in range(max_retries):
         try:
-            result = await operation(client)
+            result = await operation(redis_client)
             logger.debug(f"Redis operation '{operation_name}' succeeded on attempt {attempt + 1}.")
             return result
-        except (redis.ConnectionError, redis.TimeoutError) as e:
+        except (redis.ConnectionError, redis.TimeoutError, asyncio.TimeoutError) as e:
             logger.warning(f"Redis operation '{operation_name}' failed on attempt {attempt + 1} due to {type(e).__name__}: {str(e)}")
             if attempt == max_retries - 1:
                 logger.error(f"Redis operation '{operation_name}' failed permanently after {max_retries} attempts: {str(e)}")
@@ -112,18 +164,19 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
             logger.info(f"Retrying Redis operation '{operation_name}' in {retry_delay:.2f} seconds...")
             await asyncio.sleep(retry_delay)
 
-            # Force reconnection attempt on next loop or if get_redis_client is called again
-            logger.info("Attempting to re-establish Redis connection before next retry...")
+            # Force reconnection attempt on next loop
             global _redis_client
-            _redis_client = None 
-            client = await get_redis_client()
-            if not client:
+            await _cleanup_client()
+            redis_client = await get_redis_client()
+            if not redis_client:
                  logger.error(f"Failed to re-establish Redis connection during retry for '{operation_name}'. Aborting.")
                  return None
                  
         except Exception as e:
             logger.error(f"Unexpected Redis error during operation '{operation_name}': {str(e)}", exc_info=True)
             return None
+
+# --- API Key Cache Functions ---
 
 async def store_api_key(api_key: str, api_key_data: dict, expiry_seconds: int = None) -> bool:
     """Store API key data in Redis with retry logic

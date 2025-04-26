@@ -5,6 +5,10 @@ def set_up():
     """Loads environment variables from .env and returns them as a tuple."""
     load_dotenv()
 
+    # Detect environment
+    ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
+    IS_CLOUD_RUN = os.getenv("K_SERVICE") is not None  # K_SERVICE is set in Cloud Run
+
     INSTAGRAM_CLIENT_ID = os.getenv("INSTAGRAM_CLIENT_ID")
     INSTAGRAM_CLIENT_SECRET = os.getenv("INSTAGRAM_CLIENT_SECRET")
     INSTAGRAM_REDIRECT_URI = os.getenv("INSTAGRAM_REDIRECT_URI")
@@ -20,10 +24,22 @@ def set_up():
     # Google Cloud Redis configuration
     REDIS_HOST = os.getenv("REDIS_HOST", "10.70.222.107")  # Direct VPC IP
     REDIS_PORT = os.getenv("REDIS_PORT", "6379")
-    RATE_LIMIT_REQUESTS = os.getenv("RATE_LIMIT_REQUESTS")
-    RATE_LIMIT_WINDOW_MINUTES = os.getenv("RATE_LIMIT_WINDOW_MINUTES")
+    
+    # Automatically disable Redis in local environments
+    # Only enable Redis when explicitly set or running in Cloud Run
+    default_redis_enabled = "true" if IS_CLOUD_RUN else "false"
+    REDIS_ENABLED = os.getenv("REDIS_ENABLED", default_redis_enabled).lower() == "true"
+    
+    # New Redis settings for better Google Cloud Run compatibility
+    REDIS_MAX_CONNECTIONS = int(os.getenv("REDIS_MAX_CONNECTIONS", "10"))
+    REDIS_TIMEOUT = float(os.getenv("REDIS_TIMEOUT", "3.0"))
+    REDIS_RETRY_LIMIT = int(os.getenv("REDIS_RETRY_LIMIT", "2"))
+    REDIS_POOL_TIMEOUT = float(os.getenv("REDIS_POOL_TIMEOUT", "5.0"))
+    
+    # Rate limiting configuration
+    RATE_LIMIT_REQUESTS = os.getenv("RATE_LIMIT_REQUESTS", "100")
+    RATE_LIMIT_WINDOW_MINUTES = os.getenv("RATE_LIMIT_WINDOW_MINUTES", "15")
 
-    # Add defaults for compatibility if needed by your codebase
     PUBLIC_ROUTE_PREFIXES = ["/public", "/health"]
     TEST_ROUTE_PREFIXES = ["/test"]
     DEBUG_ROUTE_PREFIXES = ["/debug"]
@@ -42,6 +58,11 @@ def set_up():
         YOUTUBE_CLIENT_SECRET,
         REDIS_HOST,
         REDIS_PORT,
+        REDIS_ENABLED,
+        REDIS_MAX_CONNECTIONS,
+        REDIS_TIMEOUT,
+        REDIS_RETRY_LIMIT,
+        REDIS_POOL_TIMEOUT,
         RATE_LIMIT_REQUESTS,
         RATE_LIMIT_WINDOW_MINUTES,
         GOOGLE_CLIENT_ID,
@@ -50,7 +71,9 @@ def set_up():
         TEST_ROUTE_PREFIXES,
         DEBUG_ROUTE_PREFIXES,
         DEFAULT_AUTH_USER_RATE_LIMIT,
-        DEFAULT_UNAUTH_USER_RATE_LIMIT
+        DEFAULT_UNAUTH_USER_RATE_LIMIT,
+        ENVIRONMENT,
+        IS_CLOUD_RUN
     )
 
 (
@@ -65,6 +88,11 @@ def set_up():
     YOUTUBE_CLIENT_SECRET,
     REDIS_HOST,
     REDIS_PORT,
+    REDIS_ENABLED,
+    REDIS_MAX_CONNECTIONS,
+    REDIS_TIMEOUT,
+    REDIS_RETRY_LIMIT,
+    REDIS_POOL_TIMEOUT,
     RATE_LIMIT_REQUESTS,
     RATE_LIMIT_WINDOW_MINUTES,
     GOOGLE_CLIENT_ID,
@@ -73,5 +101,18 @@ def set_up():
     TEST_ROUTE_PREFIXES,
     DEBUG_ROUTE_PREFIXES,
     DEFAULT_AUTH_USER_RATE_LIMIT,
-    DEFAULT_UNAUTH_USER_RATE_LIMIT
+    DEFAULT_UNAUTH_USER_RATE_LIMIT,
+    ENVIRONMENT,
+    IS_CLOUD_RUN
 ) = set_up()
+
+# Log environment configuration when imported
+import logging
+logger = logging.getLogger("app.config")
+logger.info(f"Environment: {ENVIRONMENT}")
+logger.info(f"Running in Cloud Run: {IS_CLOUD_RUN}")
+logger.info(f"Redis Enabled: {REDIS_ENABLED}")
+if REDIS_ENABLED:
+    logger.info(f"Redis Connection: {REDIS_HOST}:{REDIS_PORT}")
+else:
+    logger.info("Redis disabled - using in-memory rate limiting")
