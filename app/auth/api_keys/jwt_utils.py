@@ -1,122 +1,76 @@
-import os
 import logging
-import asyncio
-
-import firebase_admin
-from firebase_admin import credentials, auth
-from fastapi import FastAPI, Depends, HTTPException, Request, status
+from typing import Tuple, Optional
+import asyncio # Import asyncio for running sync code in async context
 
 logger = logging.getLogger(__name__)
 
-# Path to the Firebase service account key
-FIREBASE_KEY_PATH = os.getenv("FIREBASE_ADMIN_SDK_KEY_PATH")
+import os
+from typing import Dict, Any # Added for type hinting
 
+import firebase_admin
+from firebase_admin import auth, credentials
+from fastapi import Depends, HTTPException, Request, status
+
+
+# --- Firebase Setup ---
 # Flag to track if Firebase Admin SDK is properly initialized
 FIREBASE_INITIALIZED = False
+FIREBASE_KEY_PATH = os.getenv("FIREBASE_ADMIN_SDK_KEY_PATH")
 
-# Initialize FastAPI app
-app = FastAPI()
-
-@app.on_event("startup")
-def initialize_firebase() -> None:
-    """
-    Initialize the Firebase Admin SDK once when the FastAPI app starts.
-    """
-    global FIREBASE_INITIALIZED
-
-    if firebase_admin._apps:
-        logger.info("Firebase Admin SDK already initialized.")
-        FIREBASE_INITIALIZED = True
-        return
-
+if not firebase_admin._apps:
     if not FIREBASE_KEY_PATH:
-        logger.warning(
-            "FIREBASE_ADMIN_SDK_KEY_PATH environment variable not set. "
-            "Firebase initialization skipped; JWT validation will be unavailable."
-        )
-        return
+        logger.warning("FIREBASE_ADMIN_SDK_KEY_PATH environment variable not set. JWT validation will be unavailable.")
+    elif not os.path.exists(FIREBASE_KEY_PATH):
+        logger.warning(f"Firebase key file not found at specified path: {FIREBASE_KEY_PATH}. JWT validation will be unavailable.")
+    else:
+        try:
+            cred = credentials.Certificate(FIREBASE_KEY_PATH)
+            firebase_admin.initialize_app(cred)
+            FIREBASE_INITIALIZED = True
+            logger.info("Firebase Admin SDK initialized successfully.")
+        except Exception as e:
+            logger.error(f"Failed to initialize Firebase Admin SDK from {FIREBASE_KEY_PATH}: {e}", exc_info=True)
 
-    if not os.path.exists(FIREBASE_KEY_PATH):
-        logger.warning(
-            f"Firebase key file not found at: {FIREBASE_KEY_PATH}. "
-            "JWT validation will be unavailable."
-        )
-        return
+# --- Authentication Dependencies ---
 
-    try:
-        cred = credentials.Certificate(FIREBASE_KEY_PATH)
-        firebase_admin.initialize_app(cred)
-        FIREBASE_INITIALIZED = True
-        logger.info("Firebase Admin SDK initialized successfully.")
-    except Exception as e:
-        logger.error(
-            f"Failed to initialize Firebase Admin SDK from {FIREBASE_KEY_PATH}: {e}",
-            exc_info=True
-        )
-
-async def validate_firebase_jwt(token: str) -> str:
+async def validate_firebase_jwt(token: str) -> Tuple[bool, Optional[str]]:
     """
-    Validate a Firebase ID token and return the user UID.
+    Validates a Firebase ID token using the Firebase Admin SDK.
 
-    Raises HTTPException on invalid/expired tokens or initialization errors.
+    Args:
+        token: The Firebase ID token string.
+
+    Returns:
+        A tuple containing:
+        - bool: True if the token is valid, False otherwise.
+        - Optional[str]: The user ID (uid) from the token if valid, None otherwise.
     """
     if not FIREBASE_INITIALIZED:
-        logger.error("Firebase Admin SDK not initialized.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Authentication service unavailable."
-        )
+        logger.error("Firebase Admin SDK not initialized. Cannot verify token.")
+        return False, None
 
     try:
-        # Run the synchronous verify_id_token in a thread pool
+        # firebase_admin.auth.verify_id_token is synchronous, run it in a thread pool
+        # to avoid blocking the event loop in our async function.
         decoded_token = await asyncio.to_thread(auth.verify_id_token, token)
-        uid = decoded_token.get("uid")
-        if not uid:
-            logger.error("Token verified but 'uid' claim is missing.")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication token."
-            )
-        logger.debug(f"Token validated for UID: {uid}")
-        return uid
-
+        user_id = decoded_token.get("uid")
+        if user_id:
+            logger.debug(f"Firebase JWT validated successfully for user_id: {user_id}")
+            return True, user_id
+        else:
+            # This case should technically not happen if verify_id_token succeeds
+            # as 'uid' is a standard claim, but handle defensively.
+            logger.error("Firebase JWT validated but 'uid' claim missing.")
+            return False, None
+            
     except auth.ExpiredIdTokenError:
-        logger.warning("Firebase JWT validation failed: Token expired.")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication token expired."
-        )
-
+        logger.warning(f"Firebase JWT validation failed: Token expired.")
+        return False, None
     except auth.InvalidIdTokenError as e:
         logger.warning(f"Firebase JWT validation failed: Invalid token - {e}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication token."
-        )
-
+        return False, None
     except Exception as e:
-        logger.error(f"Unexpected error during token validation: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Authentication error."
-        )
+        # Catch any other unexpected errors during verification
+        logger.error(f"Unexpected error validating Firebase JWT: {e}", exc_info=True)
+        return False, None 
 
-async def get_current_user(request: Request) -> str:
-    """
-    FastAPI dependency to extract and validate the Firebase JWT from the Authorization header.
-    Returns the authenticated user's UID.
-    """
-    auth_header = request.headers.get("Authorization")
-    if not auth_header or not auth_header.startswith("Bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authorization header missing or malformed."
-        )
-
-    token = auth_header.split(" ")[1]
-    return await validate_firebase_jwt(token)
-
-# Example of a protected route
-@app.get("/protected")
-async def protected_route(user_id: str = Depends(get_current_user)):
-    return {"message": "Access granted", "user_id": user_id}

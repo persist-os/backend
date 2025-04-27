@@ -51,31 +51,18 @@ async def create_api_key(
         
     token = auth_header.split(" ", 1)[1]
     
-    # Try JWT validation if Firebase is initialized
-    if FIREBASE_INITIALIZED:
-        logger.debug("Attempting JWT validation for API key creation")
-        is_valid, jwt_user_id = await validate_firebase_jwt(token)
-        if is_valid and jwt_user_id:
-            user_id = jwt_user_id
-            logger.info(f"JWT validation successful for user {user_id}")
-        else:
-            # JWT validation failed
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid JWT token. Authentication failed."
-            )
+
+    logger.debug("Attempting JWT validation for API key creation")
+    is_valid, jwt_user_id = await validate_firebase_jwt(token)
+    if is_valid and jwt_user_id:
+        user_id = jwt_user_id
+        logger.info(f"JWT validation successful for user {user_id}")
     else:
-        # Firebase not initialized, try API key authentication as fallback
-        try:
-            logger.debug("Firebase not initialized, falling back to API key authentication")
-            user_id = await auth_service.authenticate_request(http_request)
-            logger.info(f"API key authentication successful for user {user_id}")
-        except HTTPException as e:
-            # If API key validation fails, raise a more detailed error
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication failed. Firebase is not configured and API key validation failed."
-            )
+        # JWT validation failed
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid JWT token. Authentication failed."
+        )
     
     # Generate API key with authenticated user_id
     result = await auth_service.generate_key(
