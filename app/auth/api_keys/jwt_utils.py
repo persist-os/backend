@@ -15,21 +15,32 @@ from fastapi import Depends, HTTPException, Request, status
 # --- Firebase Setup ---
 # Flag to track if Firebase Admin SDK is properly initialized
 FIREBASE_INITIALIZED = False
-FIREBASE_KEY_PATH = os.getenv("FIREBASE_ADMIN_SDK_KEY_PATH")
+FIREBASE_KEY_PATH_OR_JSON = os.getenv("FIREBASE_ADMIN_SDK_KEY_PATH")
 
 if not firebase_admin._apps:
-    if not FIREBASE_KEY_PATH:
+    if not FIREBASE_KEY_PATH_OR_JSON:
         logger.warning("FIREBASE_ADMIN_SDK_KEY_PATH environment variable not set. JWT validation will be unavailable.")
-    elif not os.path.exists(FIREBASE_KEY_PATH):
-        logger.warning(f"Firebase key file not found at specified path: {FIREBASE_KEY_PATH}. JWT validation will be unavailable.")
     else:
         try:
-            cred = credentials.Certificate(FIREBASE_KEY_PATH)
-            firebase_admin.initialize_app(cred)
-            FIREBASE_INITIALIZED = True
-            logger.info("Firebase Admin SDK initialized successfully.")
+            cred = None
+            # If the value is a path to a file and it exists, use it
+            if os.path.exists(FIREBASE_KEY_PATH_OR_JSON):
+                cred = credentials.Certificate(FIREBASE_KEY_PATH_OR_JSON)
+                logger.info(f"Firebase Admin SDK initialized from file: {FIREBASE_KEY_PATH_OR_JSON}")
+            # If the value looks like raw JSON (starts with '{'), parse it
+            elif FIREBASE_KEY_PATH_OR_JSON.strip().startswith('{'):
+                import json
+                key_dict = json.loads(FIREBASE_KEY_PATH_OR_JSON)
+                cred = credentials.Certificate(key_dict)
+                logger.info("Firebase Admin SDK initialized from raw JSON key in env var.")
+            else:
+                logger.warning(f"FIREBASE_ADMIN_SDK_KEY_PATH is set but not a valid file path or JSON: {FIREBASE_KEY_PATH_OR_JSON}. JWT validation will be unavailable.")
+            if cred:
+                firebase_admin.initialize_app(cred)
+                FIREBASE_INITIALIZED = True
+                logger.info("Firebase Admin SDK initialized successfully.")
         except Exception as e:
-            logger.error(f"Failed to initialize Firebase Admin SDK from {FIREBASE_KEY_PATH}: {e}", exc_info=True)
+            logger.error(f"Failed to initialize Firebase Admin SDK: {e}", exc_info=True)
 
 # --- Authentication Dependencies ---
 
