@@ -9,24 +9,23 @@ It now uses the Google Gemini model via Vertex AI.
 """
 
 import os
-import requests  # Added
-import json      # Added
-from urllib.parse import urlparse, parse_qs # Added
+import requests
+import json
+import time
+from urllib.parse import urlparse, parse_qs
+from typing import List, Optional, Dict
+from pydantic import BaseModel
+
 from google import genai
-from app.utility import (
-    load_prompt
-)
-from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
-from app.utility.google_credentials import get_credentials
 from agno.agent import Agent
 from agno.models.google import Gemini
-from app.convex_toolkit.api.youtube_convex import store_video_analysis
 
-from typing import List, Optional
+# Local imports
+from app.utility.util_functions import load_prompt
+from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
+from app.utility.google_credentials import get_credentials
+from app.convex_toolkit.api.youtube_convex import store_video_analysis
 from app.youtube_toolkit import YoutubeToolkit
-from pydantic import BaseModel
-import time
-from typing import List, Optional, Dict # Add Dict here
 
 """
 YouTube Video Analysis Agent using Google Gemini and YouTube APIs.
@@ -52,26 +51,6 @@ Required Environment Variables:
     - CONVEX_URL: Deployment URL for the Convex backend.
     - CONVEX_API_KEY: API key for authenticating with the Convex backend API.
 """
-
-import os
-# import requests # Removed - Not directly used
-import json
-from urllib.parse import urlparse, parse_qs
-import time
-from typing import List, Optional
-
-from google import genai
-from pydantic import BaseModel
-
-from agno.agent import Agent
-from agno.models.google import Gemini
-
-from app.utility import load_prompt
-from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
-from app.utility.google_credentials import get_credentials
-from app.convex_toolkit.api.youtube_convex import store_video_analysis
-from app.youtube_toolkit import YoutubeToolkit
-
 
 # --- Pydantic Models for Structured AI Response ---
 
@@ -521,12 +500,12 @@ def main():
     # Consider making the test URL and user ID configurable via args or env vars
     test_video_url = "https://www.youtube.com/watch?v=hWpUNxVcpWk"
     # Use the default user_id from run_youtube_agent's signature for this test
-    # test_user_id = "jK1kZhEM1ATjSiF9HPRPoM2Zhdu1" # Explicitly stating for clarity
+    test_user_id = "jK1kZhEM1ATjSiF9HPRPoM2Zhdu1" # Explicitly stating for clarity
 
     print("--- Starting YouTube Agent Test Run ---")
     try:
         # Call run_youtube_agent without user_id to use the default
-        result = run_youtube_agent(video_url=test_video_url)
+        result = run_youtube_agent(video_url=test_video_url, user_id=test_user_id)
 
         print("\n--- YouTube Agent Test Result ---")
         print(json.dumps(result, indent=2)) # Pretty print the final result

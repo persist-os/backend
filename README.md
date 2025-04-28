@@ -1,140 +1,198 @@
 # Content Backend System
 
-This is the backend system for Content, a comprehensive AI content creation support app. Built with FastAPI and leveraging the Agno framework for AI agents, this system provides intelligent insights, content analysis, and user engagement features. It integrates with various APIs, including YouTube (Data and Analytics) and potentially others, using models like Google Gemini via Vertex AI for advanced analysis.
+Welcome to the backend system for **Content**, an AI-powered platform designed to assist creators with content generation, analysis, and engagement. This FastAPI application utilizes the Agno framework for modular AI agents, integrates with external services like YouTube, and leverages Google Gemini via Vertex AI for sophisticated AI capabilities.
+
+## Core Features
+
+* **AI-Driven Content Insights:** Analyze YouTube comments, video performance, and other sources to provide actionable insights.
+* **Content Generation Assistance:** Help users brainstorm ideas, draft scripts, and refine content using generative AI.
+* **Modular Agent Architecture:** Flexible and extensible system using the Agno framework.
+* **Database Integration:** Stores and retrieves user data, analysis results, and configurations using Convex.
+* **External API Integration:** Connects seamlessly with YouTube Data & Analytics APIs.
 
 ## Project Structure
 
 ```
 backend/
-├── app/                    # Main application package
-│   ├── agents/            # AI agents for different tasks. These are meant to be used together and individually in the routes. 
-│   ├── models/           # Pydantic models for data validation
-│   ├── prompts/          # Prompt templates for AI agents
-│   ├── routes/           # FastAPI route handlers
-│   ├── utility/          # Utility functions and helpers
-│   ├── convex_toolkit/   # Toolkit for Convex database operations
-│   ├── youtube_comment_toolkit/  # Toolkit for YouTube data
-│   └── main.py           # FastAPI application entry point
-├── tests/                # Test suite
-├── data/                # Data files and resources
-├── static/              # Static files for documentation assets
-└── requirements.txt     # Python dependencies
+├── app/                    # Main application source code
+│   ├── agents/            # Contains modular AI agents built with the Agno framework. Each agent focuses on a specific task (e.g., YouTube comment analysis, text generation).
+│   ├── auth/              # Handles authentication (e.g., token validation) and authorization logic.
+│   ├── config.py          # Manages application settings and environment variable loading (using Pydantic's BaseSettings).
+│   ├── convex_toolkit/    # Provides tools and utilities for interacting with the Convex database (schemas, query helpers).
+│   ├── docs_config.py     # Defines configuration for generating API documentation (Swagger UI / ReDoc).
+│   ├── models/            # Defines Pydantic models for API request/response validation and data structuring.
+│   ├── prompts/           # Stores prompt templates used by the AI agents, organized by agent/functionality.
+│   ├── rate_limiter/      # Implements rate limiting logic to protect API endpoints.
+│   ├── routes/            # Defines FastAPI API endpoints (routers), coordinating agent calls and business logic.
+│   ├── tests/             # Contains integration or unit tests specific to components within the 'app' module.
+│   ├── utility/           # General utility functions, helpers, and shared resources (e.g., prompt loading, credential management).
+│   ├── youtube_toolkit/   # Provides tools for interacting with the YouTube Data API (fetching comments, video details, etc.).
+│   └── main.py            # The main FastAPI application entry point, initializes the app and includes routers.
+├── tests/                # Top-level directory for integration and end-to-end tests for the entire application.
+├── data/                 # Directory for storing persistent data files or resources (if needed).
+├── static/               # Contains static assets, potentially used for API documentation branding or other purposes.
+├── .env.example          # Example environment variable file. Copy to .env and fill in your credentials.
+├── .env                  # Local environment variables (should be in .gitignore).
+└── requirements.txt      # Lists Python package dependencies for the project.
 ```
 
-## Key Components
+## Key Components Explained
 
 ### AI Agents (`app/agents/`)
 
-- Modular AI agents built using the Agno framework
-- Each agent is specialized for specific tasks (Youtube analysis, content analysis, etc.)
-- Agents can be configured and reused across different routes
-- Uses Groq and OpenAI models for AI processing
+Leverages the **Agno framework** to create modular, reusable AI components. These agents interact with **Google Gemini models via Vertex AI** to perform tasks like:
+
+* Natural Language Processing (NLP) for text analysis (e.g., sentiment analysis of comments).
+* Content summarization and generation.
+* Data interpretation and insight extraction.
+Each agent typically has associated prompt templates in `app/prompts/` and uses utility functions for tasks like API calls or data processing.
 
 ### Data Models (`app/models/`)
 
-- Pydantic models for request/response validation
-- Structured data schemas for API endpoints
-- Type-safe data handling
+Uses **Pydantic** models extensively for:
+
+* **API Validation:** Defining the expected structure and data types for incoming requests and outgoing responses.
+* **Type Safety:** Ensuring data consistency throughout the application.
+* **Data Structuring:** Providing clear schemas for data representation internally.
 
 ### Prompts (`app/prompts/`)
 
-- Prompt templates for AI agents
-- Organized by agent and functionality
-- Easy to modify and maintain
+Centralized location for all prompts fed to the AI models.
 
-### Toolkits
+* Organized by agent or feature for maintainability.
+* Allows for easy iteration and tuning of AI instructions.
+* Loaded dynamically using utility functions (e.g., `app.utility.util_functions.load_prompt`).
 
-- **Convex Toolkit**: Handles database operations with Convex
-- **YouTube Toolkit**: Manages YouTube data retrieval and processing
+### Toolkits (`app/convex_toolkit/`, `app/youtube_toolkit/`)
+
+Specialized modules abstracting interactions with external services or databases:
+
+* **Convex Toolkit:** Simplifies communication with the Convex database backend, handling data fetching and mutations.
+* **YouTube Toolkit:** Encapsulates logic for making calls to the YouTube Data API, managing authentication, and parsing responses.
 
 ### API Routes (`app/routes/`)
 
-- FastAPI route handlers
-- Organized by feature/functionality
-- Implements business logic and agent coordination
+The public-facing interface of the backend, built with **FastAPI**.
+
+* Organized into logical groups using FastAPI Routers.
+* Handle incoming HTTP requests, validate data using Pydantic models.
+* Orchestrate calls to AI agents, toolkits, and utility functions.
+* Return structured JSON responses.
+
+## Technologies Used
+
+* **Backend Framework:** FastAPI
+* **AI Framework:** Agno
+* **AI Models:** Google Gemini via Vertex AI
+* **Data Validation:** Pydantic
+* **Database:** Convex
+* **External APIs:** YouTube Data API v3
+* **Language:** Python 3.x
+* **Dependency Management:** pip
 
 ## Setup and Installation
 
-1. Create and activate a Python virtual environment:
+1. **Clone the repository:**
 
-```bash
-python3 -m venv venv
-source venv/bin/activate
-```
+    ```bash
+    git clone <repository-url>
+    cd backend-new # Or your repository directory name
+    ```
 
-2. Install dependencies:
+2. **Create and activate a Python virtual environment:**
 
-```bash
-pip install -r requirements.txt
-```
+    ```bash
+    python3 -m venv venv
+    source venv/bin/activate
+    # On Windows use `venv\Scripts\activate`
+    ```
 
-3. Set up environment variables:
+3. **Install dependencies:**
 
-```bash
-cp .env.example .env
-# Edit .env with your configuration
-```
+    ```bash
+    pip install -r requirements.txt
+    ```
+
+4. **Set up environment variables:**
+    * Copy the example file: `cp .env.example .env`
+    * Edit the `.env` file and provide your specific credentials and configuration values (API keys, database URLs, etc.). **Never commit your `.env` file to version control.**
 
 ## Running the Application
 
-Start the FastAPI server:
+1. **Ensure your environment variables are set** in the `.env` file.
+2. **Start the FastAPI development server:**
 
-```bash
-# Make sure you're in the root directory of the project
-uvicorn app.main:app --reload
-```
+    ```bash
+    # Make sure you're in the root directory of the project (e.g., backend-new/)
+    uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+    ```
 
-The server will be available at `http://127.0.0.1:8000`
+    * `--reload`: Enables auto-reloading when code changes. Ideal for development.
+    * `--host 0.0.0.0`: Makes the server accessible on your local network.
+    * `--port 8000`: Specifies the port to run on.
 
-Note: The command uses `app.main:app` because the main.py file is located in the app directory. This tells uvicorn to look for the FastAPI application instance named `app` in the `main.py` file within the `app` directory.
+The server will be available at `http://127.0.0.1:8000` (or `http://<your-local-ip>:8000`).
 
 ## Testing
 
-To test the Convex toolkit:
+* **App-specific tests:** Run tests located within `app/tests/`.
+* **Integration/End-to-end tests:** Execute tests from the top-level `tests/` directory.
 
-Go to test_request.py and run each test individually (use PyCharm for easy debugging)
+    ```bash
+    # Example: Navigate to the tests directory and run a specific test file
+    cd tests
+    python -m pytest test_some_feature.py # Or use your test runner commands
+    ```
 
-To test the chat:
+* Refer to specific test file comments or documentation for detailed instructions (e.g., setting up test data for `test_request.py`).
 
-```bash
-cd tests
-python test_chat.py
-```
+## Development Practices
 
-## Development
+* Follow standard Python coding conventions (PEP 8).
+* Write clear, concise code with appropriate type hints.
+* Add unit or integration tests for new features or significant changes.
+* Keep dependencies updated.
+* Use the Agno framework conventions for agent development.
+* Manage prompts effectively in the `app/prompts` directory.
 
-- The project uses FastAPI for the web framework
-- AI agents are built using the Agno framework
-- Pydantic for data validation and serialization
-- Convex for database operations
-- YouTube API integration for content analysis
+## Deployment (Example: Google Cloud Run)
 
-Deploying to Cloud Run:
+1. **Ensure your code is committed and pushed to your repository.**
+2. **Use the Google Cloud SDK (gcloud):**
 
-``` bash
-gcloud run deploy content-backend --source . --platform managed --region us-central1
-```
+    ```bash
+    # Deploy the service (replace placeholders)
+    gcloud run deploy content-backend --source . --platform managed --region us-central1 --allow-unauthenticated
+    ```
 
-Getting token for Google Cloud Run:
+    * Adjust `--region` as needed.
+    * Use `--allow-unauthenticated` for public access, or configure IAM for restricted access.
+3. **Getting an Identity Token (for authenticated services):**
+    If your Cloud Run service requires authentication, obtain a token:
 
-``` bash
-gcloud auth print-identity-token
-```
+    ```bash
+    gcloud auth print-identity-token
+    ```
 
-Put this token in the Authorization header of the request to the backend.
+    Include this token in the `Authorization: Bearer <TOKEN>` header of your requests.
 
 ## API Documentation
 
-The live API documentation is available at https://backend.hicontent.co/docs
+Once the server is running locally or deployed, interactive API documentation is available:
 
-Once the server is running, you can access:
+* **Swagger UI:** `http://127.0.0.1:8000/docs`
+* **ReDoc:** `http://127.0.0.1:8000/redoc`
 
-- Swagger UI: `baseurl/docs`
-- ReDoc: `baseurl/redoc`
+(Replace `http://127.0.0.1:8000` with your deployed service URL if applicable).
 
 ## Contributing
 
-1. Create a new branch for your feature
-2. Make your changes
-3. Run tests to ensure everything works
-4. Submit a pull request
+Contributions are welcome! Please follow these steps:
+
+1. Fork the repository.
+2. Create a new branch for your feature or bug fix (`git checkout -b feature/your-feature-name`).
+3. Make your changes, adhering to the development practices.
+4. Ensure all tests pass.
+5. Commit your changes with clear messages.
+6. Push your branch to your fork.
+7. Submit a pull request to the main repository.

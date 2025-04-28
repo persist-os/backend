@@ -52,3 +52,12 @@ logs/
 # Temporary files
 tmp/
 temp/
+
+
+/certs
+
+/newenv
+
+newenv
+/newenv
+newenv/

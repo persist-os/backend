@@ -168,7 +168,7 @@ class ChatAgent:
         Args:
             input_text: The user's message
             user_id: The ID of the user
-            user_info: Optional user information
+            user_info: Optional user information as a JSON string
             is_first_message: Whether this is the first message in the conversation
             session_id: Optional session ID
             
@@ -179,24 +179,47 @@ class ChatAgent:
             print(f"[process_message] Running for user_id={user_id}, session_id={session_id}, input_text='{input_text[:50]}...")
             agent = self.get_or_create_agent(user_id, session_id, user_info=user_info if is_first_message else None)
 
-            # Enhance input with user info fetched from Convex if needed
+            # Enhance input with user info
             enhanced_input = input_text
-            if is_first_message and not agent.context:
-                try:
-                    from app.convex_toolkit.api import users as convex_users
-                    user_info_response = convex_users.get_user_by_id(user_id)
-                    if user_info_response.get("success") and user_info_response.get("data"):
-                        user_info_dict = user_info_response["data"]
+            if is_first_message:
+                if user_info:
+                    try:
+                        user_info_dict = json.loads(user_info) if isinstance(user_info, str) else user_info
+                        
+                        # Extract user profile data
+                        name = user_info_dict.get("name", "")
+                        email = user_info_dict.get("email", "")
+                        
+                        # Extract social accounts with different possible structures
+                        social_accounts = []
+                        
+                        # Try standard socialAccounts field
+                        if "socialAccounts" in user_info_dict:
+                            social_accounts = [
+                                {
+                                    "platform": account.get("platform", ""),
+                                    "username": account.get("username", ""),
+                                    "followers": account.get("metadata", {}).get("followers", 0)
+                                }
+                                for account in user_info_dict.get("socialAccounts", [])
+                            ]
+                        # Try alternative social_accounts field
+                        elif "social_accounts" in user_info_dict:
+                            social_accounts = user_info_dict.get("social_accounts", [])
+                            
                         simplified_user_info = {
-                            "name": user_info_dict.get("name", ""),
-                            "email": user_info_dict.get("email", ""),
-                            "social_accounts": user_info_dict.get("social_accounts", [])
+                            "name": name,
+                            "email": email,
+                            "social_accounts": social_accounts
                         }
+                        
+                        print(f"[process_message] Parsed user info: {simplified_user_info}")
                         enhanced_input = f"[User Info: {json.dumps(simplified_user_info)}]\n\n{input_text}"
-                    else:
-                        enhanced_input = f"[User Info: Not found]\n\n{input_text}"
-                except Exception as ex:
-                    enhanced_input = f"[User Info: Error fetching user info: {str(ex)}]\n\n{input_text}"
+                    except Exception as e:
+                        print(f"[process_message] Error processing user info: {e}")
+                        enhanced_input = f"[User Info: Error processing user data]\n\n{input_text}"
+                else:
+                    enhanced_input = f"[User Info: Not provided]\n\n{input_text}"
 
             print(f"[process_message] Sending input to agent: {enhanced_input[:100]}...")
 
