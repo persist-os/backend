@@ -1,0 +1,207 @@
+from fastapi import APIRouter, HTTPException, Depends
+from pydantic import BaseModel
+from typing import Optional, List, Dict
+from app.utility.gmail_auth import (
+    get_auth_url,
+    get_credentials_from_tokens,
+    build_gmail_service
+)
+from app.convex_toolkit import ConvexToolkit
+import base64
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from app.gmail_toolkit.core import GmailToolkit
+
+router = APIRouter(prefix="/gmail", tags=["gmail"])
+convex_toolkit = ConvexToolkit()
+gmail_toolkit = GmailToolkit()
+
+class AuthResponse(BaseModel):
+    auth_url: str
+
+class EmailMessage(BaseModel):
+    to: str
+    subject: str
+    body: str
+    is_html: bool = False
+
+class EmailResponse(BaseModel):
+    id: str
+    thread_id: str
+    label_ids: List[str]
+
+@router.get("/auth", response_model=AuthResponse)
+async def get_gmail_auth_url():
+    """
+    Get the Gmail OAuth2 authorization URL.
+    """
+    try:
+        auth_url = get_auth_url()
+        return AuthResponse(auth_url=auth_url)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/test")
+async def test_gmail_connection(user_id: str):
+    """
+    Test the Gmail connection by fetching the user's profile.
+    """
+    try:
+        # Get tokens from Convex
+        tokens = await convex_toolkit.get_gmail_tokens(user_id)
+        if not tokens:
+            raise HTTPException(status_code=401, detail="No Gmail credentials found in Convex")
+        
+        # Create credentials from tokens
+        credentials = get_credentials_from_tokens(
+            access_token=tokens['access_token'],
+            refresh_token=tokens['refresh_token']
+        )
+        
+        # Build Gmail service
+        service = build_gmail_service(credentials)
+        
+        # Get user profile
+        profile = service.users().getProfile(userId='me').execute()
+        
+        return {
+            "success": True,
+            "email": profile['emailAddress'],
+            "messages_total": profile['messagesTotal']
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/messages")
+async def list_messages(
+    user_id: str,
+    max_results: int = 10,
+    label_ids: List[str] = None,
+    query: str = None
+):
+    """
+    List messages from the user's mailbox.
+    """
+    result = gmail_toolkit.fetch_emails(user_id, max_results=max_results, label_ids=label_ids, query=query)
+    if result and isinstance(result, list) and 'error' in result[0]:
+        raise HTTPException(status_code=500, detail=result[0]['error'])
+    return result
+
+@router.post("/send", response_model=EmailResponse)
+async def send_email(user_id: str, message: EmailMessage):
+    """
+    Send an email using Gmail API.
+    """
+    try:
+        tokens = await convex_toolkit.get_gmail_tokens(user_id)
+        if not tokens:
+            raise HTTPException(status_code=401, detail="No Gmail credentials found in Convex")
+        
+        credentials = get_credentials_from_tokens(
+            access_token=tokens['access_token'],
+            refresh_token=tokens['refresh_token']
+        )
+        service = build_gmail_service(credentials)
+        
+        # Create message
+        mime_message = MIMEMultipart()
+        mime_message['to'] = message.to
+        mime_message['subject'] = message.subject
+        
+        # Add body
+        if message.is_html:
+            mime_message.attach(MIMEText(message.body, 'html'))
+        else:
+            mime_message.attach(MIMEText(message.body, 'plain'))
+        
+        # Encode message
+        raw_message = base64.urlsafe_b64encode(mime_message.as_bytes()).decode()
+        
+        # Send message
+        sent_message = service.users().messages().send(
+            userId='me',
+            body={'raw': raw_message}
+        ).execute()
+        
+        return EmailResponse(
+            id=sent_message['id'],
+            thread_id=sent_message['threadId'],
+            label_ids=sent_message['labelIds']
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/labels")
+async def list_labels(user_id: str):
+    """
+    List all labels in the user's mailbox.
+    """
+    try:
+        tokens = await convex_toolkit.get_gmail_tokens(user_id)
+        if not tokens:
+            raise HTTPException(status_code=401, detail="No Gmail credentials found in Convex")
+        
+        credentials = get_credentials_from_tokens(
+            access_token=tokens['access_token'],
+            refresh_token=tokens['refresh_token']
+        )
+        service = build_gmail_service(credentials)
+        
+        # Get labels
+        results = service.users().labels().list(userId='me').execute()
+        labels = results.get('labels', [])
+        
+        return labels
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/message/{message_id}")
+async def get_message(user_id: str, message_id: str):
+    """
+    Get a specific message by ID.
+    """
+    try:
+        tokens = await convex_toolkit.get_gmail_tokens(user_id)
+        if not tokens:
+            raise HTTPException(status_code=401, detail="No Gmail credentials found in Convex")
+        
+        credentials = get_credentials_from_tokens(
+            access_token=tokens['access_token'],
+            refresh_token=tokens['refresh_token']
+        )
+        service = build_gmail_service(credentials)
+        
+        # Get message
+        message = service.users().messages().get(
+            userId='me',
+            id=message_id,
+            format='full'
+        ).execute()
+        
+        # Extract headers
+        headers = message['payload']['headers']
+        subject = next((h['value'] for h in headers if h['name'].lower() == 'subject'), '')
+        from_email = next((h['value'] for h in headers if h['name'].lower() == 'from'), '')
+        to_email = next((h['value'] for h in headers if h['name'].lower() == 'to'), '')
+        
+        # Get message body
+        body = ''
+        if 'parts' in message['payload']:
+            for part in message['payload']['parts']:
+                if part['mimeType'] == 'text/plain':
+                    body = base64.urlsafe_b64decode(part['body']['data']).decode()
+                    break
+        elif 'body' in message['payload'] and 'data' in message['payload']['body']:
+            body = base64.urlsafe_b64decode(message['payload']['body']['data']).decode()
+        
+        return {
+            'id': message['id'],
+            'thread_id': message['threadId'],
+            'subject': subject,
+            'from': from_email,
+            'to': to_email,
+            'body': body,
+            'label_ids': message['labelIds']
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) 
