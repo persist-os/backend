@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 from typing import Dict, Any
 
 # Import the agent function and the response model
-from app.agents.youtube import run_youtube_agent, YouTubeAnalysisResponse
+from app.agents.youtube.runner import run_youtube_agent
 
 router = APIRouter(
     prefix="/youtube",
@@ -20,7 +20,7 @@ class YouTubeAnalysisRequest(BaseModel):
         "json_schema_extra": {
             "examples": [
                 {
-                    "video_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "video_url": "https://www.youtube.com/watch",
                     "user_id": "user123"
                 }
             ]
