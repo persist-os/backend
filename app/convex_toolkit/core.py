@@ -12,6 +12,7 @@ from .api import (
 )
 from .api.youtube_convex import store_video_analysis
 from app.config import CONVEX_HTTP_URL
+from .api.gmail_convex import save_gmail_token as save_gmail_token_api, get_gmail_token as get_gmail_token_api
 
 @dataclass
 class ConvexResponse:
@@ -139,6 +140,8 @@ class ConvexToolkit(Toolkit):
         self.register(self.get_user_by_email)
         self.register(self.create_user)
         self.register(self.update_user)
+        self.register(self.save_gmail_token)
+        self.register(self.get_gmail_token)
 
 
     def process_response(self, response: Union[str, Dict]) -> str:
@@ -260,4 +263,45 @@ class ConvexToolkit(Toolkit):
         Store YouTube video analysis data in Convex.
         """
         response = store_video_analysis(user_id=user_id, video_id=video_id, analysis_data=analysis_data)
+        return self.process_response(response)
+
+    def save_gmail_token(
+        self,
+        user_id: str,
+        email: str,
+        access_token: str,
+        refresh_token: str,
+    ) -> str:
+        """
+        Save Gmail OAuth tokens to Convex.
+        Args:
+            user_id (str): The user's ID in our system
+            email (str): The user's Gmail address
+            access_token (str): The OAuth access token
+            refresh_token (str): The OAuth refresh token
+        Returns:
+            str: Response from Convex as a formatted string
+        """
+        response = save_gmail_token_api(
+            user_id=user_id,
+            email=email,
+            access_token=access_token,
+            refresh_token=refresh_token,
+        )
+        return self.process_response(response)
+
+    def get_gmail_token(
+        self,
+        user_id: str,
+    ) -> str:
+        """
+        Get Gmail OAuth tokens from Convex.
+        Args:
+            user_id (str): The user's ID in our system
+        Returns:
+            str: Response containing the tokens as a formatted string
+        """
+        response = get_gmail_token_api(
+            user_id=user_id,
+        )
         return self.process_response(response)

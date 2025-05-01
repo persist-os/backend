@@ -60,3 +60,7 @@ This is a FastAPI backend system for a comprehensive AI content creation support
    - Write tests for all new functionality
    - Tests should be in the tests/ directory
    - Follow existing test patterns
+
+8. **File and Folder Operations**:
+   - Do NOT make any new folders OUTSIDE of the current directory that is being worked on
+   - Do not change anything without the authorisation of the user
