@@ -28,15 +28,24 @@ class GmailToolkit(Toolkit):
         try:
             token_response = self.convex_toolkit.get_gmail_token(user_id)
             if isinstance(token_response, str):
-                # Try to parse as JSON if possible
                 import json
                 try:
                     token_response = json.loads(token_response)
                 except Exception:
-                    pass
-            if not token_response or not token_response.get("success"):
+                    # Handle 404 or not found errors gracefully
+                    if "404" in token_response or "not found" in token_response.lower():
+                        logger.error(f"No Gmail tokens found for user {user_id}. User must connect Gmail first.")
+                        raise ValueError("No Gmail tokens found for this user. Please connect Gmail first.")
+                    logger.error(f"Failed to parse token_response as JSON: {token_response}")
+                    raise ValueError(f"Failed to parse token_response as JSON: {token_response}")
+
+            if not isinstance(token_response, dict):
+                logger.error(f"token_response is not a dict: {token_response}")
+                raise ValueError(f"token_response is not a dict: {token_response}")
+
+            if not token_response.get("success"):
                 logger.error(f"Failed to get Gmail tokens for user {user_id} from Convex. Response: {token_response}")
-                raise ValueError(f"Failed to get Gmail tokens for user {user_id}.")
+                raise ValueError("No Gmail tokens found for this user. Please connect Gmail first.")
             token_data = token_response.get("data")
             if not token_data or not isinstance(token_data, dict):
                 logger.error(f"Invalid or missing 'data' field in Convex response for user {user_id}. Response: {token_response}")
