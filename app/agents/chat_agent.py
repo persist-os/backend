@@ -6,22 +6,10 @@ while providing personalized responses based on user information and previous in
 """
 
 import uuid
-from datetime import datetime
-from pathlib import Path
-from typing import Dict, Optional, List, Any
+from typing import Dict, Optional, Any
 import json
 
-import os
-from dotenv import load_dotenv
-# Load environment variables
-load_dotenv()
-
-project = os.getenv("GOOGLE_PROJECT_ID")
-location = os.getenv("GOOGLE_LOCATION")
-
 from agno.agent import Agent
-
-from pydantic import BaseModel
 
 from app.convex_toolkit import ConvexToolkit
 from app.utility import load_prompts
@@ -29,18 +17,7 @@ from app.utility import load_prompts
 from agno.models.google import Gemini
 from app.agents.gemini_flash_utils import get_gemini_flash_client
 
-
-# All Gemini client usage should now use get_gemini_flash_client().
-
-# Setup paths
-BASE_DIR = Path(__file__).parent.parent.parent
-APP_DIR = BASE_DIR / "app"
-OUTPUT_DIR = BASE_DIR / "output"
-DATA_DIR = BASE_DIR / "data"
-TMP_DIR = BASE_DIR / "tmp"
-
-for directory in [OUTPUT_DIR, DATA_DIR, TMP_DIR]:
-    directory.mkdir(parents=True, exist_ok=True)
+from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 
 # Initialize toolkit only
 convex_toolkit = ConvexToolkit()
@@ -126,7 +103,12 @@ class ChatAgent:
                 context["user_info"] = user_info
         client = get_gemini_flash_client()
         agent = Agent(
-            model=Gemini(id="gemini-2.0-flash", vertexai=True, project_id=project, location=location, client=client),
+            model=Gemini(id="gemini-2.0-flash", 
+                vertexai=True, 
+                project_id=GOOGLE_PROJECT_ID, 
+                location=GOOGLE_LOCATION, 
+                client=client
+                ),
             user_id=user_id,
             description=prompts['description'],
             instructions=prompts['instructions'],
