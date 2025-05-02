@@ -44,8 +44,8 @@ def fetch_channel_info(credentials: Credentials) -> Dict[str, Any]:
     response = request.execute()
     return response['items'][0] if response.get('items') else None
 
-# TODO: Implement this with your DB logic
-# Save access_token, refresh_token, expires_at, scope, channel info linked to user_id
+# Save access_token, refresh_token, expires_at, scope, and channel info linked to user_id using Convex API
+# (see youtube_oauth_callback endpoint below for implementation)
 
 @router.post("/youtube/oauth/callback")
 async def youtube_oauth_callback(payload: YouTubeOAuthPayload, request: Request):
@@ -86,8 +86,7 @@ async def youtube_oauth_callback(payload: YouTubeOAuthPayload, request: Request)
         )
         if not channel_result.get('success', True):
             return {"success": False, "error": f"Failed to store YouTube channel data: {channel_result.get('error')}"}
+        # Successfully stored tokens and channel data, return success
         return {"success": True}
     except Exception as e:
         return {"success": False, "error": str(e)}
-    except Exception as e:
-        return { "success": False, "error": str(e) }
