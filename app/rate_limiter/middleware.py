@@ -139,12 +139,31 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         """Checks if the path is considered public (no auth/rate limiting needed)."""
         # Updated list of common public paths
         public_prefixes = ["/docs", "/redoc", "/openapi.json", "/static", "/health", "/instagram-callback"]
-        
+
         # Allow API key creation without authentication
         if path == "/api-keys" or path == "/api/v1/api-keys" or path == "/api/v1/api-keys/":
             logger.debug(f"Allowing API key creation endpoint: {path}")
             return True
-            
+
+        # --- CUSTOM BYPASS ROUTES ---
+        gmail_bypass_routes = [
+            "/gmail/messages",
+            "/gmail/send",
+            "/gmail/message/",  # for /gmail/message/{message_id}
+            "/gmail/labels",
+            "/gmail/test",
+            "/api/v1/gmail/messages",
+            "/api/v1/gmail/send",
+            "/api/v1/gmail/message/",  # for /api/v1/gmail/message/{message_id}
+            "/api/v1/gmail/labels",
+            "/api/v1/gmail/test"
+        ]
+        # Exact match or prefix match for routes with path params
+        for bypass in gmail_bypass_routes:
+            if path == bypass or path.startswith(bypass):
+                logger.debug(f"Bypassing auth/rate limit for: {path}")
+                return True
+
         return path == "/" or any(path.startswith(prefix) for prefix in public_prefixes)
 
     async def _start_telemetry_reporter(self):

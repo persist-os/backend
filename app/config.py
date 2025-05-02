@@ -1,6 +1,13 @@
 import os
 from dotenv import load_dotenv
 
+# Gmail OAuth scopes (add or remove as needed for your app)
+GMAIL_SCOPES = [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/gmail.send"
+]
+
 def set_up():
     """Loads environment variables from .env and returns them as a tuple."""
     load_dotenv()
@@ -12,6 +19,7 @@ def set_up():
     INSTAGRAM_CLIENT_ID = os.getenv("INSTAGRAM_CLIENT_ID")
     INSTAGRAM_CLIENT_SECRET = os.getenv("INSTAGRAM_CLIENT_SECRET")
     INSTAGRAM_REDIRECT_URI = os.getenv("INSTAGRAM_REDIRECT_URI")
+    GMAIL_REDIRECT_URI = os.getenv("GMAIL_REDIRECT_URI")
     CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
     GOOGLE_PROJECT_ID = os.getenv("GOOGLE_PROJECT_ID")
     GOOGLE_LOCATION = os.getenv("GOOGLE_LOCATION")
@@ -67,6 +75,7 @@ def set_up():
         RATE_LIMIT_WINDOW_MINUTES,
         GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET,
+        GMAIL_REDIRECT_URI,
         PUBLIC_ROUTE_PREFIXES,
         TEST_ROUTE_PREFIXES,
         DEBUG_ROUTE_PREFIXES,
@@ -97,6 +106,7 @@ def set_up():
     RATE_LIMIT_WINDOW_MINUTES,
     GOOGLE_CLIENT_ID,
     GOOGLE_CLIENT_SECRET,
+    GMAIL_REDIRECT_URI,
     PUBLIC_ROUTE_PREFIXES,
     TEST_ROUTE_PREFIXES,
     DEBUG_ROUTE_PREFIXES,
