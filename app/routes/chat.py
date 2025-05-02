@@ -24,42 +24,6 @@ class ChatRequest(BaseModel):
             raise ValueError("session_id is required for non-first messages")
         return True
 
-def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
-    """Helper function to fetch and format user info from Convex."""
-    try:
-        response = convex_toolkit.get_user_by_id(user_id)
-        
-        # Handle direct user object response (no wrapper)
-        if isinstance(response, dict) and "email" in response:
-            print(f"[get_user_info] Received direct user object")
-            return response
-            
-        # Handle string response (JSON)
-        if isinstance(response, str):
-            try:
-                parsed = json.loads(response)
-                # Check for direct user object in parsed JSON
-                if isinstance(parsed, dict) and "email" in parsed:
-                    print(f"[get_user_info] Parsed user object from JSON")
-                    return parsed
-                # Check for wrapped response with success/data fields
-                if parsed.get("success") and parsed.get("data"):
-                    print(f"[get_user_info] Found user data in wrapped response")
-                    return parsed["data"]
-            except json.JSONDecodeError:
-                print(f"[get_user_info] Failed to parse user info response: {response}")
-                return None
-        # Handle dict with success/data fields
-        elif isinstance(response, dict):
-            if response.get("success") and response.get("data"):
-                print(f"[get_user_info] Found user data in dict response")
-                return response["data"]
-                
-        print(f"[get_user_info] Unrecognized response format: {response}")
-        return None
-    except Exception as e:
-        print(f"[get_user_info] Error fetching user info: {e}")
-        return None
 
 @router.post("/chat")
 async def chat_with_agent(
@@ -99,7 +63,7 @@ async def chat_with_agent(
         # Get user info for first message
         user_info = None
         if request.is_first_message:
-            user_info = get_user_info(request.user_id)
+            user_info = chat_agent.get_user_info(request.user_id)
             if user_info:
                 print(f"[chat_with_agent] Retrieved user info successfully")
             else:

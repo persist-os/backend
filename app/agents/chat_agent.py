@@ -8,7 +8,7 @@ while providing personalized responses based on user information and previous in
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Optional, List
+from typing import Dict, Optional, List, Any
 import json
 
 import os
@@ -27,6 +27,7 @@ from app.convex_toolkit import ConvexToolkit
 from app.utility import load_prompts
 
 from agno.models.google import Gemini
+from app.agents.gemini_flash_utils import get_gemini_flash_client
 
 
 # All Gemini client usage should now use get_gemini_flash_client().
@@ -44,10 +45,6 @@ for directory in [OUTPUT_DIR, DATA_DIR, TMP_DIR]:
 # Initialize toolkit only
 convex_toolkit = ConvexToolkit()
 
-class ChatResponse(BaseModel):
-    chat_response: str
-    suggestions: List[str]
-
 class ChatAgent:
     """
     ChatAgent manages chat conversation history and context, and creates a new agent for each message.
@@ -58,6 +55,41 @@ class ChatAgent:
         self.conversation_memory: Dict[str, str] = {}
         # Threshold for summarizing long messages (characters)
         self.summarize_threshold = 8000
+
+    @staticmethod
+    def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
+        """Helper function to fetch and format user info from Convex."""
+        try:
+            response = convex_toolkit.get_user_by_id(user_id)
+            # Handle direct user object response (no wrapper)
+            if isinstance(response, dict) and "email" in response:
+                print(f"[get_user_info] Received direct user object")
+                return response
+            # Handle string response (JSON)
+            if isinstance(response, str):
+                try:
+                    parsed = json.loads(response)
+                    # Check for direct user object in parsed JSON
+                    if isinstance(parsed, dict) and "email" in parsed:
+                        print(f"[get_user_info] Parsed user object from JSON")
+                        return parsed
+                    # Check for wrapped response with success/data fields
+                    if parsed.get("success") and parsed.get("data"):
+                        print(f"[get_user_info] Found user data in wrapped response")
+                        return parsed["data"]
+                except json.JSONDecodeError:
+                    print(f"[get_user_info] Failed to parse user info response: {response}")
+                    return None
+            # Handle dict with success/data fields
+            elif isinstance(response, dict):
+                if response.get("success") and response.get("data"):
+                    print(f"[get_user_info] Found user data in dict response")
+                    return response["data"]
+            print(f"[get_user_info] Unrecognized response format: {response}")
+            return None
+        except Exception as e:
+            print(f"[get_user_info] Error fetching user info: {e}")
+            return None
 
     def _get_memory_key(self, user_id: str, session_id: str = None) -> str:
         """Return a unique memory key based on session_id or user_id."""
