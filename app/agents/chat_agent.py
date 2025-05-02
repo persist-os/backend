@@ -1,8 +1,12 @@
 """
 Chat Agent System
 
-This module implements a chat agent system that maintains conversation context and history
-while providing personalized responses based on user information and previous interactions.
+Implements a chat agent that maintains conversation context and history,
+fetches user information, and generates responses using the Agno framework
+and Gemini model.
+
+Side effects:
+    - Interacts with Convex and Gemini APIs.
 """
 
 import uuid
@@ -24,18 +28,39 @@ convex_toolkit = ConvexToolkit()
 
 class ChatAgent:
     """
-    ChatAgent manages chat conversation history and context, and creates a new agent for each message.
-    It provides methods to append to conversation memory, summarize long messages, and process incoming chat messages.
+    Manages chat conversation memory, user context, and agent instantiation.
+
+    Attributes:
+        conversation_memory (Dict[str, str]): Stores chat transcripts by session/user.
+        summarize_threshold (int): Max transcript length before summarization.
+
+    Side effects:
+        - Stores conversation history in memory.
     """
     def __init__(self):
-        # Store conversation memory per session_id or user_id
+        """
+        Initializes conversation memory and summarization threshold.
+        """
         self.conversation_memory: Dict[str, str] = {}
-        # Threshold for summarizing long messages (characters)
         self.summarize_threshold = 8000
 
     @staticmethod
     def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
-        """Helper function to fetch and format user info from Convex."""
+        """
+        Fetches and parses user information from Convex.
+
+        Parameters:
+            user_id (str): The user's unique identifier.
+
+        Returns:
+            dict or None: User info dictionary if found, else None.
+
+        Side effects:
+            - Calls Convex API.
+
+        Exceptions:
+            - Handles and logs exceptions internally.
+        """
         try:
             response = convex_toolkit.get_user_by_id(user_id)
             # Handle direct user object response (no wrapper)
@@ -69,17 +94,47 @@ class ChatAgent:
             return None
 
     def _get_memory_key(self, user_id: str, session_id: str = None) -> str:
-        """Return a unique memory key based on session_id or user_id."""
+        """
+        Computes a unique key for conversation memory.
+
+        Parameters:
+            user_id (str): User identifier.
+            session_id (str, optional): Session identifier.
+
+        Returns:
+            str: Key for conversation memory.
+        """
         return session_id or user_id
 
     def _append_to_conversation(self, key: str, speaker: str, message: str) -> None:
-        """Append a message to the conversation transcript in memory."""
+        """
+        Appends a message to the conversation transcript.
+
+        Parameters:
+            key (str): Conversation memory key.
+            speaker (str): "User" or "Assistant".
+            message (str): Message content.
+
+        Side effects:
+            - Updates in-memory transcript.
+        """
         transcript = self.conversation_memory.get(key, "")
         transcript += f"{speaker}: {message}\n"
         self.conversation_memory[key] = transcript
 
     def _summarize_if_needed(self, text: str) -> str:
-        """Summarize the text if it exceeds the threshold length."""
+        """
+        Summarizes text if it exceeds the threshold.
+
+        Parameters:
+            text (str): Input text.
+
+        Returns:
+            str: Original or summarized text.
+
+        Side effects:
+            - Calls Gemini summarizer if needed.
+        """
         if len(text) <= self.summarize_threshold:
             return text
         from app.agents.gemini_flash_utils import summarize_with_gemini_flash
@@ -87,7 +142,18 @@ class ChatAgent:
 
     def _create_agent(self, user_id: str, session_id: Optional[str] = None, user_info: Optional[str] = None) -> Agent:
         """
-        Create a new Agent instance for the chat, passing user info as context if provided.
+        Instantiates a new Agno Agent with context and prompts.
+
+        Parameters:
+            user_id (str): User identifier.
+            session_id (str, optional): Session identifier.
+            user_info (str or dict, optional): User context.
+
+        Returns:
+            Agent: Configured Agno agent instance.
+
+        Side effects:
+            - Loads prompts and model clients.
         """
         session_id = session_id or str(uuid.uuid4())
         prompts = load_prompts(type="chat")
@@ -124,9 +190,24 @@ class ChatAgent:
     def process_message(self, input_text: str, user_id: str, user_info: Optional[str] = None,
                        is_first_message: bool = False, session_id: Optional[str] = None) -> Dict:
         """
-        Process a chat message and return the response.
-        Always creates a new agent instance for the message.
-        If is_first_message is True, prepends user info to the message.
+        Processes a user message and returns the assistant's response.
+
+        Parameters:
+            input_text (str): User's message.
+            user_id (str): User identifier.
+            user_info (str or dict, optional): User info for context.
+            is_first_message (bool): Whether this is the session's first message.
+            session_id (str, optional): Session identifier.
+
+        Returns:
+            dict: Response with keys 'response', 'status', 'session_id'.
+
+        Side effects:
+            - Updates conversation memory.
+            - Calls agent and summarizer.
+
+        Exceptions:
+            - Handles agent errors internally.
         """
         agent = self._create_agent(user_id, session_id, user_info if is_first_message else None)
         mem_key = self._get_memory_key(user_id, session_id)
