@@ -61,3 +61,6 @@ temp/
 newenv
 /newenv
 newenv/
+
+# windsurf rules
+.windsurfrules

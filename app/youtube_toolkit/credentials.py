@@ -6,7 +6,7 @@ import os
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 from agno.utils.log import logger
-from app.convex_toolkit.api.youtube_convex import get_youtube_token, save_youtube_token
+from app.convex_toolkit.api.youtube_convex import get_youtube_token, store_youtube_token
 from app.utility.google_credentials import get_credentials as get_gcloud_credentials
 
 
@@ -82,7 +82,7 @@ def get_youtube_credentials(user_id: str) -> Credentials:
             logger.info(f"Successfully refreshed access token for user {user_id}.")
             # Persist the new access token (and refresh token if rotated) to Convex
             if youtube_id and username:
-                save_resp = save_youtube_token(
+                save_resp = store_youtube_token(
                     user_id=user_id,
                     youtube_id=youtube_id,
                     username=username,

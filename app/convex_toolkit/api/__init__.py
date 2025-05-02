@@ -7,7 +7,7 @@ from .users import (
 )
 from .createuser import create_creator
 from .intsa_convex import save_instagram_token, get_instagram_token
-from .youtube_convex import save_youtube_token, get_youtube_token
+from .youtube_convex import get_youtube_token, store_youtube_token
 
 __all__ = [
     'list_users',
