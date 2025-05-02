@@ -7,46 +7,135 @@ from .base import format_api_response, call_convex_api
 
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
-def save_youtube_token(
+def store_youtube_video_data(
     user_id: str,
-    youtube_id: str,
-    username: str,
-    access_token: str,
-    refresh_token: str,
+    video_id: str,
+    video_data: dict,
 ) -> Dict[str, Any]:
     """
-    Save YouTube OAuth tokens to Convex.
-    
+    Store YouTube video data to Convex.
+
     Args:
         user_id (str): The user's ID in our system
-        youtube_id (str): The YouTube channel ID
-        username (str): The YouTube channel name
-        access_token (str): The OAuth access token
-        refresh_token (str): The OAuth refresh token
-        
+        video_id (str): The YouTube video ID
+        video_data (dict): The video data to store
     Returns:
         Dict[str, Any]: Response from Convex
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
-    # Prepare the arguments for the mutation
+    # Validate required fields
+    if not video_id or not video_data:
+        return format_api_response(False, error="Missing required fields: video_id or video_data")
+
     args = {
         "userId": user_id,
-        "youtubeId": youtube_id,
-        "username": username,
-        "accessToken": access_token,
-        "refreshToken": refresh_token,
+        "videoId": video_id,
+        "videoData": video_data,
     }
 
     try:
-        # Call the Convex API using the generic function
-        response = call_convex_api("api/saveYoutubeToken", method="POST", args=args)
+        path = f"/api/users/{user_id}/youtube/videos"
+        response = call_convex_api(path, method="POST", args=args)
         return response
-
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
+
+def store_youtube_channel_data(
+    user_id: str,
+    channel_data: dict,
+) -> Dict[str, Any]:
+    """
+    Store YouTube channel data to Convex via the correct endpoint.
+    This does NOT handle OAuth tokens; use store_youtube_token for that.
+
+    Args:
+        user_id (str): The user's ID in our system
+        channel_data (dict): The YouTube channel data (must include id, snippet, statistics, etc)
+    Returns:
+        Dict[str, Any]: Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+
+    # Validate required fields
+    required_fields = ["id", "snippet", "statistics"]
+    for field in required_fields:
+        if field not in channel_data:
+            return format_api_response(False, error=f"Missing required field in channel_data: {field}")
+
+    snippet = channel_data.get("snippet", {})
+    statistics = channel_data.get("statistics", {})
+
+    args = {
+        "userId": user_id,
+        "channelId": channel_data["id"],
+        "title": snippet.get("title", ""),
+        "description": snippet.get("description", ""),
+        "customUrl": snippet.get("customUrl", ""),
+        "thumbnails": snippet.get("thumbnails", {}),
+        "statistics": statistics,
+        "updatedAt": int(time.time() * 1000),
+    }
+
+    try:
+        path = f"/api/users/{user_id}/youtube/channel"
+        response = call_convex_api(path, method="POST", args=args)
+        return response
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
+
+
+def store_youtube_token(
+    user_id: str,
+    access_token: str,
+    refresh_token: str = None,
+    expires_at: int = None,
+    token_type: str = None,
+    scope = None,
+) -> Dict[str, Any]:
+    """
+    Store YouTube OAuth tokens to Convex.
+
+    Args:
+        user_id (str): The user's ID in our system
+        access_token (str): The OAuth access token
+        refresh_token (str, optional): The OAuth refresh token
+        expires_at (int, optional): Expiry timestamp for the token
+        token_type (str, optional): Token type
+        scope (str or list, optional): OAuth scope
+    Returns:
+        Dict[str, Any]: Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+
+    # Scope: backend expects array, but will convert from string if needed
+    if isinstance(scope, str):
+        scope_array = scope.split()
+    else:
+        scope_array = scope
+
+    args = {
+        "accessToken": access_token,
+        "refreshToken": refresh_token,
+        "expiresAt": expires_at,
+        "tokenType": token_type,
+        "scope": scope_array,
+    }
+
+    try:
+        path = f"/api/users/{user_id}/youtube/token"
+        response = call_convex_api(path, method="POST", args=args)
+        return response
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
     
 def get_youtube_token(
     user_id: str,
@@ -133,11 +222,6 @@ def store_video_analysis(
     print(f"Payload size: {payload_size / 1000:.2f} KB")
 
     try:
-        # First try a small test request to verify connectivity
-        test_response = call_convex_api("api/health", method="GET")
-        if not test_response.get("success"):
-            print("Warning: Basic connectivity test to Convex failed")
-
         # Call the Convex API using the correct Hono endpoint path and body arguments
         response = call_convex_api(
             path, # Use the constructed Hono path

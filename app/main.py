@@ -8,10 +8,8 @@ import os
 import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
-from app.routes import chat, content, smart_note, ig_api, youtube, api_keys
+from app.routes import chat, content, smart_note, ig_api, youtube, api_keys, gmail, gmail_oauth_callback, youtube_oauth_callback
 from app.docs_config import setup_docs
-from app.routes import gmail
-from app.routes import gmail_oauth_callback
 
 # Configure logging at the start
 logging.basicConfig(
@@ -207,8 +205,9 @@ app.include_router(content.router, prefix="/api/v1", tags=["Content"])
 app.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
 app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
 app.include_router(youtube.router, prefix="/api/v1", tags=["YouTube Analysis"])
+app.include_router(youtube_oauth_callback.router)
 app.include_router(gmail.router, prefix="/api/v1", tags=["Gmail"])
-app.include_router(gmail_oauth_callback.router)  # Register Gmail OAuth callback endpoint
+app.include_router(gmail_oauth_callback.router)
 app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
 
 
