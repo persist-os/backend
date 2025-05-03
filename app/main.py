@@ -202,8 +202,17 @@ async def health_check():
 # --- Routers ---
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(content.router, prefix="/api/v1", tags=["Content"])
-app.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
-app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
+from fastapi import APIRouter
+
+# Create a separate router for routes that require authentication
+authenticated_router = APIRouter(dependencies=[Depends(get_api_key_or_token)])
+
+authenticated_router.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
+
+# Create a separate router for ig_api without authentication
+ig_api_router = APIRouter()
+ig_api_router.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
+app.include_router(ig_api_router)
 app.include_router(youtube.router, prefix="/api/v1", tags=["YouTube Analysis"])
 app.include_router(youtube_oauth_callback.router)
 app.include_router(gmail.router, prefix="/api/v1", tags=["Gmail"])
