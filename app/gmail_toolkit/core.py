@@ -28,6 +28,7 @@ class GmailToolkit(Toolkit):
         try:
             token_response = self.convex_toolkit.get_gmail_token(user_id)
             if isinstance(token_response, str):
+                # Try to parse as JSON if possible
                 import json
                 try:
                     token_response = json.loads(token_response)

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Body
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from app.utility.gmail_auth import (
@@ -11,6 +11,7 @@ import base64
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from app.gmail_toolkit.core import GmailToolkit
+from app.agents.gmail_agent import create_gmail_agent, load_gmail_prompts, InboxAnalysis
 
 router = APIRouter(prefix="/gmail", tags=["gmail"])
 convex_toolkit = ConvexToolkit()
@@ -29,6 +30,10 @@ class EmailResponse(BaseModel):
     id: str
     thread_id: str
     label_ids: List[str]
+
+class InboxAnalysisRequest(BaseModel):
+    user_id: str
+    max_results: int = 20
 
 @router.get("/auth", response_model=AuthResponse)
 async def get_gmail_auth_url():
@@ -204,4 +209,27 @@ async def get_message(user_id: str, message_id: str):
             'label_ids': message['labelIds']
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) 
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/analyze-inbox", response_model=InboxAnalysis)
+async def analyze_inbox(request: InboxAnalysisRequest = Body(...)):
+    """
+    Analyze a user's Gmail inbox using the agentic workflow.
+    """
+    try:
+        emails = gmail_toolkit.fetch_emails(user_id=request.user_id, max_results=request.max_results)
+        if not emails or (isinstance(emails, list) and 'error' in emails[0]):
+            raise HTTPException(status_code=500, detail=f"Failed to fetch emails: {emails[0]['error'] if emails and 'error' in emails[0] else 'Unknown error'}")
+        prompts = load_gmail_prompts()
+        agent = create_gmail_agent(prompts)
+        # Run the agent (synchronously for now)
+        result = agent.run(
+            f"Analyze these emails and provide a summary and suggested actions: {emails}",
+            stream=False,
+        )
+        # If agent returns a RunResponse, extract content
+        if hasattr(result, 'content'):
+            return result.content
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Gmail agent analysis failed: {str(e)}") 
