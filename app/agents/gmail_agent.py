@@ -12,6 +12,7 @@ from agno.models.google import Gemini
 from app.gmail_toolkit.core import GmailToolkit
 from app.utility import load_prompt
 from app.agents.gemini_flash_utils import get_gemini_flash_client
+from app.convex_toolkit import ConvexToolkit
 
 from pydantic import BaseModel
 from typing import List, Optional
@@ -76,10 +77,28 @@ def create_gmail_agent(prompts):
 def main():
     prompts = load_gmail_prompts()
     agent = create_gmail_agent(prompts)
-    test_user_id = "test_user_id"  # Replace with a real user_id for actual use
-    print(f"\nAnalyzing Gmail inbox for user: {test_user_id}")
-    # Fetch emails using toolkit (simulate for now)
-    emails = gmail_toolkit.fetch_emails(user_id=test_user_id, max_results=20)
+    convex_toolkit = ConvexToolkit()
+    email = os.getenv("GMAIL_USER_EMAIL")  # Or prompt the user for an email
+    if not email:
+        print("Please set the GMAIL_USER_EMAIL environment variable.")
+        return
+    # Get user info from Convex
+    user_info_str = convex_toolkit.get_user_by_email(email)
+    print(f"Raw user_info_str: {user_info_str}")  # Debug print for raw response
+    import json
+    try:
+        user_info = json.loads(user_info_str)
+        if user_info.get("success") and user_info.get("data") and "user_id" in user_info["data"]:
+            user_id = user_info["data"]["user_id"]
+        else:
+            print(f"Could not find user_id for email {email}: {user_info}")
+            return
+    except Exception as e:
+        print(f"Error parsing user info: {e}\nRaw response: {user_info_str}")
+        return
+
+    print(f"\nAnalyzing Gmail inbox for user: {user_id}")
+    emails = gmail_toolkit.fetch_emails(user_id=user_id, max_results=20)
     try:
         agent.run(
             f"Analyze these emails and provide a summary and suggested actions: {emails}",
