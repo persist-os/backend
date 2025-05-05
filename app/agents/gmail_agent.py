@@ -11,6 +11,7 @@ from agno.agent import Agent
 from agno.models.google import Gemini
 from app.gmail_toolkit.core import GmailToolkit
 from app.utility import load_prompt
+from app.agents.gemini_flash_utils import get_gemini_flash_client
 
 from pydantic import BaseModel
 from typing import List, Optional
@@ -53,13 +54,7 @@ def create_gmail_agent(prompts):
     """
     Create a Gmail agent with the given prompts.
     """
-    credentials = get_credentials()
-    client = genai.Client(
-        vertexai=True,
-        project=GOOGLE_PROJECT_ID,
-        location=GOOGLE_LOCATION,
-        credentials=credentials
-    )
+    client = get_gemini_flash_client()
     agent = Agent(
         name="Gmail Agent",
         model=Gemini(
