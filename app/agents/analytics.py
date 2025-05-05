@@ -8,11 +8,7 @@ from typing import Dict, Any, Union, Optional, List
 from datetime import datetime
 import uuid
 import json
-
-import os
-from google import genai
-from app.utility.google_credentials import get_credentials
-from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
+from app.agents.gemini_flash_utils import get_gemini_flash_client
 from agno.models.google import Gemini
 
 
@@ -23,6 +19,7 @@ from app.convex_toolkit import ConvexToolkit
 
 convex_toolkit = ConvexToolkit()
 youtube_comment_toolkit = YoutubeToolkit()
+client = get_gemini_flash_client()
 
 class PlatformStats(BaseModel):
     followers: int
@@ -96,19 +93,10 @@ def create_analytics_agents(analytics_context):
     for prompt_name in required_prompts:
         prompts[prompt_name] = load_prompt(f"{path}/{prompt_name}")
 
-    # Initialize Gemini Client
-    credentials = get_credentials()
-    client = genai.Client(
-        vertexai=True,
-        project=GOOGLE_PROJECT_ID, # Use config value
-        location=GOOGLE_LOCATION,  # Use config value
-        credentials=credentials
-    )
-
     # Create the engagement agent
     engagement_agent = Agent(
         model=Gemini(
-            id="gemini-1.5-flash-exp", # Using flash, adjust if needed
+            id="gemini-2.0-flash-exp",
             vertexai=True,
             project_id=GOOGLE_PROJECT_ID,
             location=GOOGLE_LOCATION,
@@ -130,7 +118,7 @@ def create_analytics_agents(analytics_context):
     growth_strategy_agent = Agent(
         # Reuse the same client and credentials if appropriate
         model=Gemini(
-            id="gemini-1.5-flash-exp", # Using flash, adjust if needed
+            id="gemini-2.0-flash-exp",
             vertexai=True,
             project_id=GOOGLE_PROJECT_ID,
             location=GOOGLE_LOCATION,
