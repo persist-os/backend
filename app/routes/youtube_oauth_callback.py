@@ -45,7 +45,6 @@ def fetch_channel_info(credentials: Credentials) -> Dict[str, Any]:
     return response['items'][0] if response.get('items') else None
 
 # Save access_token, refresh_token, expires_at, scope, and channel info linked to user_id using Convex API
-# (see youtube_oauth_callback endpoint below for implementation)
 
 @router.post("/youtube/oauth/callback")
 async def youtube_oauth_callback(payload: YouTubeOAuthPayload, request: Request):

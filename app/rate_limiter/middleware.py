@@ -138,7 +138,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def _is_public_path(self, path: str) -> bool:
         """Checks if the path is considered public (no auth/rate limiting needed)."""
         # Updated list of common public paths
-        public_prefixes = ["/docs", "/redoc", "/openapi.json", "/static", "/health", "/instagram-callback"]
+        public_prefixes = ["/docs", "/redoc", "/openapi.json", "/static", "/health", "/instagram-callback", "/youtube/oauth/callback"]
 
         # Allow API key creation without authentication
         if path == "/api-keys" or path == "/api/v1/api-keys" or path == "/api/v1/api-keys/":
@@ -156,7 +156,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/api/v1/gmail/send",
             "/api/v1/gmail/message/",  # for /api/v1/gmail/message/{message_id}
             "/api/v1/gmail/labels",
-            "/api/v1/gmail/test"
+            "/api/v1/gmail/test",
         ]
         # Exact match or prefix match for routes with path params
         for bypass in gmail_bypass_routes:

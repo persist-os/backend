@@ -8,7 +8,7 @@ import os
 import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
-from app.routes import chat, content, smart_note, ig_api, youtube, api_keys, gmail, gmail_oauth_callback, youtube_oauth_callback
+from app.routes import chat, smart_note, ig_api, youtube, api_keys, gmail, gmail_oauth_callback, youtube_oauth_callback
 from app.docs_config import setup_docs
 
 # Configure logging at the start
@@ -32,6 +32,12 @@ DEV_MODE_BYPASS_AUTH = os.getenv("DEV_MODE_BYPASS_AUTH", "false").lower() == "tr
 async def get_api_key_or_token(request: Request, api_key: str = Depends(api_key_header), bearer_token: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
     """Global authentication dependency that checks for API key or bearer token."""
     logger.debug(f"🔐 Authentication check for {request.method} {request.url.path}")
+
+    # --- PUBLIC PATH BYPASS ---
+    from app.rate_limiter.middleware import RateLimitMiddleware
+    if RateLimitMiddleware._is_public_path(RateLimitMiddleware, request.url.path):
+        logger.debug(f"🟢 Skipping authentication for public path: {request.url.path}")
+        return {"public": True}
     
     # Check if user is already authenticated by the rate limiter middleware
     if hasattr(request.state, "user_id") and request.state.user_id:
@@ -201,7 +207,6 @@ async def health_check():
 
 # --- Routers ---
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
-app.include_router(content.router, prefix="/api/v1", tags=["Content"])
 app.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
 app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
 app.include_router(youtube.router, prefix="/api/v1", tags=["YouTube Analysis"])

@@ -164,3 +164,52 @@ def fetch_public_video_stats(credentials, video_id: str, url: str) -> str:
     except Exception as e:
         logger.error(f"Error getting YouTube public video stats for {url}: {str(e)}")
         return f"Error fetching public video stats: {str(e)}"
+
+from typing import List, Union
+
+def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 50) -> Union[List[str], str]:
+    """
+    Fetch all video URLs from a user's channel by paginating through the uploads playlist.
+    Returns a list of YouTube video URLs, or an error string on failure.
+    """
+    try:
+        youtube = build("youtube", "v3", credentials=credentials)
+        # Get uploads playlist ID
+        channel_response = youtube.channels().list(
+            part="contentDetails",
+            id=user_id
+        ).execute()
+        items = channel_response.get("items", [])
+        if not items:
+            return f"Error: Channel not found or unavailable (ID: {user_id})"
+        upload_playlist_id = items[0].get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
+        if not upload_playlist_id:
+            return f"Error: No upload playlist found for channel (ID: {user_id})"
+        # Paginate through all videos in the upload playlist
+        video_urls = []
+        next_page_token = None
+        while True:
+            playlist_request = youtube.playlistItems().list(
+                part="snippet",
+                playlistId=upload_playlist_id,
+                maxResults=max_results,
+                pageToken=next_page_token
+            )
+            playlist_response = playlist_request.execute()
+            for item in playlist_response.get("items", []):
+                video_id = item.get("snippet", {}).get("resourceId", {}).get("videoId")
+                if video_id:
+                    video_urls.append(f"https://www.youtube.com/watch?v={video_id}")
+            next_page_token = playlist_response.get("nextPageToken")
+            if not next_page_token:
+                break
+        return video_urls
+    except HttpError as e:
+        error_details = json.loads(e.content.decode())
+        error_message = error_details.get("error", {}).get("message", str(e))
+        logger.error(f"API Error fetching all channel videos for {user_id}: {error_message}")
+        return f"Error fetching all channel videos: {error_message}"
+    except Exception as e:
+        logger.error(f"Error fetching all channel videos for {user_id}: {str(e)}")
+        return f"Error fetching all channel videos: {str(e)}"
+
