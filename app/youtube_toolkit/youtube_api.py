@@ -165,7 +165,6 @@ def fetch_public_video_stats(credentials, video_id: str, url: str) -> str:
         logger.error(f"Error getting YouTube public video stats for {url}: {str(e)}")
         return f"Error fetching public video stats: {str(e)}"
 
-from typing import List, Union
 
 def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 50) -> Union[List[str], str]:
     """
