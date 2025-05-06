@@ -25,6 +25,8 @@ steps:
       - 'aria-911@content-454219.iam.gserviceaccount.com'
       - '--set-secrets'
       - 'GOOGLE_APPLICATION_CREDENTIALS=google-credentials:latest'
+      - '--set-secrets'
+      - 'FIREBASE_ADMIN_SDK_KEY_PATH=firebase-admin-sdk-key:latest'
 
 images:
   - 'gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA'
