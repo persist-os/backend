@@ -3,6 +3,7 @@ from pydantic import BaseModel
 import os
 from typing import Any, Dict
 from app.convex_toolkit.api.youtube_convex import store_youtube_token, store_youtube_channel_data
+from app.utility.task_enqueue import enqueue_task
 
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
@@ -85,7 +86,17 @@ async def youtube_oauth_callback(payload: YouTubeOAuthPayload, request: Request)
         )
         if not channel_result.get('success', True):
             return {"success": False, "error": f"Failed to store YouTube channel data: {channel_result.get('error')}"}
+        # 6. Prepare credentials dict for enqueue_task
+        creds_dict = {
+            "access_token": credentials.token,
+            "refresh_token": credentials.refresh_token,
+            "expires_at": expires_at,
+            "token_type": getattr(credentials, 'token_type', None),
+            "scope": " ".join(credentials.scopes)
+        }
+        # 7. Enqueue background task
+        enqueue_result = enqueue_task(user_id=payload.userId, credentials=creds_dict, platform="youtube")
         # Successfully stored tokens and channel data, return success
-        return {"success": True}
+        return {"success": True, "enqueue_result": str(enqueue_result)}
     except Exception as e:
         return {"success": False, "error": str(e)}

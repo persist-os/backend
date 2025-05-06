@@ -33,3 +33,4 @@ httpx
 bcrypt
 firebase-admin
 mcp
+google-cloud-tasks

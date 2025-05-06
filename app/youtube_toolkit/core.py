@@ -5,9 +5,10 @@ from agno.tools import Toolkit
 from agno.utils.log import logger
 
 from app.youtube_toolkit.credentials import get_youtube_credentials
-from app.youtube_toolkit.youtube_api import (
-    fetch_comments, fetch_captions, fetch_video_analytics, fetch_public_video_stats, fetch_all_channel_videos
-)
+from app.youtube_toolkit.comments import fetch_comments
+from app.youtube_toolkit.captions import fetch_captions
+from app.youtube_toolkit.analytics import fetch_video_analytics, fetch_public_video_stats
+from app.youtube_toolkit.channel import fetch_all_channel_videos
 from app.agents.youtube.utils import get_video_id_from_url
 
 class YoutubeToolkit(Toolkit):

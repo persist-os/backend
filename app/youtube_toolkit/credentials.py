@@ -8,6 +8,20 @@ from google.auth.transport.requests import Request
 from agno.utils.log import logger
 from app.convex_toolkit.api.youtube_convex import get_youtube_token, store_youtube_token
 from app.utility.google_credentials import get_credentials as get_gcloud_credentials
+import os
+
+def rebuild_google_credentials(creds_dict):
+    """
+    Rebuild a google.oauth2.credentials.Credentials object from a dictionary of token data.
+    """
+    return Credentials(
+        token=creds_dict["access_token"],
+        refresh_token=creds_dict.get("refresh_token"),
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ.get("GOOGLE_CLIENT_ID"),
+        client_secret=os.environ.get("GOOGLE_CLIENT_SECRET"),
+        scopes=creds_dict["scope"].split() if isinstance(creds_dict["scope"], str) else creds_dict["scope"]
+    )
 
 
 def get_youtube_credentials(user_id: str) -> Credentials:
