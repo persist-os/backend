@@ -44,7 +44,6 @@ class YoutubeToolkit(Toolkit):
         credentials = self._get_cached_credentials(user_id)
         if not credentials:
             return f"Error: No credentials found for user {user_id}"
-        from app.youtube_toolkit.youtube_api import fetch_all_channel_videos
         return fetch_all_channel_videos(credentials, user_id, max_results)
 
     def _get_cached_credentials(self, user_id: str):
