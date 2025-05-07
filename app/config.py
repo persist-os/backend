@@ -1,12 +1,28 @@
 import os
 from dotenv import load_dotenv
 
-# Gmail OAuth scopes (add or remove as needed for your app)
+# Gmail OAuth scopes 
 GMAIL_SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
-    "https://www.googleapis.com/auth/gmail.modify",
-    "https://www.googleapis.com/auth/gmail.send"
+     "https://www.googleapis.com/auth/gmail.modify",
+     "https://www.googleapis.com/auth/gmail.send",
+     "openid",
+     "https://www.googleapis.com/auth/userinfo.email",
+     "https://www.googleapis.com/auth/userinfo.profile"
 ]
+
+# YouTube OAuth scopes
+YOUTUBE_SCOPES = [
+    "https://www.googleapis.com/auth/userinfo.profile",
+    "https://www.googleapis.com/auth/youtube.upload",
+    "openid",
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/youtube.force-ssl",
+    "https://www.googleapis.com/auth/userinfo.email",
+]
+
+# Global backend URL
+BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 
 def set_up():
     """Loads environment variables from .env and returns them as a tuple."""
