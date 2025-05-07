@@ -1,9 +1,0 @@
-Analyze the following Instagram comments. Provide insights on:
-- Sentiment patterns
-- Common themes
-- Engagement patterns
-- Key phrases
-- Overall summary
-
-Comments:
-$comments 

@@ -34,7 +34,6 @@ def load_prompt(filename: str) -> str:
     current_dir = os.path.dirname(os.path.abspath(__file__))
     app_dir = os.path.dirname(current_dir)  # Go up one level to app directory
     prompt_path = os.path.join(app_dir, "prompts", f"{filename}.txt")
-    print(f"Prompt Path: {prompt_path}")
     try:
         with open(prompt_path, "r") as f:
             return f.read().strip()
