@@ -5,9 +5,10 @@ from agno.tools import Toolkit
 from agno.utils.log import logger
 
 from app.youtube_toolkit.credentials import get_youtube_credentials
-from app.youtube_toolkit.youtube_api import (
-    fetch_comments, fetch_captions, fetch_video_analytics, fetch_public_video_stats
-)
+from app.youtube_toolkit.comments import fetch_comments
+from app.youtube_toolkit.captions import fetch_captions
+from app.youtube_toolkit.analytics import fetch_video_analytics, fetch_public_video_stats
+from app.youtube_toolkit.channel import fetch_all_channel_videos
 from app.agents.youtube.utils import get_video_id_from_url
 
 class YoutubeToolkit(Toolkit):
@@ -18,9 +19,8 @@ class YoutubeToolkit(Toolkit):
     and private analytics data using user-specific credentials obtained via Convex.
 
     Requires the following environment variables to be set:
-        - YOUTUBE_CLIENT_ID: Your Google Cloud project's OAuth 2.0 Client ID.
-        - YOUTUBE_CLIENT_SECRET: Your Google Cloud project's OAuth 2.0 Client Secret.
-
+        - GOOGLE_CLIENT_ID: Your Google Cloud project's OAuth 2.0 Client ID.
+        - GOOGLE_CLIENT_SECRET: Your Google Cloud project's OAuth 2.0 Client Secret.
     Requires the user to have authenticated via OAuth with the necessary scopes:
         - https://www.googleapis.com/auth/youtube.force-ssl (for Data API: comments, captions, public stats)
         - https://www.googleapis.com/auth/yt-analytics.readonly (for Analytics API: private stats)
@@ -34,6 +34,17 @@ class YoutubeToolkit(Toolkit):
         self.register(self.get_captions)
         self.register(self.get_video_analytics)
         self.register(self.get_public_video_stats)
+        self.register(self.fetch_all_channel_videos)
+
+    def fetch_all_channel_videos(self, user_id: str, max_results: int = 50):
+        """
+        Return all video URLs for a user's channel using their credentials.
+        Returns a list of URLs or an error string.
+        """
+        credentials = self._get_cached_credentials(user_id)
+        if not credentials:
+            return f"Error: No credentials found for user {user_id}"
+        return fetch_all_channel_videos(credentials, user_id, max_results)
 
     def _get_cached_credentials(self, user_id: str):
         if user_id in self._credentials_cache:
@@ -42,7 +53,6 @@ class YoutubeToolkit(Toolkit):
         self._credentials_cache[user_id] = creds
         return creds
 
-    # Credential logic is now in credentials.py. Use get_youtube_credentials(user_id) instead.
     # Video ID extraction is now in utils.py as get_video_id_from_url(url).
     def get_comments(self, url: str, user_id: str, max_results: int = 30) -> str:
         video_id = get_video_id_from_url(url)
@@ -177,6 +187,25 @@ class YoutubeToolkit(Toolkit):
             results["details"]["get_video_analytics"] = {"status": "error", "message": error_msg}
             logger.error(error_msg)
 
+        # --- Test fetch_all_channel_videos ---
+        test_count += 1
+        try:
+            logger.info("Testing fetch_all_channel_videos...")
+            videos_result = self.fetch_all_channel_videos(user_id)
+            if isinstance(videos_result, str) and videos_result.startswith("Error"):
+                raise RuntimeError(videos_result)
+            if not isinstance(videos_result, list):
+                raise RuntimeError(f"Unexpected result type: {type(videos_result)}")
+            if videos_result and not all(url.startswith("https://www.youtube.com/watch?v=") for url in videos_result):
+                raise RuntimeError("Returned list does not contain valid YouTube video URLs.")
+            results["details"]["fetch_all_channel_videos"] = {"status": "success", "output": videos_result}
+            logger.info("fetch_all_channel_videos test successful.")
+            success_count += 1
+        except Exception as e:
+            error_msg = f"fetch_all_channel_videos failed: {str(e)}"
+            results["details"]["fetch_all_channel_videos"] = {"status": "error", "message": error_msg}
+            logger.error(error_msg)
+
 
         # Determine overall status
         if success_count == test_count:
@@ -190,6 +219,7 @@ class YoutubeToolkit(Toolkit):
         logger.info(f"YouTube toolkit test completed. Overall status: {results['status']} ({success_count}/{test_count} successful, {len(results['details']) - success_count - list(results['details'].values()).count({'status': 'error'})} warnings)")
 
         return results
+
 
 if __name__ == "__main__":
     # Hardcoded user ID for simplified testing via direct script execution

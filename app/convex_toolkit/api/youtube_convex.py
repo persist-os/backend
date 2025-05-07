@@ -42,6 +42,40 @@ def store_youtube_video_data(
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
+        
+def store_youtube_all_data(
+    user_id: str,
+    channel_data: dict,
+    videos_data: list,
+) -> Dict[str, Any]:
+    """
+    Store all YouTube data (channel + all videos) for a user to Convex.
+    Args:
+        user_id (str): The user's ID in our system
+        channel_data (dict): The YouTube channel data (must include id, snippet, statistics, etc)
+        videos_data (list): List of video metadata dicts (from fetch_all_channel_videos)
+    Returns:
+        Dict[str, Any]: Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+
+    if not channel_data or not isinstance(videos_data, list):
+        return format_api_response(False, error="Missing or invalid channel_data/videos_data")
+
+    args = {
+        "userId": user_id,
+        "channel": channel_data,
+        "videos": videos_data,
+    }
+    try:
+        path = f"/api/users/{user_id}/youtube/full_profile"
+        response = call_convex_api(path, method="POST", args=args)
+        return response
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
 
 def store_youtube_channel_data(
     user_id: str,
@@ -117,15 +151,14 @@ def store_youtube_token(
     # Scope: backend expects array, but will convert from string if needed
     if isinstance(scope, str):
         scope_array = scope.split()
-    else:
-        scope_array = scope
 
     args = {
         "accessToken": access_token,
         "refreshToken": refresh_token,
-        "expiresAt": expires_at,
-        "tokenType": token_type,
-        "scope": scope_array,
+        "expiresAt": expires_at,  # Convex expects 'expiresAt'
+        "tokenType": token_type if token_type is not None else "",
+        "scope": scope_array if scope_array else [],  # Convex expects array of strings
+        "userId": user_id,  # Convex expects userId
     }
 
     try:
@@ -153,13 +186,11 @@ def get_youtube_token(
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
     # Construct the correct HTTP path based on the Hono route
-    path = f"/api/users/{user_id}/youtube/credentials" # Construct the path with user_id
+    path = f"/api/users/{user_id}/youtube/tokens"
 
     try:
         # Call the Convex API using the correct HTTP endpoint path
-        # Pass None for args if they are part of the path for GET requests
-        # Adjust if call_convex_api expects args differently for path parameters
-        response = call_convex_api(path, method="GET", args=None) # Use the constructed path, args likely not needed for GET
+        response = call_convex_api(path, method="GET", args=None)
         return response
 
     except Exception as e:

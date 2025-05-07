@@ -1,4 +1,4 @@
-from typing import Dict, Optional, Union
+from typing import Dict, Optional, Union, Any
 import json
 from dataclasses import dataclass
 
@@ -11,7 +11,12 @@ from .api import (
 )
 from .api.youtube_convex import store_video_analysis
 from app.config import CONVEX_HTTP_URL
-from .api.gmail_convex import save_gmail_token as save_gmail_token_api, get_gmail_token as get_gmail_token_api
+from .api.gmail_convex import (
+    save_gmail_token as save_gmail_token_api, 
+    get_gmail_token as get_gmail_token_api,
+    store_all_gmail_data as store_all_gmail_data_api,
+    store_gmail_profile as store_gmail_profile_api
+)
 
 @dataclass
 class ConvexResponse:
@@ -141,7 +146,47 @@ class ConvexToolkit(Toolkit):
         self.register(self.update_user)
         self.register(self.save_gmail_token)
         self.register(self.get_gmail_token)
+        self.register(self.store_all_gmail_data)
+        self.register(self.store_gmail_profile)
 
+    # Add the async method for routes to use
+    async def get_gmail_tokens(self, user_id: str) -> Dict[str, str]:
+        """
+        Async wrapper for get_gmail_token that returns tokens directly.
+        This method is used by FastAPI routes.
+        
+        Args:
+            user_id (str): The user's ID in our system
+            
+        Returns:
+            Dict[str, str]: Dictionary containing access_token and refresh_token
+        """
+        response = get_gmail_token_api(user_id=user_id)
+        
+        # Handle response parsing directly rather than using process_response
+        if isinstance(response, str):
+            try:
+                response = json.loads(response)
+            except json.JSONDecodeError:
+                return None
+        
+        if not isinstance(response, dict) or not response.get("success"):
+            return None
+            
+        token_data = response.get("data")
+        if not token_data or not isinstance(token_data, dict):
+            return None
+            
+        access_token = token_data.get("accessToken")
+        refresh_token = token_data.get("refreshToken")
+        
+        if not access_token:
+            return None
+            
+        return {
+            "access_token": access_token,
+            "refresh_token": refresh_token
+        }
 
     def process_response(self, response: Union[str, Dict]) -> str:
         parsed = self.response_handler.parse_response(response)
@@ -302,5 +347,65 @@ class ConvexToolkit(Toolkit):
         """
         response = get_gmail_token_api(
             user_id=user_id,
+        )
+        return self.process_response(response)
+
+    def store_all_gmail_data(
+        self,
+        user_id: str,
+        account: Dict[str, Any],
+        messages: list,
+        threads: list
+    ) -> str:
+        """
+        Store full Gmail profile (account + messages + threads) for a user.
+        
+        Args:
+            user_id (str): The user's ID in our system
+            account (Dict[str, Any]): The user's Gmail account information
+            messages (list): List of Gmail messages
+            threads (list): List of Gmail threads
+            
+        Returns:
+            str: Response from Convex as a formatted string
+        """
+        response = store_all_gmail_data_api(
+            user_id=user_id,
+            account=account,
+            messages=messages,
+            threads=threads
+        )
+        return self.process_response(response)
+
+    def store_gmail_profile(
+        self,
+        user_id: str,
+        email: str,
+        messages_total: int = None,
+        threads_total: int = None,
+        labels_total: int = None,
+        history_id: str = None,
+    ) -> str:
+        """
+        Store Gmail profile data for a user.
+        
+        Args:
+            user_id (str): The user's ID in our system
+            email (str): The user's Gmail email address
+            messages_total (int, optional): Total number of messages
+            threads_total (int, optional): Total number of threads
+            labels_total (int, optional): Total number of labels
+            history_id (str, optional): Gmail history ID
+            
+        Returns:
+            str: Response from Convex as a formatted string
+        """
+        response = store_gmail_profile_api(
+            user_id=user_id,
+            email=email,
+            messages_total=messages_total,
+            threads_total=threads_total,
+            labels_total=labels_total,
+            history_id=history_id
         )
         return self.process_response(response)

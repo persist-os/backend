@@ -2,6 +2,10 @@ import os
 from google import genai
 from app.utility.google_credentials import get_credentials
 from functools import lru_cache
+from dotenv import load_dotenv
+
+# Load python .env
+load_dotenv()
 
 project = os.getenv("GOOGLE_PROJECT_ID")
 location = os.getenv("GOOGLE_LOCATION")

@@ -8,6 +8,20 @@ from google.auth.transport.requests import Request
 from agno.utils.log import logger
 from app.convex_toolkit.api.youtube_convex import get_youtube_token, store_youtube_token
 from app.utility.google_credentials import get_credentials as get_gcloud_credentials
+import os
+
+def rebuild_google_credentials(creds_dict):
+    """
+    Rebuild a google.oauth2.credentials.Credentials object from a dictionary of token data.
+    """
+    return Credentials(
+        token=creds_dict["access_token"],
+        refresh_token=creds_dict.get("refresh_token"),
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ.get("GOOGLE_CLIENT_ID"),
+        client_secret=os.environ.get("GOOGLE_CLIENT_SECRET"),
+        scopes=creds_dict["scope"].split() if isinstance(creds_dict["scope"], str) else creds_dict["scope"]
+    )
 
 
 def get_youtube_credentials(user_id: str) -> Credentials:
@@ -32,19 +46,23 @@ def get_youtube_credentials(user_id: str) -> Credentials:
         logger.error(f"Failed to get YouTube tokens for user {user_id} from Convex. Response: {token_response}")
         raise ValueError(f"Failed to get YouTube tokens for user {user_id}: {error_message}")
 
-    token_data = token_response.get("data")
-    if not token_data or not isinstance(token_data, dict):
-        logger.error(f"Invalid or missing 'data' field in successful Convex response for user {user_id}. Response: {token_response}")
-        raise ValueError(f"Invalid token data structure received for user {user_id}.")
+    data = token_response.get("data", {})
+    tokens = data.get("tokens")
+    if not tokens or not isinstance(tokens, list) or len(tokens) == 0:
+        logger.error(f"No tokens found in Convex response for user {user_id}. Response: {token_response}")
+        raise ValueError(f"No YouTube tokens found for user {user_id}.")
+
+    # Use the first token (or add logic here to select the most recent/valid one)
+    token_data = tokens[0]
 
     access_token = token_data.get("accessToken")
     refresh_token = token_data.get("refreshToken")
-    youtube_id = token_data.get("youtubeId")
-    username = token_data.get("username")
+    youtube_id = token_data.get("userId")
+    username = token_data.get("username")  # username may not be present in the token; adjust as needed
 
     # Use environment variables for OAuth client info, fallback to get_credentials if needed
-    client_id = os.environ.get("YOUTUBE_CLIENT_ID")
-    client_secret = os.environ.get("YOUTUBE_CLIENT_SECRET")
+    client_id = os.environ.get("GOOGLE_CLIENT_ID")
+    client_secret = os.environ.get("GOOGLE_CLIENT_SECRET")
     scopes = [
         "https://www.googleapis.com/auth/youtube.force-ssl",
         "https://www.googleapis.com/auth/yt-analytics.readonly"
@@ -58,8 +76,8 @@ def get_youtube_credentials(user_id: str) -> Credentials:
         except Exception as e:
             logger.error(f"Could not load Google Cloud credentials: {e}")
     if not client_id or not client_secret:
-        logger.error("YOUTUBE_CLIENT_ID or YOUTUBE_CLIENT_SECRET environment variables are not set and could not be loaded from Google credentials.")
-        raise ValueError("YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET environment variables must be set.")
+        logger.error("GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET environment variables are not set and could not be loaded from Google credentials.")
+        raise ValueError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables must be set.")
 
     credentials = Credentials(
         token=access_token,

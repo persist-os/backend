@@ -5,9 +5,7 @@ This agent performs advanced, detailed analytics on a user's social media analyt
 """
 
 import os
-from google import genai
-from app.utility.google_credentials import get_credentials
-from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
+from app.agents.gemini_flash_utils import get_gemini_flash_client
 from agno.agent import Agent
 from agno.models.google import Gemini
 
@@ -24,6 +22,7 @@ from typing import List, Optional
 
 convex_toolkit = ConvexToolkit()
 youtube_comment_toolkit = YoutubeToolkit()
+client = get_gemini_flash_client()
 
 
 from pydantic import BaseModel
@@ -109,13 +108,6 @@ class AudienceAnalysisResponse(BaseModel):
     metrics: Metrics
 
 
-class videoLinks(BaseModel):
-    link_1: str
-    link_2: str
-    link_3: str
-    link_4: str
-    link_5: str
-
 def load_prompts():
     """Load the required prompts for the agent."""
     required_prompts = ['description', 'instructions']
@@ -131,15 +123,6 @@ def load_prompts():
     return prompts
 
 
-# Initialize Gemini Client (assuming it's needed for both agents)
-credentials = get_credentials()
-client = genai.Client(
-    vertexai=True,
-    project=GOOGLE_PROJECT_ID, # Use config value
-    location=GOOGLE_LOCATION,  # Use config value
-    credentials=credentials
-)
-
 
 
 def create_agent(prompts, user_info, user_analytics):
@@ -151,6 +134,7 @@ def create_agent(prompts, user_info, user_analytics):
     """
     # Note: 'youtube_agent' is referenced below but not defined in the provided snippet.
     # This might be an existing issue or incomplete code.
+    
     agent = Agent(
         name="Audience Agent",
         model=Gemini( 
