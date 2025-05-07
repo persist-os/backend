@@ -29,12 +29,16 @@ def enqueue_task(user_id: str, credentials: dict, platform: str):
 
         # Use the Cloud Run service account for OIDC token
         import requests
+        _cached_service_account_email = None
         def get_cloud_run_service_account_email():
-            url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
-            headers = {"Metadata-Flavor": "Google"}
-            response = requests.get(url, headers=headers, timeout=2)
-            response.raise_for_status()
-            return response.text
+            nonlocal _cached_service_account_email
+            if _cached_service_account_email is None:
+                url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
+                headers = {"Metadata-Flavor": "Google"}
+                response = requests.get(url, headers=headers, timeout=2)
+                response.raise_for_status()
+                _cached_service_account_email = response.text
+            return _cached_service_account_email
         service_account_email = get_cloud_run_service_account_email()
         logger.info(f"[enqueue_task] Using Cloud Run service account email: {service_account_email}")
 
