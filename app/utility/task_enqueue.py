@@ -16,7 +16,8 @@ def enqueue_task(user_id: str, credentials: dict, platform: str):
         location = GOOGLE_LOCATION
         queue = f"{platform}-profile-queue"
     
-        url = f"{os.environ.get('BACKEND_URL', 'http://localhost:8000')}/{platform}/full-profile-collect"
+        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
+        url = f"{backend_url}/{platform}/full-profile-collect"
 
         logger.info(f"[enqueue_task] Using queue={queue}, url={url}")
 
