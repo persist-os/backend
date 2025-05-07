@@ -19,9 +19,8 @@ class YoutubeToolkit(Toolkit):
     and private analytics data using user-specific credentials obtained via Convex.
 
     Requires the following environment variables to be set:
-        - YOUTUBE_CLIENT_ID: Your Google Cloud project's OAuth 2.0 Client ID.
-        - YOUTUBE_CLIENT_SECRET: Your Google Cloud project's OAuth 2.0 Client Secret.
-
+        - GOOGLE_CLIENT_ID: Your Google Cloud project's OAuth 2.0 Client ID.
+        - GOOGLE_CLIENT_SECRET: Your Google Cloud project's OAuth 2.0 Client Secret.
     Requires the user to have authenticated via OAuth with the necessary scopes:
         - https://www.googleapis.com/auth/youtube.force-ssl (for Data API: comments, captions, public stats)
         - https://www.googleapis.com/auth/yt-analytics.readonly (for Analytics API: private stats)
