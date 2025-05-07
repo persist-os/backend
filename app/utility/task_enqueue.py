@@ -27,6 +27,12 @@ def enqueue_task(user_id: str, credentials: dict, platform: str):
         })
         logger.info(f"[enqueue_task] Payload to send: {payload}")
 
+        service_account_email = credentials.get("client_email") or credentials.get("service_account_email")
+        if not service_account_email:
+            error_message = "[enqueue_task] Missing service_account_email in credentials. Task cannot be authenticated."
+            logger.error(error_message)
+            raise ValueError(error_message)
+
         task = {
             "http_request": {
                 "http_method": tasks_v2.HttpMethod.POST,
@@ -34,7 +40,7 @@ def enqueue_task(user_id: str, credentials: dict, platform: str):
                 "headers": {"Content-Type": "application/json"},
                 "body": payload.encode(),
                 "oidc_token": {
-                    "service_account_email": os.environ["CLOUD_RUN_INVOKER_SERVICE_ACCOUNT"]
+                    "service_account_email": service_account_email
                 }
             }
         }
