@@ -42,6 +42,40 @@ def store_youtube_video_data(
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
+        
+def store_youtube_all_data(
+    user_id: str,
+    channel_data: dict,
+    videos_data: list,
+) -> Dict[str, Any]:
+    """
+    Store all YouTube data (channel + all videos) for a user to Convex.
+    Args:
+        user_id (str): The user's ID in our system
+        channel_data (dict): The YouTube channel data (must include id, snippet, statistics, etc)
+        videos_data (list): List of video metadata dicts (from fetch_all_channel_videos)
+    Returns:
+        Dict[str, Any]: Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+
+    if not channel_data or not isinstance(videos_data, list):
+        return format_api_response(False, error="Missing or invalid channel_data/videos_data")
+
+    args = {
+        "userId": user_id,
+        "channel": channel_data,
+        "videos": videos_data,
+    }
+    try:
+        path = f"/api/users/{user_id}/youtube/full_profile"
+        response = call_convex_api(path, method="POST", args=args)
+        return response
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
 
 def store_youtube_channel_data(
     user_id: str,
