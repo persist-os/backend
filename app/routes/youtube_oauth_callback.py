@@ -5,6 +5,7 @@ from typing import Any, Dict
 import logging
 from app.convex_toolkit.api.youtube_convex import store_youtube_token, store_youtube_channel_data
 from app.utility.task_enqueue import enqueue_task
+from app.utility.google_credentials import get_credentials
 
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
@@ -132,12 +133,16 @@ async def youtube_oauth_callback(request: Request):
             return {"success": False, "error": f"Failed to store YouTube channel data: {channel_result.get('error')}"}
         logger.info("Successfully stored YouTube channel data for user_id=%s", user_id)
         # 6. Prepare credentials dict for enqueue_task
+        # Get service account email for OIDC (from service account credentials)
+        service_creds = get_credentials()
+        client_email = getattr(service_creds, "service_account_email", None)
         creds_dict = {
             "access_token": credentials.token,
             "refresh_token": credentials.refresh_token,
             "expires_at": expires_at,
             "token_type": getattr(credentials, 'token_type', None),
-            "scope": " ".join(credentials.scopes)
+            "scope": " ".join(credentials.scopes),
+            "client_email": client_email
         }
         # 7. Enqueue background task with logging
         logger.info(f"Enqueuing YouTube background task for user_id={user_id} with credentials keys: {list(creds_dict.keys())}")
