@@ -1,16 +1,19 @@
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel
-import os
-from typing import Any, Dict
 import logging
+from typing import Any, Dict
 from app.convex_toolkit.api.youtube_convex import store_youtube_token, store_youtube_channel_data
 from app.utility.task_enqueue import enqueue_task
 from app.utility.google_credentials import get_credentials
+from app.config import YOUTUBE_SCOPES, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, BACKEND_URL
+from app.utility.youtube_auth import exchange_code_for_youtube_tokens
+from app.youtube_toolkit.channel import fetch_youtube_profile
 
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.credentials import Credentials
+import base64, json
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -18,57 +21,12 @@ logger.setLevel(logging.INFO)
 router = APIRouter()
 
 # Load config from environment
-GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID")
-GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET")
-# Dynamically construct YOUTUBE_REDIRECT_URI based on BACKEND_URL
-BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 YOUTUBE_REDIRECT_URI = f"{BACKEND_URL.rstrip('/')}/youtube/oauth/callback"
-REQUIRED_SCOPES = [
-    "https://www.googleapis.com/auth/userinfo.profile",
-    "https://www.googleapis.com/auth/youtube.upload",
-    "openid",
-    "https://www.googleapis.com/auth/youtube.readonly",
-    "https://www.googleapis.com/auth/youtube.force-ssl",
-    "https://www.googleapis.com/auth/userinfo.email",
-]
 
 
 class YouTubeOAuthPayload(BaseModel):
     code: str
     userId: str
-
-def exchange_code_for_tokens(code: str, redirect_uri: str) -> Credentials:
-    """
-    Exchanges authorization code for tokens using the provided redirect_uri.
-    The redirect_uri must match EXACTLY what was used in the initial authorization request, or Google will reject the request.
-    Logs the redirect_uri for debugging.
-    """
-    logger.info(f"[exchange_code_for_tokens] Using redirect_uri: {redirect_uri}")
-    flow = Flow.from_client_config(
-        {
-            "web": {
-                "client_id": GOOGLE_CLIENT_ID,
-                "client_secret": GOOGLE_CLIENT_SECRET,
-                "redirect_uris": [redirect_uri],
-                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                "token_uri": "https://oauth2.googleapis.com/token"
-            }
-        },
-        scopes=REQUIRED_SCOPES
-    )
-    flow.redirect_uri = redirect_uri
-    try:
-        flow.fetch_token(code=code)
-    except Exception as e:
-        logger.error(f"[exchange_code_for_tokens] Token exchange failed. redirect_uri={redirect_uri}, code={code}, error={e}")
-        raise RuntimeError(f"OAuth token exchange failed. This is often due to a missing or mismatched redirect_uri. Details: {str(e)} | redirect_uri used: {redirect_uri}")
-    return flow.credentials
-
-def fetch_channel_info(credentials: Credentials) -> Dict[str, Any]:
-    youtube = build('youtube', 'v3', credentials=credentials)
-    request = youtube.channels().list(part='snippet,statistics', mine=True)
-    response = request.execute()
-    return response['items'][0] if response.get('items') else None
 
 # Save access_token, refresh_token, expires_at, scope, and channel info linked to user_id using Convex API
 
@@ -89,7 +47,6 @@ async def youtube_oauth_callback(request: Request):
         return {"success": False, "error": "Missing code or state in query params."}
     # Decode state to extract userId
     try:
-        import base64, json
         state_data = json.loads(base64.b64decode(state).decode())
         user_id = state_data.get("userId")
     except Exception as e:
@@ -98,14 +55,14 @@ async def youtube_oauth_callback(request: Request):
     logger.info("Entered /youtube/oauth/callback endpoint for user_id=%s", user_id)
     try:
         # 1. Exchange code for tokens
-        credentials = exchange_code_for_tokens(code, redirect_uri=YOUTUBE_REDIRECT_URI)
+        credentials = exchange_code_for_youtube_tokens(code, redirect_uri=YOUTUBE_REDIRECT_URI)
         logger.info("Successfully exchanged code for tokens for user_id=%s", user_id)
         # 2. Validate required scopes
-        if not all(scope in credentials.scopes for scope in REQUIRED_SCOPES):
+        if not all(scope in credentials.scopes for scope in YOUTUBE_SCOPES):
             logger.info("Missing required scopes for user_id=%s. Provided scopes: %s", user_id, credentials.scopes)
             return {"success": False, "error": "Missing required scopes"}
         # 3. Fetch channel info
-        channel = fetch_channel_info(credentials)
+        channel = fetch_youtube_profile(credentials)
         if not channel:
             logger.info("No channel found for user_id=%s", user_id)
             return {"success": False, "error": "No channel found"}

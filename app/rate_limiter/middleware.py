@@ -147,7 +147,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/health",
             "/instagram-callback",
             "/youtube/oauth/callback",
-            "/youtube/full-profile-collect" 
+            "/youtube/full-profile-collect",
+            "/gmail/full-profile-collect",
+            "/gmail/oauth/callback",
         ]
 
         # Allow API key creation without authentication
