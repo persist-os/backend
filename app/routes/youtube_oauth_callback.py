@@ -136,6 +136,9 @@ async def youtube_oauth_callback(request: Request):
         # Get service account email for OIDC (from service account credentials)
         service_creds = get_credentials()
         client_email = getattr(service_creds, "service_account_email", None)
+        if not client_email:
+            logger.error("Service account email is missing in service credentials.")
+            return {"success": False, "error": "Service account email is required but missing."}
         creds_dict = {
             "access_token": credentials.token,
             "refresh_token": credentials.refresh_token,
