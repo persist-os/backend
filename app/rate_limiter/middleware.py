@@ -146,6 +146,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/static",
             "/health",
             "/instagram/auth-url",
+            "/instagram/full-profile-collect",
             "/instagram/oauth/callback",
             "/youtube/oauth/callback",
             "/youtube/full-profile-collect",

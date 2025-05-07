@@ -8,7 +8,7 @@ import os
 import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
-from app.routes import chat, smart_note, youtube, api_keys, gmail, gmail_oauth_callback, youtube_oauth_callback, instagram, instagram_oauth_callback, instagram_analysis, youtube_analysis, gmail_analysis
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis
 from app.docs_config import setup_docs
 
 # Configure logging at the start
@@ -147,24 +147,16 @@ app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
 
 # Social media
 app.include_router(instagram.router)
+app.include_router(instagram_analysis.router, prefix="/api/v1", tags=["Instagram Analysis"])
 app.include_router(instagram_oauth_callback.router)
 app.include_router(instagram_analysis.router, prefix="/api/v1", tags=["Instagram Analysis"])
 
 app.include_router(youtube.router)
+app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["Youtube Analysis"])
 app.include_router(youtube_oauth_callback.router)
-app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["YouTube Analysis"])
-
 app.include_router(gmail.router)
-app.include_router(gmail_oauth_callback.router)
 app.include_router(gmail_analysis.router, prefix="/api/v1", tags=["Gmail Analysis"])
+app.include_router(gmail_oauth_callback.router)
+
 # API
 app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
-
-# Add debug middleware to log all requests
-@app.middleware("http")
-async def log_requests(request: Request, call_next):
-    logger.debug(f"📥 {request.method} {request.url.path}")
-    logger.debug(f"📨 Headers: {dict(request.headers)}")
-    response = await call_next(request)
-    logger.debug(f"📤 Response status: {response.status_code}")
-    return response

@@ -312,25 +312,31 @@ class ConvexToolkit(Toolkit):
     def save_gmail_token(
         self,
         user_id: str,
-        email: str,
         access_token: str,
         refresh_token: str,
+        expiry_date: str,
+        scope: str = "",
+        token_type: str = "Bearer",
     ) -> str:
         """
         Save Gmail OAuth tokens to Convex.
         Args:
             user_id (str): The user's ID in our system
-            email (str): The user's Gmail address
             access_token (str): The OAuth access token
             refresh_token (str): The OAuth refresh token
+            expiry_date (str): The token expiry date
+            scope (str, optional): The OAuth scope. Defaults to "".
+            token_type (str, optional): The token type. Defaults to "Bearer".
         Returns:
             str: Response from Convex as a formatted string
         """
         response = save_gmail_token_api(
             user_id=user_id,
-            email=email,
             access_token=access_token,
             refresh_token=refresh_token,
+            expiry_date=expiry_date,
+            scope=scope,
+            token_type=token_type,
         )
         return self.process_response(response)
 
