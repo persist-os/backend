@@ -186,13 +186,11 @@ def get_youtube_token(
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
     # Construct the correct HTTP path based on the Hono route
-    path = f"/api/users/{user_id}/youtube/credentials" # Construct the path with user_id
+    path = f"/api/users/{user_id}/youtube/tokens"
 
     try:
         # Call the Convex API using the correct HTTP endpoint path
-        # Pass None for args if they are part of the path for GET requests
-        # Adjust if call_convex_api expects args differently for path parameters
-        response = call_convex_api(path, method="GET", args=None) # Use the constructed path, args likely not needed for GET
+        response = call_convex_api(path, method="GET", args=None)
         return response
 
     except Exception as e:
