@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request, HTTPException, status
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
-from app.agents.chat_agent import chat_agent
+from app.agents.chat_engine import chat_agent
 from app.convex_toolkit import ConvexToolkit
 from app.utility import validate_required_fields
 from app.auth.auth_service import auth_service
