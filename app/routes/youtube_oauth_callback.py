@@ -19,11 +19,18 @@ router = APIRouter()
 # Load config from environment
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET")
-YOUTUBE_REDIRECT_URI = os.environ.get("YOUTUBE_REDIRECT_URI")
-REQUIRED_SCOPES = os.environ.get("YOUTUBE_REQUIRED_SCOPES", "https://www.googleapis.com/auth/youtube.readonly").split(",")
+# Dynamically construct YOUTUBE_REDIRECT_URI based on BACKEND_URL
+BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
+YOUTUBE_REDIRECT_URI = f"{BACKEND_URL.rstrip('/')}/youtube/oauth/callback"
+REQUIRED_SCOPES = [
+    "https://www.googleapis.com/auth/userinfo.profile",
+    "https://www.googleapis.com/auth/youtube.upload",
+    "openid",
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/youtube.force-ssl",
+    "https://www.googleapis.com/auth/userinfo.email",
+]
 
-if not YOUTUBE_REDIRECT_URI:
-    raise RuntimeError("YOUTUBE_REDIRECT_URI environment variable must be set for OAuth to work.")
 
 class YouTubeOAuthPayload(BaseModel):
     code: str
