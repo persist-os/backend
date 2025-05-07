@@ -52,23 +52,22 @@ def _find_credentials_file(initial_path: str) -> str:
 
 def get_credentials():
     """
-    Get Google Cloud credentials either from a local file, secret manager, or use default credentials.
-    
+    Get Google Cloud credentials from a file, a JSON string (secret), or use default credentials.
+
     Returns:
         service_account.Credentials: The credentials object for Google Cloud services
     """
     try:
-        # Check if we're in Cloud Run environment
-        if os.getenv('K_SERVICE'):  # This environment variable is set in Cloud Run
-            logger.info("Running in Cloud Run environment")
-            
-            # Try to get credentials from secret manager
-            credentials_json = os.getenv('GOOGLE_APPLICATION_CREDENTIALS')
-            if credentials_json:
-                logger.info("Found credentials in secret manager")
+        credentials_env = os.getenv('GOOGLE_APPLICATION_CREDENTIALS')
+        in_cloud_run = os.getenv('K_SERVICE') is not None
+
+        if credentials_env:
+            # Detect if it's a JSON string (starts with '{')
+            stripped = credentials_env.strip()
+            if stripped.startswith('{'):
+                logger.info("GOOGLE_APPLICATION_CREDENTIALS appears to be a JSON secret (Cloud Run)")
                 try:
-                    # The secret is already a JSON string, parse it
-                    credentials_info = json.loads(credentials_json)
+                    credentials_info = json.loads(stripped)
                     logger.info(f"Using service account: {credentials_info.get('client_email')}")
                     return service_account.Credentials.from_service_account_info(
                         credentials_info,
@@ -80,37 +79,38 @@ def get_credentials():
                 except Exception as e:
                     logger.error(f"Error creating credentials from service account info: {str(e)}")
                     raise
-            
-            # If no secret found, use default credentials
-            logger.info("No secret found, using default credentials")
-            return None
-        
-        # For local development, try to get credentials from file
-        credentials_path = os.getenv('GOOGLE_APPLICATION_CREDENTIALS')
-        if not credentials_path:
-            logger.error("GOOGLE_APPLICATION_CREDENTIALS environment variable is not set")
-            raise ValueError("GOOGLE_APPLICATION_CREDENTIALS environment variable is not set")
-        
-        # Find the credentials file
-        credentials_path = _find_credentials_file(credentials_path)
-        
-        # Verify it's a valid JSON file
-        try:
-            with open(credentials_path, 'r') as f:
-                credentials_info = json.load(f)
-            logger.info("Successfully loaded and parsed credentials file")
-            logger.info(f"Using service account: {credentials_info.get('client_email')}")
-            return service_account.Credentials.from_service_account_file(
-                credentials_path,
-                scopes=['https://www.googleapis.com/auth/cloud-platform']
-            )
-        except json.JSONDecodeError as e:
-            logger.error(f"Credentials file is not valid JSON: {str(e)}")
-            raise ValueError(f"Credentials file is not valid JSON: {str(e)}")
-        except Exception as e:
-            logger.error(f"Error reading credentials file: {str(e)}")
-            raise
-    
+            else:
+                # Treat as a file path
+                logger.info(f"GOOGLE_APPLICATION_CREDENTIALS appears to be a file path: {credentials_env}")
+                credentials_path = _find_credentials_file(credentials_env)
+                try:
+                    with open(credentials_path, 'r') as f:
+                        credentials_info = json.load(f)
+                    logger.info("Successfully loaded and parsed credentials file")
+                    logger.info(f"Using service account: {credentials_info.get('client_email')}")
+                    return service_account.Credentials.from_service_account_file(
+                        credentials_path,
+                        scopes=['https://www.googleapis.com/auth/cloud-platform']
+                    )
+                except json.JSONDecodeError as e:
+                    logger.error(f"Credentials file is not valid JSON: {str(e)}")
+                    raise ValueError(f"Credentials file is not valid JSON: {str(e)}")
+                except Exception as e:
+                    logger.error(f"Error reading credentials file: {str(e)}")
+                    raise
+
+        # If in Cloud Run and no credentials provided, use default credentials
+        if in_cloud_run:
+            logger.info("No explicit credentials found, using default application credentials (Cloud Run service account)")
+            import google.auth
+            credentials, _ = google.auth.default(scopes=['https://www.googleapis.com/auth/cloud-platform'])
+            return credentials
+
+        # If not Cloud Run and no credentials, error
+        logger.error("GOOGLE_APPLICATION_CREDENTIALS environment variable is not set and not running in Cloud Run.")
+        raise ValueError("GOOGLE_APPLICATION_CREDENTIALS environment variable is not set and not running in Cloud Run.")
+
     except Exception as e:
         logger.error(f"Unexpected error in get_credentials: {str(e)}")
-        raise 
+        raise
+ 
