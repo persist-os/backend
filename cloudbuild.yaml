@@ -26,7 +26,7 @@ steps:
       - '--set-secrets'
       - 'GOOGLE_APPLICATION_CREDENTIALS=google-credentials:latest'
       - '--set-secrets'
-      - 'FIREBASE_ADMIN_SDK_KEY_PATH=firebase-admin-sdk-key:latest'
+      - 'FIREBASE_ADMIN_SDK_KEY_PATH=firebase_key:latest'
 
 images:
   - 'gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA'
