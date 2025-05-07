@@ -151,15 +151,14 @@ def store_youtube_token(
     # Scope: backend expects array, but will convert from string if needed
     if isinstance(scope, str):
         scope_array = scope.split()
-    else:
-        scope_array = scope
 
     args = {
         "accessToken": access_token,
         "refreshToken": refresh_token,
-        "expiresAt": expires_at,
-        "tokenType": token_type,
-        "scope": scope_array,
+        "expiresAt": expires_at,  # Convex expects 'expiresAt'
+        "tokenType": token_type if token_type is not None else "",
+        "scope": scope_array if scope_array else [],  # Convex expects array of strings
+        "userId": user_id,  # Convex expects userId
     }
 
     try:
