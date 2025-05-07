@@ -29,8 +29,9 @@ def enqueue_task(user_id: str, credentials: dict, platform: str):
 
         service_account_email = credentials.get("client_email") or credentials.get("service_account_email")
         if not service_account_email:
-            logger.warning("[enqueue_task] Could not find service_account_email in credentials. Using None.")
-            service_account_email = None
+            error_message = "[enqueue_task] Missing service_account_email in credentials. Task cannot be authenticated."
+            logger.error(error_message)
+            raise ValueError(error_message)
 
         task = {
             "http_request": {
