@@ -8,7 +8,7 @@ def custom_openapi(app):
 
     openapi_schema = get_openapi(
         title="Content Backend API",
-        version="1.0.0",
+        version="0.0.1",
         description="""
         # Content Backend API Documentation
 
@@ -18,31 +18,6 @@ def custom_openapi(app):
         - Chat with AI agents
         - Content analysis and optimization
         - Platform-specific content recommendations
-
-        ## Authentication
-        API endpoints require authentication. Choose ONE of these methods:
-        
-        ### Option 1: API Key (Recommended)
-        1. Click the "Authorize" button (🔓) at the top right
-        2. In the "ApiKeyAuth (apiKey)" section:
-           - Enter your API key exactly as-is
-           - Do NOT add any prefix or quotes
-        3. Click "Authorize"
-        4. Click "Close"
-        
-        ### Option 2: Bearer Token
-        1. Click the "Authorize" button (🔓) at the top right
-        2. In the "bearerAuth (HTTP)" section:
-           - Enter your JWT token exactly as-is
-           - Do NOT add the "Bearer" prefix
-        3. Click "Authorize"
-        4. Click "Close"
-
-        Note: If you're getting 401 Unauthorized errors:
-        - Make sure you've clicked "Authorize"
-        - Check that you entered the key/token exactly as provided
-        - Ensure you're not adding any prefixes or quotes
-        - Try logging out (click "Authorize" then "Logout") and logging in again
 
         ## Rate Limiting
         Please refer to the rate limits in the response headers.

@@ -209,7 +209,7 @@ async def health_check():
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
 app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
-app.include_router(youtube.router, prefix="/api/v1", tags=["YouTube Analysis"])
+app.include_router(youtube.router)
 app.include_router(youtube_oauth_callback.router)
 app.include_router(gmail.router, prefix="/api/v1", tags=["Gmail"])
 app.include_router(gmail_oauth_callback.router)

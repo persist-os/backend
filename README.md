@@ -124,7 +124,7 @@ The public-facing interface of the backend, built with **FastAPI**.
 
     ```bash
     # Make sure you're in the root directory of the project (e.g., backend-new/)
-    uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+    uvicorn app.main:app --reload
     ```
 
     * `--reload`: Enables auto-reloading when code changes. Ideal for development.
@@ -162,19 +162,8 @@ The server will be available at `http://127.0.0.1:8000` (or `http://<your-local-
 
     ```bash
     # Deploy the service (replace placeholders)
-    gcloud run deploy content-backend --source . --platform managed --region us-central1 --allow-unauthenticated
+    gcloud run deploy content-backend --source . --platform managed --region us-central1 
     ```
-
-    * Adjust `--region` as needed.
-    * Use `--allow-unauthenticated` for public access, or configure IAM for restricted access.
-3. **Getting an Identity Token (for authenticated services):**
-    If your Cloud Run service requires authentication, obtain a token:
-
-    ```bash
-    gcloud auth print-identity-token
-    ```
-
-    Include this token in the `Authorization: Bearer <TOKEN>` header of your requests.
 
 ## API Documentation
 
@@ -183,7 +172,11 @@ Once the server is running locally or deployed, interactive API documentation is
 * **Swagger UI:** `http://127.0.0.1:8000/docs`
 * **ReDoc:** `http://127.0.0.1:8000/redoc`
 
-(Replace `http://127.0.0.1:8000` with your deployed service URL if applicable).
+Live docs at 
+
+* **Swagger UI:** `https://backend.hicontent.co/docs`
+* **ReDoc:** `https://backend.hicontent.co/redoc`
+
 
 ## Contributing
 

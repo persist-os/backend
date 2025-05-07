@@ -46,15 +46,19 @@ def get_youtube_credentials(user_id: str) -> Credentials:
         logger.error(f"Failed to get YouTube tokens for user {user_id} from Convex. Response: {token_response}")
         raise ValueError(f"Failed to get YouTube tokens for user {user_id}: {error_message}")
 
-    token_data = token_response.get("data")
-    if not token_data or not isinstance(token_data, dict):
-        logger.error(f"Invalid or missing 'data' field in successful Convex response for user {user_id}. Response: {token_response}")
-        raise ValueError(f"Invalid token data structure received for user {user_id}.")
+    data = token_response.get("data", {})
+    tokens = data.get("tokens")
+    if not tokens or not isinstance(tokens, list) or len(tokens) == 0:
+        logger.error(f"No tokens found in Convex response for user {user_id}. Response: {token_response}")
+        raise ValueError(f"No YouTube tokens found for user {user_id}.")
+
+    # Use the first token (or add logic here to select the most recent/valid one)
+    token_data = tokens[0]
 
     access_token = token_data.get("accessToken")
     refresh_token = token_data.get("refreshToken")
-    youtube_id = token_data.get("youtubeId")
-    username = token_data.get("username")
+    youtube_id = token_data.get("userId")
+    username = token_data.get("username")  # username may not be present in the token; adjust as needed
 
     # Use environment variables for OAuth client info, fallback to get_credentials if needed
     client_id = os.environ.get("GOOGLE_CLIENT_ID")
