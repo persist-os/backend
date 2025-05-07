@@ -138,7 +138,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def _is_public_path(self, path: str) -> bool:
         """Checks if the path is considered public (no auth/rate limiting needed)."""
         # Updated list of common public paths
-        public_prefixes = ["/docs", "/redoc", "/favicon.ico", "/openapi.json", "/static", "/health", "/instagram-callback", "/youtube/oauth/callback"]
+        public_prefixes = [
+            "/docs",
+            "/redoc",
+            "/favicon.ico",
+            "/openapi.json",
+            "/static",
+            "/health",
+            "/instagram-callback",
+            "/youtube/oauth/callback",
+            "/youtube/full-profile-collect" 
+        ]
 
         # Allow API key creation without authentication
         if path == "/api-keys" or path == "/api/v1/api-keys" or path == "/api/v1/api-keys/":

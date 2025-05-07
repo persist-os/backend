@@ -27,11 +27,16 @@ def enqueue_task(user_id: str, credentials: dict, platform: str):
         })
         logger.info(f"[enqueue_task] Payload to send: {payload}")
 
-        service_account_email = credentials.get("client_email") or credentials.get("service_account_email")
-        if not service_account_email:
-            error_message = "[enqueue_task] Missing service_account_email in credentials. Task cannot be authenticated."
-            logger.error(error_message)
-            raise ValueError(error_message)
+        # Use the Cloud Run service account for OIDC token
+        import requests
+        def get_cloud_run_service_account_email():
+            url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
+            headers = {"Metadata-Flavor": "Google"}
+            response = requests.get(url, headers=headers, timeout=2)
+            response.raise_for_status()
+            return response.text
+        service_account_email = get_cloud_run_service_account_email()
+        logger.info(f"[enqueue_task] Using Cloud Run service account email: {service_account_email}")
 
         task = {
             "http_request": {
