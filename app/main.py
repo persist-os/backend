@@ -8,7 +8,7 @@ import os
 import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
-from app.routes import chat, smart_note, ig_api, youtube, api_keys, gmail, gmail_oauth_callback, youtube_oauth_callback
+from app.routes import chat, smart_note, youtube, api_keys, gmail, gmail_oauth_callback, youtube_oauth_callback, instagram, instagram_oauth_callback, instagram_analysis, youtube_analysis, gmail_analysis
 from app.docs_config import setup_docs
 
 # Configure logging at the start
@@ -211,51 +211,19 @@ app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
 
 # Social media
-app.include_router(ig_api_router)
-app.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
+app.include_router(instagram.router)
+app.include_router(instagram_oauth_callback.router)
+app.include_router(instagram_analysis.router)
+
 app.include_router(youtube.router)
 app.include_router(youtube_oauth_callback.router)
-app.include_router(gmail.router, prefix="/api/v1", tags=["Gmail"])
-app.include_router(gmail_oauth_callback.router)
+app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["YouTube Analysis"])
 
+app.include_router(gmail.router)
+app.include_router(gmail_oauth_callback.router)
+app.include_router(gmail_analysis.router, prefix="/api/v1", tags=["Gmail Analysis"])
 # API
 app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
-
-
-# Special route for Instagram OAuth callback without the /api/v1 prefix
-@app.get("/instagram-callback")
-async def root_instagram_callback(code: str):
-    """
-    Special route for Instagram callback to handle OAuth redirects without the /api/v1 prefix.
-    This directly processes the Instagram code using the Instagram agent.
-    """
-    logging.info(f"Received callback at root /instagram-callback with code length: {len(code)}")
-    print(f"Received callback at root /instagram-callback with code length: {len(code)}")
-
-    try:
-        from app.agents.instagram_agent import instagram_agent
-        logging.info("Processing Instagram code using the agent")
-        # Process the code directly
-        instagram_data = await instagram_agent.store_instagram_data(code)
-
-        logging.info(f"Successfully retrieved data for user: {instagram_data.username}")
-        # Return data as JSON
-        return {
-            "access_token": instagram_data.access_token,
-            "user_id": instagram_data.user_id,
-            "username": instagram_data.username,
-            "user_data": instagram_data.user_data,
-            "media_data": instagram_data.media_data
-        }
-    except Exception as e:
-        error_message = str(e)
-        logging.error(f"Error in root Instagram callback: {error_message}")
-        print(f"Error in root Instagram callback: {error_message}")
-
-        from fastapi import HTTPException, status
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=error_message
-        )
 
 # Add debug middleware to log all requests
 @app.middleware("http")

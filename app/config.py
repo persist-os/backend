@@ -23,6 +23,8 @@ YOUTUBE_SCOPES = [
 
 # Global backend URL
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
+# Global frontend URL
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
 
 def set_up():
     """Loads environment variables from .env and returns them as a tuple."""
@@ -38,6 +40,7 @@ def set_up():
     GMAIL_REDIRECT_URI = os.getenv("GMAIL_REDIRECT_URI")
     CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
     GOOGLE_PROJECT_ID = os.getenv("GOOGLE_PROJECT_ID")
+    FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
     GOOGLE_LOCATION = os.getenv("GOOGLE_LOCATION")
     GOOGLE_APPLICATION_CREDENTIALS = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
     GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID").replace('"','') if os.getenv("GOOGLE_CLIENT_ID") else None

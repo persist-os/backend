@@ -1,5 +1,6 @@
 # Written by Paing + Aria
 
+import os
 import logging
 from google_auth_oauthlib.flow import Flow
 from google.oauth2.credentials import Credentials
@@ -18,7 +19,9 @@ logger.setLevel(logging.INFO)
 
 convex_toolkit = ConvexToolkit()
 
-GMAIL_REDIRECT_URI = f"{BACKEND_URL.rstrip('/')}/gmail/oauth/callback"
+# Use environment variable if available, otherwise construct from BACKEND_URL
+GMAIL_REDIRECT_URI = os.getenv("GMAIL_REDIRECT_URI") or f"{BACKEND_URL.rstrip('/')}/gmail/oauth/callback"
+logger.info(f"Using GMAIL_REDIRECT_URI: {GMAIL_REDIRECT_URI}")
 
 def create_oauth_flow(redirect_uri: str = None) -> Flow:
     """
