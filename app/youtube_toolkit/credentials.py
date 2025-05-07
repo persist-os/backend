@@ -57,8 +57,8 @@ def get_youtube_credentials(user_id: str) -> Credentials:
     username = token_data.get("username")
 
     # Use environment variables for OAuth client info, fallback to get_credentials if needed
-    client_id = os.environ.get("YOUTUBE_CLIENT_ID")
-    client_secret = os.environ.get("YOUTUBE_CLIENT_SECRET")
+    client_id = os.environ.get("GOOGLE_CLIENT_ID")
+    client_secret = os.environ.get("GOOGLE_CLIENT_SECRET")
     scopes = [
         "https://www.googleapis.com/auth/youtube.force-ssl",
         "https://www.googleapis.com/auth/yt-analytics.readonly"
@@ -72,8 +72,8 @@ def get_youtube_credentials(user_id: str) -> Credentials:
         except Exception as e:
             logger.error(f"Could not load Google Cloud credentials: {e}")
     if not client_id or not client_secret:
-        logger.error("YOUTUBE_CLIENT_ID or YOUTUBE_CLIENT_SECRET environment variables are not set and could not be loaded from Google credentials.")
-        raise ValueError("YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET environment variables must be set.")
+        logger.error("GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET environment variables are not set and could not be loaded from Google credentials.")
+        raise ValueError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables must be set.")
 
     credentials = Credentials(
         token=access_token,
