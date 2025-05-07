@@ -103,7 +103,7 @@ def get_youtube_credentials(user_id: str) -> Credentials:
                 save_resp = store_youtube_token(
                     user_id=user_id,
                     access_token=credentials.token,
-                    refresh_token=credentials.refresh_token,
+                    refresh_token=credentials.refresh_token or refresh_token,
                     expires_at=getattr(credentials, 'expiry', None).timestamp() if getattr(credentials, 'expiry', None) else None,
                     token_type=getattr(credentials, 'token_uri', None),
                     scope=credentials.scopes
