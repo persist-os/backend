@@ -8,7 +8,7 @@ Side effects:
     - Interacts with Convex and Gemini APIs.
 """
 import json
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 
 from .memory_manager import MemoryManager
 from .user_info_fetcher import get_user_info
@@ -27,7 +27,8 @@ class ChatOrchestrator:
     def process_message(self, input_text: str, user_id: str,
                         user_info: Optional[str] = None,
                         is_first_message: bool = False,
-                        session_id: Optional[str] = None) -> Dict[str, Any]:
+                        session_id: Optional[str] = None,
+                        include_suggestions: bool = True) -> Dict[str, Any]:
         """
         Handles the full message-processing pipeline.
 
@@ -37,9 +38,15 @@ class ChatOrchestrator:
             user_info (str or dict, optional): User context.
             is_first_message (bool): If it's the first message of the session.
             session_id (str, optional): Session identifier.
+            include_suggestions (bool): Whether to include follow-up suggestions (default: True)
 
         Returns:
-            dict: {'response': str, 'status': str, 'session_id': str}
+            dict: {
+                'response': str,
+                'status': str,
+                'session_id': str,
+                'suggestions': List[str] (optional)
+            }
 
         Side effects:
             - Summarizes input/output if needed.
@@ -77,11 +84,19 @@ class ChatOrchestrator:
         assistant_message = self.memory.summarize_if_needed(response)
         self.memory.append(mem_key, "Assistant", assistant_message)
 
-        return {
+        result = {
             "response": response,
             "status": "success",
             "session_id": agent.session_id
         }
+
+        # Add suggestions if requested
+        if include_suggestions:
+            suggestions = self.memory.get_conversation_suggestions(mem_key, user_id, session_id)
+            if suggestions:
+                result["suggestions"] = suggestions
+
+        return result
 
     def get_user_info(self, user_id: str) -> Optional[Dict[str, Any]]:
         """

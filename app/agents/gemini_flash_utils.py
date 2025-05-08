@@ -3,6 +3,8 @@ from google import genai
 from app.utility.google_credentials import get_credentials
 from functools import lru_cache
 from dotenv import load_dotenv
+from agno.agent import Agent
+from agno.models.google import Gemini
 
 # Load python .env
 load_dotenv()
@@ -30,22 +32,33 @@ def get_gemini_flash_client():
     except Exception as e:
         raise RuntimeError(f"Failed to instantiate Gemini client: {e}")
 
-def summarize_with_gemini_flash(text: str, max_tokens: int = 512) -> str:
+def summarize_with_gemini_flash(text: str) -> str:
     """
-    Summarize a long message using Gemini 1.5 Flash.
+    Summarize a long message using Gemini 2.0 Flash with Agno Agent pattern.
     Uses the production-ready cached Gemini client.
-    Raises RuntimeError if the client is unavailable or the API call fails.
+    Returns the original text if summarization fails.
     """
     client = get_gemini_flash_client()
-    model = "gemini-1.5-flash"
     prompt = f"Summarize the following message for a conversation transcript. Preserve key details, but be concise.\n\n{text}"
+    
     try:
-        response = client.generate(
-            model=model,
-            prompt=prompt,
-            max_tokens=max_tokens,
-            temperature=0.3
+        agent = Agent(
+            model=Gemini(
+                id="gemini-2.0-flash",
+                vertexai=True,
+                project_id=project,
+                location=location,
+                client=client
+            ),
+            add_datetime_to_instructions=True,
         )
-        return response.text.strip() if hasattr(response, 'text') else str(response)
+        
+        response = agent.run(
+            message=prompt,
+            stream=False,
+            add_to_memory=False
+        )
+        return response.get_content_as_string() if response else text
     except Exception as e:
-        raise RuntimeError(f"Gemini summarization failed: {e}")
+        print(f"Error summarizing text: {str(e)}")
+        return text
