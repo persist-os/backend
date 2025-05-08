@@ -19,6 +19,62 @@ def fetch_youtube_profile(credentials) -> Any:
         logger.error(f"Error fetching YouTube channel profile: {e}")
         return None
 
+def _format_video_data(video: dict) -> dict:
+    """Format raw YouTube video data into a more user-friendly structure."""
+    video_url = f"https://www.youtube.com/watch?v={video['id']}"
+    
+    # Format thumbnails
+    thumbnails = video['snippet']['thumbnails']
+    formatted_thumbnails = {
+        'default': thumbnails['default']['url'],
+        'medium': thumbnails['medium']['url'],
+        'high': thumbnails['high']['url'],
+        'standard': thumbnails.get('standard', {}).get('url'),
+        'maxres': thumbnails.get('maxres', {}).get('url')
+    }
+    
+    # Format statistics
+    stats = video['statistics']
+    formatted_stats = {
+        'views': int(stats['viewCount']),
+        'likes': int(stats['likeCount']),
+        'dislikes': int(stats.get('dislikeCount', '0')),
+        'comments': int(stats.get('commentCount', '0'))
+    }
+    
+    # Format content details
+    content_details = video['contentDetails']
+    formatted_content = {
+        'duration': content_details['duration'],
+        'definition': content_details['definition'],
+        'dimension': content_details['dimension'],
+        'has_captions': content_details.get('caption') == 'true',
+        'is_live': content_details.get('liveBroadcastContent') == 'live'
+    }
+    
+    # Format basic info
+    snippet = video['snippet']
+    formatted_snippet = {
+        'title': snippet['title'],
+        'description': snippet['description'],
+        'published_at': snippet['publishedAt'],
+        'channel': {
+            'id': snippet['channelId'],
+            'title': snippet['channelTitle']
+        },
+        'tags': snippet.get('tags', []),
+        'thumbnails': formatted_thumbnails
+    }
+    
+    return {
+        'id': video['id'],
+        'url': video_url,
+        'snippet': formatted_snippet,
+        'statistics': formatted_stats,
+        'content_details': formatted_content,
+        'status': video['status']
+    }
+
 def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 50, include_captions: bool = True, include_comments: bool = True, comments_per_video: int = 30) -> Any:
     """
     Fetch all videos for a channel, returning a list of video metadata dicts.
@@ -30,7 +86,7 @@ def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 50, i
         include_comments: Whether to include comments for each video.
         comments_per_video: Number of comments to fetch per video when include_comments is True.
     Returns:
-        List of video metadata dicts, or error string.
+        List of formatted video metadata dicts, or error string.
     """
     try:
         logger.info(f"Fetching YouTube channel videos for user_id={user_id}, max_results={max_results}")
@@ -89,28 +145,28 @@ def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 50, i
         
         logger.info(f"Retrieved metadata for {len(videos_metadata)} videos")
 
-        # Step 4: Fetch captions and comments for each video if requested
+        # Step 4: Format and enhance each video
         enhanced_videos = []
         for video in videos_metadata:
             video_id = video.get("id")
             video_url = f"https://www.youtube.com/watch?v={video_id}"
             
-            # Create enhanced video object with the original metadata
-            enhanced_video = {**video}
+            # Format base video data
+            formatted_video = _format_video_data(video)
             
             # Add captions data if requested
             if include_captions:
                 logger.info(f"Fetching captions for video ID: {video_id}")
                 captions_data = fetch_captions(credentials, video_id, video_url)
-                enhanced_video["captions"] = captions_data
+                formatted_video["captions"] = captions_data
             
             # Add comments data if requested
             if include_comments:
                 logger.info(f"Fetching comments for video ID: {video_id}")
                 comments_data = fetch_comments(credentials, video_id, video_url, max_results=comments_per_video)
-                enhanced_video["comments"] = comments_data
+                formatted_video["comments"] = comments_data
             
-            enhanced_videos.append(enhanced_video)
+            enhanced_videos.append(formatted_video)
 
         logger.info(f"Successfully enhanced {len(enhanced_videos)} videos with captions and comments data")
         return enhanced_videos
