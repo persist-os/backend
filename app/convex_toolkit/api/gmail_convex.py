@@ -56,13 +56,23 @@ def get_gmail_token(
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
-
+    
     path = f"/api/users/{user_id}/gmail/tokens"
     try:
+        # Make the API call
         response = call_convex_api(path, method="GET", args=None)
+        
+        # Log the complete raw response for debugging
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.info(f"FULL CONVEX RESPONSE for user_id={user_id}: {response}")
+        
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.error(f"EXCEPTION in get_gmail_token for user_id={user_id}: {error_msg}")
         return format_api_response(False, error=error_msg)
 
 def store_gmail_profile(
@@ -136,22 +146,129 @@ def store_all_gmail_data(
     Returns:
         Dict[str, Any]: Response from Convex
     """
+    import logging
+    logger = logging.getLogger(__name__)
+    
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
     
-    if not account or not account.get("email"):
-        return format_api_response(False, error="Account and email are required")
+    # ======= DIRECT FIX FOR SCHEMA VALIDATION ERROR =======
+    # Looking at the error, we're seeing resourceId inside the data field
+    # Instead, we'll create properly formatted objects with the required structure
+    # that matches exactly what the Convex mutation expects
+    
+    # Set up account
+    email = None
+    if isinstance(account, dict):
+        email = account.get("email") or account.get("emailAddress")
+        if not email:
+            return format_api_response(False, error="Account must have an email field")
+    else:
+        return format_api_response(False, error="Account must be a dictionary")
+    
+    # Create a clean, properly formatted account object
+    formatted_account = {
+        "email": email,
+        "resourceType": "account",
+        "resourceId": email,  # This is what the Convex mutation expects
+        "userId": user_id,
+        # Copy other account fields that might be needed
+        "messagesTotal": account.get("messagesTotal"),
+        "threadsTotal": account.get("threadsTotal"),
+        "historyId": account.get("historyId"),
+        "labelsTotal": account.get("labelsTotal"),
+    }
+    
+    # Format threads to match exactly what Convex mutation expects
+    formatted_threads = []
+    for thread in threads:
+        if not isinstance(thread, dict):
+            continue
+            
+        # Find a valid ID for the thread
+        thread_id = None
+        for id_field in ["id", "threadId", "thread_id"]:
+            if id_field in thread and thread[id_field]:
+                thread_id = thread[id_field]
+                break
+                
+        if not thread_id:
+            logger.warning(f"Thread missing ID, skipping: {thread}")
+            continue
+            
+        # Create a properly formatted thread object for Convex
+        formatted_thread = {
+            "email": email,  # Required by Convex
+            "userId": user_id,  # Required by Convex
+            "resourceType": "thread",  # Required by Convex
+            "resourceId": thread_id,  # Required by Convex and at the top level
+            "data": thread  # All original thread data goes here
+        }
+        formatted_threads.append(formatted_thread)
+    
+    # Format messages to match exactly what Convex mutation expects
+    formatted_messages = []
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+            
+        # Find a valid ID for the message
+        message_id = None
+        for id_field in ["id", "messageId"]:
+            if id_field in message and message[id_field]:
+                message_id = message[id_field]
+                break
+                
+        if not message_id:
+            logger.warning(f"Message missing ID, skipping: {message}")
+            continue
+            
+        # Create a properly formatted message object for Convex
+        formatted_message = {
+            "email": email,  # Required by Convex
+            "userId": user_id,  # Required by Convex
+            "resourceType": "message",  # Required by Convex
+            "resourceId": message_id,  # Required by Convex and at the top level
+            "data": message  # All original message data goes here
+        }
+        formatted_messages.append(formatted_message)
+    
+    logger.info(f"Formatted {len(formatted_messages)} messages and {len(formatted_threads)} threads")
+    
+    # Instead of sending them all at once, which may be causing issues, let's
+    # first try sending just the account data
     
     path = f"/api/users/{user_id}/gmail/full_profile"
     args = {
-        "account": account,
-        "messages": messages,
-        "threads": threads
+        "account": formatted_account,
+        "messages": [],  # Empty initially
+        "threads": []   # Empty initially
     }
     
     try:
+        # First try a minimal request with just the account
+        logger.info(f"Sending account-only data to Convex for user_id={user_id}, email={email}")
         response = call_convex_api(path, method="POST", args=args)
+        if response and response.get("success"):
+            # Now send messages and threads separately if account worked
+            args = {
+                "account": formatted_account,
+                "messages": formatted_messages,
+                "threads": []
+            }
+            logger.info(f"Sending {len(formatted_messages)} messages to Convex")
+            response = call_convex_api(path, method="POST", args=args)
+            
+            args = {
+                "account": formatted_account,
+                "messages": [],
+                "threads": formatted_threads
+            }
+            logger.info(f"Sending {len(formatted_threads)} threads to Convex")
+            response = call_convex_api(path, method="POST", args=args)
+        
         return response
     except Exception as e:
         error_msg = f"Error storing Gmail full profile: {str(e)}"
-        return format_api_response(False, error=error_msg) 
+        logger.error(error_msg)
+        return format_api_response(False, error=error_msg)
