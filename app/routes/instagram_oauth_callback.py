@@ -5,7 +5,7 @@ import base64
 import json
 from typing import Dict, Any, Optional
 from app.instagram_toolkit.instagram_api import exchange_code_for_token
-from app.convex_toolkit.api.insta_convex import update_instagram_token, store_instagram_full_profile
+from app.convex_toolkit.api.insta_convex import update_instagram_token
 from app.instagram_toolkit.channel import fetch_instagram_profile
 from app.utility.task_enqueue import enqueue_task
 from app.config import (
@@ -97,22 +97,9 @@ async def instagram_oauth_callback(request: Request):
         
         # 4. Store profile data
         user_profile = profile_data.get("user", {})
-        media_posts = profile_data.get("media", [])
-        
-        profile_store_result = store_instagram_all_data(
-            user_id=user_id,
-            profile=user_profile,
-            posts=media_posts,
-            stories=None,  # Currently not fetched
-            reels=None     # Currently not fetched
-        )
-        
-        if not profile_store_result.get("success", False):
-            logger.warning(f"Failed to store Instagram profile: {profile_store_result.get('error')}")
-            # Continue despite this error
-        else:
-            logger.info(f"Successfully stored Instagram profile for user_id={user_id}")
-        
+
+        # TODO: Store profile data in Convex for quick reference
+
         # 5. Prepare credentials dict for background task
         creds_dict = {
             "access_token": access_token,

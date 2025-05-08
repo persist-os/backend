@@ -5,8 +5,9 @@ logger = logging.getLogger(__name__)
 
 def rebuild_instagram_credentials(creds_dict: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Takes raw credentials from a request or Cloud Task and rebuilds
-    the appropriate credential structure needed for Instagram API.
+    Takes raw credentials from a request and rebuilds
+    the appropriate credential structure needed for Instagram API in the 
+    Cloud Task.
     
     Args:
         creds_dict: Dictionary containing access_token and other auth data
