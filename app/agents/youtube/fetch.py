@@ -6,13 +6,14 @@ Handles retrieval of comments, captions, statistics, and analytics for a given Y
 from typing import Dict, Any, List
 from app.youtube_toolkit import YoutubeToolkit
 
-def fetch_youtube_data(video_url: str, user_id: str, max_comment_results: int = 50) -> (Dict[str, Any], List[str]):
+def fetch_youtube_data(video_url: str, creds, user_id: str = None, max_comment_results: int = 50) -> (Dict[str, Any], List[str]):
     """
-    Fetches comments, captions, public statistics, and analytics for a specified YouTube video.
+    Fetches comments, captions, public statistics, and analytics for a specified YouTube video using provided Google credentials.
 
     Args:
         video_url (str): The URL of the YouTube video.
-        user_id (str): The ID of the user requesting the data.
+        creds: Google credentials object for API access.
+        user_id (str, optional): The user ID (required for toolkit cache).
         max_comment_results (int, optional): Maximum number of comments to fetch. Defaults to 50.
 
     Returns:
@@ -24,7 +25,11 @@ def fetch_youtube_data(video_url: str, user_id: str, max_comment_results: int = 
     All fetches are attempted independently. If a fetch fails, the corresponding entry in data_dict contains an error message,
     and the error is also appended to fetch_errors. No exceptions are propagated.
     """
+    if user_id is None:
+        raise ValueError("user_id must be provided to cache credentials for toolkit.")
     youtube_toolkit = YoutubeToolkit()
+    # Patch the toolkit's credential cache to use the provided creds
+    youtube_toolkit._credentials_cache[user_id] = creds
     data = {
         "comments": "Error: Data not fetched.",
         "captions": "Error: Data not fetched.",
