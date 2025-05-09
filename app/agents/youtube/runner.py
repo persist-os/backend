@@ -94,42 +94,40 @@ def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
     except Exception as agent_error:
         ai_analysis_dict = {"error": f"Agent execution/parsing failed: {str(agent_error)}", "raw_response": str(raw_agent_response)}
 
-    storage_error = None
-    if ai_analysis_dict and "error" not in ai_analysis_dict:
-        analysis_data_payload = {
-            "aiAnalysis": ai_analysis_dict,
-            "metadata": {
-                "videoId": video_id,
-                "userId": user_id,
-                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "videoUrl": video_url,
-                "agentModel": youtube_agent.model.id,
-                "analysisDurationSeconds": round(time.time() - start_time, 2)
-            },
-            "rawData": {
-                "publicStats": data['public_stats'],
-                "analytics": data['analytics'],
-                "captions": data['captions'],
-                "comments": data['comments']
-            }
+    # Always attempt to store the result in Convex, even if agent returned an error
+    analysis_data_payload = {
+        "aiAnalysis": ai_analysis_dict if ai_analysis_dict else {},
+        "metadata": {
+            "videoId": video_id,
+            "userId": user_id,
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "videoUrl": video_url,
+            "agentModel": getattr(youtube_agent.model, 'id', 'unknown'),
+            "analysisDurationSeconds": round(time.time() - start_time, 2)
+        },
+        "rawData": {
+            "publicStats": data['public_stats'],
+            "analytics": data['analytics'],
+            "captions": data['captions'],
+            "comments": data['comments']
         }
-        try:
-            response = store_video_analysis(
-                user_id=user_id,
-                video_id=video_id,
-                analysis_data=analysis_data_payload
-            )
-            if not (response and response.get("success")):
-                storage_error = response.get("message", "Unknown Convex error during storage")
-        except Exception as store_exception:
-            storage_error = f"Exception storing to Convex: {str(store_exception)}"
+    }
+    try:
+        print("Attempting to store analysis to Convex...")
+        storage_response = store_video_analysis(
+            user_id=user_id,
+            video_id=video_id,
+            analysis_data=analysis_data_payload
+        )
+        print("Convex storage response:", storage_response)
+    except Exception as store_exception:
+        storage_response = {"error": f"Exception storing to Convex: {str(store_exception)}"}
 
     final_result = ai_analysis_dict if ai_analysis_dict else {}
     final_result["video_url"] = video_url
     final_result["video_id"] = video_id
     final_result["user_id"] = user_id
-    if storage_error:
-        final_result["storage_error"] = storage_error
+    final_result["storage_response"] = storage_response
     if "error" not in final_result and (fetch_errors or not ai_analysis_dict):
         final_result["error"] = final_result.get("error", "Analysis failed or produced no result.")
     return final_result
