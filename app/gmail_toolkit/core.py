@@ -50,10 +50,18 @@ class GmailToolkit(Toolkit):
         Returns:
             str: JSON string of emails or error message.
         """
-        credentials = self._get_cached_credentials(user_id)
-        if not credentials:
-            return f"Error: No credentials found for user {user_id}"
-        return fetch_emails(credentials, user_id, label_ids, max_results)
+        try:
+            credentials = self._get_cached_credentials(user_id)
+            if not credentials:
+                return f"Error: No credentials found for user {user_id}"
+            # Call fetch_emails with the correct parameter order - passing user_id not credentials as first parameter
+            emails = fetch_emails(user_id=user_id, max_results=max_results, label_ids=label_ids)
+            return emails
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Error in get_emails for user {user_id}: {str(e)}")
+            return f"Error: {str(e)}"
 
     def get_threads(self, user_id: str, label_ids: list = None, max_results: int = 100) -> str:
         """
@@ -67,10 +75,18 @@ class GmailToolkit(Toolkit):
         Returns:
             str: JSON string of threads or error message.
         """
-        credentials = self._get_cached_credentials(user_id)
-        if not credentials:
-            return f"Error: No credentials found for user {user_id}"
-        return fetch_threads(credentials, user_id, label_ids, max_results)
+        try:
+            credentials = self._get_cached_credentials(user_id)
+            if not credentials:
+                return f"Error: No credentials found for user {user_id}"
+            # Call fetch_threads with the correct parameter order - passing user_id not credentials as first parameter
+            threads = fetch_threads(user_id=user_id, max_results=max_results, label_ids=label_ids)
+            return threads
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Error in fetch_threads for user {user_id}: {str(e)}")
+            return f"Error: {str(e)}"
 
     def get_attachments(self, user_id: str, message_id: str) -> str:
         """

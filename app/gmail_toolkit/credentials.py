@@ -15,40 +15,34 @@ def get_gmail_credentials(user_id: str) -> Credentials:
     logger.info(f"Attempting to get Gmail token for user {user_id} from Convex.")
     convex_toolkit = ConvexToolkit()
     try:
+        # Get tokens from Convex
         token_response = convex_toolkit.get_gmail_token(user_id)
-        if isinstance(token_response, str):
-            import json
-            try:
-                token_response = json.loads(token_response)
-            except Exception:
-                if "404" in token_response or "not found" in token_response.lower():
-                    logger.error(f"No Gmail tokens found for user {user_id}. User must connect Gmail first.")
-                    raise ValueError("No Gmail tokens found for this user. Please connect Gmail first.")
-                logger.error(f"Failed to parse token_response as JSON: {token_response}")
-                raise ValueError(f"Failed to parse token_response as JSON: {token_response}")
-
-        if not isinstance(token_response, dict):
-            logger.error(f"token_response is not a dict: {token_response}")
-            raise ValueError(f"token_response is not a dict: {token_response}")
-
-        if not token_response.get("success"):
-            logger.error(f"Failed to get Gmail tokens for user {user_id} from Convex. Response: {token_response}")
-            raise ValueError("No Gmail tokens found for this user. Please connect Gmail first.")
-        token_data = token_response.get("data")
-        if not token_data or not isinstance(token_data, dict):
-            logger.error(f"Invalid or missing 'data' field in Convex response for user {user_id}. Response: {token_response}")
-            raise ValueError(f"Invalid token data structure received for user {user_id}.")
-        access_token = token_data.get("accessToken")
-        refresh_token = token_data.get("refreshToken")
-        if not access_token:
-            logger.error(f"Missing 'accessToken' in Convex response data for user {user_id}. Data: {token_data}")
-            raise ValueError(f"Missing accessToken for user {user_id} in Convex response.")
-        client_id = os.environ.get("GOOGLE_CLIENT_ID")
-        client_secret = os.environ.get("GOOGLE_CLIENT_SECRET")
-        if not client_id or not client_secret:
-            logger.error("GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET environment variables are not set.")
-            raise ValueError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables must be set.")
-        try:
+        logger.info(f"Got token response: {token_response}")
+        
+        # First, check for the nested structure with 'token' key
+        if isinstance(token_response, dict) and token_response.get("success") and isinstance(token_response.get("data"), dict):
+            token_data = token_response.get("data")
+            
+            # First try direct access
+            access_token = token_data.get("accessToken")
+            refresh_token = token_data.get("refreshToken")
+            
+            # If not found, look in nested token structure
+            if not access_token and "token" in token_data and isinstance(token_data["token"], dict):
+                token = token_data["token"]
+                access_token = token.get("accessToken")
+                refresh_token = token.get("refreshToken")
+                
+            if not access_token:
+                logger.error(f"No access token found in response: {token_data}")
+                raise ValueError(f"No access token found for user {user_id}")
+                
+            # Create and return credentials object
+            client_id = os.environ.get("GOOGLE_CLIENT_ID")
+            client_secret = os.environ.get("GOOGLE_CLIENT_SECRET")
+            if not client_id or not client_secret:
+                raise ValueError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables must be set.")
+                
             credentials = Credentials(
                 token=access_token,
                 refresh_token=refresh_token,
@@ -61,11 +55,13 @@ def get_gmail_credentials(user_id: str) -> Credentials:
                     "https://www.googleapis.com/auth/gmail.send"
                 ]
             )
-            logger.info(f"Successfully created Credentials object for user {user_id}.")
+            
+            logger.info(f"Successfully created credentials for user {user_id}")
             return credentials
-        except Exception as e:
-            logger.error(f"Error creating Credentials object for user {user_id}: {e}", exc_info=True)
-            raise ValueError(f"Could not create credentials object: {e}") from e
+                
+        # If we get here, something is wrong with the token response
+        logger.error(f"Invalid token response format: {token_response}")
+        raise ValueError(f"Could not get valid Gmail tokens for user {user_id}")            
     except Exception as e:
-        logger.error(f"Exception occurred during get_gmail_token call for user {user_id}: {e}", exc_info=True)
-        raise
+        logger.exception(f"Error getting Gmail credentials: {e}")
+        raise ValueError(f"Error getting Gmail credentials: {e}")

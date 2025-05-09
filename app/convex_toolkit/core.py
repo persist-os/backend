@@ -161,26 +161,55 @@ class ConvexToolkit(Toolkit):
         Returns:
             Dict[str, str]: Dictionary containing access_token and refresh_token
         """
+        # Validate user_id to ensure it's not a placeholder string
+        if not user_id or user_id == "string":
+            print(f"Invalid user_id provided: {user_id}")
+            return None
+            
         response = get_gmail_token_api(user_id=user_id)
+        
+        # Debug log the response
+        print(f"Convex response for user_id={user_id}: {response}")
         
         # Handle response parsing directly rather than using process_response
         if isinstance(response, str):
             try:
                 response = json.loads(response)
             except json.JSONDecodeError:
+                print(f"Failed to parse response as JSON: {response}")
                 return None
         
-        if not isinstance(response, dict) or not response.get("success"):
+        if not isinstance(response, dict):
+            print(f"Response is not a dictionary: {type(response)}")
+            return None
+            
+        # Check if success is present and True
+        if not response.get("success", False):
+            print(f"Response indicates failure: {response}")
             return None
             
         token_data = response.get("data")
-        if not token_data or not isinstance(token_data, dict):
+        print(f"Token data from response: {token_data}")
+        
+        if not token_data:
+            print("No token data found in response")
             return None
             
-        access_token = token_data.get("accessToken")
-        refresh_token = token_data.get("refreshToken")
+        if not isinstance(token_data, dict):
+            print(f"Token data is not a dictionary: {type(token_data)}")
+            return None
+        
+        # The actual token is nested inside the 'token' key in the data
+        token = token_data.get("token", {})
+        if not token or not isinstance(token, dict):
+            print(f"Token is not a valid dictionary: {token}")
+            return None
+            
+        access_token = token.get("accessToken")
+        refresh_token = token.get("refreshToken")
         
         if not access_token:
+            print("No access token found in token data")
             return None
             
         return {
@@ -312,43 +341,74 @@ class ConvexToolkit(Toolkit):
     def save_gmail_token(
         self,
         user_id: str,
-        email: str,
         access_token: str,
         refresh_token: str,
+        expiry_date: str,
+        scope: str = "",
+        token_type: str = "Bearer",
     ) -> str:
         """
         Save Gmail OAuth tokens to Convex.
         Args:
             user_id (str): The user's ID in our system
-            email (str): The user's Gmail address
             access_token (str): The OAuth access token
             refresh_token (str): The OAuth refresh token
+            expiry_date (str): The token expiry date
+            scope (str, optional): The OAuth scope. Defaults to "".
+            token_type (str, optional): The token type. Defaults to "Bearer".
         Returns:
             str: Response from Convex as a formatted string
         """
         response = save_gmail_token_api(
             user_id=user_id,
-            email=email,
             access_token=access_token,
             refresh_token=refresh_token,
+            expiry_date=expiry_date,
+            scope=scope,
+            token_type=token_type,
         )
         return self.process_response(response)
 
     def get_gmail_token(
         self,
         user_id: str,
-    ) -> str:
+    ) -> Dict[str, Any]:
         """
         Get Gmail OAuth tokens from Convex.
         Args:
             user_id (str): The user's ID in our system
         Returns:
-            str: Response containing the tokens as a formatted string
+            Dict[str, Any]: Dictionary containing token data in the format expected by get_gmail_credentials
         """
-        response = get_gmail_token_api(
-            user_id=user_id,
-        )
-        return self.process_response(response)
+        # Get the raw response from the API
+        response = get_gmail_token_api(user_id=user_id)
+        
+        # Log the response for debugging
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.info(f"Raw response in get_gmail_token for user_id={user_id}: {response}")
+        
+        # Extract and return the token directly in the format expected by the credentials module
+        if isinstance(response, dict) and response.get("success") and isinstance(response.get("data"), dict):
+            token_data = response["data"]
+            
+            # Check if token is present in a nested structure
+            if "token" in token_data and isinstance(token_data["token"], dict):
+                token = token_data["token"]
+                # Return a dictionary with success=True and the token data in the format expected
+                return {
+                    "success": True,
+                    "data": {
+                        "accessToken": token.get("accessToken"),
+                        "refreshToken": token.get("refreshToken"),
+                        "expiryDate": token.get("expiryDate"),
+                        "tokenType": token.get("tokenType"),
+                        "scope": token.get("scope")
+                    }
+                }
+        
+        # If we can't extract the token properly, process the response normally
+        return response
 
     def store_all_gmail_data(
         self,

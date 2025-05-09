@@ -8,6 +8,7 @@ from typing import Any
 from app.utility.google_credentials import get_credentials
 from googleapiclient.discovery import build
 from urllib.parse import urlparse
+import jwt
 
 router = APIRouter()
 convex_toolkit = ConvexToolkit()
@@ -78,16 +79,38 @@ async def gmail_oauth_callback(request: Request):
             return {"success": False, "error": "Missing required Gmail scopes"}
         # 3. Store tokens in Convex
         expires_at = int(credentials.expiry.timestamp()) if hasattr(credentials, 'expiry') and credentials.expiry else None
-        email = credentials.id_token.get("email") if credentials.id_token else None
-        token_result = convex_toolkit.save_gmail_token(
-            user_id=user_id,
-            email=email,
-            access_token=credentials.token,
-            refresh_token=credentials.refresh_token,
-        )
-        if not token_result.get('success', True):
-            logger.info("Failed to store Gmail token for user_id=%s. Error: %s", user_id, token_result.get('error'))
-            return {"success": False, "error": f"Failed to store Gmail token: {token_result.get('error')}"}
+        
+        # Extract email from id_token (JWT token) for later use in profile storage
+        email = None
+        if credentials.id_token:
+            try:
+                # Decode the JWT token without verification (already verified by Google)
+                decoded_token = jwt.decode(credentials.id_token, options={"verify_signature": False})
+                email = decoded_token.get("email")
+            except Exception as e:
+                logger.warning(f"Failed to decode id_token: {str(e)}")
+                # Try to extract from profile later if this fails
+                
+        # Use expires_at as a float for the API (Convex expects a float, not a string)
+        expiry_date = float(expires_at) if expires_at else 0.0
+        
+        # Save token without the email parameter (not accepted by the API)
+        try:
+            token_result = convex_toolkit.save_gmail_token(
+                user_id=user_id,
+                access_token=credentials.token,
+                refresh_token=credentials.refresh_token,
+                expiry_date=expiry_date,
+                scope=" ".join(credentials.scopes) if hasattr(credentials, 'scopes') else "",
+            )
+            # token_result is a string, not a dictionary
+            # Check if it indicates an error
+            if "Error:" in token_result:
+                logger.info("Failed to store Gmail token for user_id=%s. Error: %s", user_id, token_result)
+                return {"success": False, "error": f"Failed to store Gmail token: {token_result}"}
+        except Exception as e:
+            logger.exception("Exception in save_gmail_token for user_id=%s: %s", user_id, str(e))
+            return {"success": False, "error": f"Failed to store Gmail token: {str(e)}"}
         logger.info("Successfully stored Gmail token for user_id=%s", user_id)
         
         # 4. Fetch and store Gmail profile data
@@ -99,17 +122,23 @@ async def gmail_oauth_callback(request: Request):
             profile = gmail_service.users().getProfile(userId='me').execute()
             
             # Store profile data in Convex
-            profile_result = convex_toolkit.store_gmail_profile(
-                user_id=user_id,
-                email=email,
-                messages_total=profile.get('messagesTotal'),
-                threads_total=profile.get('threadsTotal'),
-                history_id=profile.get('historyId')
-            )
-            
-            if not profile_result.get('success', True):
-                logger.info("Failed to store Gmail profile data for user_id=%s. Error: %s", user_id, profile_result.get('error'))
-                return {"success": False, "error": f"Failed to store Gmail profile data: {profile_result.get('error')}"}
+            try:
+                profile_result = convex_toolkit.store_gmail_profile(
+                    user_id=user_id,
+                    email=email,
+                    messages_total=profile.get('messagesTotal'),
+                    threads_total=profile.get('threadsTotal'),
+                    history_id=profile.get('historyId')
+                )
+                
+                # profile_result is a string, not a dictionary
+                # Check if it indicates an error
+                if "Error:" in profile_result:
+                    logger.info("Failed to store Gmail profile data for user_id=%s. Error: %s", user_id, profile_result)
+                    return {"success": False, "error": f"Failed to store Gmail profile data: {profile_result}"}
+            except Exception as e:
+                logger.exception("Exception in store_gmail_profile for user_id=%s: %s", user_id, str(e))
+                return {"success": False, "error": f"Failed to store Gmail profile data: {str(e)}"}
             
             logger.info("Successfully stored Gmail profile data for user_id=%s", user_id)
         except Exception as e:

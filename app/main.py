@@ -8,7 +8,7 @@ import os
 import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
-from app.routes import chat, smart_note, ig_api, youtube, api_keys, gmail, gmail_oauth_callback, youtube_oauth_callback
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis
 from app.docs_config import setup_docs
 
 # Configure logging at the start
@@ -22,88 +22,23 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 
-# --- Security dependencies ---
-api_key_header = APIKeyHeader(name="x-api-key", auto_error=False)
-bearer_scheme = HTTPBearer(auto_error=False)
-
-# For development/test ease of use only
-DEV_MODE_BYPASS_AUTH = os.getenv("DEV_MODE_BYPASS_AUTH", "false").lower() == "true"
-
-async def get_api_key_or_token(request: Request, api_key: str = Depends(api_key_header), bearer_token: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
-    """Global authentication dependency that checks for API key or bearer token."""
-    logger.debug(f"🔐 Authentication check for {request.method} {request.url.path}")
-
-    # --- PUBLIC PATH BYPASS ---
-    from app.rate_limiter.middleware import RateLimitMiddleware
-    if RateLimitMiddleware._is_public_path(RateLimitMiddleware, request.url.path):
-        logger.debug(f"🟢 Skipping authentication for public path: {request.url.path}")
-        return {"public": True}
-    
+# --- Pass-through authentication dependency ---
+async def get_api_key_or_token(request: Request):
+    """Simple dependency that leverages the authentication from rate limiter middleware."""
     # Check if user is already authenticated by the rate limiter middleware
     if hasattr(request.state, "user_id") and request.state.user_id:
-        logger.info(f"✅ User already authenticated by middleware: {request.state.user_id}")
+        logger.debug(f"✅ Using authentication from middleware: {request.state.user_id}")
         return {"user_id": request.state.user_id, "from_middleware": True}
     
-    logger.debug(f"📨 Request headers: {dict(request.headers)}")
+    # For public paths (already verified by middleware)
+    from app.rate_limiter.middleware import RateLimitMiddleware
+    if RateLimitMiddleware._is_public_path(RateLimitMiddleware, request.url.path):
+        logger.debug(f"🟢 Public path access: {request.url.path}")
+        return {"public": True}
     
-    # In development, we can bypass auth completely if the env var is set
-    if DEV_MODE_BYPASS_AUTH and not is_production:
-        logger.warning("⚠️ Authentication bypass is enabled in development mode")
-        return {"api_key": "dev_bypass_auth"}
-    
-    # First check if API key exists in any case variation (Swagger UI uses exact case)
-    if not api_key:
-        # Try different case variants since header names are case-insensitive in HTTP
-        possible_headers = [
-            "x-api-key", "X-API-Key", "x-api-key",
-            "api-key", "Api-Key", "API-Key",
-            "apikey", "ApiKey", "APIKey"
-        ]
-        for header in possible_headers:
-            if header in request.headers:
-                api_key = request.headers[header]
-                logger.info(f"✅ Found API key in header: {header}")
-                break
-        
-        # If still not found, try case-insensitive matching
-        if not api_key:
-            for header_name, value in request.headers.items():
-                header_lower = header_name.lower()
-                if header_lower in ["x-api-key", "api-key", "apikey"]:
-                    api_key = value
-                    logger.info(f"✅ Found API key in case-insensitive header: {header_name}")
-                    break
-    
-    if api_key:
-        logger.info(f"🔑 Attempting to validate API key (prefix: {api_key[:8]}...)")
-        # Import here to avoid circular imports
-        from app.auth.api_keys.validation_utility import validate_api_key_with_cache
-        
-        try:
-            is_valid, key_data = await validate_api_key_with_cache(api_key)
-            if is_valid and key_data:
-                logger.info(f"✅ API key validated successfully for user: {key_data.get('user_id')}")
-                return {"api_key": api_key, **key_data}
-            else:
-                logger.warning(f"❌ API key validation failed (prefix: {api_key[:8]}...)")
-        except Exception as e:
-            logger.error(f"💥 Error validating API key: {str(e)}", exc_info=True)
-    else:
-        logger.debug("ℹ️ No API key found in request")
-    
-    if bearer_token and bearer_token.credentials:
-        logger.info("🎟️ Found bearer token, using it for authentication")
-        return {"token": bearer_token.credentials}
-    
-    # For debugging - log all headers if authentication fails
-    logger.warning("❌ Authentication failed - no valid credentials found")
-    logger.debug(f"📨 Final headers state: {dict(request.headers)}")
-    
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid authentication credentials or missing authentication",
-        headers={"WWW-Authenticate": "Bearer,ApiKey"},
-    )
+    # This should not happen as rate limiter middleware should have authenticated or rejected the request already
+    logger.warning(f"⚠️ Request reached route handler without authentication: {request.url.path}")
+    return {}
 
 # --- Logging setup ---
 log_queue = queue.Queue()
@@ -211,57 +146,16 @@ app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
 
 # Social media
-app.include_router(ig_api_router)
-app.include_router(ig_api.router, prefix="/api/v1", tags=["Instagram"])
+app.include_router(instagram.router)
+app.include_router(instagram_analysis.router, prefix="/api/v1", tags=["Instagram Analysis"])
+app.include_router(instagram_oauth_callback.router)
+
 app.include_router(youtube.router)
+app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["Youtube Analysis"])
 app.include_router(youtube_oauth_callback.router)
-app.include_router(gmail.router, prefix="/api/v1", tags=["Gmail"])
+app.include_router(gmail.router)
+app.include_router(gmail_analysis.router, prefix="/api/v1", tags=["Gmail Analysis"])
 app.include_router(gmail_oauth_callback.router)
 
 # API
 app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
-
-
-# Special route for Instagram OAuth callback without the /api/v1 prefix
-@app.get("/instagram-callback")
-async def root_instagram_callback(code: str):
-    """
-    Special route for Instagram callback to handle OAuth redirects without the /api/v1 prefix.
-    This directly processes the Instagram code using the Instagram agent.
-    """
-    logging.info(f"Received callback at root /instagram-callback with code length: {len(code)}")
-    print(f"Received callback at root /instagram-callback with code length: {len(code)}")
-
-    try:
-        from app.agents.instagram_agent import instagram_agent
-        logging.info("Processing Instagram code using the agent")
-        # Process the code directly
-        instagram_data = await instagram_agent.store_instagram_data(code)
-
-        logging.info(f"Successfully retrieved data for user: {instagram_data.username}")
-        # Return data as JSON
-        return {
-            "access_token": instagram_data.access_token,
-            "user_id": instagram_data.user_id,
-            "username": instagram_data.username,
-            "user_data": instagram_data.user_data,
-            "media_data": instagram_data.media_data
-        }
-    except Exception as e:
-        error_message = str(e)
-        logging.error(f"Error in root Instagram callback: {error_message}")
-        print(f"Error in root Instagram callback: {error_message}")
-
-        from fastapi import HTTPException, status
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=error_message
-        )
-
-# Add debug middleware to log all requests
-@app.middleware("http")
-async def log_requests(request: Request, call_next):
-    logger.debug(f"📥 {request.method} {request.url.path}")
-    logger.debug(f"📨 Headers: {dict(request.headers)}")
-    response = await call_next(request)
-    logger.debug(f"📤 Response status: {response.status_code}")
-    return response

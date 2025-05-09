@@ -6,7 +6,7 @@ from .users import (
     update_user
 )
 from .createuser import create_creator
-from .insta_convex import save_instagram_token, get_instagram_token
+from .insta_convex import save_instagram_token, get_instagram_tokens
 from .youtube_convex import get_youtube_token, store_youtube_token
 
 __all__ = [
@@ -16,5 +16,5 @@ __all__ = [
     'create_user',
     'update_user',
     'save_instagram_token',
-    'get_instagram_token',
+    'get_instagram_tokens',
 ]
