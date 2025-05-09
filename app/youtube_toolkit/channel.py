@@ -78,6 +78,7 @@ def _format_video_data(video: dict) -> dict:
 def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 50, include_captions: bool = True, include_comments: bool = True, comments_per_video: int = 30) -> Any:
     """
     Fetch all videos for a channel, returning a list of video metadata dicts.
+    This includes all video types (uploads, shorts, live streams) from the channel.
     Args:
         credentials: Google API credentials for the user.
         user_id: The user ID (not used here, but kept for API consistency).
@@ -92,44 +93,46 @@ def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 50, i
         logger.info(f"Fetching YouTube channel videos for user_id={user_id}, max_results={max_results}")
         youtube = build("youtube", "v3", credentials=credentials)
 
-        # Step 1: Get uploads playlist ID for the channel
+        # Step 1: Get channel ID
         channel_response = youtube.channels().list(
-            part="contentDetails",
+            part="id",
             mine=True
         ).execute()
         items = channel_response.get("items", [])
         if not items:
             logger.error("No channel found for the authenticated user.")
             return "Error: No channel found for the authenticated user."
-        uploads_playlist_id = items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
-        logger.info(f"Found uploads playlist ID: {uploads_playlist_id}")
+        channel_id = items[0]["id"]
+        logger.info(f"Found channel ID: {channel_id}")
 
-        # Step 2: Paginate through playlistItems to get all video IDs
+        # Step 2: Use search.list to get all videos from the channel
         video_ids = []
         next_page_token = None
         fetched = 0
         while True:
-            playlist_items_request = youtube.playlistItems().list(
-                part="contentDetails",
-                playlistId=uploads_playlist_id,
+            search_request = youtube.search().list(
+                part="id",
+                channelId=channel_id,
+                type="video",
                 maxResults=min(50, (max_results - fetched) if max_results else 50),
-                pageToken=next_page_token
+                pageToken=next_page_token,
+                order="date"  # Get videos in chronological order
             )
-            playlist_items_response = playlist_items_request.execute()
-            for item in playlist_items_response.get("items", []):
-                video_id = item["contentDetails"]["videoId"]
+            search_response = search_request.execute()
+            for item in search_response.get("items", []):
+                video_id = item["id"]["videoId"]
                 video_ids.append(video_id)
                 fetched += 1
                 if max_results and fetched >= max_results:
                     break
-            next_page_token = playlist_items_response.get("nextPageToken")
+            next_page_token = search_response.get("nextPageToken")
             if not next_page_token or (max_results and fetched >= max_results):
                 break
         
-        logger.info(f"Retrieved {len(video_ids)} video IDs from channel playlist")
+        logger.info(f"Retrieved {len(video_ids)} video IDs from channel search")
 
         if not video_ids:
-            logger.info("No videos found in uploads playlist.")
+            logger.info("No videos found in channel search.")
             return []
 
         # Step 3: Fetch video metadata in batches of 50
