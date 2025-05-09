@@ -11,6 +11,8 @@ from app.agents.youtube.fetch import fetch_youtube_data
 from app.agents.youtube.utils import get_video_id_from_url
 from app.convex_toolkit.api.youtube_convex import store_video_analysis
 from app.models.youtube_models import YouTubeAnalysisResponse
+from app.convex_toolkit.api.youtube_convex import get_youtube_token
+from app.youtube_toolkit.credentials import rebuild_google_credentials
 
 def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
     """
@@ -40,7 +42,20 @@ def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
     if not video_id:
         return {"error": f"Could not extract video ID from URL: {video_url}", "video_url": video_url, "user_id": user_id}
 
-    data, fetch_errors = fetch_youtube_data(video_url, user_id)
+    # --- Build Google credentials from Convex token ---
+    token_response = get_youtube_token(user_id)
+    if not token_response or not token_response.get('success') or not token_response['data'].get('tokens'):
+        return {"error": "Could not fetch Google credentials from Convex.", "video_url": video_url, "user_id": user_id}
+    token = token_response['data']['tokens'][0]
+    creds = rebuild_google_credentials({
+        'access_token': token['accessToken'],
+        'refresh_token': token.get('refreshToken'),
+        'token_expiry': token.get('expiryDate'),
+        'token_type': token.get('tokenType', 'Bearer'),
+        'scope': token.get('scope')
+    })
+
+    data, fetch_errors = fetch_youtube_data(video_url, creds, user_id=user_id)
 
     agent_input = f"""Analyze the YouTube video based on the provided data.\nVideo URL: {video_url}\nVideo ID: {video_id}\n\nPublic Video Statistics (Data API):\n{data['public_stats']}\n\nDetailed Private Analytics (Analytics API - requires owner permission):\n{data['analytics']}\n\nVideo Captions/Transcript:\n{data['captions']}\n\nVideo Comments:\n{data['comments']}\n\nPlease perform a comprehensive analysis following the JSON format specified in your instructions. Focus on extracting insights even if some data points contain errors (e.g., analyze captions and comments even if analytics failed)."""
 
