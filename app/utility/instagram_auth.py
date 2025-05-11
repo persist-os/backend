@@ -22,6 +22,7 @@ INSTAGRAM_SCOPES = [
 ]
 
 def create_instagram_auth_url(user_id: str) -> str:
+    logger.info(f"[create_instagram_auth_url] Called with user_id={user_id}")
     """
     Creates an Instagram authentication URL with required scopes and state.
     
@@ -37,7 +38,10 @@ def create_instagram_auth_url(user_id: str) -> str:
     # Create state parameter with user ID
     state_data = {"userId": user_id}
     state = base64.b64encode(json.dumps(state_data).encode()).decode()
-    
+
+    logger.info(f"[create_instagram_auth_url] Using INSTAGRAM_CLIENT_ID={INSTAGRAM_CLIENT_ID}")
+    logger.info(f"[create_instagram_auth_url] Using INSTAGRAM_REDIRECT_URI={INSTAGRAM_REDIRECT_URI}")
+
     # Build authentication URL
     scopes = "%20".join(INSTAGRAM_SCOPES)
     auth_url = (
@@ -48,7 +52,7 @@ def create_instagram_auth_url(user_id: str) -> str:
         f"&response_type=code"
         f"&state={state}"
     )
-    
+    logger.info(f"[create_instagram_auth_url] Generated auth_url: {auth_url}")
     return auth_url
 
 async def get_instagram_token(

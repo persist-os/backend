@@ -107,23 +107,25 @@ async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
         "userId": "convex-user-id"
     }
     """
+    logger.info(f"[/instagram/auth-url] Incoming request body: {request}")
     try:
         user_id = request.get("userId")
+        logger.info(f"[/instagram/auth-url] user_id: {user_id}")
         if not user_id:
+            logger.error(f"[/instagram/auth-url] Missing userId in request: {request}")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="userId is required"
             )
-        
         # Generate Instagram auth URL
         auth_url = create_instagram_auth_url(user_id)
-        
+        logger.info(f"[/instagram/auth-url] Returning auth_url: {auth_url}")
         return {
             "status": "success",
             "auth_url": auth_url
         }
     except Exception as e:
-        logger.exception(f"Error generating Instagram auth URL: {str(e)}")
+        logger.exception(f"[/instagram/auth-url] Error generating Instagram auth URL. Request: {request} Exception: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e)
