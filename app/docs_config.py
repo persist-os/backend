@@ -19,6 +19,15 @@ def custom_openapi(app):
         - Content analysis and optimization
         - Platform-specific content recommendations
 
+        ## Authentication
+        All authenticated endpoints require an API key sent as:
+        
+        ```http
+        Authorization: Bearer APIKEYHERE
+        ```
+        - Do not include any other prefix or quotes.
+        - OAuth callback endpoints do NOT require authentication.
+
         ## Rate Limiting
         Please refer to the rate limits in the response headers.
 
@@ -55,34 +64,15 @@ def custom_openapi(app):
     # Add security schemes to the OpenAPI schema
     openapi_schema["components"] = openapi_schema.get("components", {})
     openapi_schema["components"]["securitySchemes"] = {
-        "ApiKeyAuth": {
-            "type": "apiKey",
-            "in": "header",
-            "name": "x-api-key",
-            "description": """Enter your API key exactly as provided (no quotes or prefixes).
-            
-The API key can be provided in any of these header variations:
-- x-api-key (recommended)
-- X-API-Key
-- API-Key
-- api-key
-- ApiKey
-- apikey
-
-The header name is case-insensitive."""
-        },
         "BearerAuth": {
             "type": "http",
             "scheme": "bearer",
-            "bearerFormat": "JWT",
-            "description": "Enter your JWT token exactly as provided (no 'Bearer' prefix)"
+            "description": "Send your API key as Authorization: Bearer APIKEYHERE. Do not include any other prefix or quotes."
         }
     }
     
-    # Apply security globally to all endpoints
-    # This configuration allows EITHER an API key OR a bearer token
+    # Apply security globally to all endpoints (except OAuth callbacks)
     openapi_schema["security"] = [
-        {"ApiKeyAuth": []},
         {"BearerAuth": []}
     ]
 
@@ -120,6 +110,20 @@ The header name is case-insensitive."""
         }
     ]
 
+    # Remove global security requirements from OAuth callback endpoints
+    for path, path_item in openapi_schema["paths"].items():
+        if path in [
+            "/instagram/oauth/callback",
+            "/instagram/auth-url",
+            "/youtube/oauth/callback",
+            "/gmail/oauth/callback",
+            "/instagram/full-profile-collect",
+            "/youtube/full-profile-collect",
+            "/gmail/full-profile-collect",
+        ]:
+            for method in path_item.values():
+                if "security" in method:
+                    del method["security"]
     app.openapi_schema = openapi_schema
     return app.openapi_schema
 

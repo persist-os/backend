@@ -15,11 +15,17 @@ from app.config import (
     FRONTEND_URL
 )
 
-router = APIRouter()
+router = APIRouter(tags=["Instagram"])
 logger = logging.getLogger(__name__)
 
+from fastapi import Query
+
 @router.get("/instagram/oauth/callback")
-async def instagram_oauth_callback(request: Request):
+async def instagram_oauth_callback(
+    code: str = Query(..., description="OAuth code returned from Instagram"),
+    state: str = Query(..., description="Opaque state for CSRF/user tracking"),
+    request: Request = None
+):
     """
     Handles Instagram OAuth callback:
     - Exchanges code for tokens
