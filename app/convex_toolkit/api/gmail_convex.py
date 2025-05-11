@@ -309,7 +309,7 @@ def store_all_gmail_data(
 
     try:
         logger.info(f"Sending full Gmail profile to Convex for user_id={user_id}, email={email}")
-        response = await call_convex_api(path, method="POST", args=args)
+        response = call_convex_api(path, method="POST", args=args)
         return response
     except Exception as e:
         error_msg = f"Error storing Gmail full profile: {str(e)}"
