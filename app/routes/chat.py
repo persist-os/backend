@@ -60,20 +60,11 @@ async def chat_with_agent(
         except ValueError as e:
             return {"response": str(e), "status": "error"}
 
-        # Get user info for first message
-        user_info = None
-        if request.is_first_message:
-            user_info = chat_agent.get_user_info(request.user_id)
-            if user_info:
-                print(f"[chat_with_agent] Retrieved user info successfully")
-            else:
-                print(f"[chat_with_agent] Failed to retrieve user info")
-
         # Process the message using the chat agent
-        result = chat_agent.process_message(
+        result = await chat_agent.process_message(
             input_text=request.query,
             user_id=request.user_id,
-            user_info=json.dumps(user_info) if user_info else None,
+            user_info=None,
             is_first_message=request.is_first_message,
             session_id=request.session_id
         )
