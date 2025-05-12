@@ -25,12 +25,14 @@ def create_agent(user_id: str, session_id: Optional[str] = None,
         - Loads prompt templates.
         - Initializes Gemini model client.
     """
-    session_id = session_id or str(uuid.uuid4())
     prompts = load_prompts(type="chat")
     context = {
-        "user_id": user_id,
-        "session_id": session_id
+        "user_id": user_id
     }
+    
+    # Only add session_id to context if it's not None
+    if session_id:
+        context["session_id"] = session_id
 
     if user_info:
         try:

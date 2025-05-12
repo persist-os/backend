@@ -61,14 +61,20 @@ async def chat_with_agent(
             return {"response": str(e), "status": "error"}
 
         # Process the message using the chat agent
+        # Note: Not passing user_info parameter, letting the chat_agent fetch it for first messages
         result = await chat_agent.process_message(
             input_text=request.query,
             user_id=request.user_id,
-            user_info=None,
             is_first_message=request.is_first_message,
             session_id=request.session_id
         )
-
+        
+        # Log the session ID we're returning (especially important for first messages)
+        if result.get("session_id") != request.session_id:
+            print(f"[chat_with_agent] Session ID changed from {request.session_id} to {result.get('session_id')}")
+        else:
+            print(f"[chat_with_agent] Returning session_id: {result.get('session_id')}")
+            
         return result
 
     except Exception as e:

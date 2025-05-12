@@ -3,62 +3,215 @@ from typing import Optional, Dict, Any, List, Union
 from app.convex_toolkit import ConvexToolkit
 import logging
 
+logger = logging.getLogger(__name__)
 convex_toolkit = ConvexToolkit()
+
+
+async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Fetches user and persona information from Convex API.
+
+    Args:
+        user_id: The ID of the user to fetch.
+
+    Returns:
+        A dictionary containing the user and persona info, or None if fetching fails.
+        Format: {"user": {...}, "persona": {...}}
+    """
+    # Log the user ID being requested
+    logger.info(f"Fetching user info for user_id: {user_id}")
+    
+    try:
+        user_resp = await convex_toolkit.get_user_by_id(user_id)
+        logger.debug(f"User API response: {user_resp!r}")
+        user_info = parse_convex_response(user_resp, label="user")
+        logger.debug(f"Parsed user info: {user_info!r}")
+    except Exception as e:
+        logger.error(f"Error fetching user: {e}")
+        user_info = None
+        
+    try:
+        persona_resp = await convex_toolkit.get_persona(user_id)
+        logger.debug(f"Persona API response: {persona_resp!r}")
+        
+        # Try to parse the persona using our enhanced parser
+        persona_info = parse_convex_response(persona_resp, label="persona")
+        
+        if persona_info:
+            logger.info(f"Successfully parsed persona info with structure: {type(persona_info)}")
+            logger.debug(f"Parsed persona details: {persona_info!r}")
+        else:
+            logger.warning(f"Failed to parse persona response, got None. Original response: {type(persona_resp)}")
+    except Exception as e:
+        logger.error(f"Error fetching persona: {e}")
+        persona_info = None
+        
+    if user_info or persona_info:
+        result = {"user": user_info, "persona": persona_info}
+        logger.info(f"Assembled user and persona info successfully")
+        logger.debug(f"Final user info object: {result!r}")
+        return result
+    
+    logger.warning(f"No user or persona info found for user_id: {user_id}")
+    return None
+
 
 def parse_convex_response(response, label: str = "object") -> Optional[Dict[str, Any]]:
     """
     Parse Convex response to extract relevant data.
 
     Args:
-    response: The Convex response to parse.
-    label: The label for the parsed data.
+        response: The Convex response to parse.
+        label: The label for the parsed data ("user" or "persona").
 
     Returns:
-    The parsed data, or None if parsing fails.
+        The parsed data, or None if parsing fails.
     """
-    if isinstance(response, dict):
-        if "email" in response:
-            logging.info(f"Received direct {label} object")
-            return response
-        if response.get("success") and response.get("data"):
-            logging.info(f"Found {label} data in dict response")
-            return response["data"]
-    elif isinstance(response, str):
-        try:
-            parsed = json.loads(response)
-            if isinstance(parsed, dict) and "email" in parsed:
-                logging.info(f"Parsed {label} object from JSON")
-                return parsed
-            if isinstance(parsed, dict) and parsed.get("success") and parsed.get("data"):
-                logging.info(f"Found {label} data in wrapped response")
-                return parsed["data"]
-        except json.JSONDecodeError:
-            logging.error(f"Failed to parse {label} response: {response}")
-    logging.error(f"Unrecognized {label} format: {response}")
+    # Handle user data format
+    if label == "user":
+        if isinstance(response, dict):
+            if "email" in response:
+                logger.info("Received direct user object")
+                return response
+            if response.get("success") and response.get("data"):
+                logger.info("Found user data in dict response")
+                return response["data"]
+        elif isinstance(response, str):
+            try:
+                parsed = json.loads(response)
+                if isinstance(parsed, dict) and "email" in parsed:
+                    logger.info("Parsed user object from JSON")
+                    return parsed
+                if isinstance(parsed, dict) and parsed.get("success") and parsed.get("data"):
+                    logger.info("Found user data in wrapped response")
+                    return parsed["data"]
+            except json.JSONDecodeError:
+                logger.error(f"Failed to parse user response: {response}")
+    
+    # Handle persona data format (which comes as a list or direct object)
+    elif label == "persona":
+        # Handle list format directly - return the first persona if it's a list
+        if isinstance(response, list) and len(response) > 0:
+            logger.info("Found persona data in list format, returning first item")
+            return response[0]
+        
+        # Handle direct persona object format with currentPersona/futureVision fields
+        if isinstance(response, dict):
+            # Direct persona object format
+            if "currentPersona" in response and "futureVision" in response:
+                logger.info("Found direct persona object with currentPersona field")
+                # Create a structure matching what our code expects
+                structured_persona = {
+                    "userId": response.get("userId"),
+                    "name": response.get("name"),
+                    "currentPersona": {"description": response.get("currentPersona")},
+                    "futureVision": {"description": response.get("futureVision")}
+                }
+                return structured_persona
+            # Wrapped response format
+            if response.get("success") and isinstance(response.get("data"), list) and len(response.get("data", [])) > 0:
+                logger.info("Found persona list in dict response, returning first item")
+                return response["data"][0]
+        
+        # Try to parse string response
+        elif isinstance(response, str):
+            try:
+                parsed = json.loads(response)
+                # Check for direct persona object
+                if isinstance(parsed, dict) and "currentPersona" in parsed and "futureVision" in parsed:
+                    logger.info("Parsed direct persona object from JSON")
+                    # Create a structure matching what our code expects
+                    structured_persona = {
+                        "userId": parsed.get("userId"),
+                        "name": parsed.get("name"),
+                        "currentPersona": {"description": parsed.get("currentPersona")},
+                        "futureVision": {"description": parsed.get("futureVision")}
+                    }
+                    return structured_persona
+                if isinstance(parsed, list) and len(parsed) > 0:
+                    logger.info("Parsed persona list from JSON, returning first item")
+                    return parsed[0]
+                if isinstance(parsed, dict) and parsed.get("success") and isinstance(parsed.get("data"), list) and len(parsed.get("data", [])) > 0:
+                    logger.info("Found persona list in wrapped response, returning first item")
+                    return parsed["data"][0]
+            except json.JSONDecodeError:
+                logger.error(f"Failed to parse persona response: {response}")
+    
+    # General case for other types of data
+    else:
+        if isinstance(response, dict):
+            if response.get("success") and response.get("data"):
+                logger.info(f"Found {label} data in dict response")
+                return response["data"]
+        elif isinstance(response, str):
+            try:
+                parsed = json.loads(response)
+                if isinstance(parsed, dict) and parsed.get("success") and parsed.get("data"):
+                    logger.info(f"Found {label} data in wrapped response")
+                    return parsed["data"]
+            except json.JSONDecodeError:
+                logger.error(f"Failed to parse {label} response: {response}")
+    
+    logger.error(f"Unrecognized {label} format: {response}")
     return None
 
-async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
-    """
-    Async: Fetch user and persona info from Convex sequentially.
 
+def format_user_info(input_text: str, user_info: Optional[Union[Dict[str, Any], str]] = None, persona_section: Optional[str] = None) -> str:
+    """
+    Formats user information into a structured text format for the agent context.
+    
     Args:
-    user_id: The ID of the user to fetch.
-
+        input_text: The original user message
+        user_info: User and persona information dictionary
+        
     Returns:
-    A dictionary containing the user and persona info, or None if fetching fails.
+        Formatted text with user context and the original message
     """
+    if not user_info:
+        return input_text
+    
     try:
-        user_resp = await convex_toolkit.get_user_by_id(user_id)
-        user_info = parse_convex_response(user_resp, label="user")
+        # User section
+        user_section = ""
+        user = user_info.get("user") if isinstance(user_info, dict) else None
+        if user:
+            user_section = (
+                f"User Info:\n"
+                f"  Name: {user.get('name', 'N/A')}\n"
+                f"  Email: {user.get('email', 'N/A')}\n"
+                f"  User ID: {user.get('userId', 'N/A')}\n"
+            )
+        else:
+            user_section = "User Info: Not provided\n"
+
+        # Persona section
+        persona_section = ""
+        persona = user_info.get("persona_section") if isinstance(user_info, dict) else None
+        if persona:
+            if isinstance(persona, list):
+                persona_section = "Personas:\n"
+                for idx, p in enumerate(persona, 1):
+                    persona_section += (
+                        f"  Persona {idx}:\n"
+                        f"    Name: {p.get('name', 'N/A')}\n"
+                        f"    User ID: {p.get('userId', 'N/A')}\n"
+                        f"    Current Persona: {p.get('currentPersona', {}).get('description', 'N/A')}\n"
+                        f"    Future Vision: {p.get('futureVision', {}).get('description', 'N/A')}\n"
+                    )
+            elif isinstance(persona, dict):
+                persona_section = (
+                    "Persona:\n"
+                    f"  Name: {persona.get('name', 'N/A')}\n"
+                    f"  User ID: {persona.get('userId', 'N/A')}\n"
+                    f"  Current Persona: {persona.get('currentPersona', {}).get('description', 'N/A')}\n"
+                    f"  Future Vision: {persona.get('futureVision', {}).get('description', 'N/A')}\n"
+                )
+            else:
+                persona_section = f"Persona: {str(persona)}\n"
+        else:
+            persona_section = "Persona: Not provided\n"
+
+        return f"[Context]\n{user_section}{persona_section}\n\n{input_text}"
     except Exception as e:
-        logging.error(f"Error fetching user: {e}")
-        user_info = None
-    try:
-        persona_resp = await convex_toolkit.get_persona(user_id)
-        persona_info = persona_resp  # Return the full response, not parsed/filtered
-    except Exception as e:
-        logging.error(f"Error fetching persona: {e}")
-        persona_info = None
-    if user_info or persona_info:
-        return {"user": user_info, "persona": persona_info}
-    return None
+        logger.error(f"Error formatting user info: {str(e)}")
+        return f"[User Info: Error processing user data]\n\n{input_text}"
