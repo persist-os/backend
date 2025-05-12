@@ -1,7 +1,7 @@
 import os
 import time
 from typing import Dict, Any
-import requests
+import httpx
 from agno.utils.log import logger
 from app.config import CONVEX_HTTP_URL
 
@@ -32,9 +32,9 @@ def format_api_response(success: bool, data: Any = None, error: str = None) -> D
             "message": f"Error: {error}"
         }
 
-def call_convex_api(
-    path: str, 
-    method: str = "GET", 
+async def call_convex_api(
+    path: str,
+    method: str = "GET",
     args: Dict[str, Any] = None,
     timeout: int = 30,
     max_retries: int = 3,
@@ -77,47 +77,46 @@ def call_convex_api(
     while attempts < max_retries:
         attempts += 1
         try:
-            if method.upper() == "GET":
-                response = requests.get(
-                    full_url, 
-                    headers=headers, 
-                    params=args, 
-                    timeout=timeout
-                )
-            else:
-                response = requests.request(
-                    method=method.upper(),
-                    url=full_url,
-                    headers=headers,
-                    json=args,
-                    timeout=timeout
-                )
-            
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                if method.upper() == "GET":
+                    response = await client.get(
+                        full_url,
+                        headers=headers,
+                        params=args
+                    )
+                else:
+                    response = await client.request(
+                        method=method.upper(),
+                        url=full_url,
+                        headers=headers,
+                        json=args
+                    )
+
             if response.status_code == 200:
                 return format_api_response(True, data=response.json())
-            
+
             # Don't retry for client errors (4xx) except 429 (rate limiting)
             if 400 <= response.status_code < 500 and response.status_code != 429:
                 error_msg = f"Request failed with status code {response.status_code}: {response.text}"
                 logger.error(error_msg)
                 return format_api_response(False, error=error_msg)
-                
+
             # For 5xx server errors and 429 rate limiting, retry
             last_error = f"Request failed with status code {response.status_code}: {response.text}"
-            
-        except requests.exceptions.Timeout:
+
+        except httpx.TimeoutException:
             last_error = f"Request timed out after {timeout} seconds"
-        except requests.exceptions.ConnectionError:
+        except httpx.ConnectError:
             last_error = "Connection error, unable to reach the server"
         except Exception as e:
             last_error = f"Error calling Convex API: {str(e)}"
-        
+
         # Log the retry attempt
         if attempts < max_retries:
             logger.warning(f"Attempt {attempts} failed: {last_error}. Retrying in {retry_delay} seconds...")
             time.sleep(retry_delay)
         else:
             logger.error(f"All {max_retries} attempts failed. Last error: {last_error}")
-            
+
     # If we've exhausted all retries, return the error
-    return format_api_response(False, error=last_error) 
+    return format_api_response(False, error=last_error)

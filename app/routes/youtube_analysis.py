@@ -9,7 +9,7 @@ from app.youtube_toolkit.channel import fetch_youtube_profile
 
 router = APIRouter(
     prefix="/youtube",
-    tags=["YouTube Analysis"],
+    tags=["Youtube"],
     responses={404: {"description": "Not found"}},
 )
 

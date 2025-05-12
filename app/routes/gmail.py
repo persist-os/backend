@@ -14,7 +14,7 @@ from email.mime.multipart import MIMEMultipart
 from app.gmail_toolkit.core import GmailToolkit
 from app.agents.gmail_agent import create_gmail_agent, load_gmail_prompts, InboxAnalysis
 
-router = APIRouter(prefix="/gmail", tags=["gmail"])
+router = APIRouter(prefix="/gmail", tags=["Gmail"])
 convex_toolkit = ConvexToolkit()
 gmail_toolkit = GmailToolkit()
 

@@ -10,13 +10,20 @@ from googleapiclient.discovery import build
 from urllib.parse import urlparse
 import jwt
 
-router = APIRouter()
+router = APIRouter(tags=["Gmail"])
 convex_toolkit = ConvexToolkit()
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+from fastapi import Query
+
 @router.get("/gmail/oauth/callback")
-async def gmail_oauth_callback(request: Request):
+async def gmail_oauth_callback(
+    code: str = Query(..., description="OAuth code returned from Gmail"),
+    state: str = Query(..., description="Opaque state for CSRF/user tracking"),
+    redirect_uri: str = Query(None, description="Redirect URI (optional, for Gmail only)"),
+    request: Request = None
+):
     """
     Handles Gmail OAuth callback:
     - Exchanges code for tokens
