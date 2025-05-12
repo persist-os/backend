@@ -166,107 +166,150 @@ def store_all_gmail_data(
     else:
         return format_api_response(False, error="Account must be a dictionary")
     
-    # Create a clean, properly formatted account object
-    formatted_account = {
-        "email": email,
-        "resourceType": "account",
-        "resourceId": email,  # This is what the Convex mutation expects
-        "userId": user_id,
-        # Copy other account fields that might be needed
-        "messagesTotal": account.get("messagesTotal"),
-        "threadsTotal": account.get("threadsTotal"),
-        "historyId": account.get("historyId"),
-        "labelsTotal": account.get("labelsTotal"),
-    }
-    
-    # Format threads to match exactly what Convex mutation expects
+    # Build the outgoing account payload strictly following the guide
+    formatted_account = {"email": email}
+    # Only include allowed fields if present
+    for k in ("messagesTotal", "threadsTotal", "historyId", "labelsTotal"):
+        v = account.get(k)
+        if v is not None:
+            formatted_account[k] = v
+    # Add any additional fields from account, except forbidden/legacy keys
+    for k, v in account.items():
+        if k not in ("email", "messagesTotal", "threadsTotal", "historyId", "labelsTotal", "resourceType", "resourceId", "userId"):
+            formatted_account[k] = v
+
+    # Format threads array (robust, never skip)
+    import uuid
+    import re
+    def to_camel_case(s):
+        parts = s.split('_')
+        return parts[0] + ''.join(w.title() for w in parts[1:]) if len(parts) > 1 else s
+
     formatted_threads = []
-    for thread in threads:
+    thread_id_set = set()
+    for i, thread in enumerate(threads):
         if not isinstance(thread, dict):
             continue
-            
-        # Find a valid ID for the thread
-        thread_id = None
-        for id_field in ["id", "threadId", "thread_id"]:
-            if id_field in thread and thread[id_field]:
-                thread_id = thread[id_field]
-                break
-                
+        # Normalize all top-level keys to camelCase
+        norm_thread = {}
+        for k, v in thread.items():
+            ck = to_camel_case(k)
+            # Convert label_ids to labelIds, etc.
+            if ck == 'labelIds' and isinstance(v, list):
+                norm_thread['labelIds'] = v
+            elif ck == 'messages' and isinstance(v, list):
+                norm_thread['messages'] = v
+            elif ck not in ('resourceType', 'resourceId'):
+                norm_thread[ck] = v
+        # Always set id
+        thread_id = norm_thread.get('id') or norm_thread.get('threadId')
+        if not thread_id and 'thread_id' in thread:
+            thread_id = thread['thread_id']
+            norm_thread['id'] = thread_id
+            logger.info(f"Normalized thread_id to id for thread {i}")
+        if not thread_id and 'messages' in norm_thread and norm_thread['messages']:
+            first_msg = norm_thread['messages'][0]
+            thread_id = first_msg.get('threadId') or first_msg.get('thread_id') or first_msg.get('id')
+            if thread_id:
+                norm_thread['id'] = thread_id
+                logger.info(f"Synthesized thread id from first message: {thread_id}")
         if not thread_id:
-            logger.warning(f"Thread missing ID, skipping: {thread}")
-            continue
-            
-        # Create a properly formatted thread object for Convex
-        formatted_thread = {
-            "email": email,  # Required by Convex
-            "userId": user_id,  # Required by Convex
-            "resourceType": "thread",  # Required by Convex
-            "resourceId": thread_id,  # Required by Convex and at the top level
-            "data": thread  # All original thread data goes here
-        }
-        formatted_threads.append(formatted_thread)
-    
-    # Format messages to match exactly what Convex mutation expects
+            thread_id = f"thread_{i}_{uuid.uuid4().hex[:8]}"
+            norm_thread['id'] = thread_id
+            logger.warning(f"Synthesized fallback thread id: {thread_id}")
+        # Always set snippet
+        snippet = norm_thread.get('snippet')
+        if not snippet and 'messages' in norm_thread and norm_thread['messages']:
+            first_msg = norm_thread['messages'][0]
+            snippet = first_msg.get('snippet')
+            if snippet:
+                norm_thread['snippet'] = snippet
+                logger.info(f"Synthesized thread snippet from first message: {snippet}")
+        if not snippet:
+            norm_thread['snippet'] = ''
+            logger.warning(f"Synthesized empty snippet for thread id: {thread_id}")
+        # Ensure uniqueness
+        if thread_id in thread_id_set:
+            thread_id = f"thread_{i}_{uuid.uuid4().hex[:8]}"
+            norm_thread['id'] = thread_id
+            logger.warning(f"De-duplicated thread id: {thread_id}")
+        thread_id_set.add(thread_id)
+        formatted_threads.append(norm_thread)
+        logger.info(f"Normalized thread for Convex: {list(norm_thread.keys())}")
+
+    # Format messages array (never skip, always normalize threadId)
     formatted_messages = []
     for message in messages:
         if not isinstance(message, dict):
             continue
-            
-        # Find a valid ID for the message
-        message_id = None
-        for id_field in ["id", "messageId"]:
-            if id_field in message and message[id_field]:
-                message_id = message[id_field]
-                break
-                
-        if not message_id:
-            logger.warning(f"Message missing ID, skipping: {message}")
-            continue
-            
-        # Create a properly formatted message object for Convex
-        formatted_message = {
-            "email": email,  # Required by Convex
-            "userId": user_id,  # Required by Convex
-            "resourceType": "message",  # Required by Convex
-            "resourceId": message_id,  # Required by Convex and at the top level
-            "data": message  # All original message data goes here
-        }
-        formatted_messages.append(formatted_message)
-    
-    logger.info(f"Formatted {len(formatted_messages)} messages and {len(formatted_threads)} threads")
-    
-    # Instead of sending them all at once, which may be causing issues, let's
-    # first try sending just the account data
-    
+        msg_id = message.get("id") or message.get("messageId")
+        # Normalize threadId: prefer 'threadId', else 'thread_id', else synthesize
+        thread_id = message.get("threadId")
+        if not thread_id and "thread_id" in message:
+            thread_id = message["thread_id"]
+            message["threadId"] = thread_id
+            logger.info(f"Normalized thread_id to threadId for message {msg_id}")
+        # Synthesize threadId if still missing
+        if not thread_id and formatted_threads:
+            for thread in formatted_threads:
+                if "messages" in thread and isinstance(thread["messages"], list):
+                    for tmsg in thread["messages"]:
+                        if tmsg is message or tmsg.get("id") == msg_id:
+                            thread_id = thread.get("id")
+                            break
+                if thread_id:
+                    break
+            if not thread_id and formatted_threads:
+                thread_id = formatted_threads[0].get("id")
+                logger.warning(f"Assigned message {msg_id} to first thread {thread_id}")
+            if thread_id:
+                message["threadId"] = thread_id
+        if not thread_id:
+            thread_id = "unknown"
+            message["threadId"] = thread_id
+            logger.warning(f"Synthesized fallback threadId for message {msg_id}")
+        # Remove any top-level 'thread_id' field
+        if "thread_id" in message:
+            del message["thread_id"]
+            logger.info(f"Removed top-level thread_id from message {msg_id}")
+        snippet = message.get("snippet")
+        payload = message.get("payload")
+        if not msg_id:
+            msg_id = str(uuid.uuid4())
+            message["id"] = msg_id
+            logger.warning(f"Synthesized fallback message id: {msg_id}")
+        if not snippet:
+            snippet = ""
+            message["snippet"] = snippet
+            logger.warning(f"Synthesized empty snippet for message {msg_id}")
+        if not payload:
+            payload = {"headers": []}
+            message["payload"] = payload
+            logger.warning(f"Synthesized empty payload for message {msg_id}")
+        headers = payload.get("headers", []) if isinstance(payload, dict) else []
+        header_names = {h["name"] for h in headers if "name" in h}
+        if not ("From" in header_names and "Subject" in header_names):
+            if "From" not in header_names:
+                headers.append({"name": "From", "value": "unknown"})
+                logger.warning(f"Synthesized From header for message {msg_id}")
+            if "Subject" not in header_names:
+                headers.append({"name": "Subject", "value": ""})
+                logger.warning(f"Synthesized Subject header for message {msg_id}")
+            payload["headers"] = headers
+        formatted_messages.append(message)
+
+    logger.info(f"Outgoing Gmail full profile payload: account: {formatted_account}, messages: {len(formatted_messages)}, threads: {len(formatted_threads)}")
+
     path = f"/api/users/{user_id}/gmail/full_profile"
     args = {
         "account": formatted_account,
-        "messages": [],  # Empty initially
-        "threads": []   # Empty initially
+        "messages": formatted_messages,
+        "threads": formatted_threads
     }
-    
+
     try:
-        # First try a minimal request with just the account
-        logger.info(f"Sending account-only data to Convex for user_id={user_id}, email={email}")
+        logger.info(f"Sending full Gmail profile to Convex for user_id={user_id}, email={email}")
         response = call_convex_api(path, method="POST", args=args)
-        if response and response.get("success"):
-            # Now send messages and threads separately if account worked
-            args = {
-                "account": formatted_account,
-                "messages": formatted_messages,
-                "threads": []
-            }
-            logger.info(f"Sending {len(formatted_messages)} messages to Convex")
-            response = call_convex_api(path, method="POST", args=args)
-            
-            args = {
-                "account": formatted_account,
-                "messages": [],
-                "threads": formatted_threads
-            }
-            logger.info(f"Sending {len(formatted_threads)} threads to Convex")
-            response = call_convex_api(path, method="POST", args=args)
-        
         return response
     except Exception as e:
         error_msg = f"Error storing Gmail full profile: {str(e)}"
