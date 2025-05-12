@@ -46,23 +46,3 @@ async def analyze_content(request: SmartNoteRequest) -> Dict[str, Any]:
             status_code=500,
             detail=f"Error analyzing content: {str(e)}"
         )
-
-@router.post("/analyze/stream")
-async def analyze_content_stream(request: SmartNoteRequest):
-    """
-    Stream the analysis of content using the SmartNoteGemini agent.
-    
-    Args:
-        request: The request containing the content note to analyze
-        
-    Returns:
-        StreamingResponse with the analysis results
-    """
-    try:
-        analyzer = SmartNoteGemini()
-        return analyzer.analyze_content_stream(request.content_note)
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error streaming content analysis: {str(e)}"
-        ) 
