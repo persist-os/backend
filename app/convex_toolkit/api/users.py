@@ -1,5 +1,6 @@
 from typing import Dict, Any, Optional
 from .base import call_convex_api
+import asyncio
 
 def list_users() -> Dict[str, Any]:
     """
@@ -8,12 +9,13 @@ def list_users() -> Dict[str, Any]:
     return call_convex_api("api/users", method="GET")
 
 
-def get_user_by_id(user_id: str) -> Dict[str, Any]:
+async def get_user_by_id(user_id: str) -> Dict[str, Any]:
     """
     Get a user by their ID from the Convex backend.
     """
     path = f"api/users/{user_id}"
-    return call_convex_api(path, method="GET")
+    print(f"Fetching user data from Convex for user_id: {user_id}")
+    return await asyncio.to_thread(call_convex_api, path, method="GET")
 
 
 def get_user_by_email(email: str) -> Dict[str, Any]:
@@ -49,3 +51,11 @@ def update_user(user_id: str, name: Optional[str] = None, email: Optional[str] =
         args["image"] = image
     path = f"api/users/{user_id}"
     return call_convex_api(path, method="PATCH", args=args)
+
+async def get_persona(user_id: str) -> Dict[str, Any]:
+    """
+    Get a user's persona from the Convex backend.
+    """
+    path = f"api/users/{user_id}/personas"
+    print(f"Fetching persona data from Convex for user_id: {user_id}")
+    return await asyncio.to_thread(call_convex_api, path, method="GET")

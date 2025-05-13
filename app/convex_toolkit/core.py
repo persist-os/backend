@@ -7,7 +7,7 @@ from .api import (
     save_instagram_token,
     get_instagram_token,
     get_youtube_token,
-    users as convex_users
+    users as convex_users,
 )
 from .api.youtube_convex import store_video_analysis
 from app.config import CONVEX_HTTP_URL
@@ -148,6 +148,7 @@ class ConvexToolkit(Toolkit):
         self.register(self.get_gmail_token)
         self.register(self.store_all_gmail_data)
         self.register(self.store_gmail_profile)
+        self.register(self.get_persona)
 
     # Add the async method for routes to use
     async def get_gmail_tokens(self, user_id: str) -> Dict[str, str]:
@@ -303,11 +304,11 @@ class ConvexToolkit(Toolkit):
         response = convex_users.list_users()
         return self.process_response(response)
 
-    def get_user_by_id(self, user_id: str) -> str:
+    async def get_user_by_id(self, user_id: str) -> str:
         """
         Get a user by their ID from the Convex backend.
         """
-        response = convex_users.get_user_by_id(user_id)
+        response = await convex_users.get_user_by_id(user_id)
         return self.process_response(response)
 
     def get_user_by_email(self, email: str) -> str:
@@ -468,4 +469,11 @@ class ConvexToolkit(Toolkit):
             labels_total=labels_total,
             history_id=history_id
         )
+        return self.process_response(response)
+
+    async def get_persona(self, user_id: str) -> str:
+        """
+        Get a user's persona from the Convex backend.
+        """
+        response = await convex_users.get_persona(user_id=user_id)
         return self.process_response(response)
