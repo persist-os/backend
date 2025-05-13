@@ -6,7 +6,7 @@ from .base import format_api_response
 
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
-def get_instagram_token(
+async def get_instagram_token(
     user_id: str,
 ) -> Dict[str, Any]:
     if not CONVEX_HTTP_URL:
@@ -24,7 +24,7 @@ def get_instagram_token(
         }
 
         # Make the GET request to the Convex query
-        response = get(full_url, params=args)
+        response = await get(full_url, params=args)
 
         # Check if the request was successful
         if response.status_code == 200:

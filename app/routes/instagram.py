@@ -1,11 +1,11 @@
 from fastapi import APIRouter, Request, HTTPException, status, Body
 from typing import Dict, Any, Optional
 from pydantic import BaseModel, Field
-from app.instagram_toolkit.credentials import rebuild_instagram_credentials
-from app.instagram_toolkit.channel import fetch_instagram_profile
-from app.convex_toolkit.api.insta_convex import store_instagram_full_profile
+from app.instagram_toolkit.fetch_media_data import fetch_media_data
+from app.instagram_toolkit.fetch_user_data import fetch_user_data
+from app.convex_toolkit.api.insta_convex import store_instagram_posts_bulk
 from app.utility.instagram_auth import create_instagram_auth_url
-from app.convex_toolkit.api.insta_convex import get_instagram_tokens
+from app.convex_toolkit.api.insta_convex import get_instagram_tokens, store_instagram_profile_data
 import logging
 from fastapi.responses import JSONResponse
 
@@ -44,40 +44,31 @@ async def collect_instagram_data(payload: TaskPayload):
         token = tokens[0]
         logger.info(f"Using token: {token}")
 
-        # Rebuild credentials from the token
-        try:
-            credentials = rebuild_instagram_credentials({
-                'access_token': token.get('accessToken'),
-                'refresh_token': token.get('refreshToken'),
-                'token_expiry': token.get('expiryDate'),
-                'token_type': 'Bearer',
-                'scope': token.get('scope')
-            })
-        except ValueError as e:
-            logger.error(f"Invalid Instagram credentials from Convex: {str(e)}")
-            return {
-                "status": "error",
-                "error": f"Invalid credentials: {str(e)}"
-            }
-
         # Fetch Instagram profile data (user info and media)
         logger.info(f"Fetching Instagram profile data for user_id={user_id}")
-        profile_data = await fetch_instagram_profile(credentials)
+        profile_data = await fetch_user_data(token.get('accessToken'))
 
-        # Extract data components for storage
-        user_profile = profile_data.get("user", {})
-        media_posts = profile_data.get("media", [])
-
-        # Store data in Convex
-        logger.info(f"Storing Instagram profile data for user_id={user_id}")
-        store_result = await store_instagram_full_profile(
+        # Store profile data in Convex
+        store_result = await store_instagram_profile_data(
             user_id=user_id,
-            profile=user_profile,
-            posts=media_posts,
-            stories=None,  # Currently not fetched
-            reels=None     # Currently not fetched
+            profile_data=profile_data,
+            username=profile_data.get("username")
         )
+        logger.info(f"Successfully stored Instagram profile for user_id={user_id}")
 
+        # Perform full data collection
+
+        media_data = await fetch_media_data(token.get('accessToken'))
+        logger.info(f"Successfully fetched Instagram media for user_id={user_id}")
+
+        # Store media data in Convex using the bulk posts endpoint
+        posts = media_data if isinstance(media_data, list) else media_data.get("data") or []
+        store_result = await store_instagram_posts_bulk(
+            user_id=user_id,
+            posts=posts
+        )
+        logger.info(f"Successfully stored Instagram media for user_id={user_id}")
+        
         if not store_result.get("success", False):
             logger.error(f"Failed to store Instagram data: {store_result.get('error')} | Full response: {store_result}")
             return {
@@ -90,8 +81,8 @@ async def collect_instagram_data(payload: TaskPayload):
         logger.info(f"Successfully completed Instagram profile collection for user_id={user_id}")
         return {
             "status": "success",
-            "user_data": user_profile,
-            "media_count": len(media_posts),
+            "user_data": profile_data,
+            "media_data": media_data,
             "store_result": store_result.get("data")
         }
 

@@ -5,8 +5,6 @@ import httpx
 from agno.utils.log import logger
 from app.config import CONVEX_HTTP_URL
 
-
-
 def format_api_response(success: bool, data: Any = None, error: str = None) -> Dict[str, Any]:
     """
     Format API response in a consistent way that's safe for the agent to process.

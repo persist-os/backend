@@ -54,27 +54,29 @@ def main():
 
     media_id = "ig_comments.txt"  # Replace with a valid media ID
 
-    user_analysis = asyncio.run(run_agent("user"))
+    # Pass ACCESS_TOKEN explicitly to all agent runs
+    user_analysis = asyncio.run(run_agent("user", ACCESS_TOKEN))
     print_analysis(user_analysis, "Instagram User (Summary)")
 
     # --- Analyze comments ---
     # Option 1: Load comments from file (ig_comments.txt)
-    #comments_file_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ig_comments.txt")
-    #comments = load_comments_from_file(comments_file_path)
+    # comments_file_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ig_comments.txt")
+    # comments = load_comments_from_file(comments_file_path)
     if media_id == "ig_comments.txt":
-        comments_analysis = asyncio.run(run_agent("comments", media_id))
+        comments_analysis = asyncio.run(run_agent("comments", media_id, ACCESS_TOKEN))
         print_analysis(comments_analysis, "Instagram Comments Analysis (Summary)")
     else:
         print("No comments to analyze")
 
-    media_analysis = asyncio.run(run_agent("media"))
+    media_analysis = asyncio.run(run_agent("media", ACCESS_TOKEN))
     print_analysis(media_analysis, "Instagram Media Analysis (Summary)")
 
     # Option 2: Fetch comments from API for a specific media ID (uncomment to use)
     # media_id = "YOUR_MEDIA_ID_HERE"
-    # comments_api = asyncio.run(fetch_comments_for_media(ACCESS_TOKEN, media_id))
+    # comments_api = asyncio.run(fetch_comments_for_media(media_id, ACCESS_TOKEN))
     # comments_analysis_api = agent.analyze_comments(comments_api)
     # print_analysis(comments_analysis_api, f"Instagram Comments Analysis for Media {media_id} (Summary)")
+
 
 if __name__ == "__main__":
     main()

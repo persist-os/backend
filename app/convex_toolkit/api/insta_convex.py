@@ -6,23 +6,21 @@ from .base import format_api_response, call_convex_api
 
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
-
-
-def delete_instagram_data(user_id: str):
+async def delete_instagram_data(user_id: str):
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
     
     path = f"instagram/{user_id}/delete"
     try:
         # Make the API call
-        response = call_convex_api(path, method="POST", args=None)
+        response = await call_convex_api(path, method="POST", args=None)
       
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
 
-def save_instagram_token(
+async def save_instagram_token(
     user_id: str,
     instagram_id: str,
     username: str,
@@ -43,7 +41,7 @@ def save_instagram_token(
 
     try:
         # Call the Convex API using the generic function
-        response = call_convex_api("api/saveInstagramToken", method="POST", args=args)
+        response = await call_convex_api("api/saveInstagramToken", method="POST", args=args)
 
         # Return the response
         return response
@@ -52,7 +50,7 @@ def save_instagram_token(
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
     
-def get_instagram_tokens(
+async def get_instagram_tokens(
     user_id: str,
 ) -> Dict[str, Any]:
     """
@@ -74,7 +72,7 @@ def get_instagram_tokens(
 
     try:
         # Call the Convex API using the generic function
-        response = call_convex_api(f"api/users/{user_id}/instagram/tokens", method="GET", args=args)
+        response = await call_convex_api(f"api/users/{user_id}/instagram/tokens", method="GET", args=args)
 
         # Return the response
         return response
@@ -83,7 +81,7 @@ def get_instagram_tokens(
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
 
-def update_instagram_token(
+async def update_instagram_token(
     user_id: str,
     access_token: str,
     refresh_token: str,
@@ -117,7 +115,7 @@ def update_instagram_token(
 
     try:
         # Call the Convex API using the generic function
-        response = call_convex_api(f"api/users/{user_id}/instagram/token", method="POST", args=args)
+        response = await call_convex_api(f"api/users/{user_id}/instagram/token", method="POST", args=args)
 
         # Return the response
         return response
@@ -126,99 +124,85 @@ def update_instagram_token(
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
     
-def store_instagram_profile_data(
+async def store_instagram_profile_data(
     user_id: str,
-    profile_id: str,
-    username: str,
-    full_name: Optional[str] = None,
-    biography: Optional[str] = None,
-    profile_picture: Optional[str] = None,
-    statistics: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    profile_data: dict,
+    username: str = None,
+    created_at: int = None,
+    updated_at: int = None,
+) -> dict:
     """
-    Store Instagram profile data in Convex database.
+    Store Instagram profile data in Convex database (new API contract).
 
     Args:
         user_id: Convex user ID
-        profile_id: Instagram profile ID
-        username: Instagram username
-        full_name: Instagram user's full name
-        biography: Instagram user's bio
-        profile_picture: URL to profile picture
-        statistics: Account statistics
-        
+        profile_data: Instagram profile data as returned by fetch_user_data
+        username: Instagram username (optional, but recommended)
+        created_at: Timestamp when profile was created (ms since epoch)
+        updated_at: Timestamp when profile was updated (ms since epoch)
     Returns:
         Response from Convex
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
-
-    # Prepare the arguments for the mutation
     args = {
         "userId": user_id,
-        "profileId": profile_id,
-        "username": username,
-        "fullName": full_name,
-        "biography": biography,
-        "profilePicture": profile_picture,
-        "statistics": statistics,
-        "updatedAt": int(time.time() * 1000)
+        "username": username or profile_data.get("username"),
+        "profileData": profile_data,
+        "createdAt": created_at or int(time.time() * 1000),
+        "updatedAt": updated_at or int(time.time() * 1000),
     }
-
     try:
-        # Call the Convex API using the generic function
-        response = call_convex_api(f"api/users/{user_id}/instagram/profile", method="POST", args=args)
-
-        # Return the response
+        response = await call_convex_api(f"api/users/{user_id}/instagram/profile", method="POST", args=args)
         return response
-
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
-    
-async def store_instagram_full_profile(
+
+
+async def store_instagram_data(
     user_id: str,
-    profile: Dict[str, Any],
-    posts: Optional[List[Dict[str, Any]]] = None,
-    stories: Optional[List[Dict[str, Any]]] = None,
-    reels: Optional[List[Dict[str, Any]]] = None,
-) -> Dict[str, Any]:
+    data: dict,
+    type: str,
+) -> dict:
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+    
+    args = {
+        "userId": user_id,
+        "data": data,
+        "type": type,
+    }
+    try:
+        response = await call_convex_api(f"api/users/{user_id}/instagram/data", method="POST", args=args)
+        return response
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
+async def store_instagram_posts_bulk(
+    user_id: str,
+    posts: list,
+) -> dict:
     """
-    Store full Instagram profile data including posts, stories, and reels.
+    Store Instagram posts in bulk for a user by calling the Convex bulk posts endpoint.
 
     Args:
         user_id: Convex user ID
-        profile: Instagram profile data
-        posts: List of Instagram posts
-        stories: List of Instagram stories
-        reels: List of Instagram reels
-        
+        posts: List of post dictionaries
     Returns:
-        Response from Convex
+        Response from Convex bulk posts API
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
-
-    if not profile or "id" not in profile:
-        return format_api_response(False, error="Valid profile data is required")
-
-    # Prepare the arguments for the mutation
-    args = {
-        "userId": user_id,
-        "profile": profile,
-        "posts": posts or [],
-        "stories": stories or [],
-        "reels": reels or [],
-    }
-
+    args = {"posts": posts}
     try:
-        # Call the Convex API using the generic function
-        response = await call_convex_api(f"api/users/{user_id}/instagram/full_profile", method="POST", args=args)
-
-        # Return the response
+        response = await call_convex_api(
+            f"api/users/{user_id}/instagram/posts/bulk",
+            method="POST",
+            args=args
+        )
         return response
-
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
-        return format_api_response(False, error=error_msg)  
-    
+        return format_api_response(False, error=error_msg)
