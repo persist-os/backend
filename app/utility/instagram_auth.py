@@ -13,12 +13,15 @@ logger = logging.getLogger(__name__)
 
 # Instagram Authentication Constants
 INSTAGRAM_GRAPH_URL = "https://graph.instagram.com"
-INSTAGRAM_API_URL = "https://api.instagram.com"
+INSTAGRAM_API_URL = "https://www.instagram.com"
 
-# Instagram Scopes - Basic ones for standard permissions
+# Instagram Business Scopes - Required for business account integration
 INSTAGRAM_SCOPES = [
-    "user_profile",
-    "user_media"
+    "instagram_business_basic",          # Access basic business profile info
+    "instagram_business_manage_messages", # Read and respond to messages
+    "instagram_business_manage_comments", # Manage comments
+    "instagram_business_content_publish", # Publish content
+    "instagram_business_manage_insights"  # Access insights and metrics
 ]
 
 def create_instagram_auth_url(user_id: str) -> str:
@@ -43,13 +46,15 @@ def create_instagram_auth_url(user_id: str) -> str:
     logger.info(f"[create_instagram_auth_url] Using INSTAGRAM_REDIRECT_URI={INSTAGRAM_REDIRECT_URI}")
 
     # Build authentication URL
-    scopes = "%20".join(INSTAGRAM_SCOPES)
+    scopes = ",".join(INSTAGRAM_SCOPES)
     auth_url = (
         f"{INSTAGRAM_API_URL}/oauth/authorize"
-        f"?client_id={INSTAGRAM_CLIENT_ID}"
+        f"?enable_fb_login=0"
+        f"&force_authentication=1"
+        f"&client_id={INSTAGRAM_CLIENT_ID}"
         f"&redirect_uri={INSTAGRAM_REDIRECT_URI}"
-        f"&scope={scopes}"
         f"&response_type=code"
+        f"&scope={scopes}"
         f"&state={state}"
     )
     logger.info(f"[create_instagram_auth_url] Generated auth_url: {auth_url}")
