@@ -83,7 +83,7 @@ async def instagram_oauth_callback(
         scope = token_result.get("scope", "").split(" ") if isinstance(token_result.get("scope"), str) else []
         refresh_token = token_result.get("refresh_token", "")
         
-        token_store_result = update_instagram_token(
+        token_store_result = await update_instagram_token(
             user_id=user_id,
             access_token=access_token,
             refresh_token=refresh_token,
