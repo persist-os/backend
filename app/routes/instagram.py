@@ -7,6 +7,7 @@ from app.convex_toolkit.api.insta_convex import store_instagram_full_profile
 from app.utility.instagram_auth import create_instagram_auth_url
 from app.convex_toolkit.api.insta_convex import get_instagram_tokens
 import logging
+from fastapi.responses import JSONResponse
 
 router = APIRouter(
     prefix="/instagram",
@@ -15,6 +16,7 @@ router = APIRouter(
 )
 
 logger = logging.getLogger(__name__)
+
 
 class TaskPayload(BaseModel):
     user_id: str = Field(..., description="Convex user ID")

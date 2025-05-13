@@ -6,6 +6,22 @@ from .base import format_api_response, call_convex_api
 
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
+
+
+def delete_instagram_data(user_id: str):
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+    
+    path = f"instagram/{user_id}/delete"
+    try:
+        # Make the API call
+        response = call_convex_api(path, method="POST", args=None)
+      
+        return response
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
 def save_instagram_token(
     user_id: str,
     instagram_id: str,
