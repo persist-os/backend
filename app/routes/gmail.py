@@ -7,7 +7,7 @@ from app.utility.gmail_auth import (
     get_credentials_from_tokens,
     build_gmail_service
 )
-from app.convex_toolkit import ConvexToolkit
+from app.convex_toolkit.api.gmail_convex import get_gmail_token, store_all_gmail_data
 import base64
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -15,7 +15,7 @@ from app.gmail_toolkit.core import GmailToolkit
 from app.agents.gmail_agent import create_gmail_agent, load_gmail_prompts, InboxAnalysis
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
-convex_toolkit = ConvexToolkit()
+
 gmail_toolkit = GmailToolkit()
 
 # Set up logger
@@ -86,10 +86,11 @@ async def collect_gmail_data(payload: TaskPayload, request: Request):
     try:
         # Get tokens from Convex
         logger.info(f"Fetching Gmail tokens from Convex for user_id={payload.user_id}")
-        tokens = await convex_toolkit.get_gmail_tokens(payload.user_id)
-        if not tokens:
+        tokens_result = await get_gmail_token(payload.user_id)
+        if not tokens_result.get('success', True) or not tokens_result.get('data'):
             logger.error(f"No Gmail credentials found in Convex for user_id={payload.user_id}")
             return {"status": "error", "error": "No Gmail credentials found in Convex. User may need to authorize Gmail access first."}
+        tokens = tokens_result['data']
         
         # Create credentials from tokens
         logger.info(f"Creating credentials from tokens for user_id={payload.user_id}")
@@ -173,19 +174,17 @@ async def collect_gmail_data(payload: TaskPayload, request: Request):
                 
         # Store all data in Convex via a single endpoint
         logger.info(f"Storing Gmail data in Convex for user_id={payload.user_id}")
-        store_result = convex_toolkit.store_all_gmail_data(
+        store_result = await store_all_gmail_data(
             user_id=payload.user_id,
             account=account,
             messages=formatted_messages,
             threads=formatted_threads
         )
-        
-        # Check if the response indicates an error (it returns a string)
-        if isinstance(store_result, str) and store_result.startswith("Error"):
-            logger.error(f"Failed to store Gmail data: {store_result}")
+        if not store_result.get('success', True):
+            logger.error(f"Failed to store Gmail data: {store_result.get('error')}")
             return {
                 "status": "error", 
-                "error": f"Failed to store Gmail data: {store_result}"
+                "error": f"Failed to store Gmail data: {store_result.get('error')}"
             }
         
         logger.info(f"Successfully completed Gmail data collection for user_id={payload.user_id}")

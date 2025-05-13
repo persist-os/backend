@@ -1,17 +1,19 @@
 import logging
+from fastapi.responses import RedirectResponse
 import base64
 import json
 from fastapi import APIRouter, Request, HTTPException
 from app.utility.gmail_auth import create_oauth_flow, GMAIL_SCOPES, GMAIL_REDIRECT_URI
-from app.convex_toolkit import ConvexToolkit
+from app.convex_toolkit.api.gmail_convex import save_gmail_token, store_gmail_profile
 from typing import Any
 from app.utility.google_credentials import get_credentials
 from googleapiclient.discovery import build
 from urllib.parse import urlparse
 import jwt
+from app.config import FRONTEND_URL
 
 router = APIRouter(tags=["Gmail"])
-convex_toolkit = ConvexToolkit()
+
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
@@ -103,18 +105,16 @@ async def gmail_oauth_callback(
         
         # Save token without the email parameter (not accepted by the API)
         try:
-            token_result = convex_toolkit.save_gmail_token(
+            token_result = await save_gmail_token(
                 user_id=user_id,
                 access_token=credentials.token,
                 refresh_token=credentials.refresh_token,
                 expiry_date=expiry_date,
                 scope=" ".join(credentials.scopes) if hasattr(credentials, 'scopes') else "",
             )
-            # token_result is a string, not a dictionary
-            # Check if it indicates an error
-            if "Error:" in token_result:
-                logger.info("Failed to store Gmail token for user_id=%s. Error: %s", user_id, token_result)
-                return {"success": False, "error": f"Failed to store Gmail token: {token_result}"}
+            if not token_result.get('success', True):
+                logger.info("Failed to store Gmail token for user_id=%s. Error: %s", user_id, token_result.get('error'))
+                return {"success": False, "error": f"Failed to store Gmail token: {token_result.get('error')}"}
         except Exception as e:
             logger.exception("Exception in save_gmail_token for user_id=%s: %s", user_id, str(e))
             return {"success": False, "error": f"Failed to store Gmail token: {str(e)}"}
@@ -130,19 +130,16 @@ async def gmail_oauth_callback(
             
             # Store profile data in Convex
             try:
-                profile_result = convex_toolkit.store_gmail_profile(
+                profile_result = await store_gmail_profile(
                     user_id=user_id,
                     email=email,
                     messages_total=profile.get('messagesTotal'),
                     threads_total=profile.get('threadsTotal'),
                     history_id=profile.get('historyId')
                 )
-                
-                # profile_result is a string, not a dictionary
-                # Check if it indicates an error
-                if "Error:" in profile_result:
-                    logger.info("Failed to store Gmail profile data for user_id=%s. Error: %s", user_id, profile_result)
-                    return {"success": False, "error": f"Failed to store Gmail profile data: {profile_result}"}
+                if not profile_result.get('success', True):
+                    logger.info("Failed to store Gmail profile data for user_id=%s. Error: %s", user_id, profile_result.get('error'))
+                    return {"success": False, "error": f"Failed to store Gmail profile data: {profile_result.get('error')}"}
             except Exception as e:
                 logger.exception("Exception in store_gmail_profile for user_id=%s: %s", user_id, str(e))
                 return {"success": False, "error": f"Failed to store Gmail profile data: {str(e)}"}
@@ -178,14 +175,9 @@ async def gmail_oauth_callback(
             logger.warning("Cloud Task enqueued, but no task name found in response.")
         # 7. Return success JSON
         logger.info("Gmail OAuth flow and enqueue completed successfully for user_id=%s", user_id)
-        return {
-            "success": True,
-            "email": email,
-            "expires_at": expires_at,
-            "scopes": credentials.scopes,
-            "enqueue_result": str(enqueue_result),
-            "task_name": task_name
-        }
+        # Redirect to frontend/settings on success
+        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
+        return RedirectResponse(url=redirect_url, status_code=302)
     except Exception as e:
         logger.exception("Exception in /auth/gmail/callback for user_id=%s: %s", user_id, str(e))
         return {"success": False, "error": str(e)}
