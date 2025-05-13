@@ -4,7 +4,7 @@ from app.agents.instagram.runner import run_agent
 
 router = APIRouter(
     prefix="/instagram",
-    tags=["Instagram Analysis"],
+    tags=["Instagram"],
     responses={404: {"description": "Not found"}},
 )
 

@@ -160,7 +160,7 @@ def store_instagram_profile_data(
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
     
-def store_instagram_full_profile(
+async def store_instagram_full_profile(
     user_id: str,
     profile: Dict[str, Any],
     posts: Optional[List[Dict[str, Any]]] = None,
@@ -197,7 +197,7 @@ def store_instagram_full_profile(
 
     try:
         # Call the Convex API using the generic function
-        response = call_convex_api(f"api/users/{user_id}/instagram/full_profile", method="POST", args=args)
+        response = await call_convex_api(f"api/users/{user_id}/instagram/full_profile", method="POST", args=args)
 
         # Return the response
         return response

@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 from app.gmail_toolkit.core import GmailToolkit
 import logging
 
-router = APIRouter(prefix="/gmail", tags=["gmail"])
+router = APIRouter(prefix="/gmail", tags=["Gmail"])
 logger = logging.getLogger(__name__)
 
 class InboxAnalysisRequest(BaseModel):

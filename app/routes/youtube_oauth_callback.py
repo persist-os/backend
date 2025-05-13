@@ -18,7 +18,7 @@ import base64, json
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-router = APIRouter()
+router = APIRouter(tags=["Youtube"])
 
 # Load config from environment
 YOUTUBE_REDIRECT_URI = f"{BACKEND_URL.rstrip('/')}/youtube/oauth/callback"
@@ -30,8 +30,14 @@ class YouTubeOAuthPayload(BaseModel):
 
 # Save access_token, refresh_token, expires_at, scope, and channel info linked to user_id using Convex API
 
+from fastapi import Query
+
 @router.get("/youtube/oauth/callback")
-async def youtube_oauth_callback(request: Request):
+async def youtube_oauth_callback(
+    code: str = Query(..., description="OAuth code returned from YouTube"),
+    state: str = Query(..., description="Opaque state for CSRF/user tracking"),
+    request: Request = None
+):
     """
     Handles YouTube OAuth callback:
     - Exchanges code for tokens

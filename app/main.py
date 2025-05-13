@@ -147,14 +147,15 @@ app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
 
 # Social media
 app.include_router(instagram.router)
-app.include_router(instagram_analysis.router, prefix="/api/v1", tags=["Instagram Analysis"])
+app.include_router(instagram_analysis.router, prefix="/api/v1", tags=["Instagram"])
 app.include_router(instagram_oauth_callback.router)
 
 app.include_router(youtube.router)
-app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["Youtube Analysis"])
+app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_oauth_callback.router)
+
 app.include_router(gmail.router)
-app.include_router(gmail_analysis.router, prefix="/api/v1", tags=["Gmail Analysis"])
+app.include_router(gmail_analysis.router, prefix="/api/v1", tags=["Gmail"])
 app.include_router(gmail_oauth_callback.router)
 
 # API
