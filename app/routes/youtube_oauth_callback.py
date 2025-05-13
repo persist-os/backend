@@ -114,7 +114,7 @@ async def youtube_oauth_callback(
         }
         # 7. Enqueue background task with logging
         logger.info(f"Enqueuing YouTube background task for user_id={user_id} with credentials keys: {list(creds_dict.keys())}")
-        enqueue_result = enqueue_task(user_id=user_id, credentials=creds_dict, platform="youtube")
+        enqueue_result = enqueue_task(user_id=user_id, platform="youtube")
         # Log the result in detail (task name/id if available)
         task_name = getattr(enqueue_result, 'name', None)
         logger.info(f"Enqueue result: {enqueue_result!r}")

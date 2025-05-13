@@ -66,7 +66,7 @@ async def collect_youtube_data(payload: TaskPayload, request: Request):
             return {"status": "error", "error": youtube_videos}
         logger.info(f"Storing YouTube data for user_id: {payload.user_id}")
         # Store all data in Convex via toolkit
-        store_result_str = await toolkit.store_youtube_all_data(payload.user_id, youtube_channel, youtube_videos)
+        store_result_str = await store_youtube_all_data(payload.user_id, youtube_channel, youtube_videos)
         store_result = json.loads(store_result_str) if isinstance(store_result_str, str) else store_result_str
         if not store_result.get('success', True):
             return {"status": "error", "error": f"Failed to store YouTube data: {store_result.get('error')}"}

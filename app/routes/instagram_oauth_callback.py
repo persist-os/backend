@@ -85,6 +85,7 @@ async def instagram_oauth_callback(
         
         token_store_result = await update_instagram_token(
             user_id=user_id,
+            instagram_id=user_instagram_id,
             access_token=access_token,
             refresh_token=refresh_token,
             expires_at=expires_at or 0,
@@ -103,6 +104,7 @@ async def instagram_oauth_callback(
         # Store profile data in Convex for quick reference (new contract)
         profile_store_result = await store_instagram_profile_data(
             user_id=user_id,
+            instagram_id=user_instagram_id,
             profile_data=profile_data,
             username=profile_data.get("username")
         )
@@ -113,7 +115,7 @@ async def instagram_oauth_callback(
         
         # 6. Enqueue background task for full data collection
         logger.info(f"Enqueuing Instagram background task for user_id={user_id}")
-        
+
         enqueue_result = enqueue_task(
             user_id=user_id,
             platform="instagram"

@@ -41,6 +41,7 @@ async def collect_instagram_data(payload: TaskPayload):
         if not tokens:
             return {"status": "error", "error": "No tokens found in response"}
 
+        instagram_id = tokens[0].get('accountId')
         token = tokens[0]
         logger.info(f"Using token: {token}")
 
@@ -51,6 +52,7 @@ async def collect_instagram_data(payload: TaskPayload):
         # Store profile data in Convex
         store_result = await store_instagram_profile_data(
             user_id=user_id,
+            instagram_id=instagram_id,
             profile_data=profile_data,
             username=profile_data.get("username")
         )

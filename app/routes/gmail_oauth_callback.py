@@ -10,6 +10,7 @@ from app.utility.google_credentials import get_credentials
 from googleapiclient.discovery import build
 from urllib.parse import urlparse
 import jwt
+from app.utility.task_enqueue import enqueue_task
 from app.config import FRONTEND_URL
 
 router = APIRouter(tags=["Gmail"])
@@ -164,9 +165,8 @@ async def gmail_oauth_callback(
             "client_email": client_email
         }
         # 6. Enqueue background task with logging
-        from app.utility.task_enqueue import enqueue_task
         logger.info(f"Enqueuing Gmail background task for user_id={user_id} with credentials keys: {list(creds_dict.keys())}")
-        enqueue_result = enqueue_task(user_id=user_id, credentials=creds_dict, platform="gmail")
+        enqueue_result = enqueue_task(user_id=user_id, platform="gmail")
         task_name = getattr(enqueue_result, 'name', None)
         logger.info(f"Enqueue result: {enqueue_result!r}")
         if task_name:
