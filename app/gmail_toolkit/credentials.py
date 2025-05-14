@@ -7,7 +7,7 @@ from google.oauth2.credentials import Credentials
 from agno.utils.log import logger
 from app.convex_toolkit import ConvexToolkit
 
-def get_gmail_credentials(user_id: str) -> Credentials:
+async def get_gmail_credentials(user_id: str) -> Credentials:
     """
     Retrieves authenticated Gmail API credentials for a given user.
     Fetches OAuth tokens stored in Convex for the specified user_id and constructs a google.oauth2.credentials.Credentials object.
@@ -16,7 +16,7 @@ def get_gmail_credentials(user_id: str) -> Credentials:
     convex_toolkit = ConvexToolkit()
     try:
         # Get tokens from Convex
-        token_response = convex_toolkit.get_gmail_token(user_id)
+        token_response = await convex_toolkit.get_gmail_token(user_id)
         logger.info(f"Got token response: {token_response}")
         
         # First, check for the nested structure with 'token' key

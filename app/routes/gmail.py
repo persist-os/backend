@@ -91,12 +91,27 @@ async def collect_gmail_data(payload: TaskPayload, request: Request):
             logger.error(f"No Gmail credentials found in Convex for user_id={payload.user_id}")
             return {"status": "error", "error": "No Gmail credentials found in Convex. User may need to authorize Gmail access first."}
         tokens = tokens_result['data']
-        
+        logger.info(f"Raw tokens fetched from Convex: {tokens}")
+        # Convex returns tokens as 'token' inside 'data', so extract if present
+        if 'token' in tokens:
+            tokens = tokens['token']
+            logger.info(f"Extracted 'token' subfield from Convex response: {tokens}")
+        # Normalize Convex keys (camelCase) to expected snake_case
+        normalized_tokens = {
+            'access_token': tokens.get('access_token') or tokens.get('accessToken'),
+            'refresh_token': tokens.get('refresh_token') or tokens.get('refreshToken'),
+            'expiry_date': tokens.get('expiry_date') or tokens.get('expiryDate'),
+            'scope': tokens.get('scope', ''),
+            'token_type': tokens.get('token_type') or tokens.get('tokenType', 'Bearer'),
+        }
+        if not normalized_tokens['access_token'] or not normalized_tokens['refresh_token']:
+            logger.error(f"Token data missing required keys: {normalized_tokens}")
+            return {"status": "error", "error": "Gmail token data missing required fields from Convex. User may need to re-authorize Gmail access."}
         # Create credentials from tokens
         logger.info(f"Creating credentials from tokens for user_id={payload.user_id}")
         credentials = get_credentials_from_tokens(
-            access_token=tokens['access_token'],
-            refresh_token=tokens['refresh_token']
+            access_token=normalized_tokens['access_token'],
+            refresh_token=normalized_tokens['refresh_token']
         )
         
         # Build Gmail service
@@ -115,7 +130,7 @@ async def collect_gmail_data(payload: TaskPayload, request: Request):
         
         # Fetch messages
         logger.info(f"Fetching {payload.max_messages} emails for user_id={payload.user_id}")
-        messages = gmail_toolkit.get_emails(
+        messages = await gmail_toolkit.get_emails(
             user_id=payload.user_id, 
             max_results=payload.max_messages
         )
@@ -126,7 +141,7 @@ async def collect_gmail_data(payload: TaskPayload, request: Request):
         
         # Fetch threads
         logger.info(f"Fetching {payload.max_threads} threads for user_id={payload.user_id}")
-        threads = gmail_toolkit.get_threads(
+        threads = await gmail_toolkit.get_threads(
             user_id=payload.user_id, 
             max_results=payload.max_threads
         )
