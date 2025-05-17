@@ -9,6 +9,7 @@ import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
 from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete
+from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
 
 # Configure logging at the start
@@ -161,3 +162,6 @@ app.include_router(gmail_oauth_callback.router)
 
 # API
 app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
+
+# Subscription
+app.include_router(subscription_endpoints.router, prefix="/api/v1", tags=["Subscription"])

@@ -34,3 +34,4 @@ bcrypt
 firebase-admin
 mcp
 google-cloud-tasks
+stripe
