@@ -28,7 +28,7 @@ SUBSCRIPTION_TIERS = {
         "fast_requests": 2000,
         "slow_requests": 10000,
         "support_level": "basic",
-        "price": 15
+        "price": 10
     },
     "pro": {
         "fast_requests": 5000,
