@@ -44,6 +44,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         asyncio.create_task(self._start_telemetry_reporter())
 
     async def dispatch(self, request: Request, call_next) -> Response:
+        # Store request on self for _is_public_path to access
+        self.request = request
+        
         # Use the globally configured rate limiter, which will be set during startup
         current_rate_limiter = _rate_limiter
         if not current_rate_limiter:
@@ -56,6 +59,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         if self._is_public_path(path):
             logger.debug(f"Skipping rate limit for public path: {method} {path}")
+            # For OPTIONS requests, add CORS headers
+            if method == "OPTIONS":
+                response = Response(status_code=204)
+                response.headers["Access-Control-Allow-Origin"] = "*"
+                response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+                response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+                return response
             return await call_next(request)
 
         request_counters["total"] += 1
@@ -137,6 +147,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     def _is_public_path(self, path: str) -> bool:
         """Checks if the path is considered public (no auth/rate limiting needed)."""
+        # Allow all OPTIONS requests for CORS preflight
+        if hasattr(self, 'request') and self.request.method == "OPTIONS":
+            return True
+            
         # Updated list of common public paths
         public_prefixes = [
             "/docs",

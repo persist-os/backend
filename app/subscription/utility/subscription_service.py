@@ -1,0 +1,428 @@
+"""
+Subscription service layer that coordinates between different utility modules.
+This module provides a clean interface for the endpoints to use.
+"""
+import logging
+import stripe
+from datetime import datetime
+from typing import Dict, Any, Optional, List, Union
+
+# Import utility functions
+from app.subscription.utility.stripe_utils import log_and_raise, validate_plan_and_interval
+
+# Import from stripe_customers
+from app.subscription.utility.stripe_customers import get_or_create_customer as create_stripe_customer
+
+# Import from stripe_subscriptions
+from app.subscription.utility.stripe_subscriptions import (
+    create_subscription as create_stripe_subscription,
+    cancel_subscription as cancel_stripe_subscription,
+    update_payment_method as update_stripe_payment_method,
+    update_quantity as update_stripe_quantity
+)
+
+# Import from stripe_usage
+from app.subscription.utility.stripe_usage import (
+    report_usage as report_stripe_usage,
+    get_usage_summary as get_stripe_usage_summary,
+    check_rate_limit as check_stripe_rate_limit
+)
+
+# Import from stripe_payments
+from app.subscription.utility.stripe_payments import (
+    create_payment_link as create_stripe_payment_link,
+    handle_payment_webhook as handle_stripe_payment_webhook
+)
+
+# Import from stripe_client
+from app.subscription.utility.stripe_client import get_subscription_status as get_stripe_subscription_status
+
+# Import config
+from app.subscription.utility.price_config import PRICE_CONFIG
+
+logger = logging.getLogger("subscription_service")
+
+# Customer operations
+def create_customer(user_id: str, email: str, name: str) -> Dict[str, Any]:
+    """
+    Create or retrieve a Stripe customer for a user.
+    
+    Args:
+        user_id: The user's ID
+        email: The user's email
+        name: The user's name
+        
+    Returns:
+        Dict with customer information
+    """
+    try:
+        # create_stripe_customer is the imported get_or_create_customer function
+        # which returns a customer ID (string), not a Dict
+        # get_or_create_customer is now a synchronous function, so don't use await
+        customer_id = create_stripe_customer(user_id, email, name)
+        # Return a dictionary with the customer ID
+        return {"id": customer_id}
+    except Exception as e:
+        # This will raise an HTTPException, so no return value is needed
+        log_and_raise(f"Failed to create customer for user {user_id}", exc=e)
+
+# Subscription operations
+async def create_subscription(
+    user_id: str, 
+    plan_id: str, 
+    payment_method_id: str, 
+    interval: str = "monthly",
+    trial_days: Optional[int] = None,
+    coupon: Optional[str] = None,
+    metadata: Optional[Dict[str, str]] = None
+) -> Dict[str, Any]:
+    """
+    Create a subscription for a user.
+    
+    Args:
+        user_id: The user's ID
+        plan_id: The plan ID (e.g., 'basic', 'pro')
+        payment_method_id: The Stripe payment method ID
+        interval: The billing interval ('monthly' or 'yearly')
+        trial_days: Optional number of trial days
+        coupon: Optional coupon code
+        metadata: Optional metadata for the subscription
+        
+    Returns:
+        Dict with subscription information
+    """
+    try:
+        # Validate plan and interval
+        price_info = validate_plan_and_interval(plan_id, interval)
+        price_id = price_info["price_id"]
+        
+        # Create metadata if not provided
+        if metadata is None:
+            metadata = {}
+        
+        # Add standard metadata
+        metadata.update({
+            "user_id": user_id,
+            "plan_id": plan_id,
+            "interval": interval,
+            "source": "api"
+        })
+        
+        # Create the subscription
+        subscription = await create_stripe_subscription(
+            user_id=user_id,
+            payment_method_id=payment_method_id,
+            price_id=price_id,
+            trial_days=trial_days,
+            coupon=coupon,
+            metadata=metadata
+        )
+        
+        # Format the response
+        return {
+            "subscription_id": subscription.id,
+            "customer": subscription.customer,
+            "status": subscription.status,
+            "current_period_end": subscription.current_period_end,
+            "plan": plan_id,
+            "interval": interval
+        }
+    except Exception as e:
+        log_and_raise(f"Failed to create subscription for user {user_id}", exc=e)
+
+async def cancel_subscription(
+    user_id: str,
+    cancel_at_period_end: bool = True,
+    proration_behavior: Optional[str] = None,
+    cancellation_reason: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Cancel a subscription for a user.
+    
+    Args:
+        user_id: The user's ID
+        cancel_at_period_end: Whether to cancel at the end of the current period
+        proration_behavior: How to handle prorations
+        cancellation_reason: Optional reason for cancellation
+        
+    Returns:
+        Dict with cancellation information
+    """
+    try:
+        subscription = await cancel_stripe_subscription(
+            user_id=user_id,
+            cancel_at_period_end=cancel_at_period_end,
+            proration_behavior=proration_behavior,
+            cancellation_reason=cancellation_reason
+        )
+        
+        # Format the response
+        return {
+            "subscription_id": subscription.id,
+            "status": subscription.status,
+            "cancel_at_period_end": subscription.cancel_at_period_end,
+            "canceled_at": getattr(subscription, "canceled_at", None),
+            "current_period_end": subscription.current_period_end
+        }
+    except Exception as e:
+        log_and_raise(f"Failed to cancel subscription for user {user_id}", exc=e)
+
+async def update_payment_method(user_id: str, payment_method_id: str) -> Dict[str, Any]:
+    """
+    Update the payment method for a user's subscription.
+    
+    Args:
+        user_id: The user's ID
+        payment_method_id: The Stripe payment method ID
+        
+    Returns:
+        Dict with payment method information
+    """
+    try:
+        payment_method = await update_stripe_payment_method(user_id, payment_method_id)
+        
+        # Format the response
+        return {
+            "payment_method_id": payment_method.id,
+            "customer": payment_method.customer,
+            "card": {
+                "brand": payment_method.card.brand,
+                "last4": payment_method.card.last4,
+                "exp_month": payment_method.card.exp_month,
+                "exp_year": payment_method.card.exp_year
+            }
+        }
+    except Exception as e:
+        log_and_raise(f"Failed to update payment method for user {user_id}", exc=e)
+
+async def update_quantity(user_id: str, quantity: int) -> Dict[str, Any]:
+    """
+    Update the quantity for a user's subscription.
+    
+    Args:
+        user_id: The user's ID
+        quantity: The new quantity
+        
+    Returns:
+        Dict with updated subscription information
+    """
+    try:
+        if quantity < 1:
+            log_and_raise("Quantity must be at least 1", status_code=400)
+            
+        subscription = await update_stripe_quantity(user_id, quantity)
+        
+        # Format the response
+        return {
+            "subscription_id": subscription.id,
+            "quantity": quantity,
+            "status": subscription.status,
+            "current_period_end": subscription.current_period_end
+        }
+    except Exception as e:
+        log_and_raise(f"Failed to update quantity for user {user_id}", exc=e)
+
+async def get_subscription_status(user_id: str) -> Dict[str, Any]:
+    """
+    Get the subscription status for a user.
+    
+    Args:
+        user_id: The user's ID
+        
+    Returns:
+        Dict with subscription status information
+    """
+    try:
+        return await get_stripe_subscription_status(user_id)
+    except Exception as e:
+        log_and_raise(f"Failed to get subscription status for user {user_id}", exc=e)
+
+# Payment operations
+async def create_payment_link(
+    user_id: str, 
+    plan_id: str, 
+    success_url: str, 
+    cancel_url: str
+) -> Dict[str, Any]:
+    """
+    Create a payment link for a user.
+    
+    Args:
+        user_id: The user's ID
+        plan_id: The plan ID or price ID
+        success_url: URL to redirect to on successful payment
+        cancel_url: URL to redirect to if payment is cancelled
+        
+    Returns:
+        Dict with payment link information
+    """
+    try:
+        return create_stripe_payment_link(user_id, plan_id, success_url, cancel_url)
+    except Exception as e:
+        log_and_raise(f"Failed to create payment link for user {user_id}", exc=e)
+
+async def handle_webhook_event(event: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Handle a Stripe webhook event.
+    
+    Args:
+        event: The Stripe webhook event
+        
+    Returns:
+        Dict with result of handling the event
+    """
+    try:
+        event_type = event.get("type")
+        
+        # Handle payment-related events
+        if event_type.startswith(("checkout.", "invoice.", "payment_intent.")):
+            return await handle_stripe_payment_webhook(event)
+        
+        # Handle other events
+        return {"success": True, "message": f"Event {event_type} received but not processed"}
+    except Exception as e:
+        log_and_raise(f"Failed to handle webhook event: {event.get('type')}", exc=e)
+
+# Usage operations
+async def report_usage(
+    user_id: str, 
+    quantity: int = 1, 
+    meter_name: str = "api_requests",
+    timestamp: Optional[int] = None,
+    rate_limiter = None
+) -> Dict[str, Any]:
+    """
+    Report usage for a user's subscription.
+    
+    Args:
+        user_id: The user's ID
+        quantity: The quantity to report
+        meter_name: The name of the meter to report usage for
+        timestamp: Optional timestamp for the usage
+        rate_limiter: Optional rate limiter instance
+        
+    Returns:
+        Dict with usage reporting information
+    """
+    try:
+        # If rate limiter is provided, check rate limit first
+        if rate_limiter:
+            rate_limit_key = f"{user_id}:{meter_name}"
+            route = "/api"
+            
+            is_allowed, retry_after, remaining = await rate_limiter.check_rate_limit(
+                rate_limit_key, route
+            )
+            
+            if not is_allowed:
+                return {
+                    "success": False,
+                    "error": f"Rate limit exceeded. Try again in {retry_after} seconds.",
+                    "retry_after": retry_after,
+                    "remaining": remaining
+                }
+            
+            # If using rate limiter, only report additional usage if quantity > 1
+            if quantity > 1:
+                additional_quantity = quantity - 1
+                await report_stripe_usage(user_id, meter_name, additional_quantity, timestamp)
+                
+            return {
+                "success": True,
+                "message": f"Usage reported successfully: {quantity} units",
+                "quantity": quantity,
+                "remaining": remaining
+            }
+        
+        # If no rate limiter, report usage directly
+        result = await report_stripe_usage(user_id, meter_name, quantity, timestamp)
+        
+        if not result.get("success"):
+            return result
+            
+        return {
+            "success": True,
+            "message": f"Usage reported successfully: {quantity} units",
+            "quantity": quantity,
+            "usage_record_id": result.get("usage_record_id")
+        }
+    except Exception as e:
+        log_and_raise(f"Failed to report usage for user {user_id}", exc=e)
+
+async def get_usage_summary(user_id: str, meter_name: str = "api_requests") -> Dict[str, Any]:
+    """
+    Get usage summary for a user.
+    
+    Args:
+        user_id: The user's ID
+        meter_name: The name of the meter to get usage for
+        
+    Returns:
+        Dict with usage summary information
+    """
+    try:
+        return await get_stripe_usage_summary(user_id, meter_name)
+    except Exception as e:
+        log_and_raise(f"Failed to get usage summary for user {user_id}", exc=e)
+
+async def check_rate_limit(user_id: str, rate_limiter, route: str = None) -> Dict[str, Any]:
+    """
+    Check rate limit for a user.
+    
+    Args:
+        user_id: The user's ID
+        rate_limiter: The rate limiter instance
+        route: Optional route name
+        
+    Returns:
+        Dict with rate limit information
+    """
+    try:
+        return await check_stripe_rate_limit(user_id, rate_limiter, route)
+    except Exception as e:
+        log_and_raise(f"Failed to check rate limit for user {user_id}", exc=e)
+
+# Plan operations
+def list_plans() -> Dict[str, Dict[str, Any]]:
+    """
+    List all available subscription plans.
+    
+    Returns:
+        Dict with plan information
+    """
+    try:
+        plans_response = {}
+        
+        for plan_id, plan_details in PRICE_CONFIG.items():
+            # Get monthly plan details
+            if "monthly" in plan_details:
+                monthly = plan_details["monthly"]
+                
+                # Add plan to response
+                plans_response[plan_id] = {
+                    "name": plan_id.capitalize(),
+                    "price_id": monthly["price_id"],
+                    "product_id": monthly["product_id"],
+                    "amount": monthly["amount"],
+                    "currency": monthly["currency"],
+                    "interval": monthly["interval"]
+                }
+                
+                # Add features based on plan type
+                if plan_id == "basic":
+                    plans_response[plan_id]["features"] = [
+                        "1,000 requests/month", 
+                        "Basic support",
+                        "All content tools"
+                    ]
+                elif plan_id == "pro":
+                    plans_response[plan_id]["features"] = [
+                        "5,000 requests/month", 
+                        "Priority support", 
+                        "API access",
+                        "Advanced analytics"
+                    ]
+        
+        return plans_response
+    except Exception as e:
+        log_and_raise("Failed to list plans", exc=e)
