@@ -258,8 +258,8 @@ async def get_status_route(user_id: str, response: Response):
         SubscriptionStatus with subscription details
     """
     try:
-        # Call service layer to get subscription status
-        status_data = await get_subscription_status(user_id)
+        # Call service layer to get subscription status - it's now synchronous, so don't use await
+        status_data = get_subscription_status(user_id)
         return status_data
     except HTTPException as e:
         # Pass through HTTP exceptions from service layer

@@ -52,12 +52,13 @@ async def create_customer(user_id: str, email: str):
 # Re-export webhook handler
 # handle_webhook_event
 
-async def get_subscription_status(user_id: str):
+def get_subscription_status(user_id: str):
     """
     Get current subscription status and quotas for a user.
     """
     try:
-        subscription_data = await get_subscription_from_db(user_id)
+        # get_subscription_from_db is a synchronous function
+        subscription_data = get_subscription_from_db(user_id)
         tier = "free"
         status = "inactive"
         current_period_end = None
@@ -78,7 +79,8 @@ async def get_subscription_status(user_id: str):
                         if (subscription.current_period_end != subscription_data.get("currentPeriodEnd") or 
                             subscription.cancel_at_period_end != subscription_data.get("cancelAtPeriodEnd") or
                             status != subscription_data.get("status")):
-                            await update_subscription_in_db(stripe_subscription_id, {
+                            # update_subscription_in_db is synchronous
+                            update_subscription_in_db(stripe_subscription_id, {
                                 "status": status,
                                 "current_period_end": subscription.current_period_end,
                                 "cancel_at_period_end": subscription.cancel_at_period_end

@@ -83,7 +83,9 @@ origins = [
     "https://content-backend-216038426364.us-central1.run.app",
     "http://content-backend-216038426364.us-central1.run.app",
     "content-backend-216038426364.us-central1.run.app",
-    "https://backend.hicontent.co", "http://backend.hicontent.co", "backend.hicontent.co"
+    "https://backend.hicontent.co", "http://backend.hicontent.co", "backend.hicontent.co",
+    # Allow all origins in development mode for easier testing
+    "*"
 ]
 
 is_production = os.getenv("ENVIRONMENT", "development").lower() == "production"

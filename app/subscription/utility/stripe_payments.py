@@ -62,7 +62,6 @@ def create_payment_link(user_id: str, plan_id: str, success_url: str, cancel_url
             payment_method_types=["card"],
             line_items=[{
                 "price": price_id,
-                "quantity": 1
             }],
             mode="subscription",
             success_url=success_url,

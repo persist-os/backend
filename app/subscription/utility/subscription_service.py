@@ -222,7 +222,7 @@ async def update_quantity(user_id: str, quantity: int) -> Dict[str, Any]:
     except Exception as e:
         log_and_raise(f"Failed to update quantity for user {user_id}", exc=e)
 
-async def get_subscription_status(user_id: str) -> Dict[str, Any]:
+def get_subscription_status(user_id: str) -> Dict[str, Any]:
     """
     Get the subscription status for a user.
     
@@ -233,7 +233,8 @@ async def get_subscription_status(user_id: str) -> Dict[str, Any]:
         Dict with subscription status information
     """
     try:
-        return await get_stripe_subscription_status(user_id)
+        # get_stripe_subscription_status is a synchronous function
+        return get_stripe_subscription_status(user_id)
     except Exception as e:
         log_and_raise(f"Failed to get subscription status for user {user_id}", exc=e)
 
