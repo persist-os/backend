@@ -7,7 +7,18 @@ from .api import (
     save_instagram_token,
     get_instagram_token,
     get_youtube_token,
-    users as convex_users,
+    create_user,
+    update_user,
+    get_user_by_id,
+    get_user_by_email,
+    list_users,
+    get_instagram_tokens,
+    save_gmail_token,
+    get_gmail_token,
+    store_gmail_profile,
+    store_all_gmail_data,
+    create_conversation,
+    add_message_to_conversation,
 )
 from .api.youtube_convex import store_video_analysis
 from app.config import CONVEX_HTTP_URL
@@ -222,15 +233,9 @@ class ConvexToolkit(Toolkit):
         parsed = self.response_handler.parse_response(response)
         return parsed.to_agent_string()
 
-    def save_instagram_token(
-        self,
-        user_id: str,
-        instagram_id: str,
-        username: str,
-        access_token: str,
-        refresh_token: str,
-    ) -> str:
-        response = save_instagram_token(
+    async def save_instagram_token(self, user_id: str, instagram_id: str, username: str, access_token: str, refresh_token: str) -> str:
+        """Save Instagram OAuth tokens to Convex."""
+        response = await save_instagram_token(
             user_id=user_id,
             instagram_id=instagram_id,
             username=username,
@@ -239,37 +244,14 @@ class ConvexToolkit(Toolkit):
         )
         return self.process_response(response)
 
-    def get_instagram_token(
-        self,
-        user_id: str,
-    ) -> str:
-        response = get_instagram_token(
-            user_id=user_id,
-        )
+    async def get_instagram_token(self, user_id: str) -> str:
+        """Get Instagram OAuth tokens from Convex."""
+        response = await get_instagram_token(user_id=user_id)
         return self.process_response(response)
 
-    def save_youtube_token(
-        self,
-        user_id: str,
-        youtube_id: str,
-        username: str,
-        access_token: str,
-        refresh_token: str,
-    ) -> str:
-        """
-        Save YouTube OAuth tokens to Convex.
-        
-        Args:
-            user_id (str): The user's ID in our system
-            youtube_id (str): The YouTube channel ID
-            username (str): The YouTube channel name
-            access_token (str): The OAuth access token
-            refresh_token (str): The OAuth refresh token
-            
-        Returns:
-            str: Response from Convex as a formatted string
-        """
-        response = save_youtube_token(
+    async def save_youtube_token(self, user_id: str, youtube_id: str, username: str, access_token: str, refresh_token: str) -> str:
+        """Save YouTube OAuth tokens to Convex."""
+        response = await store_youtube_token(
             user_id=user_id,
             youtube_id=youtube_id,
             username=username,
@@ -278,58 +260,45 @@ class ConvexToolkit(Toolkit):
         )
         return self.process_response(response)
 
-    def get_youtube_token(
-        self,
-        user_id: str,
-    ) -> str:
-        """
-        Get YouTube OAuth tokens from Convex.
-        
-        Args:
-            user_id (str): The user's ID in our system
-            
-        Returns:
-            str: Response containing the tokens as a formatted string
-        """
-        response = get_youtube_token(
-            user_id=user_id,
-        )
+    async def get_youtube_token(self, user_id: str) -> str:
+        """Get YouTube OAuth tokens from Convex."""
+        response = await get_youtube_token(user_id=user_id)
         return self.process_response(response)
 
     # --- User Management Functions ---
-    def list_users(self) -> str:
+    async def list_users(self) -> str:
         """
         List all users from the Convex backend.
         """
-        response = convex_users.list_users()
+        response = await list_users()
         return self.process_response(response)
 
     async def get_user_by_id(self, user_id: str) -> str:
         """
         Get a user by their ID from the Convex backend.
         """
-        response = await convex_users.get_user_by_id(user_id)
+        response = await get_user_by_id(user_id)
         return self.process_response(response)
 
-    def get_user_by_email(self, email: str) -> str:
+    async def get_user_by_email(self, email: str) -> str:
         """
         Get a user by their email from the Convex backend.
         """
-        response = convex_users.get_user_by_email(email)
+        response = await get_user_by_email(email)
         return self.process_response(response)
 
-    def create_user(self, name: str, email: str, image: Optional[str] = None, user_id: Optional[str] = None) -> str:
+    async def create_user(self, name: str, email: str, image: Optional[str] = None, user_id: Optional[str] = None) -> str:
         """
         Create a new user in the Convex backend.
         """
-        response = convex_users.create_user(name=name, email=email, image=image, user_id=user_id)
+        response = await create_user(name=name, email=email, image=image, user_id=user_id)
         return self.process_response(response)
 
-    def update_user(self, user_id: str, name: Optional[str] = None, email: Optional[str] = None, image: Optional[str] = None) -> str:
+    async def update_user(self, user_id: str, name: Optional[str] = None, email: Optional[str] = None, image: Optional[str] = None) -> str:
         """
         Update a user's information in the Convex backend.
         """
-        response = convex_users.update_user(user_id=user_id, name=name, email=email, image=image)
+        response = await update_user(user_id=user_id, name=name, email=email, image=image)
         return self.process_response(response)
 
     def store_video_analysis(self, user_id: str, video_id: str, analysis_data: dict) -> str:

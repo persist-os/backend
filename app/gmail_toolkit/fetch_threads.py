@@ -7,7 +7,7 @@ from googleapiclient.errors import HttpError
 from agno.utils.log import logger
 from app.gmail_toolkit.credentials import get_gmail_credentials
 
-def fetch_threads(
+async def fetch_threads(
     user_id: str,
     max_results: int = 10,
     label_ids: Optional[List[str]] = None,
@@ -18,7 +18,7 @@ def fetch_threads(
     Returns a list of threads with thread_id, message_count, and messages (id, subject, from, snippet, label_ids).
     """
     try:
-        credentials = get_gmail_credentials(user_id)
+        credentials = await get_gmail_credentials(user_id)
         service = build('gmail', 'v1', credentials=credentials)
         request = service.users().threads().list(
             userId='me',

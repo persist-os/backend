@@ -15,12 +15,20 @@ from app.convex_toolkit.api.insta_convex import get_instagram_tokens
 
 logger = logging.getLogger(__name__)
 
-async def run_agent(agent_type: str, media_id: str = None) -> Dict[str, Any]:
-    """Runs the specified Instagram agent with the given data."""
+async def run_agent(agent_type: str, access_token: str, media_id: str = None) -> Dict[str, Any]:
+    """
+    Runs the specified Instagram agent with the given data and access token.
+    Args:
+        agent_type: The type of agent to run ("user", "comments", "media")
+        access_token: The user's Instagram access token
+        media_id: Optional media ID for comments/media agents
+    Returns:
+        Analysis result as a dictionary
+    """
     try:
         if agent_type == "user":
-            user_data = await fetch_user_data()
-            media_data = await fetch_media_data()
+            user_data = await fetch_user_data(access_token)
+            media_data = await fetch_media_data(access_token)
             agent_input = f"""Analyze the Instagram user based on the provided data.\nUser Data: {user_data}\nPlease perform a comprehensive analysis following the JSON format specified in your instructions."""
             analysis_result = instagram_user_agent.run(agent_input, stream=False)
         elif agent_type == "comments":
@@ -29,11 +37,11 @@ async def run_agent(agent_type: str, media_id: str = None) -> Dict[str, Any]:
                 comments = load_comments_from_file("app/agents/ig_comments.txt")
                 agent_input = f"""Analyze the Instagram comments based on the provided data.\nComments: {comments}\n\nPlease perform a comprehensive analysis following the JSON format specified in your instructions."""
             else:
-                comments = await fetch_comments_for_media(media_id)
+                comments = await fetch_comments_for_media(media_id, access_token)
                 agent_input = f"""Analyze the Instagram comments based on the provided data.\nComments: {comments}\n\nPlease perform a comprehensive analysis following the JSON format specified in your instructions."""
             analysis_result = instagram_comments_agent.run(agent_input, stream=False)
         elif agent_type == "media":
-            media_data = await fetch_media_data()
+            media_data = await fetch_media_data(access_token)
             agent_input = f"""Analyze the Instagram media data based on the provided data.\nMedia Data: {media_data}\n\nPlease perform a comprehensive analysis following the JSON format specified in your instructions."""
             analysis_result = instagram_media_agent.run(agent_input, stream=False)
         else:

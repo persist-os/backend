@@ -31,5 +31,7 @@ youtube_agent = Agent(
     ),
     description=prompts["description"],
     instructions=prompts["instructions"],
-    add_datetime_to_instructions=True
+    add_datetime_to_instructions=True,
+    response_model=YouTubeAnalysisResponse,
+    parse_response=True
 )

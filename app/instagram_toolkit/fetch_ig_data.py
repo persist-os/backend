@@ -9,26 +9,18 @@ logger = logging.getLogger(__name__)
 # Instagram Graph API base URL
 INSTAGRAM_API_BASE = "https://graph.instagram.com"
 
-async def fetch_ig_data(endpoint: str, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Fetch data from Instagram Graph API using a long-lived access token.
-    
-    Args:
-        endpoint: The API endpoint to call
-        params: Query parameters to include in the request
-        
-    Returns:
-        Dict containing the API response or error information
-        
-    Raises:
-        Exception: If the API request fails
+async def fetch_ig_data(endpoint: str, params: Dict[str, Any], access_token: str) -> Dict[str, Any]:
     """
-    access_token = os.environ.get("INSTAGRAM_ACCESS_TOKEN")
+    Fetch data from Instagram Graph API using the provided access token.
+    Args:
+        endpoint: Instagram Graph API endpoint (e.g., 'me', 'me/media')
+        params: Query parameters for the API call
+        access_token: The user's Instagram access token
+    Returns:
+        The JSON response from the API as a dictionary.
+    """
     if not access_token:
-        error_msg = "INSTAGRAM_ACCESS_TOKEN not set in environment variables!"
-        logger.error(error_msg)
-        raise RuntimeError(error_msg)
-    
-    # Add access token to parameters
+        raise RuntimeError("Access token must be provided to fetch_ig_data!")
     params["access_token"] = access_token
     
     # Log the request (without the access token for security)

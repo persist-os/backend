@@ -8,7 +8,7 @@ import os
 import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete
 from app.docs_config import setup_docs
 
 # Configure logging at the start
@@ -149,6 +149,7 @@ app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
 app.include_router(instagram.router)
 app.include_router(instagram_analysis.router, prefix="/api/v1", tags=["Instagram"])
 app.include_router(instagram_oauth_callback.router)
+app.include_router(instagram_delete.router)
 
 app.include_router(youtube.router)
 app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["Youtube"])
