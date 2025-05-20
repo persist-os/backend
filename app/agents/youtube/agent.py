@@ -7,7 +7,6 @@ from agno.agent import Agent
 from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.models.youtube_models import YouTubeAnalysisResponse
-from app.agents.youtube.utils import load_youtube_prompts
 from app.agents.gemini_flash_utils import get_gemini_flash_client
 from app.utility import load_prompts
 
@@ -32,5 +31,7 @@ youtube_agent = Agent(
     ),
     description=prompts["description"],
     instructions=prompts["instructions"],
-    add_datetime_to_instructions=True
+    add_datetime_to_instructions=True,
+    response_model=YouTubeAnalysisResponse,
+    parse_response=True
 )

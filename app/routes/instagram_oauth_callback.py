@@ -5,8 +5,8 @@ import base64
 import json
 from typing import Dict, Any, Optional
 from app.instagram_toolkit.instagram_api import exchange_code_for_token
-from app.convex_toolkit.api.insta_convex import update_instagram_token
-from app.instagram_toolkit.channel import fetch_instagram_profile
+from app.convex_toolkit.api.insta_convex import update_instagram_token, store_instagram_profile_data
+from app.instagram_toolkit.fetch_user_data import fetch_user_data
 from app.utility.task_enqueue import enqueue_task
 from app.config import (
     INSTAGRAM_CLIENT_ID,
@@ -83,8 +83,9 @@ async def instagram_oauth_callback(
         scope = token_result.get("scope", "").split(" ") if isinstance(token_result.get("scope"), str) else []
         refresh_token = token_result.get("refresh_token", "")
         
-        token_store_result = update_instagram_token(
+        token_store_result = await update_instagram_token(
             user_id=user_id,
+            instagram_id=user_instagram_id,
             access_token=access_token,
             refresh_token=refresh_token,
             expires_at=expires_at or 0,
@@ -98,27 +99,25 @@ async def instagram_oauth_callback(
         logger.info(f"Successfully stored Instagram token for user_id={user_id}")
         
         # 3. Fetch basic profile data
-        credentials = {"access_token": access_token}
-        profile_data = await fetch_instagram_profile(credentials)
-        
-        # 4. Store profile data
-        user_profile = profile_data.get("user", {})
+        profile_data = await fetch_user_data(access_token)
 
-        # TODO: Store profile data in Convex for quick reference
-
-        # 5. Prepare credentials dict for background task
-        creds_dict = {
-            "access_token": access_token,
-            "user_id": user_instagram_id,
-            "expires_at": expires_at
-        }
+        # Store profile data in Convex for quick reference (new contract)
+        profile_store_result = await store_instagram_profile_data(
+            user_id=user_id,
+            instagram_id=user_instagram_id,
+            profile_data=profile_data,
+            username=profile_data.get("username")
+        )
+        if not profile_store_result.get("success", False):
+            logger.error(f"Failed to store Instagram profile: {profile_store_result.get('error')}")
+        else:
+            logger.info(f"Successfully stored Instagram profile for user_id={user_id}")
         
         # 6. Enqueue background task for full data collection
         logger.info(f"Enqueuing Instagram background task for user_id={user_id}")
-        
+
         enqueue_result = enqueue_task(
             user_id=user_id,
-            credentials=creds_dict,
             platform="instagram"
         )
         

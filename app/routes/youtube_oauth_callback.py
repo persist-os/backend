@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Request, HTTPException
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 import logging
 from typing import Any, Dict
@@ -14,6 +15,7 @@ from googleapiclient.discovery import build
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.credentials import Credentials
 import base64, json
+from app.config import FRONTEND_URL
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -74,7 +76,7 @@ async def youtube_oauth_callback(
             return {"success": False, "error": "No channel found"}
         # 4. Store tokens in Convex
         expires_at = int(credentials.expiry.timestamp()) if hasattr(credentials.expiry, 'timestamp') else int(credentials.expiry)
-        token_result = store_youtube_token(
+        token_result = await store_youtube_token(
             user_id=user_id,
             access_token=credentials.token,
             refresh_token=credentials.refresh_token,
@@ -87,7 +89,7 @@ async def youtube_oauth_callback(
             return {"success": False, "error": f"Failed to store YouTube token: {token_result.get('error')}"}
         logger.info("Successfully stored YouTube token for user_id=%s", user_id)
         # 5. Store channel data in Convex
-        channel_result = store_youtube_channel_data(
+        channel_result = await store_youtube_channel_data(
             user_id=user_id,
             channel_data=channel
         )
@@ -112,7 +114,7 @@ async def youtube_oauth_callback(
         }
         # 7. Enqueue background task with logging
         logger.info(f"Enqueuing YouTube background task for user_id={user_id} with credentials keys: {list(creds_dict.keys())}")
-        enqueue_result = enqueue_task(user_id=user_id, credentials=creds_dict, platform="youtube")
+        enqueue_result = enqueue_task(user_id=user_id, platform="youtube")
         # Log the result in detail (task name/id if available)
         task_name = getattr(enqueue_result, 'name', None)
         logger.info(f"Enqueue result: {enqueue_result!r}")
@@ -122,7 +124,9 @@ async def youtube_oauth_callback(
             logger.warning("Cloud Task enqueued, but no task name found in response.")
         # Successfully stored tokens and channel data, return success
         logger.info("OAuth flow and enqueue completed successfully for user_id=%s", user_id)
-        return {"success": True, "enqueue_result": str(enqueue_result), "task_name": task_name}
+        # Redirect to frontend/settings on success
+        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
+        return RedirectResponse(url=redirect_url, status_code=302)
     except Exception as e:
         # Use user_id if available, else log without
         if 'user_id' in locals():

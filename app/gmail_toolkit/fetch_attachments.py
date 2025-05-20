@@ -7,7 +7,7 @@ from googleapiclient.errors import HttpError
 from agno.utils.log import logger
 from app.gmail_toolkit.credentials import get_gmail_credentials
 
-def fetch_attachments(
+async def fetch_attachments(
     user_id: str,
     message_id: str,
     attachment_id: Optional[str] = None,
@@ -17,7 +17,7 @@ def fetch_attachments(
     Returns a list of dicts with filename, mime_type, size, and attachment_id.
     """
     try:
-        credentials = get_gmail_credentials(user_id)
+        credentials = await get_gmail_credentials(user_id)
         service = build('gmail', 'v1', credentials=credentials)
         msg = service.users().messages().get(
             userId='me',

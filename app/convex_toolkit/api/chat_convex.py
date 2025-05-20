@@ -15,9 +15,8 @@ async def create_conversation(user_id: str, title: str, messages: list) -> Dict[
     Returns:
         Dict[str, Any]: The created conversation data
     """
-    # Since call_convex_api is synchronous but we're in an async context,
-    # run it in a thread pool to avoid blocking
-    result = await asyncio.to_thread(call_convex_api,
+    # Call the Convex API asynchronously
+    result = await call_convex_api(
         path=f"api/users/{user_id}/create_conversation",
         method="POST",
         args={
@@ -46,9 +45,8 @@ async def add_message_to_conversation(
     Returns:
         Dict[str, Any]: The updated conversation data
     """
-    # Since call_convex_api is synchronous but we're in an async context,
-    # run it in a thread pool to avoid blocking
-    result = await asyncio.to_thread(call_convex_api,
+    # Call the Convex API asynchronously
+    result = await call_convex_api(
         path=f"api/users/{user_id}/add_message_to_conversation",
         method="POST",
         args={

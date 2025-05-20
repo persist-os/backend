@@ -5,7 +5,7 @@ from .base import format_api_response, call_convex_api
 
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
-def save_gmail_token(
+async def save_gmail_token(
     user_id: str,
     access_token: str,
     refresh_token: str,
@@ -38,13 +38,18 @@ def save_gmail_token(
     }
     
     try:
-        response = call_convex_api(path, method="POST", args=args)
+        response = await call_convex_api(path, method="POST", args=args)
+        if not response or not isinstance(response, dict):
+            return format_api_response(False, error="No response or invalid response from Convex API")
+        # Ensure error key is present if success is False
+        if not response.get("success", True) and "error" not in response:
+            response["error"] = "Unknown error from Convex API"
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
 
-def get_gmail_token(
+async def get_gmail_token(
     user_id: str,
 ) -> Dict[str, Any]:
     """
@@ -60,7 +65,7 @@ def get_gmail_token(
     path = f"/api/users/{user_id}/gmail/tokens"
     try:
         # Make the API call
-        response = call_convex_api(path, method="GET", args=None)
+        response = await call_convex_api(path, method="GET", args=None)
         
         # Log the complete raw response for debugging
         import logging
@@ -75,7 +80,7 @@ def get_gmail_token(
         logger.error(f"EXCEPTION in get_gmail_token for user_id={user_id}: {error_msg}")
         return format_api_response(False, error=error_msg)
 
-def store_gmail_profile(
+async def store_gmail_profile(
     user_id: str,
     email: str,
     messages_total: int = None,
@@ -122,13 +127,18 @@ def store_gmail_profile(
     }
     
     try:
-        response = call_convex_api(path, method="POST", args=args)
+        response = await call_convex_api(path, method="POST", args=args)
+        if not response or not isinstance(response, dict):
+            return format_api_response(False, error="No response or invalid response from Convex API")
+        # Ensure error key is present if success is False
+        if not response.get("success", True) and "error" not in response:
+            response["error"] = "Unknown error from Convex API"
         return response
     except Exception as e:
         error_msg = f"Error storing Gmail profile data: {str(e)}"
         return format_api_response(False, error=error_msg)
 
-def store_all_gmail_data(
+async def store_all_gmail_data(
     user_id: str,
     account: Dict[str, Any],
     messages: list,
@@ -309,7 +319,12 @@ def store_all_gmail_data(
 
     try:
         logger.info(f"Sending full Gmail profile to Convex for user_id={user_id}, email={email}")
-        response = call_convex_api(path, method="POST", args=args)
+        response = await call_convex_api(path, method="POST", args=args)
+        if not response or not isinstance(response, dict):
+            return format_api_response(False, error="No response or invalid response from Convex API")
+        # Ensure error key is present if success is False
+        if not response.get("success", True) and "error" not in response:
+            response["error"] = "Unknown error from Convex API"
         return response
     except Exception as e:
         error_msg = f"Error storing Gmail full profile: {str(e)}"
