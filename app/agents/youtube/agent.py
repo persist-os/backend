@@ -8,7 +8,7 @@ from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.models.youtube_models import YouTubeAnalysisResponse
 from app.agents.gemini_flash_utils import get_gemini_flash_client
-from app.utility import load_prompts
+from app.utility.util_functions import load_prompts
 
 # Load prompt templates for agent description and instructions
 prompts = load_prompts(type="youtube")
