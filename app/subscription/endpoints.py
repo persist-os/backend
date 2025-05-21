@@ -9,7 +9,7 @@ from datetime import datetime
 from app.subscription.utility.subscription_models import (
     CreateCustomerRequest, CreateSubscriptionRequest, CreatePlanRequest,
     CancelSubscriptionRequest, UpdatePaymentMethodRequest, UpdateQuantityRequest,
-    CreatePaymentLinkRequest, ReportUsageRequest, UsageSummaryResponse,
+    CreateCheckoutSessionRequest, ReportUsageRequest, UsageSummaryResponse,
     SubscriptionResponse, SubscriptionStatus, RateLimitResponse
 )
 
@@ -17,7 +17,7 @@ from app.subscription.utility.subscription_models import (
 from app.subscription.utility.subscription_service import (
     create_customer, create_subscription, cancel_subscription,
     update_payment_method, update_quantity, get_subscription_status,
-    create_payment_link, handle_webhook_event, report_usage,
+    create_checkout_session, handle_webhook_event, report_usage,
     get_usage_summary, check_rate_limit, list_plans
 )
 
@@ -283,40 +283,40 @@ async def get_status_route(user_id: str, response: Response):
             "current_period_end": None
         }
 
-@router.post("/payment-link", response_model=SubscriptionResponse, status_code=status.HTTP_201_CREATED)
-async def create_payment_link_route(req: CreatePaymentLinkRequest, response: Response):
-    """Create a Stripe Checkout Session payment link
-    
-    This endpoint creates a payment link for a user to subscribe to a plan.
-    It returns a URL that can be used to redirect the user to the Stripe Checkout page.
+@router.post("/checkout-session", response_model=SubscriptionResponse, status_code=status.HTTP_201_CREATED)
+async def create_checkout_session_route(req: CreateCheckoutSessionRequest, response: Response):
     """
-    logger.error("!!! INSIDE CREATE_PAYMENT_LINK_ROUTE !!!")
-    logger.error(f"Request data: user_id={req.user_id}, price_id={req.price_id}")
+    Create a Stripe Checkout Session for subscription payment (embedded UI).
+
+    This endpoint creates an embedded Checkout Session for a user to subscribe to a plan.
+    It returns a client_secret and session_id, which the client uses to mount the embedded Checkout UI.
+    """
+    logger.info(f"[CheckoutSession] Incoming request: user_id={req.user_id}, price_id={req.price_id}")
     try:
-        # Call service layer to create payment link
-        logger.error(f"About to call create_payment_link with: user_id={req.user_id}, plan_id={req.price_id}")
-        payment_link_data = await create_payment_link(
+        # For compatibility, price_id is passed as plan_id to the service layer
+        logger.info(f"[CheckoutSession] Calling create_checkout_session with user_id={req.user_id}, plan_id={req.price_id} (price_id)")
+        session_data = await create_checkout_session(
             user_id=req.user_id,
-            plan_id=req.price_id,  # Using price_id as plan_id for backward compatibility
+            email=req.email,
+            name=req.name,
+            plan_id=req.price_id,  # price_id is used as plan_id for compatibility; see service logic
             success_url=req.success_url,
             cancel_url=req.cancel_url
         )
-        
         return {
             "success": True,
-            "message": "Payment link created successfully",
-            "data": payment_link_data
+            "message": "Embedded Checkout Session created successfully",
+            "data": session_data
         }
     except HTTPException as e:
-        # Pass through HTTP exceptions from service layer
+        logger.warning(f"[CheckoutSession] HTTPException: {e.detail}")
         response.status_code = e.status_code
         return {
             "success": False,
             "error": e.detail
         }
     except Exception as e:
-        # Log unexpected errors
-        logger.error(f"Unexpected error creating payment link: {str(e)}")
+        logger.error(f"[CheckoutSession] Unexpected error: {str(e)}")
         response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
         return {
             "success": False,

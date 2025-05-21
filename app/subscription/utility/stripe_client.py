@@ -25,7 +25,7 @@ from app.subscription.utility.stripe_usage import (
 
 # Import from stripe_payments
 from app.subscription.utility.stripe_payments import (
-    create_payment_link,
+    create_checkout_session,
     handle_payment_webhook as handle_webhook_event
 )
 

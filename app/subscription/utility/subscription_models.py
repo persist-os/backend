@@ -127,31 +127,6 @@ class UpdateQuantityRequest(BaseModel):
         return v
 
 
-class CreatePaymentLinkRequest(BaseModel):
-    """Request model for creating a payment link"""
-    user_id: str = Field(..., description="User ID in the system")
-    price_id: str = Field(..., description="Stripe price ID")
-    success_url: str = Field(..., description="URL to redirect on successful payment")
-    cancel_url: str = Field(..., description="URL to redirect on canceled payment")
-    
-    @validator('price_id')
-    def validate_price_id(cls, v):
-        # Validate against known price IDs
-        valid_price_ids = [
-            # Current active price IDs
-            "price_1RQBV6HUK9gLy34mb2C8iEEo",  # Basic Monthly
-            "price_1RQBUHHUK9gLy34mIA9wgROw",  # Pro Monthly
-            "price_1RQC9DHUK9gLy34mhxT9KX5v",  # Basic Yearly
-            "price_1RQC8dHUK9gLy34meYG89caI",  # Pro Yearly
-            # Legacy price IDs (kept for backward compatibility)
-            "price_1RPSD8HUK9gLy34mXfLOgdgB",  # Basic plan (inactive)
-            "price_1RPSDCHUK9gLy34mNjjBT53L"   # Pro plan (inactive)
-        ]
-        if v not in valid_price_ids:
-            raise ValueError(f"Invalid price ID. Must be one of: {', '.join(valid_price_ids)}")
-        return v
-
-
 class ReportUsageRequest(BaseModel):
     """Request model for reporting usage"""
     user_id: str = Field(..., description="User ID in the system")
@@ -215,3 +190,14 @@ class SubscriptionStatus(BaseModel):
     quotas: Dict[str, Dict[str, Any]] = Field(..., description="Usage quotas for the subscription")
     stripe_customer_id: Optional[str] = Field(None, description="Stripe customer ID")
     stripe_subscription_id: Optional[str] = Field(None, description="Stripe subscription ID")
+
+class CreateCheckoutSessionRequest(BaseModel):
+    """
+    Request model for creating a Stripe Checkout Session
+    """
+    user_id: str = Field(..., description="User ID in the system")
+    email: str = Field(..., description="User's email")
+    name: str = Field(..., description="User's name")
+    price_id: str = Field(..., description="Stripe price ID for the plan")
+    success_url: str = Field(..., description="URL to redirect to on successful payment")
+    cancel_url: str = Field(..., description="URL to redirect to if payment is cancelled")

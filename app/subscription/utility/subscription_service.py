@@ -13,6 +13,10 @@ from app.subscription.utility.stripe_utils import log_and_raise, validate_plan_a
 # Import from stripe_customers
 from app.subscription.utility.stripe_customers import get_or_create_customer as create_stripe_customer
 
+# Payment operations
+from starlette.concurrency import run_in_threadpool
+from app.subscription.utility.stripe_payments import create_checkout_session as create_checkout_session_sync
+
 # Import from stripe_subscriptions
 from app.subscription.utility.stripe_subscriptions import (
     create_subscription as create_stripe_subscription,
@@ -30,7 +34,7 @@ from app.subscription.utility.stripe_usage import (
 
 # Import from stripe_payments
 from app.subscription.utility.stripe_payments import (
-    create_payment_link as create_stripe_payment_link,
+    create_checkout_session,
     handle_payment_webhook as handle_stripe_payment_webhook
 )
 
@@ -238,15 +242,17 @@ def get_subscription_status(user_id: str) -> Dict[str, Any]:
     except Exception as e:
         log_and_raise(f"Failed to get subscription status for user {user_id}", exc=e)
 
-# Payment operations
-async def create_payment_link(
+
+async def create_checkout_session(
     user_id: str, 
+    email: str,
+    name: str,
     plan_id: str, 
     success_url: str, 
     cancel_url: str
 ) -> Dict[str, Any]:
     """
-    Create a payment link for a user.
+    Create a checkout session for a user.
     
     Args:
         user_id: The user's ID
@@ -255,12 +261,13 @@ async def create_payment_link(
         cancel_url: URL to redirect to if payment is cancelled
         
     Returns:
-        Dict with payment link information
+        Dict with checkout session information
     """
     try:
-        return create_stripe_payment_link(user_id, plan_id, success_url, cancel_url)
+        # Run the synchronous Stripe logic in a threadpool so we get an actual dict, not a coroutine
+        return await run_in_threadpool(create_checkout_session_sync, user_id, email, name, plan_id, success_url, cancel_url)
     except Exception as e:
-        log_and_raise(f"Failed to create payment link for user {user_id}", exc=e)
+        log_and_raise(f"Failed to create checkout session for user {user_id}", exc=e)
 
 async def handle_webhook_event(event: Dict[str, Any]) -> Dict[str, Any]:
     """
@@ -386,44 +393,54 @@ async def check_rate_limit(user_id: str, rate_limiter, route: str = None) -> Dic
 # Plan operations
 def list_plans() -> Dict[str, Dict[str, Any]]:
     """
-    List all available subscription plans.
-    
+    List all available subscription plans with both monthly and yearly intervals.
+
     Returns:
-        Dict with plan information
+        Dict with plan information for each interval
     """
     try:
         plans_response = {}
-        
         for plan_id, plan_details in PRICE_CONFIG.items():
-            # Get monthly plan details
-            if "monthly" in plan_details:
-                monthly = plan_details["monthly"]
-                
-                # Add plan to response
-                plans_response[plan_id] = {
-                    "name": plan_id.capitalize(),
-                    "price_id": monthly["price_id"],
-                    "product_id": monthly["product_id"],
-                    "amount": monthly["amount"],
-                    "currency": monthly["currency"],
-                    "interval": monthly["interval"]
-                }
-                
-                # Add features based on plan type
-                if plan_id == "basic":
-                    plans_response[plan_id]["features"] = [
-                        "1,000 requests/month", 
-                        "Basic support",
-                        "All content tools"
+            plans_response[plan_id] = {"name": plan_id.capitalize()}
+            for interval in ("monthly", "yearly"):
+                if interval in plan_details:
+                    plan = plan_details[interval]
+                    # Plan-specific features and limits
+                    if plan_id == "basic":
+                        base_monthly_requests = 400
+                        overage = 0.025
+                        base_price = 10
+                    elif plan_id == "pro":
+                        base_monthly_requests = 1000
+                        overage = 0.02
+                        base_price = 25
+                    # For yearly, multiply included requests by 12
+                    if interval == "yearly":
+                        included_requests = base_monthly_requests * 12
+                        price = round(base_price * 12 * 0.83)
+                    else:
+                        included_requests = base_monthly_requests
+                        price = base_price
+                    features = [
+                        f"{included_requests} requests/{interval}",
+                        f"${overage:.3f} per additional request",
+                        "Priority support" if plan_id == "pro" else "Basic support",
+                        "API access" if plan_id == "pro" else "All content tools",
+                        "Advanced analytics" if plan_id == "pro" else None
                     ]
-                elif plan_id == "pro":
-                    plans_response[plan_id]["features"] = [
-                        "5,000 requests/month", 
-                        "Priority support", 
-                        "API access",
-                        "Advanced analytics"
-                    ]
-        
+                    # Remove None from features
+                    features = [f for f in features if f is not None]
+                    plans_response[plan_id][interval] = {
+                        "price_id": plan["price_id"],
+                        "product_id": plan["product_id"],
+                        "currency": plan["currency"],
+                        "interval": plan["interval"],
+                        "amount": price,
+                        "included_requests": included_requests,
+                        "overage": overage,
+                        "features": features
+                    }
+
         return plans_response
     except Exception as e:
         log_and_raise("Failed to list plans", exc=e)

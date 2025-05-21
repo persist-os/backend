@@ -3,40 +3,49 @@ Central source of truth for all Stripe price/product IDs and plan metadata.
 Update this file when adding new plans or changing Stripe price IDs.
 """
 
+# NOTE: All plans below use Stripe tiered/metered pricing. The 'amount' field is not set because unit_amount is not available for tiered prices.
+# All plans below use Stripe tiered/metered billing. No per-unit amount is set—see Stripe dashboard for actual tier rates.
 PRICE_CONFIG = {
     "basic": {
         "monthly": {
-            "price_id": "price_1RQBV6HUK9gLy34mb2C8iEEo",
-            "product_id": "prod_SK69e1FboMpPN6",
-            "amount": 1000,  # $10.00
+            "price_id": "price_1RRIYbHUK9gLy34m5F6nqO0W",
+            "product_id": "prod_SM0ZjyZAW1Bwst",
             "currency": "usd",
             "interval": "month",
+            "included_requests": 400,
+            "overage": 0.025,
         },
         "yearly": {
-            "price_id": "price_1RQC9DHUK9gLy34mhxT9KX5v",
-            "product_id": "prod_SK69e1FboMpPN6",
-            "amount": 10000,  # $100.00
+            "price_id": "price_1RRIYbHUK9gLy34m0yXrg6QA",
+            "product_id": "prod_SM0ZjyZAW1Bwst",
             "currency": "usd",
             "interval": "year",
+            "included_requests": 4800,
+            "overage": 0.025,
         },
     },
     "pro": {
         "monthly": {
-            "price_id": "price_1RQBUHHUK9gLy34mIA9wgROw",
-            "product_id": "prod_SK69CRqOckPpNm",
-            "amount": 2490,  # $24.90
+            "price_id": "price_1RRIcaHUK9gLy34mubuE96it",
+            "product_id": "prod_SM0dzaZiBqLOUo",
             "currency": "usd",
             "interval": "month",
+            "included_requests": 1000,
+            "overage": 0.02,
         },
         "yearly": {
-            "price_id": "price_1RQC8dHUK9gLy34meYG89caI",
-            "product_id": "prod_SK69CRqOckPpNm",
-            "amount": 24900,  # $249.00
+            "price_id": "price_1RRIcaHUK9gLy34m1BHbfK4F",
+            "product_id": "prod_SM0dzaZiBqLOUo",
             "currency": "usd",
             "interval": "year",
+            "included_requests": 12000,
+            "overage": 0.02,
         },
     },
 }
+
+
+
 
 
 def get_price_info(plan: str, interval: str):
