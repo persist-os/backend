@@ -179,7 +179,7 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
     
     # Format data for analysis
     try:
-        from app.agents.instagram.instagram_post import analyze_instagram_post
+        from app.agents.instagram.instagram_media import analyze_instagram_post
         
         # Extract metrics in the format expected by the analysis function
         metrics = {
@@ -190,10 +190,21 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
             "saved": metrics.get('saved', 0),
             "engagement": metrics.get('engagement', 0)
         }
+
+        logger.info(f"Post data: {post_data}")
+        logger.info(f"Metrics: {metrics}")
         
         # Call the analysis function
-        analysis = await analyze_instagram_post(post_data=post_data, metrics=metrics)
-        
+        try:
+            analysis = await analyze_instagram_post(post_data=post_data, metrics=metrics)
+        except Exception as e:
+            logger.error(f"Error during analysis: {e}")
+            return {
+                "error": f"Error analyzing post: {str(e)}",
+                "post_id": post_id,
+                "user_id": user_id,
+                "post_data_available": bool(post_data)
+            }
         # Convert to dict if it's a Pydantic model
         if hasattr(analysis, 'dict'):
             analysis = analysis.dict()
