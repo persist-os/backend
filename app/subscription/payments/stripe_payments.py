@@ -143,7 +143,6 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
         )
 
         logger.info(f"Created embedded Checkout Session for user {user_id}, plan {plan_id}")
-        logger.debug(f"Checkout Session client_secret: {checkout_session.client_secret}")
         return {
             "client_secret": checkout_session.client_secret,
             "session_id": checkout_session.id

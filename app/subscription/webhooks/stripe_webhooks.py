@@ -28,7 +28,9 @@ async def handle_checkout_session_completed(event_data: Dict[str, Any]) -> Dict[
         logger.error("No user_id found in checkout session")
         return {"status": "error", "message": "No user_id found"}
         
-    subscription = stripe.Subscription.retrieve(subscription_id)
+    # Run Stripe subscription retrieval in a separate thread to avoid blocking the event loop
+    loop = asyncio.get_running_loop()
+    subscription = await loop.run_in_executor(None, stripe.Subscription.retrieve, subscription_id)
     price_id = subscription.items.data[0].price.id
     plan_id, interval = get_plan_interval_from_price_id(price_id)
     
@@ -205,7 +207,6 @@ async def handle_customer_updated(event_data: Dict[str, Any]) -> Dict[str, Any]:
     user_id = metadata.get("user_id")
     
     # Update customer data in Convex
-    # Note: update_customer_in_db function needs to be implemented in stripe_convex.py
     result = await update_customer_in_db(
         user_id=user_id,
         data={

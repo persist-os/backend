@@ -3,6 +3,15 @@ import logging
 import stripe
 import os
 import json
+import asyncio
+import atexit
+from redis import asyncio as aioredis
+from typing import Optional
+
+# Global variables
+_rate_limiter = None
+_rate_limiter_lock = asyncio.Lock()
+_redis_client: Optional[aioredis.Redis] = None
 from typing import Optional, Dict, Any, List, Union
 from datetime import datetime
 
@@ -35,24 +44,59 @@ from app.subscription.stripe_subscriptions import sync_subscription_to_convex
 # Initialize router
 router = APIRouter(prefix="/subscription", tags=["Subscription"])
 
+# Register cleanup function for test teardown
+@atexit.register
+def cleanup_on_exit():
+    """Cleanup resources when the process exits."""
+    if _redis_client:
+        try:
+            # Close Redis connection synchronously
+            asyncio.run(cleanup_rate_limiter())
+        except Exception as e:
+            logger.error(f"Error cleaning up on exit: {str(e)}")
+
 # Initialize rate limiter
 _rate_limiter = None
 
 async def get_rate_limiter():
-    """Get or initialize the Stripe rate limiter."""
-    global _rate_limiter
-    if _rate_limiter is None:
-        redis_url = os.getenv("REDIS_URL")
-        redis_client = redis.from_url(redis_url) if redis_url else None
-        
-        _rate_limiter = await create_stripe_rate_limiter(
-            requests_per_window=1000,  # Default limit, overridden per-user based on plan
-            window_minutes=60,         # 1 hour window
-            stripe_event_name="api_requests",  # Match the Stripe meter name
-            report_to_stripe=True,     # Enable Stripe reporting
-            redis_client=redis_client   # Redis client for distributed rate limiting
-        )
+    """Get or initialize the Stripe rate limiter in a thread-safe manner."""
+    global _rate_limiter, _redis_client
+    
+    async with _rate_limiter_lock:
+        if _rate_limiter is None:
+            redis_url = os.getenv("REDIS_URL")
+            if redis_url:
+                _redis_client = aioredis.from_url(redis_url)
+                redis_client = _redis_client
+            else:
+                redis_client = None
+            
+            _rate_limiter = await create_stripe_rate_limiter(
+                requests_per_window=1000,  # Default limit, overridden per-user based on plan
+                window_minutes=60,         # 1 hour window
+                stripe_event_name="api_requests",  # Match the Stripe meter name
+                report_to_stripe=True,     # Enable Stripe reporting
+                redis_client=redis_client   # Redis client for distributed rate limiting
+            )
+    
     return _rate_limiter
+
+async def cleanup_rate_limiter():
+    """Cleanup Redis client connection when no longer needed."""
+    global _redis_client
+    if _redis_client:
+        try:
+            await _redis_client.close()
+        except Exception as e:
+            logger.error(f"Error closing Redis client: {str(e)}")
+        finally:
+            _redis_client = None
+
+# Register cleanup function for application shutdown
+@router.on_event("shutdown")
+async def shutdown_cleanup():
+    """Cleanup resources on application shutdown."""
+    await cleanup_rate_limiter()
 
 @router.post("/customer", response_model=SubscriptionResponse, status_code=status.HTTP_201_CREATED)
 async def create_customer_route(req: CreateCustomerRequest, response: Response):
@@ -64,13 +108,12 @@ async def create_customer_route(req: CreateCustomerRequest, response: Response):
     """
     try:
         # Call service layer to create customer
-        # create_customer is now a synchronous function, so don't use await
-        customer = create_customer(req.user_id, req.email, req.name)
+        customer = await create_customer(req.user_id, req.email, req.name)
         
         return {
             "success": True, 
             "message": "Customer created or retrieved successfully",
-            "data": {"customer_id": customer["id"]}
+            "data": {"customer_id": customer["customer_id"]}
         }
     except HTTPException as e:
         # Pass through HTTP exceptions from service layer
@@ -98,16 +141,16 @@ async def list_plans_route(response: Response):
     try:
         # Call service layer to list plans
         plans = list_plans()
-        return plans
+        return {"success": True, "data": plans}
     except HTTPException as e:
         # Pass through HTTP exceptions from service layer
         response.status_code = e.status_code
-        return {"error": e.detail}
+        return {"success": False, "error": e.detail}
     except Exception as e:
         # Log unexpected errors
         logger.error(f"Unexpected error listing plans: {str(e)}")
         response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
-        return {"error": "Internal server error"}
+        return {"success": False, "error": "Internal server error"}
 
 @router.post("", response_model=SubscriptionResponse, status_code=status.HTTP_201_CREATED)
 async def create_subscription_route(req: CreateSubscriptionRequest, response: Response):
@@ -499,12 +542,14 @@ async def stripe_webhook_route(request: Request, response: Response):
     payment successes/failures, and other events.
     """
     try:
-        # Get the Stripe signature from headers
+        # Check for the Stripe signature header first
         signature = request.headers.get("stripe-signature")
-        if signature is not None:
-            logger.info(f"Received webhook request with signature: {signature[:10]}...")
-        else:
-            logger.warning("Received webhook request with no Stripe signature")
+        if not signature:
+            logger.error("Missing Stripe-Signature header")
+            response.status_code = status.HTTP_400_BAD_REQUEST
+            return {"success": False, "error": "Missing Stripe-Signature header"}
+            
+        logger.info(f"Received webhook request with signature: {signature[:10]}...")
         
         # Get the webhook secret from environment variables
         webhook_secret = os.getenv("STRIPE_WEBHOOK_SECRET")
@@ -513,25 +558,39 @@ async def stripe_webhook_route(request: Request, response: Response):
             response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
             return {"success": False, "error": "Webhook secret not configured"}
         
-        # Get the raw request body
-        payload = await request.body()
-        logger.debug(f"Webhook payload size: {len(payload)} bytes")
+        # Get the raw request body and decode it to UTF-8
+        try:
+            payload_bytes = await request.body()
+            logger.debug(f"Webhook payload size: {len(payload_bytes)} bytes")
+            
+            # Convert bytes to string for Stripe's construct_event
+            payload_str = payload_bytes.decode('utf-8')
+        except UnicodeDecodeError as e:
+            logger.error(f"Failed to decode webhook payload: {str(e)}")
+            response.status_code = status.HTTP_400_BAD_REQUEST
+            return {"success": False, "error": "Invalid payload encoding"}
         
-        # Verify the event
+        # Verify the event with the decoded payload
         try:
             event = stripe.Webhook.construct_event(
-                payload, signature, webhook_secret
+                payload_str,  # Use the decoded string here
+                signature,
+                webhook_secret
             )
             logger.info(f"Webhook event verified: {event.get('type')} (ID: {event.get('id')})")
-            logger.debug(f"Event data: {json.dumps(event.get('data', {}).get('object', {}), indent=2)}")
+            # Log a redacted version of the event data to avoid logging sensitive information
+            event_data = event.get('data', {}).get('object', {})
+            redacted_data = {k: '[REDACTED]' if k in ['number', 'cvc', 'exp_month', 'exp_year'] else v 
+                          for k, v in event_data.items()}
+            logger.debug(f"Event data: {json.dumps(redacted_data, indent=2)}")
         except stripe.error.SignatureVerificationError as e:
             logger.error(f"Invalid signature in Stripe webhook: {str(e)}")
             response.status_code = status.HTTP_400_BAD_REQUEST
             return {"success": False, "error": "Invalid signature"}
         except Exception as e:
-            logger.error(f"Error constructing webhook event: {str(e)}")
+            logger.error(f"Error constructing webhook event: {str(e)}", exc_info=True)
             response.status_code = status.HTTP_400_BAD_REQUEST
-            return {"success": False, "error": f"Error constructing event: {str(e)}"}
+            return {"success": False, "error": "Invalid webhook payload"}
         
         # Call service layer to handle the webhook event
         logger.info(f"Processing webhook event: {event.get('type')}")
