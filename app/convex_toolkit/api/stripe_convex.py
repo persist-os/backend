@@ -138,10 +138,10 @@ async def save_subscription_to_db(
 
         # Map plan_id and interval to the format expected by Convex schema
         # The schema expects: basic_monthly, pro_monthly, basic_yearly, pro_yearly
-        normalized_plan = f"{plan_id}_{interval}ly"
+        normalized_plan = f"{interval}ly_{plan_id}"
         
         # Validate status
-        valid_statuses = ['active', 'trialing', 'past_due', 'canceled', 'incomplete', 'incomplete_expired']
+        valid_statuses = ['active', 'past_due', 'canceled', 'incomplete', 'incomplete_expired', 'dev', 'tester', 'unpaid']
         if status not in valid_statuses:
             logger.warning(f"Invalid status: {status}. This may cause issues in the frontend.")
         

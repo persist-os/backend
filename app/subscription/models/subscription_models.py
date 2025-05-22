@@ -108,16 +108,6 @@ class UpdatePaymentMethodRequest(BaseModel):
     payment_method_id: str = Field(..., description="New Stripe payment method ID")
 
 
-class UpdateQuantityRequest(BaseModel):
-    """Request model for updating subscription quantity"""
-    user_id: str = Field(..., description="User ID in the system")
-    quantity: int = Field(..., description="New quantity for the subscription")
-    
-    @validator('quantity')
-    def validate_quantity(cls, v):
-        if v < 1:
-            raise ValueError("Quantity must be at least 1")
-        return v
 
 
 class ReportUsageRequest(BaseModel):

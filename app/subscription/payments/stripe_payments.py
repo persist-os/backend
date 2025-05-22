@@ -25,7 +25,7 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
         user_id: The user's ID
         email: The user's email
         name: The user's name
-        plan_id: The plan ID (e.g., 'basic', 'pro') or price ID
+        plan_id: The plan ID (e.g., 'monthly_basic', 'monthly_pro', 'yearly_basic', 'yearly_pro') or price ID
 
     Returns:
         dict: Contains the Checkout Session client_secret and session ID
@@ -180,7 +180,7 @@ async def handle_payment_webhook(event):
         
         if subscription_id:
             # Import the sync function here to avoid circular imports
-            from app.subscription.utility.stripe_subscriptions import sync_subscription_to_convex
+            from app.subscription.stripe_subscriptions import sync_subscription_to_convex
             
             try:
                 # Sync the subscription data from Stripe to Convex to update its status

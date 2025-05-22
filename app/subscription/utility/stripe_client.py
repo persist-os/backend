@@ -13,7 +13,6 @@ from app.subscription.stripe_subscriptions import (
     create_subscription, 
     cancel_subscription, 
     update_payment_method, 
-    update_quantity
 )
 
 # Import from stripe_usage
@@ -47,7 +46,7 @@ async def create_customer(user_id: str, email: str):
     return await get_or_create_customer(user_id, email)
 
 # Re-export main subscription functions from stripe_subscriptions
-# create_subscription, cancel_subscription, update_payment_method, update_quantity, report_usage
+# create_subscription, cancel_subscription, update_payment_method, report_usage
 
 # Re-export webhook handler
 # handle_webhook_event
@@ -71,13 +70,22 @@ def get_subscription_status(user_id: str):
                     subscription = stripe.Subscription.retrieve(stripe_subscription_id)
                     status = subscription.status
                     if status == "active":
-                        tier = subscription_data.get("planId", "free")
-                        if isinstance(tier, dict) and tier.get("_id"):
-                            tier = tier.get("name", "free").lower()
+                        plan_id = subscription_data.get("planId")
+                        if isinstance(plan_id, dict) and plan_id.get("_id"):
+                            plan_id = plan_id.get("name").lower()
+                        
+                        # Map plan_id to SubscriptionPlanType value
+                        if plan_id == "basic":
+                            tier = "monthly_basic" if subscription_data.get("interval") != "yearly" else "yearly_basic"
+                        elif plan_id == "pro":
+                            tier = "monthly_pro" if subscription_data.get("interval") != "yearly" else "yearly_pro"
+                        else:
+                            # Default to monthly_basic if no valid plan is found
+                            tier = "monthly_basic"
                         current_period_end = datetime.fromtimestamp(subscription.current_period_end)
                         cancel_at_period_end = subscription.cancel_at_period_end
-                        if (subscription.current_period_end != subscription_data.get("currentPeriodEnd") or 
-                            subscription.cancel_at_period_end != subscription_data.get("cancelAtPeriodEnd") or
+                        if (subscription.current_period_end != subscription_data.get("current_period_end") or 
+                            subscription.cancel_at_period_end != subscription_data.get("cancel_at_period_end") or
                             status != subscription_data.get("status")):
                             # update_subscription_in_db is synchronous
                             update_subscription_in_db(stripe_subscription_id, {

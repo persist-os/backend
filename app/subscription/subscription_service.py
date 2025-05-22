@@ -22,7 +22,6 @@ from app.subscription.stripe_subscriptions import (
     create_subscription as create_stripe_subscription,
     cancel_subscription as cancel_stripe_subscription,
     update_payment_method as update_stripe_payment_method,
-    update_quantity as update_stripe_quantity,
     handle_subscription_updated,
     handle_subscription_deleted,
     sync_subscription_to_convex
@@ -118,8 +117,6 @@ async def create_subscription(
             user_id=user_id,
             payment_method_id=payment_method_id,
             price_id=price_id,
-            trial_days=trial_days,
-            coupon=coupon,
             metadata=metadata
         )
         
@@ -199,33 +196,6 @@ async def update_payment_method(user_id: str, payment_method_id: str) -> Dict[st
         }
     except Exception as e:
         log_and_raise(f"Failed to update payment method for user {user_id}", exc=e)
-
-async def update_quantity(user_id: str, quantity: int) -> Dict[str, Any]:
-    """
-    Update the quantity for a user's subscription.
-    
-    Args:
-        user_id: The user's ID
-        quantity: The new quantity
-        
-    Returns:
-        Dict with updated subscription information
-    """
-    try:
-        if quantity < 1:
-            log_and_raise("Quantity must be at least 1", status_code=400)
-            
-        subscription = await update_stripe_quantity(user_id, quantity)
-        
-        # Format the response
-        return {
-            "subscription_id": subscription.id,
-            "quantity": quantity,
-            "status": subscription.status,
-            "current_period_end": subscription.current_period_end
-        }
-    except Exception as e:
-        log_and_raise(f"Failed to update quantity for user {user_id}", exc=e)
 
 def get_subscription_status(user_id: str) -> Dict[str, Any]:
     """

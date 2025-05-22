@@ -9,15 +9,15 @@ from datetime import datetime
 # Import models
 from app.subscription.models.subscription_models import (
     CreateCustomerRequest, CreateSubscriptionRequest, CreatePlanRequest,
-    CancelSubscriptionRequest, UpdatePaymentMethodRequest, UpdateQuantityRequest,
-    CreateCheckoutSessionRequest, ReportUsageRequest, UsageSummaryResponse,
-    SubscriptionResponse, SubscriptionStatus, RateLimitResponse
+    CancelSubscriptionRequest, UpdatePaymentMethodRequest, CreateCheckoutSessionRequest, 
+    ReportUsageRequest, UsageSummaryResponse, SubscriptionResponse, SubscriptionStatus, 
+    RateLimitResponse
 )
 
 # Import service layer
 from app.subscription.subscription_service import (
     create_customer, create_subscription, cancel_subscription,
-    update_payment_method, update_quantity, get_subscription_status,
+    update_payment_method, get_subscription_status,
     create_checkout_session, handle_webhook_event, report_usage,
     get_usage_summary, check_rate_limit, list_plans
 )
@@ -213,38 +213,6 @@ async def update_payment_method_route(req: UpdatePaymentMethodRequest, response:
         return {
             "success": False,
             "error": f"Internal server error: {str(e)}"
-        }
-
-@router.post("/quantity", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
-async def update_quantity_route(req: UpdateQuantityRequest, response: Response):
-    """Update subscription quantity
-    
-    This endpoint updates the quantity for a user's subscription.
-    For metered billing, this affects the base quantity, not the usage.
-    """
-    try:
-        # Call service layer to update quantity
-        subscription_data = await update_quantity(req.user_id, req.quantity)
-        
-        return {
-            "success": True,
-            "message": "Subscription quantity updated successfully",
-            "data": subscription_data
-        }
-    except HTTPException as e:
-        # Pass through HTTP exceptions from service layer
-        response.status_code = e.status_code
-        return {
-            "success": False,
-            "error": e.detail
-        }
-    except Exception as e:
-        # Log unexpected errors
-        logger.error(f"Unexpected error updating quantity: {str(e)}")
-        response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
-        return {
-            "success": False,
-            "error": "Internal server error"
         }
 
 @router.get("/status/{user_id}", response_model=SubscriptionStatus, status_code=status.HTTP_200_OK)
@@ -492,7 +460,10 @@ async def stripe_webhook_route(request: Request, response: Response):
     try:
         # Get the Stripe signature from headers
         signature = request.headers.get("stripe-signature")
-        logger.info(f"Received webhook request with signature: {signature[:10]}...")
+        if signature is not None:
+            logger.info(f"Received webhook request with signature: {signature[:10]}...")
+        else:
+            logger.warning("Received webhook request with no Stripe signature")
         
         # Get the webhook secret from environment variables
         webhook_secret = os.getenv("STRIPE_WEBHOOK_SECRET")

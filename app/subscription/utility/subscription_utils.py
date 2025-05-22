@@ -145,7 +145,7 @@ async def save_or_update_subscription(
         existing_data = await get_subscription_from_db(user_id)
         subscription_id = subscription_data.get('id')
         
-        if not existing_data or not existing_data.get('stripeSubscriptionId'):
+        if not existing_data or not existing_data.get('stripe_subscription_id'):
             # First time saving this subscription
             logger.info(f"Creating new subscription for user {user_id}")
             result = await save_subscription_to_db(
@@ -165,7 +165,7 @@ async def save_or_update_subscription(
         else:
             # Update existing subscription
             logger.info(f"Updating existing subscription {subscription_id} for user {user_id}")
-            result = await update_subscription_in_db(subscription_id, sub_data)
+            result = await update_subscription_in_db(subscription_id, data=sub_data)
         
         if not result.get("success"):
             error_msg = result.get("error", "Unknown error")
