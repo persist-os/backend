@@ -7,30 +7,26 @@ CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
 async def create_note(
     user_id: str,
-    title: str,
     content: str,
-    important: Optional[bool] = False,
+    platform: str,
+    created_at: int,
     type: Optional[str] = None,
-    tags: Optional[List[str]] = None,
-    references: Optional[List[dict]] = None,
-    created_at: Optional[int] = None,
-    updated_at: Optional[int] = None
+    template_input: Optional[dict] = None,
+    analysis_id: Optional[str] = None
 ) -> Dict[str, Any]:
     """
-    Create a new SmartNote in Convex with the updated schema.
+    Create a new SmartNote in Convex with only the fields expected by the Convex mutation.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
     args = {
         "userId": user_id,
-        "title": title,
         "content": content,
-        "important": important if important is not None else False,
+        "platform": platform,
+        "createdAt": created_at,
         "type": type,
-        "tags": tags or [],
-        "references": references or [],
-        "createdAt": created_at or int(time.time() * 1000),
-        "updatedAt": updated_at or int(time.time() * 1000),
+        "templateInput": template_input,
+        "analysisId": analysis_id,
     }
     # Remove None values for optional fields
     args = {k: v for k, v in args.items() if v is not None}

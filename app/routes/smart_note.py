@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 from pydantic import BaseModel, Field
 from app.agents.smart_note_gemini import SmartNoteGemini
 from app.convex_toolkit.api.smart_note_convex import create_note
@@ -13,16 +13,16 @@ router = APIRouter(
 
 class SmartNoteRequest(BaseModel):
     userId: str = Field(..., description="User ID for the note owner")
-    title: str = Field(..., description="Title of the note")
-    content: str = Field(..., description="The content creator's note to save")
-    important: Optional[bool] = Field(False, description="Is this note important?")
-    type: Optional[str] = Field(None, description="Type of the note (ai_insight, conversation, idea, url, date, brainstorm)")
-    tags: Optional[List[str]] = Field(default_factory=list, description="Tags for the note")
-    references: Optional[List[dict]] = Field(default_factory=list, description="References for the note")
+    content: str = Field(..., description="The note content")
+    platform: str = Field(..., description="Platform (e.g., 'web', 'instagram')")
+    createdAt: int = Field(..., description="Timestamp in ms since epoch")
+    type: Optional[str] = Field(None, description="Type of the note (e.g., 'brainstorm')")
+    templateInput: Optional[Dict[str, Any]] = Field(None, description="Optional template input")
+    analysisId: Optional[str] = Field(None, description="Optional analysis ID")
 
     model_config = {
         "json_schema_extra": {
-            "required": ["userId", "title", "content"],
+            "required": ["userId", "content", "platform", "createdAt"],
             "additionalProperties": False
         }
     }
@@ -35,12 +35,12 @@ async def save_smart_note(request: SmartNoteRequest) -> Dict[str, Any]:
     try:
         note_response = await create_note(
             user_id=request.userId,
-            title=request.title,
             content=request.content,
-            important=request.important,
+            platform=request.platform,
+            created_at=request.createdAt,
             type=request.type,
-            tags=request.tags,
-            references=request.references
+            template_input=request.templateInput,
+            analysis_id=request.analysisId
         )
         if not note_response.get("success"):
             raise HTTPException(status_code=500, detail=note_response.get("error", "Failed to save note"))
