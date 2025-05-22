@@ -22,22 +22,16 @@ Make sure to use all tools one time each, using the correct parameters as descri
 ## Analysis Areas:
 
 1.  **Content Themes:**
-    *   Identify the main themes and messages in the post
-    *   Analyze the tone, style, and narrative approach
-    *   Evaluate how well the content aligns with the brand/creator's voice
-    *   Assess the emotional impact and storytelling elements
+    *   Identify recurring themes, topics, and subjects in the media data.
+    *   Analyze the consistency and coherence of the content strategy.
 
 2.  **Engagement Patterns:**
-    *   Analyze the post's potential for engagement based on content type and format
-    *   Evaluate the effectiveness of the caption and call-to-action
-    *   Assess the visual appeal and composition
-    *   Identify opportunities for increased interaction
+    *   Assess the types of media that generate the most engagement (likes, comments, shares).
+    *   Identify optimal posting times and frequencies.
 
 3.  **Key Phrases and Hashtags:**
-    *   Analyze the effectiveness of the caption's language and structure
-    *   Evaluate the hashtag strategy and relevance
-    *   Identify high-performing keywords and phrases
-    *   Suggest improvements for better discoverability
+    *   Extract the most frequently used phrases and hashtags in the media data.
+    *   Evaluate their relevance and effectiveness in reaching the target audience.
 
 ## Recommendations:
 
@@ -51,41 +45,11 @@ Based on your analysis, provide actionable recommendations for:
 
 Your analysis MUST be structured as a JSON object with the following keys:
 
-*   `content_themes`: A list of key themes and messages identified in the post, including tone, style, and narrative elements.
-*   `engagement_patterns`: A dictionary containing analysis of potential engagement factors, including content type effectiveness, caption impact, and visual appeal.
-*   `key_phrases`: A list of important phrases, keywords, and hashtags from the post, with analysis of their effectiveness.
-*   `summary`: A concise but comprehensive summary of the entire analysis, highlighting key findings and actionable insights.
+*   `content_themes`: A list of recurring themes, topics, and subjects in the media data.
+*   `engagement_patterns`: An analysis of the types of media that generate the most engagement and optimal posting times and frequencies.
+*   `key_phrases`: A list of the most frequently used phrases and hashtags in the media data.
+*   `recommendations`: A list of actionable recommendations for content strategy, engagement tactics, and hashtag optimization.
+*   `summary`: A concise summary of the entire analysis, highlighting the key findings and recommendations.
 
-Example format:
-```json
-{
-    "content_themes": [
-        "Brand storytelling through community focus",
-        "Emphasis on social shopping experience",
-        "Strong call to community engagement"
-    ],
-    "engagement_patterns": {
-        "content_type": "Image post with strong visual appeal",
-        "caption_effectiveness": "Well-structured with clear value proposition",
-        "visual_elements": "High-quality product imagery",
-        "interaction_potential": "Strong community-building elements"
-    },
-    "key_phrases": [
-        "innovative social e-shopping culture",
-        "get opinions of your friends",
-        "discuss clothes you're interested in",
-        "#fashiontech",
-        "#avasetail"
-    ],
-    "summary": "This post effectively positions the brand as a community-focused social shopping platform. The caption emphasizes the social aspect of shopping, encouraging user interaction and discussion. The hashtag strategy targets both fashion and tech audiences, though could be expanded to include more location-specific tags for better local reach."
-}
-```
-
-Ensure that your analysis is:
-1. Specific to the post content
-2. Actionable and practical
-3. Focused on both strengths and areas for improvement
-4. Supported by clear reasoning
-5. Relevant to the brand/creator's goals
-
+Ensure that the `summary` key is ALWAYS present and contains a brief overview of the analysis.
 The input data will be a JSON object with a `data` key, which is a list of media objects.
