@@ -22,7 +22,10 @@ from app.subscription.utility.stripe_subscriptions import (
     create_subscription as create_stripe_subscription,
     cancel_subscription as cancel_stripe_subscription,
     update_payment_method as update_stripe_payment_method,
-    update_quantity as update_stripe_quantity
+    update_quantity as update_stripe_quantity,
+    handle_subscription_updated,
+    handle_subscription_deleted,
+    sync_subscription_to_convex
 )
 
 # Import from stripe_usage
@@ -88,8 +91,6 @@ async def create_subscription(
         plan_id: The plan ID (e.g., 'basic', 'pro')
         payment_method_id: The Stripe payment method ID
         interval: The billing interval ('monthly' or 'yearly')
-        trial_days: Optional number of trial days
-        coupon: Optional coupon code
         metadata: Optional metadata for the subscription
         
     Returns:
@@ -247,9 +248,7 @@ async def create_checkout_session(
     user_id: str, 
     email: str,
     name: str,
-    plan_id: str, 
-    success_url: str, 
-    cancel_url: str
+    plan_id: str
 ) -> Dict[str, Any]:
     """
     Create a checkout session for a user.
@@ -265,7 +264,7 @@ async def create_checkout_session(
     """
     try:
         # Run the synchronous Stripe logic in a threadpool so we get an actual dict, not a coroutine
-        return await run_in_threadpool(create_checkout_session_sync, user_id, email, name, plan_id, success_url, cancel_url)
+        return await run_in_threadpool(create_checkout_session_sync, user_id, email, name, plan_id)
     except Exception as e:
         log_and_raise(f"Failed to create checkout session for user {user_id}", exc=e)
 
@@ -281,14 +280,48 @@ async def handle_webhook_event(event: Dict[str, Any]) -> Dict[str, Any]:
     """
     try:
         event_type = event.get("type")
+        event_data = event.get("data", {}).get("object", {})
+        
+        logger.info(f"Processing webhook event: {event_type}")
         
         # Handle payment-related events
         if event_type.startswith(("checkout.", "invoice.", "payment_intent.")):
             return await handle_stripe_payment_webhook(event)
         
+        # Handle subscription-related events
+        elif event_type.startswith("customer.subscription."):
+            subscription_id = event_data.get("id")
+            if not subscription_id:
+                return {"success": False, "error": "No subscription ID in event"}
+            
+            logger.info(f"Processing subscription event {event_type} for subscription {subscription_id}")
+            
+            # Handle specific subscription events
+            if event_type == "customer.subscription.created" or event_type == "customer.subscription.updated":
+                # Sync subscription data to Convex
+                result = await handle_subscription_updated(subscription_id, event.get("data", {}))
+                return {"success": True, "message": f"Subscription {event_type} processed", "data": result}
+                
+            elif event_type == "customer.subscription.deleted":
+                # Update subscription status to canceled in Convex
+                result = await handle_subscription_deleted(subscription_id)
+                return {"success": True, "message": "Subscription deleted processed", "data": result}
+        
+        # Handle successful payment events that should update subscription status
+        elif event_type == "invoice.payment_succeeded":
+            # Get subscription ID from the invoice
+            subscription_id = event_data.get("subscription")
+            if subscription_id:
+                logger.info(f"Payment succeeded for subscription {subscription_id}, syncing to Convex")
+                # Sync subscription data to Convex to ensure it's up to date
+                result = await sync_subscription_to_convex(subscription_id)
+                return {"success": True, "message": "Payment succeeded, subscription synced", "data": result}
+        
         # Handle other events
+        logger.info(f"Event {event_type} received but not processed")
         return {"success": True, "message": f"Event {event_type} received but not processed"}
     except Exception as e:
+        logger.error(f"Failed to handle webhook event {event.get('type')}: {str(e)}")
         log_and_raise(f"Failed to handle webhook event: {event.get('type')}", exc=e)
 
 # Usage operations

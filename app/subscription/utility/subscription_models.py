@@ -88,16 +88,7 @@ class CreateSubscriptionRequest(BaseModel):
     plan_id: str = Field(..., description="Plan ID to subscribe to")
     payment_method_id: str = Field(..., description="Stripe payment method ID")
     interval: Optional[SubscriptionInterval] = Field(SubscriptionInterval.MONTHLY, description="Billing interval")
-    trial_days: Optional[int] = Field(None, description="Number of trial days")
-    coupon: Optional[str] = Field(None, description="Coupon code to apply")
     metadata: Optional[Dict[str, str]] = Field(None, description="Additional metadata for the subscription")
-    
-    @validator('trial_days')
-    def validate_trial_days(cls, v):
-        if v is not None and v < 0:
-            raise ValueError("Trial days must be a positive number")
-        return v
-
 
 class CancelSubscriptionRequest(BaseModel):
     """Request model for canceling a subscription"""
@@ -199,5 +190,3 @@ class CreateCheckoutSessionRequest(BaseModel):
     email: str = Field(..., description="User's email")
     name: str = Field(..., description="User's name")
     price_id: str = Field(..., description="Stripe price ID for the plan")
-    success_url: str = Field(..., description="URL to redirect to on successful payment")
-    cancel_url: str = Field(..., description="URL to redirect to if payment is cancelled")

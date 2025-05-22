@@ -16,7 +16,7 @@ from app.config import FRONTEND_URL
 
 logger = logging.getLogger("stripe_payments")
 
-def create_checkout_session(user_id: str, email: str, name: str, plan_id: str, success_url: str, cancel_url: str):
+def create_checkout_session(user_id: str, email: str, name: str, plan_id: str):
     """
     Create a Stripe Checkout Session for subscription payment (embedded UI).
 
@@ -25,8 +25,6 @@ def create_checkout_session(user_id: str, email: str, name: str, plan_id: str, s
         email: The user's email
         name: The user's name
         plan_id: The plan ID (e.g., 'basic', 'pro') or price ID
-        success_url: URL to redirect to on successful payment
-        cancel_url: URL to redirect to if payment is cancelled
 
     Returns:
         dict: Contains the Checkout Session client_secret and session ID
@@ -51,7 +49,7 @@ def create_checkout_session(user_id: str, email: str, name: str, plan_id: str, s
             log_and_raise(f"Invalid plan ID: {plan_id}. Not found in PRICE_CONFIG.", status_code=400)
 
         logger.info(f"Attempting to create Stripe Checkout Session for user_id: {user_id}, customer_id: {customer_id}, price_id: {price_id}")
-        logger.debug(f"Checkout session parameters: customer='{customer_id}', price='{price_id}', success_url='{success_url}', cancel_url='{cancel_url}'")
+        logger.debug(f"Checkout session parameters: customer='{customer_id}', price='{price_id}'")
 
         redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
         # Create embedded Checkout Session

@@ -119,8 +119,7 @@ async def create_subscription_route(req: CreateSubscriptionRequest, response: Re
             plan_id=req.plan_id,
             payment_method_id=req.payment_method_id,
             interval=req.interval or "monthly",
-            trial_days=req.trial_days,
-            coupon=req.coupon
+        
         )
         
         return {
@@ -249,7 +248,7 @@ async def get_status_route(user_id: str, response: Response):
     """Get subscription status for a user
     
     This endpoint retrieves the current subscription status for a user,
-    including plan type, quotas, and billing period information.
+    including plan type, quotas, and billing information.
     
     Args:
         user_id: The user's ID
@@ -260,6 +259,16 @@ async def get_status_route(user_id: str, response: Response):
     try:
         # Call service layer to get subscription status - it's now synchronous, so don't use await
         status_data = get_subscription_status(user_id)
+        
+        # Map invalid status values to valid ones
+        if status_data.get('status') == 'inactive':
+            status_data['status'] = 'canceled'
+            
+        # Map invalid plan_type values to valid ones
+        if status_data.get('plan_type') == 'free':
+            status_data['plan_type'] = 'basic_monthly'
+            
+        logger.info(f"Mapped subscription status for user {user_id}: {status_data}")
         return status_data
     except HTTPException as e:
         # Pass through HTTP exceptions from service layer
@@ -300,8 +309,6 @@ async def create_checkout_session_route(req: CreateCheckoutSessionRequest, respo
             email=req.email,
             name=req.name,
             plan_id=req.price_id,  # price_id is used as plan_id for compatibility; see service logic
-            success_url=req.success_url,
-            cancel_url=req.cancel_url
         )
         return {
             "success": True,
