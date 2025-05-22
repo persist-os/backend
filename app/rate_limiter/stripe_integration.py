@@ -10,7 +10,7 @@ from typing import Dict, Optional, Tuple, Any
 from datetime import datetime
 
 from .core import RateLimiter, RateLimitStrategy
-from app.subscription.utility.stripe_usage import report_usage
+from app.subscription.usage.stripe_usage import report_usage
 from app.convex_toolkit.api.stripe_convex import get_subscription_from_db
 
 logger = logging.getLogger("stripe_rate_limiter")

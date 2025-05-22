@@ -10,6 +10,7 @@ PRICE_CONFIG = {
         "monthly": {
             "price_id": "price_1RRIYbHUK9gLy34m5F6nqO0W",
             "product_id": "prod_SM0ZjyZAW1Bwst",
+            "lookup_key": "monthly_basic",
             "currency": "usd",
             "interval": "month",
             "included_requests": 400,
@@ -18,6 +19,7 @@ PRICE_CONFIG = {
         "yearly": {
             "price_id": "price_1RRIYbHUK9gLy34m0yXrg6QA",
             "product_id": "prod_SM0ZjyZAW1Bwst",
+            "lookup_key": "yearly_basic",
             "currency": "usd",
             "interval": "year",
             "included_requests": 4800,
@@ -28,6 +30,7 @@ PRICE_CONFIG = {
         "monthly": {
             "price_id": "price_1RRIcaHUK9gLy34mubuE96it",
             "product_id": "prod_SM0dzaZiBqLOUo",
+            "lookup_key": "monthly_pro",
             "currency": "usd",
             "interval": "month",
             "included_requests": 1000,
@@ -36,6 +39,7 @@ PRICE_CONFIG = {
         "yearly": {
             "price_id": "price_1RRIcaHUK9gLy34m1BHbfK4F",
             "product_id": "prod_SM0dzaZiBqLOUo",
+            "lookup_key": "yearly_pro",
             "currency": "usd",
             "interval": "year",
             "included_requests": 12000,

@@ -11,14 +11,14 @@ from typing import Dict, Any, Optional, List, Union
 from app.subscription.utility.stripe_utils import log_and_raise, validate_plan_and_interval
 
 # Import from stripe_customers
-from app.subscription.utility.stripe_customers import get_or_create_customer as create_stripe_customer
+from app.subscription.customers.stripe_customers import get_or_create_customer as create_stripe_customer
 
 # Payment operations
 from starlette.concurrency import run_in_threadpool
-from app.subscription.utility.stripe_payments import create_checkout_session as create_checkout_session_sync
+from app.subscription.payments.stripe_payments import create_checkout_session
 
 # Import from stripe_subscriptions
-from app.subscription.utility.stripe_subscriptions import (
+from app.subscription.stripe_subscriptions import (
     create_subscription as create_stripe_subscription,
     cancel_subscription as cancel_stripe_subscription,
     update_payment_method as update_stripe_payment_method,
@@ -29,14 +29,14 @@ from app.subscription.utility.stripe_subscriptions import (
 )
 
 # Import from stripe_usage
-from app.subscription.utility.stripe_usage import (
+from app.subscription.usage.stripe_usage import (
     report_usage as report_stripe_usage,
     get_usage_summary as get_stripe_usage_summary,
     check_rate_limit as check_stripe_rate_limit
 )
 
 # Import from stripe_payments
-from app.subscription.utility.stripe_payments import (
+from app.subscription.payments.stripe_payments import (
     create_checkout_session,
     handle_payment_webhook as handle_stripe_payment_webhook
 )
@@ -263,8 +263,9 @@ async def create_checkout_session(
         Dict with checkout session information
     """
     try:
-        # Run the synchronous Stripe logic in a threadpool so we get an actual dict, not a coroutine
-        return await run_in_threadpool(create_checkout_session_sync, user_id, email, name, plan_id)
+        # Import and call the actual implementation from stripe_payments
+        from app.subscription.payments.stripe_payments import create_checkout_session as stripe_create_checkout_session
+        return await stripe_create_checkout_session(user_id, email, name, plan_id)
     except Exception as e:
         log_and_raise(f"Failed to create checkout session for user {user_id}", exc=e)
 
@@ -282,16 +283,26 @@ async def handle_webhook_event(event: Dict[str, Any]) -> Dict[str, Any]:
         event_type = event.get("type")
         event_data = event.get("data", {}).get("object", {})
         
-        logger.info(f"Processing webhook event: {event_type}")
+        logger.info(f"Received webhook event: {event_type}")
+        logger.debug(f"Event ID: {event.get('id')}, API Version: {event.get('api_version')}")
+        
+        # Log specific subscription data for debugging
+        if event_type.startswith("customer.subscription."):
+            subscription_id = event_data.get("id")
+            customer_id = event_data.get("customer")
+            status = event_data.get("status")
+            logger.info(f"Subscription event details - ID: {subscription_id}, Customer: {customer_id}, Status: {status}")
         
         # Handle payment-related events
         if event_type.startswith(("checkout.", "invoice.", "payment_intent.")):
+            logger.info(f"Handling payment event: {event_type}")
             return await handle_stripe_payment_webhook(event)
         
         # Handle subscription-related events
         elif event_type.startswith("customer.subscription."):
             subscription_id = event_data.get("id")
             if not subscription_id:
+                logger.error("No subscription ID found in event data")
                 return {"success": False, "error": "No subscription ID in event"}
             
             logger.info(f"Processing subscription event {event_type} for subscription {subscription_id}")
@@ -299,12 +310,16 @@ async def handle_webhook_event(event: Dict[str, Any]) -> Dict[str, Any]:
             # Handle specific subscription events
             if event_type == "customer.subscription.created" or event_type == "customer.subscription.updated":
                 # Sync subscription data to Convex
+                logger.info(f"Syncing subscription {subscription_id} to Convex")
                 result = await handle_subscription_updated(subscription_id, event.get("data", {}))
+                logger.info(f"Sync result: {result}")
                 return {"success": True, "message": f"Subscription {event_type} processed", "data": result}
                 
             elif event_type == "customer.subscription.deleted":
                 # Update subscription status to canceled in Convex
+                logger.info(f"Handling deleted subscription {subscription_id}")
                 result = await handle_subscription_deleted(subscription_id)
+                logger.info(f"Delete result: {result}")
                 return {"success": True, "message": "Subscription deleted processed", "data": result}
         
         # Handle successful payment events that should update subscription status
@@ -315,7 +330,10 @@ async def handle_webhook_event(event: Dict[str, Any]) -> Dict[str, Any]:
                 logger.info(f"Payment succeeded for subscription {subscription_id}, syncing to Convex")
                 # Sync subscription data to Convex to ensure it's up to date
                 result = await sync_subscription_to_convex(subscription_id)
+                logger.info(f"Sync result after payment: {result}")
                 return {"success": True, "message": "Payment succeeded, subscription synced", "data": result}
+            else:
+                logger.info("Payment succeeded but no subscription ID found in the invoice")
         
         # Handle other events
         logger.info(f"Event {event_type} received but not processed")

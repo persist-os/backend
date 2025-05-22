@@ -2,11 +2,12 @@ from fastapi import APIRouter, HTTPException, Request, Depends, status, Response
 import logging
 import stripe
 import os
+import json
 from typing import Optional, Dict, Any, List, Union
 from datetime import datetime
 
 # Import models
-from app.subscription.utility.subscription_models import (
+from app.subscription.models.subscription_models import (
     CreateCustomerRequest, CreateSubscriptionRequest, CreatePlanRequest,
     CancelSubscriptionRequest, UpdatePaymentMethodRequest, UpdateQuantityRequest,
     CreateCheckoutSessionRequest, ReportUsageRequest, UsageSummaryResponse,
@@ -14,7 +15,7 @@ from app.subscription.utility.subscription_models import (
 )
 
 # Import service layer
-from app.subscription.utility.subscription_service import (
+from app.subscription.subscription_service import (
     create_customer, create_subscription, cancel_subscription,
     update_payment_method, update_quantity, get_subscription_status,
     create_checkout_session, handle_webhook_event, report_usage,
@@ -27,6 +28,9 @@ import redis.asyncio as redis
 
 # Initialize logger
 logger = logging.getLogger(__name__)
+
+# Import utility functions for sync operation
+from app.subscription.stripe_subscriptions import sync_subscription_to_convex
 
 # Initialize router
 router = APIRouter(prefix="/subscription", tags=["Subscription"])
@@ -446,6 +450,38 @@ async def check_rate_limit_route(user_id: str, response: Response):
             "error": "Internal server error"
         }
 
+@router.post("/sync-subscription/{subscription_id}", response_model=Dict[str, Any], status_code=status.HTTP_200_OK)
+async def sync_subscription_route(subscription_id: str, response: Response):
+    """
+    Manually sync a subscription from Stripe to Convex
+    
+    This endpoint manually triggers a sync of subscription data from Stripe to Convex.
+    It's useful for debugging or ensuring data consistency after changes.
+    
+    Args:
+        subscription_id: The Stripe subscription ID to sync
+        
+    Returns:
+        Dict with operation result
+    """
+    try:
+        logger.info(f"Manual sync requested for subscription {subscription_id}")
+        
+        # Call the sync function
+        result = await sync_subscription_to_convex(subscription_id)
+        
+        if not result.get("success"):
+            response.status_code = status.HTTP_400_BAD_REQUEST
+            logger.error(f"Failed to sync subscription: {result.get('error')}")
+        else:
+            logger.info(f"Successfully synced subscription {subscription_id}")
+            
+        return result
+    except Exception as e:
+        logger.error(f"Error syncing subscription {subscription_id}: {str(e)}")
+        response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+        return {"success": False, "error": str(e)}
+
 @router.post("/webhook")
 async def stripe_webhook_route(request: Request, response: Response):
     """Handle Stripe webhook events
@@ -456,29 +492,50 @@ async def stripe_webhook_route(request: Request, response: Response):
     try:
         # Get the Stripe signature from headers
         signature = request.headers.get("stripe-signature")
+        logger.info(f"Received webhook request with signature: {signature[:10]}...")
         
         # Get the webhook secret from environment variables
         webhook_secret = os.getenv("STRIPE_WEBHOOK_SECRET")
+        if not webhook_secret:
+            logger.error("STRIPE_WEBHOOK_SECRET not set in environment variables")
+            response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+            return {"success": False, "error": "Webhook secret not configured"}
         
         # Get the raw request body
         payload = await request.body()
+        logger.debug(f"Webhook payload size: {len(payload)} bytes")
         
         # Verify the event
         try:
             event = stripe.Webhook.construct_event(
                 payload, signature, webhook_secret
             )
-        except stripe.error.SignatureVerificationError:
-            logger.error("Invalid signature in Stripe webhook")
+            logger.info(f"Webhook event verified: {event.get('type')} (ID: {event.get('id')})")
+            logger.debug(f"Event data: {json.dumps(event.get('data', {}).get('object', {}), indent=2)}")
+        except stripe.error.SignatureVerificationError as e:
+            logger.error(f"Invalid signature in Stripe webhook: {str(e)}")
             response.status_code = status.HTTP_400_BAD_REQUEST
             return {"success": False, "error": "Invalid signature"}
+        except Exception as e:
+            logger.error(f"Error constructing webhook event: {str(e)}")
+            response.status_code = status.HTTP_400_BAD_REQUEST
+            return {"success": False, "error": f"Error constructing event: {str(e)}"}
         
         # Call service layer to handle the webhook event
+        logger.info(f"Processing webhook event: {event.get('type')}")
         result = await handle_webhook_event(event)
         
-        return {"success": True, "message": f"Webhook processed: {event.get('type')}"}
+        # Log the result of handling the webhook
+        if result.get("success"):
+            logger.info(f"Successfully processed webhook: {event.get('type')}")
+            logger.debug(f"Webhook processing result: {json.dumps(result, indent=2)}")
+        else:
+            logger.error(f"Failed to process webhook: {result.get('error')}")
+        
+        return {"success": True, "message": f"Webhook processed: {event.get('type')}", "data": result}
     except HTTPException as e:
         # Pass through HTTP exceptions from service layer
+        logger.error(f"HTTP exception in webhook handler: {e.detail} (status: {e.status_code})")
         response.status_code = e.status_code
         return {"success": False, "error": e.detail}
     except Exception as e:

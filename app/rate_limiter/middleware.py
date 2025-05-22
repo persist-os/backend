@@ -166,6 +166,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/youtube/full-profile-collect",
             "/gmail/full-profile-collect",
             "/gmail/oauth/callback",
+            "/api/v1/subscription/webhook",
         ]
 
         # Allow API key creation without authentication

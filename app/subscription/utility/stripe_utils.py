@@ -1,9 +1,13 @@
 """
 Utility functions for Stripe integration: error handling, plan/price validation, logging, etc.
+Production-ready: all imports, no missing references, robust error handling.
 """
 import logging
-from app.subscription.utility.price_config import PRICE_CONFIG
+import stripe
+from datetime import datetime
+from app.subscription.utility.price_config import PRICE_CONFIG, get_price_info
 from fastapi import HTTPException
+from typing import Dict, Any, Optional, Tuple
 
 logger = logging.getLogger("stripe_utils")
 
@@ -35,3 +39,191 @@ def log_and_raise(msg: str, exc: Exception = None, status_code: int = 400):
     if exc:
         logger.error(str(exc))
     raise HTTPException(status_code=status_code, detail=msg)
+
+
+
+def build_product_to_plan_mapping() -> Dict[str, str]:
+    """
+    Build a mapping of Stripe product IDs to plan IDs using price_config.
+    
+    Returns:
+        Dict mapping product IDs to plan IDs
+    """
+    product_to_plan = {}
+    for plan_id, intervals in PRICE_CONFIG.items():
+        for interval_type, details in intervals.items():
+            product_to_plan[details['product_id']] = plan_id
+    return product_to_plan
+
+def get_included_requests(plan_id: str, interval: str) -> int:
+    """
+    Get the included requests for a plan and interval.
+    
+    Args:
+        plan_id: The plan ID
+        interval: The billing interval (month or year)
+        
+    Returns:
+        The number of included requests
+    """
+    if not plan_id or not interval:
+        return 400  # Default fallback
+    
+    try:
+        plan_info = get_price_info(plan_id, interval)
+        included_requests = plan_info.get('included_requests')
+        logger.info(f"Using included_requests={included_requests} from price_config for {plan_id}/{interval}")
+        return included_requests
+    except ValueError:
+        # Fallback to defaults if plan/interval combination not found
+        included_requests = 400 if plan_id == "basic" else 1000
+        logger.warning(f"Plan {plan_id}/{interval} not found in price_config, using default: {included_requests}")
+        return included_requests
+
+def extract_subscription_details(subscription: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Extract key details from a Stripe subscription object.
+    
+    Args:
+        subscription: The Stripe subscription object
+        
+    Returns:
+        Dict containing extracted details
+    """
+    # Initialize with default values
+    result = {
+        'subscription_id': subscription.get('id'),
+        'customer_id': subscription.get('customer'),
+        'status': subscription.get('status'),
+        'current_period_start': subscription.get('current_period_start'),
+        'current_period_end': subscription.get('current_period_end'),
+        'cancel_at_period_end': subscription.get('cancel_at_period_end', False),
+        'price_id': None,
+        'plan_id': None,
+        'interval': 'month',  # Default
+        'subscription_item_id': None,
+        'metadata': subscription.get('metadata', {})
+    }
+    
+    # Extract items data if available
+    if subscription.get('items') and subscription['items'].get('data'):
+        item = subscription['items']['data'][0]
+        result['subscription_item_id'] = item.get('id')
+        result['price_id'] = item.get('price', {}).get('id')
+        
+        # If current_period_end is not at the top level, try to get it from the subscription item
+        if not result['current_period_end'] and item.get('current_period_end'):
+            result['current_period_start'] = item.get('current_period_start')
+            result['current_period_end'] = item.get('current_period_end')
+            logger.info(f"Using current_period_end from subscription item: {result['current_period_end']}")
+    
+    # If still no current_period_end, use a fallback (1 month from now)
+    if not result['current_period_end']:
+        import time
+        # Default to 30 days from now
+        result['current_period_end'] = int(time.time()) + (30 * 24 * 60 * 60)
+        logger.warning(f"No current_period_end found, using fallback: {result['current_period_end']}")
+        
+    return result
+
+async def resolve_plan_details(price_id: str) -> Tuple[str, str]:
+    """
+    Resolve plan ID and interval from a Stripe price ID using its lookup_key.
+    Raises HTTPException if lookup_key is missing or not found in PRICE_CONFIG.
+    
+    Args:
+        price_id: The Stripe price ID
+        
+    Returns:
+        Tuple of (plan_id, interval)
+    """
+    if not price_id:
+        log_and_raise(f"Critical: resolve_plan_details called with no price_id.")
+        # The above will raise, but to satisfy linters/type checkers:
+        raise HTTPException(status_code=400, detail="price_id is required") 
+
+    try:
+        price = stripe.Price.retrieve(price_id)
+        stripe_lookup_key = price.get("lookup_key")
+
+        if not stripe_lookup_key:
+            log_and_raise(f"Critical: Stripe Price object {price_id} is missing a lookup_key. Please configure it in Stripe.")
+            # The above will raise, but to satisfy linters/type checkers:
+            raise HTTPException(status_code=500, detail=f"Price {price_id} missing lookup_key")
+
+        for p_id, intervals_config in PRICE_CONFIG.items():
+            for i_val, config_details in intervals_config.items():
+                if config_details.get("lookup_key") == stripe_lookup_key:
+                    logger.info(f"Resolved plan_id: {p_id}, interval: {i_val} using lookup_key: {stripe_lookup_key} from price: {price_id}")
+                    return p_id, i_val
+        
+        # If the loop completes, the lookup_key was not found in PRICE_CONFIG
+        log_and_raise(f"Critical: Stripe lookup_key '{stripe_lookup_key}' (from Price ID {price_id}) not found in PRICE_CONFIG. Please update price_config.py.")
+        # The above will raise, but to satisfy linters/type checkers:
+        raise HTTPException(status_code=500, detail=f"Lookup_key {stripe_lookup_key} not configured")
+
+    except stripe.error.StripeError as e:
+        log_and_raise(f"Stripe API error while resolving plan details for price {price_id}: {str(e)}", exc=e, status_code=e.http_status or 500)
+        # The above will raise, but to satisfy linters/type checkers:
+        raise HTTPException(status_code=500, detail=f"Stripe error for {price_id}")
+    except Exception as e:
+        log_and_raise(f"Unexpected error resolving plan details for price {price_id}: {str(e)}", exc=e, status_code=500)
+        # The above will raise, but to satisfy linters/type checkers:
+        raise HTTPException(status_code=500, detail=f"Unexpected error for {price_id}")
+
+def prepare_convex_update_data(subscription_details: Dict[str, Any], 
+                              plan_id: str, 
+                              interval: str, 
+                              included_requests: int) -> Dict[str, Any]:
+    """
+    Prepare data for updating a subscription in Convex.
+    
+    Args:
+        subscription_details: Details extracted from the Stripe subscription
+        plan_id: The plan ID
+        interval: The billing interval
+        included_requests: The number of included requests
+        
+    Returns:
+        Dict with data formatted for Convex update
+    """
+    update_data = {
+        "status": subscription_details['status'],
+        "stripeSubscriptionId": subscription_details['subscription_id'],
+        "stripeCustomerId": subscription_details['customer_id'],
+        "currentPeriodStart": subscription_details['current_period_start'],
+        "currentPeriodEnd": subscription_details['current_period_end'],
+        "cancelAtPeriodEnd": subscription_details['cancel_at_period_end'],
+        "priceId": subscription_details['price_id'],
+        "includedRequests": included_requests,
+        "lastSyncedAt": int(datetime.now().timestamp())
+    }
+    
+    # Add plan_id and interval if available
+    if plan_id:
+        update_data["planId"] = plan_id
+    if interval:
+        update_data["interval"] = interval
+    if subscription_details['subscription_item_id']:
+        update_data["subscriptionItemId"] = subscription_details['subscription_item_id']
+    
+    return update_data
+
+def validate_update_data(update_data: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+    """
+    Validate that all required fields are present in the update data.
+    
+    Args:
+        update_data: The data to validate
+        
+    Returns:
+        Tuple of (is_valid, error_message)
+    """
+    required_fields = ['status', 'stripeSubscriptionId', 'stripeCustomerId', 'currentPeriodEnd']
+    missing_fields = [field for field in required_fields if not update_data.get(field)]
+    
+    if missing_fields:
+        error_msg = f"Missing required fields: {', '.join(missing_fields)}"
+        return False, error_msg
+    
+    return True, None

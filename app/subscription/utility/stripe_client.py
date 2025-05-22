@@ -6,10 +6,10 @@ from datetime import datetime
 import logging
 
 # Import from stripe_customers
-from app.subscription.utility.stripe_customers import get_or_create_customer, attach_and_set_default_payment_method
+from app.subscription.customers.stripe_customers import get_or_create_customer, attach_and_set_default_payment_method
 
 # Import from stripe_subscriptions
-from app.subscription.utility.stripe_subscriptions import (
+from app.subscription.stripe_subscriptions import (
     create_subscription, 
     cancel_subscription, 
     update_payment_method, 
@@ -17,20 +17,20 @@ from app.subscription.utility.stripe_subscriptions import (
 )
 
 # Import from stripe_usage
-from app.subscription.utility.stripe_usage import (
+from app.subscription.usage.stripe_usage import (
     report_usage,
     get_usage_summary,
     check_rate_limit
 )
 
 # Import from stripe_payments
-from app.subscription.utility.stripe_payments import (
+from app.subscription.payments.stripe_payments import (
     create_checkout_session,
     handle_payment_webhook as handle_webhook_event
 )
 
 # Import from stripe_webhooks
-from app.subscription.utility.stripe_webhooks import handle_webhook_event as handle_webhook_event_direct
+from app.subscription.webhooks.stripe_webhooks import handle_webhook_event as handle_webhook_event_direct
 
 # Import from convex
 from app.convex_toolkit.api.stripe_convex import get_subscription_from_db, update_subscription_in_db

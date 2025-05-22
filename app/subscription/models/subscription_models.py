@@ -13,10 +13,10 @@ class SubscriptionInterval(str, Enum):
 
 class SubscriptionPlanType(str, Enum):
     """Subscription plan types"""
-    BASIC_MONTHLY = "basic_monthly"
-    PRO_MONTHLY = "pro_monthly"
-    BASIC_YEARLY = "basic_yearly"
-    PRO_YEARLY = "pro_yearly"
+    BASIC_MONTHLY = "monthly_basic"
+    PRO_MONTHLY = "monthly_pro"
+    BASIC_YEARLY = "yearly_basic"
+    PRO_YEARLY = "yearly_pro"
 
 
 class SubscriptionStatusType(str, Enum):
@@ -28,6 +28,8 @@ class SubscriptionStatusType(str, Enum):
     TRIALING = "trialing"
     INCOMPLETE = "incomplete"
     INCOMPLETE_EXPIRED = "incomplete_expired"
+    DEV = "dev"
+    TESTER = "tester"
     
 
 
