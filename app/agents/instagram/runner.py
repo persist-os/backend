@@ -104,13 +104,16 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
             # Get media insights
             metrics = {}
             
+            # Run the analysis through the instagram_post_agent
+            from app.agents.instagram.instagram_post import analyze_instagram_post
+            analysis = await analyze_instagram_post(post_data=post_data, metrics=metrics)
+            
             # Return the analysis results
             return {
                 "success": True,
                 "post_id": post_id,
                 "user_id": user_id,
-                "post_data": post_data,
-                "metrics": metrics
+                "analysis": analysis
             }
             
         except Exception as e:

@@ -20,17 +20,16 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 
-@router.post("/analyze", response_model=MediaDataAnalysis)
+@router.post("/analyze")
 async def analyze_post(
     request: Request,
     analyze_request: AnalyzePostRequest,
-) -> MediaDataAnalysis:
+) -> Dict[str, Any]:
     user_id = analyze_request.user_id
     post_id = analyze_request.post_id
     # Get authenticated user_id from middleware
     authenticated_user_id = request.state.user_id if hasattr(request.state, 'user_id') else None
     logger.info(f"Received request: user_id={user_id}, post_id={post_id}, authenticated_user_id={authenticated_user_id}")
-    print(f"Received request: user_id={user_id}, post_id={post_id}, authenticated_user_id={authenticated_user_id}")
 
     if not user_id:
         logger.error("Validation failed: user_id is required")
@@ -76,8 +75,17 @@ async def analyze_post(
             metrics=metrics
         )
 
+        # Format the analysis for display
+        formatted_analysis = analysis.format_for_display()
         logger.info(f"Analysis completed for post_id={post_id}")
-        return analysis
+        
+        # Return just the formatted analysis
+        return {
+            "success": True,
+            "post_id": post_id,
+            "user_id": user_id,
+            "analysis": formatted_analysis
+        }
 
     except HTTPException as http_ex:
         logger.error(f"HTTP error: status_code={http_ex.status_code}, detail={http_ex.detail}")
