@@ -33,10 +33,15 @@ async def save_customer(user_id: str, stripe_customer_id: str) -> Dict[str, Any]
         Dict with operation result
     """
     try:
-        url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/customer"
+        # Updated URL to match the correct Convex endpoint format
+        url = f"{CONVEX_HTTP_URL}/api/saveStripeCustomer"
         payload = {
+            "userId": user_id,
             "stripeCustomerId": stripe_customer_id
         }
+        # Add more detailed logging
+        logger.info(f"Saving Stripe customer {stripe_customer_id} for user {user_id} to Convex")
+        logger.info(f"Convex API URL: {url}")
         response = await async_client.post(url, json=payload)
         
         if response.status_code != 200:
@@ -58,16 +63,43 @@ async def get_customer_id_from_db(user_id: str) -> Optional[str]:
     Returns:
         Stripe customer ID if found, None otherwise
     """
-    try:
-        url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/customer"
-        response = await async_client.get(url)
+    if not user_id:
+        logger.error("Cannot get customer ID: user_id is empty")
+        return None
         
-        if response.status_code != 200:
-            logger.error(f"Failed to get customer: {response.text}")
+    try:
+        logger.info(f"Getting Stripe customer ID for user {user_id} from Convex")
+        # Updated URL to match the correct Convex endpoint format
+        url = f"{CONVEX_HTTP_URL}/api/getStripeCustomer"
+        
+        # Create payload with userId
+        payload = {"userId": user_id}
+        
+        # Log the URL we're calling for debugging
+        logger.info(f"Calling Convex API: {url} with payload: {payload}")
+        
+        # Use POST instead of GET since we're sending a payload
+        response = await async_client.post(url, json=payload)
+        
+        # Log the response status and content for debugging
+        logger.info(f"Convex API response status: {response.status_code}")
+        
+        if response.status_code == 404:
+            logger.info(f"No Stripe customer found for user {user_id}")
+            return None
+        elif response.status_code != 200:
+            logger.error(f"Failed to get customer: Status {response.status_code}, Response: {response.text}")
             return None
             
         data = response.json()
-        return data.get("stripeCustomerId")
+        customer_id = data.get("stripeCustomerId")
+        
+        if customer_id:
+            logger.info(f"Found Stripe customer ID for user {user_id}: {customer_id}")
+        else:
+            logger.info(f"User {user_id} exists but has no Stripe customer ID")
+            
+        return customer_id
     except Exception as e:
         logger.error(f"Error getting customer: {str(e)}")
         return None
@@ -398,6 +430,34 @@ async def get_subscription_from_db(user_id: str) -> Optional[Dict[str, Any]]:
     except Exception as e:
         logger.error(f"Error getting subscription data: {str(e)}")
         return None
+
+async def update_customer_in_db(user_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Update customer details in Convex database
+    
+    Args:
+        user_id: User ID in the system
+        data: Data to update (email, name, default_payment_method, etc.)
+        
+    Returns:
+        Dict with operation result
+    """
+    try:
+        url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/customer/update"
+        
+        # Prepare payload with only non-None values
+        payload = {k: v for k, v in data.items() if v is not None}
+        
+        response = await async_client.post(url, json=payload)
+        
+        if response.status_code != 200:
+            logger.error(f"Failed to update customer: {response.text}")
+            return {"success": False, "error": f"HTTP error {response.status_code}"}
+            
+        return response.json()
+    except Exception as e:
+        logger.error(f"Error updating customer: {str(e)}")
+        return {"success": False, "error": str(e)}
 
 async def get_subscription_item_id(user_id: str, meter_name: str) -> Optional[str]:
     """

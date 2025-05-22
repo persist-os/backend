@@ -10,15 +10,15 @@ from datetime import datetime
 from app.subscription.models.subscription_models import (
     CreateCustomerRequest, CreateSubscriptionRequest, CreatePlanRequest,
     CancelSubscriptionRequest, UpdatePaymentMethodRequest, CreateCheckoutSessionRequest, 
-    ReportUsageRequest, UsageSummaryResponse, SubscriptionResponse, SubscriptionStatus, 
-    RateLimitResponse
+    CreatePortalSessionRequest, ReportUsageRequest, UsageSummaryResponse, SubscriptionResponse, 
+    SubscriptionStatus, RateLimitResponse
 )
 
 # Import service layer
 from app.subscription.subscription_service import (
     create_customer, create_subscription, cancel_subscription,
     update_payment_method, get_subscription_status,
-    create_checkout_session, handle_webhook_event, report_usage,
+    create_checkout_session, create_customer_portal_session, handle_webhook_event, report_usage,
     get_usage_summary, check_rate_limit, list_plans
 )
 
@@ -229,16 +229,21 @@ async def get_status_route(user_id: str, response: Response):
         SubscriptionStatus with subscription details
     """
     try:
-        # Call service layer to get subscription status - it's now synchronous, so don't use await
-        status_data = get_subscription_status(user_id)
+        # Call service layer to get subscription status - now it's async so use await
+        status_data = await get_subscription_status(user_id)
         
         # Map invalid status values to valid ones
         if status_data.get('status') == 'inactive':
             status_data['status'] = 'canceled'
             
-        # Map invalid plan_type values to valid ones
-        if status_data.get('plan_type') == 'free':
-            status_data['plan_type'] = 'basic_monthly'
+        if status_data.get('plan_type') == 'basic_monthly':
+            status_data['plan_type'] = 'monthly_basic'
+        elif status_data.get('plan_type') == 'pro_monthly':
+            status_data['plan_type'] = 'monthly_pro'
+        elif status_data.get('plan_type') == 'basic_yearly':
+            status_data['plan_type'] = 'yearly_basic'
+        elif status_data.get('plan_type') == 'pro_yearly':
+            status_data['plan_type'] = 'yearly_pro'
             
         logger.info(f"Mapped subscription status for user {user_id}: {status_data}")
         return status_data
@@ -264,7 +269,7 @@ async def get_status_route(user_id: str, response: Response):
             "current_period_end": None
         }
 
-@router.post("/checkout-session", response_model=SubscriptionResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/checkout-session", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
 async def create_checkout_session_route(req: CreateCheckoutSessionRequest, response: Response):
     """
     Create a Stripe Checkout Session for subscription payment (embedded UI).
@@ -296,6 +301,42 @@ async def create_checkout_session_route(req: CreateCheckoutSessionRequest, respo
         }
     except Exception as e:
         logger.error(f"[CheckoutSession] Unexpected error: {str(e)}")
+        response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+        return {
+            "success": False,
+            "error": "Internal server error"
+        }
+
+@router.post("/portal-session", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
+async def create_portal_session_route(req: CreatePortalSessionRequest, response: Response):
+    """Create a Stripe Customer Portal Session
+    
+    This endpoint creates a customer portal session for a user to manage their subscription.
+    It returns a URL that the client can redirect to for the portal.
+    """
+    logger.info(f"[PortalSession] Incoming request: user_id={req.user_id}")
+    try:
+        # Call service layer to create portal session
+        portal_session = await create_customer_portal_session(
+            user_id=req.user_id,
+            email=req.email if hasattr(req, 'email') else None,
+            return_url=req.return_url
+        )
+        
+        return {
+            "success": True,
+            "message": "Portal session created successfully",
+            "data": portal_session
+        }
+    except HTTPException as e:
+        logger.warning(f"[PortalSession] HTTPException: {e.detail}")
+        response.status_code = e.status_code
+        return {
+            "success": False,
+            "error": e.detail
+        }
+    except Exception as e:
+        logger.error(f"[PortalSession] Unexpected error: {str(e)}")
         response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
         return {
             "success": False,

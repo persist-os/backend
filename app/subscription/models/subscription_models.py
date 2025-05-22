@@ -182,3 +182,9 @@ class CreateCheckoutSessionRequest(BaseModel):
     email: str = Field(..., description="User's email")
     name: str = Field(..., description="User's name")
     price_id: str = Field(..., description="Stripe price ID for the plan")
+
+class CreatePortalSessionRequest(BaseModel):
+    """Request model for creating a Stripe Customer Portal Session"""
+    user_id: str = Field(..., description="User ID in the system")
+    email: Optional[str] = Field(None, description="User's email (required if customer needs to be created)")
+    return_url: Optional[str] = Field(None, description="URL to redirect to after the customer portal session")

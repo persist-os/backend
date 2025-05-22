@@ -171,7 +171,7 @@ async def check_rate_limit(user_id: str, rate_limiter, route: str = None):
         
         # Get subscription data to determine plan
         subscription_data = await get_subscription_from_db(user_id)
-        plan = subscription_data.get("plan_id", "free") if subscription_data else "free"
+        plan = subscription_data.get("plan_id", "monthly_basic") if subscription_data else "monthly_basic"
         
         return {
             "success": True,

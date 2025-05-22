@@ -39,6 +39,7 @@ from app.subscription.payments.stripe_payments import (
     create_checkout_session,
     handle_payment_webhook as handle_stripe_payment_webhook
 )
+from app.convex_toolkit.api.stripe_convex import get_customer_id_from_db
 
 # Import from stripe_client
 from app.subscription.utility.stripe_client import get_subscription_status as get_stripe_subscription_status
@@ -49,27 +50,31 @@ from app.subscription.utility.price_config import PRICE_CONFIG
 logger = logging.getLogger("subscription_service")
 
 # Customer operations
-def create_customer(user_id: str, email: str, name: str) -> Dict[str, Any]:
+async def create_customer(user_id: str, email: str, name: str = None) -> Dict[str, Any]:
     """
-    Create or retrieve a Stripe customer for a user.
+    Create a Stripe customer for a user.
     
     Args:
         user_id: The user's ID
         email: The user's email
-        name: The user's name
+        name: The user's name (optional)
         
     Returns:
         Dict with customer information
     """
     try:
         # create_stripe_customer is the imported get_or_create_customer function
-        # which returns a customer ID (string), not a Dict
-        # get_or_create_customer is now a synchronous function, so don't use await
-        customer_id = create_stripe_customer(user_id, email, name)
-        # Return a dictionary with the customer ID
-        return {"id": customer_id}
+        logger.info(f"Creating Stripe customer for user {user_id}")
+        
+        # Properly await the async function
+        customer_id = await create_stripe_customer(user_id, email, name)
+        
+        return {
+            "success": True,
+            "message": "Customer created successfully",
+            "customer_id": customer_id
+        }
     except Exception as e:
-        # This will raise an HTTPException, so no return value is needed
         log_and_raise(f"Failed to create customer for user {user_id}", exc=e)
 
 # Subscription operations
@@ -197,7 +202,7 @@ async def update_payment_method(user_id: str, payment_method_id: str) -> Dict[st
     except Exception as e:
         log_and_raise(f"Failed to update payment method for user {user_id}", exc=e)
 
-def get_subscription_status(user_id: str) -> Dict[str, Any]:
+async def get_subscription_status(user_id: str) -> Dict[str, Any]:
     """
     Get the subscription status for a user.
     
@@ -208,8 +213,8 @@ def get_subscription_status(user_id: str) -> Dict[str, Any]:
         Dict with subscription status information
     """
     try:
-        # get_stripe_subscription_status is a synchronous function
-        return get_stripe_subscription_status(user_id)
+        # get_stripe_subscription_status is now an async function
+        return await get_stripe_subscription_status(user_id)
     except Exception as e:
         log_and_raise(f"Failed to get subscription status for user {user_id}", exc=e)
 
@@ -412,6 +417,71 @@ async def check_rate_limit(user_id: str, rate_limiter, route: str = None) -> Dic
         log_and_raise(f"Failed to check rate limit for user {user_id}", exc=e)
 
 # Plan operations
+async def create_customer_portal_session(user_id: str, email: str = None, return_url: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Create a customer portal session for a user.
+    
+    Args:
+        user_id: The user's ID
+        email: The user's email (required if customer needs to be created)
+        return_url: URL to redirect to after the portal session
+        
+    Returns:
+        Dict with portal session information
+    """
+    if not user_id:
+        logger.error("Cannot create portal session: user_id is empty")
+        raise ValueError("User ID is required to create a portal session")
+        
+    try:
+        logger.info(f"Creating portal session for user {user_id}")
+        
+        # Get the customer ID for the user from Convex directly
+        logger.info(f"Checking for existing Stripe customer for user {user_id}")
+        customer_id = await get_customer_id_from_db(user_id)
+        
+        # If no customer exists and email is provided, create one
+        if not customer_id:
+            if not email:
+                logger.error(f"No Stripe customer found for user {user_id} and no email provided to create one")
+                raise ValueError(f"No Stripe customer found for user {user_id} and no email provided to create one")
+                
+            logger.info(f"No existing customer found. Creating new Stripe customer for user {user_id} with email {email}")
+            # Create a new customer using the get_or_create_customer function (imported as create_stripe_customer)
+            customer_id = await create_stripe_customer(user_id, email)
+            
+            if not customer_id:
+                logger.error(f"Failed to create Stripe customer for user {user_id}")
+                raise ValueError(f"Failed to create Stripe customer for user {user_id}")
+                
+            logger.info(f"Successfully created Stripe customer {customer_id} for user {user_id}")
+        else:
+            logger.info(f"Found existing Stripe customer {customer_id} for user {user_id}")
+        
+        # Set a default return URL if none is provided
+        if not return_url:
+            return_url = "https://app.heycontent.ai/dashboard/settings/subscription"
+            logger.info(f"Using default return URL: {return_url}")
+        else:
+            logger.info(f"Using provided return URL: {return_url}")
+        
+        # Create the portal session
+        logger.info(f"Creating Stripe portal session for customer {customer_id}")
+        session = stripe.billing_portal.Session.create(
+            customer=customer_id,
+            return_url=return_url
+        )
+        
+        logger.info(f"Successfully created portal session {session.id} for user {user_id}")
+        
+        # Return the session URL and session ID
+        return {
+            "url": session.url,
+            "session_id": session.id
+        }
+    except Exception as e:
+        log_and_raise(f"Failed to create customer portal session for user {user_id}", exc=e)
+
 def list_plans() -> Dict[str, Dict[str, Any]]:
     """
     List all available subscription plans with both monthly and yearly intervals.
@@ -426,40 +496,35 @@ def list_plans() -> Dict[str, Dict[str, Any]]:
             for interval in ("monthly", "yearly"):
                 if interval in plan_details:
                     plan = plan_details[interval]
-                    # Plan-specific features and limits
-                    if plan_id == "basic":
-                        base_monthly_requests = 400
-                        overage = 0.025
-                        base_price = 10
-                    elif plan_id == "pro":
-                        base_monthly_requests = 1000
-                        overage = 0.02
-                        base_price = 25
-                    # For yearly, multiply included requests by 12
-                    if interval == "yearly":
-                        included_requests = base_monthly_requests * 12
-                        price = round(base_price * 12 * 0.83)
-                    else:
-                        included_requests = base_monthly_requests
-                        price = base_price
+                    
+                    # Get values directly from the config
+                    included_requests = plan.get("included_requests", 0)
+                    overage_rate = plan.get("overage_rate", 0)
+                    flat_fee = plan.get("flat_fee", 0)
+                    
                     features = [
                         f"{included_requests} requests/{interval}",
-                        f"${overage:.3f} per additional request",
+                        f"${overage_rate:.3f} per additional request",
                         "Priority support" if plan_id == "pro" else "Basic support",
                         "API access" if plan_id == "pro" else "All content tools",
                         "Advanced analytics" if plan_id == "pro" else None
                     ]
                     # Remove None from features
                     features = [f for f in features if f is not None]
+                    
+                    # Create the plan response with both flat fee and metered components
                     plans_response[plan_id][interval] = {
-                        "price_id": plan["price_id"],
-                        "product_id": plan["product_id"],
-                        "currency": plan["currency"],
-                        "interval": plan["interval"],
-                        "amount": price,
+                        "price_id": plan.get("flat_price_id"),  # Use flat_price_id as the main price_id
+                        "product_id": plan.get("product_id"),
+                        "currency": plan.get("currency"),
+                        "interval": plan.get("interval"),
+                        "amount": flat_fee,  # Use the flat fee amount
                         "included_requests": included_requests,
-                        "overage": overage,
-                        "features": features
+                        "overage": overage_rate,
+                        "features": features,
+                        "flat_price_id": plan.get("flat_price_id"),
+                        "metered_price_id": plan.get("metered_price_id"),
+                        "is_metered": True  # Indicate this is a metered plan
                     }
 
         return plans_response

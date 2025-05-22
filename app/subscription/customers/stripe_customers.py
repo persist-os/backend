@@ -17,14 +17,39 @@ async def get_or_create_customer(user_id: str, email: str, name: str = None):
     Get existing Stripe customer or create a new one for the user.
     Returns the Stripe customer ID as a string.
     """
+    if not user_id:
+        logger.error("Cannot get or create customer: user_id is empty")
+        raise ValueError("User ID is required")
+        
+    if not email:
+        logger.error("Cannot create customer: email is empty")
+        raise ValueError("Email is required to create a customer")
+    
     # Check if customer already exists in Convex
     existing_customer_id = await get_customer_id_from_db(user_id)
     if existing_customer_id:
         logger.info(f"Customer already exists for user {user_id}: {existing_customer_id}")
         return existing_customer_id
     
+    # Also check if customer exists in Stripe by email
+    try:
+        customers = stripe.Customer.list(email=email, limit=1)
+        if customers and customers.data:
+            customer = customers.data[0]
+            logger.info(f"Found existing Stripe customer by email for user {user_id}: {customer.id}")
+            
+            # Save customer ID to Convex
+            result = await save_customer(user_id, customer.id)
+            if not result.get("success"):
+                logger.warning(f"Failed to save customer to Convex: {result.get('error')}")
+                
+            return customer.id
+    except Exception as e:
+        logger.warning(f"Error checking for existing customer by email: {str(e)}")
+    
     # Create new Stripe customer
     try:
+        logger.info(f"Creating new Stripe customer for user {user_id} with email {email}")
         customer_data = {
             "email": email,
             "metadata": {"user_id": user_id}
@@ -35,6 +60,7 @@ async def get_or_create_customer(user_id: str, email: str, name: str = None):
         customer = stripe.Customer.create(**customer_data)
         
         # Save customer ID to Convex
+        logger.info(f"Saving customer ID {customer.id} to Convex for user {user_id}")
         result = await save_customer(user_id, customer.id)
         if not result.get("success"):
             logger.warning(f"Failed to save customer to Convex: {result.get('error')}")
