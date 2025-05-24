@@ -47,6 +47,15 @@ class SmartNoteAnalyzeRequest(BaseModel):
 security = HTTPBearer(auto_error=False)
 
 async def verify_api_key(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    """
+    Validates the API key provided in the HTTP Bearer token.
+    
+    Raises:
+        HTTPException: If the API key is missing or invalid.
+    
+    Returns:
+        The data associated with the validated API key.
+    """
     if credentials is None or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -66,7 +75,16 @@ async def verify_api_key(credentials: HTTPAuthorizationCredentials = Depends(sec
 @router.post("/save", dependencies=[Depends(verify_api_key)])
 async def save_smart_note(request: SmartNoteRequest) -> Dict[str, Any]:
     """
-    Save a SmartNote to Convex. Does not trigger analysis or fetch platform data.
+    Saves a smart note to the Convex backend without triggering analysis or platform data retrieval.
+    
+    Args:
+        request: The smart note data to be saved.
+    
+    Returns:
+        A dictionary containing the success status, the saved note's ID, and a confirmation message.
+    
+    Raises:
+        HTTPException: If saving the note fails or the note ID cannot be retrieved from the response.
     """
     try:
         note_response = await create_note(
@@ -100,8 +118,9 @@ async def save_smart_note(request: SmartNoteRequest) -> Dict[str, Any]:
 @router.post("/analyze")
 async def analyze_content(request: SmartNoteAnalyzeRequest) -> Dict[str, Any]:
     """
-    Analyze content using the SmartNoteGemini agent, using previous analyses as context.
-    """
+    Constructs a scaffolded analysis prompt for a smart note using previous analysis data.
+    
+    Fetches existing analysis for the specified note, validates its structure, sanitizes the data, and builds a prompt using predefined templates. Returns the constructed prompt as a scaffolded result. Raises HTTP 404 if analysis is not found, 422 if the analysis data is invalid, and 500 for other errors.
     try:
         # 1. Fetch the note analysis by noteId
         analysis_response = await get_analysis_by_note(request.noteId)
@@ -153,7 +172,13 @@ Analysis Data (sanitized):
 @router.get("/{note_id}", dependencies=[Depends(verify_api_key)])
 async def get_smart_note(note_id: str, key_data: Dict[str, Any] = Depends(verify_api_key)) -> Dict[str, Any]:
     """
-    Fetch a SmartNote by its noteId.
+    Retrieves a smart note by its ID for the authenticated user.
+    
+    Raises:
+        HTTPException: If the user ID is missing from the API key data, if the note is not found, or if the response structure is invalid.
+    
+    Returns:
+        A dictionary containing the success status and the retrieved note data.
     """
     user_id = key_data.get("user_id")
     if not user_id:
@@ -181,7 +206,16 @@ async def get_smart_note(note_id: str, key_data: Dict[str, Any] = Depends(verify
 @router.get("/user/{user_id}", dependencies=[Depends(verify_api_key)])
 async def get_smart_notes_by_user(user_id: str) -> Dict[str, Any]:
     """
-    Fetch all SmartNotes for a given user.
+    Retrieves all smart notes associated with the specified user.
+    
+    Args:
+        user_id: The unique identifier of the user whose notes are to be fetched.
+    
+    Returns:
+        A dictionary containing a success flag and a list of the user's smart notes.
+    
+    Raises:
+        HTTPException: If notes are not found or the response structure is invalid.
     """
     convex_response = await get_notes_by_user(user_id)
     if not convex_response.get("success"):
@@ -205,8 +239,9 @@ async def get_smart_notes_by_user(user_id: str) -> Dict[str, Any]:
 @router.patch("/{note_id}", dependencies=[Depends(verify_api_key)])
 async def update_smart_note(note_id: str, update_fields: Dict[str, Any], key_data: Dict[str, Any] = Depends(verify_api_key)) -> Dict[str, Any]:
     """
-    Update a SmartNote by noteId. Accepts a dict of fields to update.
-    Requires userId for authorization, obtained from API key.
+    Updates a Smart Note by its ID with the specified fields.
+    
+    Requires user authorization via API key. Returns the updated note data on success or raises an HTTP 403 error if the user ID is missing, and HTTP 400 if the update fails.
     """
     user_id = key_data.get("user_id")
     if not user_id:
@@ -225,8 +260,13 @@ async def update_smart_note(note_id: str, update_fields: Dict[str, Any], key_dat
 @router.delete("/{note_id}", dependencies=[Depends(verify_api_key)])
 async def delete_smart_note(note_id: str, key_data: Dict[str, Any] = Depends(verify_api_key)) -> Dict[str, Any]:
     """
-    Delete a SmartNote by noteId.
-    Requires userId for authorization, obtained from API key.
+    Deletes a Smart Note by its ID for the authorized user.
+    
+    Raises:
+        HTTPException: If the user ID is missing from the API key data or if deletion fails.
+    
+    Returns:
+        A dictionary indicating success, a confirmation message, and any additional data from the deletion operation.
     """
     user_id = key_data.get("user_id")
     if not user_id:
