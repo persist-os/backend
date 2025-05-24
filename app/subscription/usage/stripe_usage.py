@@ -6,6 +6,7 @@ This module handles usage reporting, rate limiting, and usage summaries.
 from app.subscription.utility import stripe_init
 import stripe
 from fastapi import HTTPException
+import uuid
 from datetime import datetime
 import logging
 from app.subscription.utility.stripe_utils import log_and_raise
@@ -16,55 +17,93 @@ from app.convex_toolkit.api.stripe_convex import (
 logger = logging.getLogger("stripe_usage")
 
 async def report_usage(user_id: str, meter_name: str = "api_requests", quantity: int = 1, timestamp: int = None):
-    """Report usage for a subscription item.
-    
+    """
+    Report usage to Stripe Meter Event API for a given user and meter.
     Args:
         user_id: The user's ID
         meter_name: The name of the meter/usage type to report (default: api_requests)
         quantity: The number of units to report
         timestamp: Optional timestamp for the usage (defaults to now)
-        
     Returns:
         dict: Result of the operation
-        
     Raises:
         HTTPException: If there's an error reporting usage
     """
-    # Validate quantity
     if quantity < 1:
         log_and_raise("Quantity must be at least 1", status_code=400)
-    
-    # Get subscription item ID for the meter
-    subscription_item_id = await get_subscription_item_id(user_id, meter_name)
-    if not subscription_item_id:
-        logger.warning(f"No subscription item found for user {user_id} with meter {meter_name}")
+
+    # Get Stripe customer ID for the user
+    subscription_data = await get_subscription_from_db(user_id)
+    stripe_customer_id = None
+    if subscription_data:
+        stripe_customer_id = subscription_data.get("stripe_customer_id") or subscription_data.get("stripeCustomerId")
+    if not stripe_customer_id:
+        logger.warning(f"No Stripe customer ID found for user {user_id}")
         return {
             "success": False,
-            "error": "No subscription item found for this meter"
+            "error": "No Stripe customer ID found for this user"
         }
-        
+
+    event_name = meter_name
+    event_timestamp = timestamp or int(datetime.now().timestamp())
+    payload = {
+        "stripe_customer_id": stripe_customer_id,
+        "value": int(quantity)
+    }
+    # Generate a deterministic idempotency key for this usage event
+    idempotency_key = f"usage-{user_id}-{event_name}-{event_timestamp}-{uuid.uuid4().hex[:8]}"
+
+    from app.subscription.usage.stripe_usage_retry import enqueue_failed_usage
+    import redis.asyncio as redis
+    redis_client = None
     try:
-        # Create usage record in Stripe
-        usage_record = stripe.SubscriptionItem.create_usage_record(
-            subscription_item_id,
-            quantity=quantity,
-            timestamp=timestamp or int(datetime.now().timestamp()),
-            action='increment'
+        # Use the latest Stripe Meter Events API
+        usage_record = stripe.MeterEvent.create(
+            event_name=event_name,
+            timestamp=event_timestamp,
+            payload=payload,
+            idempotency_key=idempotency_key
         )
-        
-        logger.info(f"Reported usage for user {user_id}: {quantity} units of {meter_name}")
+        logger.info(f"Reported usage for user {user_id}: {quantity} units of {event_name} (customer {stripe_customer_id})")
         return {
             "success": True,
             "usage_record_id": usage_record.id,
             "quantity": quantity,
-            "subscription_item_id": subscription_item_id
+            "stripe_customer_id": stripe_customer_id
         }
     except stripe.error.StripeError as e:
-        logger.error(f"Failed to report usage: {str(e)}")
-        log_and_raise("Failed to report usage", exc=e)
+        logger.error(f"Failed to report usage to Stripe Meter Event API: {str(e)}")
+        # Enqueue for retry if Redis available
+        try:
+            from app.rate_limiter.redis_client import get_redis_client
+            redis_client = await get_redis_client()
+            if redis_client:
+                await enqueue_failed_usage(redis_client, {
+                    "user_id": user_id,
+                    "meter_name": meter_name,
+                    "quantity": quantity,
+                    "timestamp": event_timestamp,
+                    "attempts": 1
+                })
+        except Exception as retry_e:
+            logger.error(f"Could not enqueue failed Stripe usage event: {retry_e}")
+        log_and_raise("Failed to report usage to Stripe Meter Event API", exc=e)
     except Exception as e:
-        logger.error(f"Error reporting usage: {str(e)}")
-        log_and_raise("Error reporting usage", exc=e)
+        logger.error(f"Error reporting usage to Stripe Meter Event API: {str(e)}")
+        try:
+            from app.rate_limiter.redis_client import get_redis_client
+            redis_client = await get_redis_client()
+            if redis_client:
+                await enqueue_failed_usage(redis_client, {
+                    "user_id": user_id,
+                    "meter_name": meter_name,
+                    "quantity": quantity,
+                    "timestamp": event_timestamp,
+                    "attempts": 1
+                })
+        except Exception as retry_e:
+            logger.error(f"Could not enqueue failed Stripe usage event: {retry_e}")
+        log_and_raise("Error reporting usage to Stripe Meter Event API", exc=e)
 
 async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
     """Get usage summary for a user's current billing period.

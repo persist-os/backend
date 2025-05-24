@@ -40,20 +40,24 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
         logger.warning("❌ Empty API key provided")
         return False, None
 
-    logger.debug(f"🔑 Starting API key validation (prefix: {api_key[:8]}...)")
+    # Define key_prefix at the start of the function
+    key_prefix = api_key[:8] if len(api_key) >= 8 else api_key
+    logger.debug(f"🔑 Starting API key validation (prefix: {key_prefix}...)")
 
-    # Use prefix for lookups and tracking
-    key_prefix = api_key[:8]
+    # Use hash of full API key for lookups and tracking (privacy-respecting and precise)
+    from app.auth.api_keys.generate import hash_api_key
+    api_key_hash = hash_api_key(api_key)
+    short_hash = api_key_hash[:8]
 
-    # Check if this prefix has had too many failures - with timeout
+    # Check if this hashed key has had too many failures - with timeout
     try:
-        auth_failure_task = track_auth_failure(f"api_key:{key_prefix}")
+        auth_failure_task = track_auth_failure(f"api_key:{api_key_hash}")
         has_failures = await asyncio.wait_for(auth_failure_task, timeout=REDIS_SHORT_TIMEOUT)
         if has_failures:
-            logger.warning(f"🚫 Blocking API key validation due to excessive failures: {key_prefix}")
+            logger.warning(f"🚫 Blocking API key validation due to excessive failures: {short_hash}")
             return False, None
     except asyncio.TimeoutError:
-        logger.warning(f"⏱️ Timeout checking auth failures for key {key_prefix}, continuing with validation")
+        logger.warning(f"⏱️ Timeout checking auth failures for key {short_hash}, continuing with validation")
     except Exception as e:
         logger.warning(f"⚠️ Error checking auth failures, continuing: {str(e)}")
 
@@ -74,7 +78,7 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
     # Try cache check if we have a client and not forcing validation
     if redis_client and not force_validation:
         try:
-            cache_key = f"{API_KEY_CACHE_PREFIX}{key_prefix}"
+            cache_key = f"{API_KEY_CACHE_PREFIX}{api_key_hash}"
             logger.debug(f"🔍 Checking Redis cache for key: {cache_key}")
             
             # Get from cache with timeout
@@ -123,7 +127,7 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
             # If successful, try to update Redis cache (don't block on errors)
             if is_valid and key_data and redis_client:
                 try:
-                    cache_key = f"{API_KEY_CACHE_PREFIX}{key_prefix}"
+                    cache_key = f"{API_KEY_CACHE_PREFIX}{api_key_hash}"
                     cache_data = json.dumps(key_data)
                     
                     # Simple direct set with timeout

@@ -5,7 +5,7 @@ from .core import (
     RateLimiter,
     create_rate_limiter
 )
-from .convex_strategy import ConvexRateLimitStrategy
+from .convex_strategy import batch_write_usage_to_convex, get_usage_from_convex
 from .middleware import RateLimitMiddleware
 from .stripe_integration import StripeRateLimiter, create_stripe_rate_limiter
 

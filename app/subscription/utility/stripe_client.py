@@ -68,18 +68,28 @@ async def get_subscription_status(user_id: str):
     Implements a robust retrieval strategy:
     1. Try to get subscription from Convex DB
     2. If the subscription ID is invalid, try to find active subscriptions for the customer directly
-    3. Fall back to Convex data if Stripe retrieval fails
+    3. Fall back to Stripe direct lookup if Convex fails
     """
     status = "inactive"
     tier = "monthly_basic"
     current_period_end = None
     cancel_at_period_end = False
     stripe_customer_id = None
+    plan_name = "Basic Monthly"
+    is_subscribed = False
     
     try:
-        # Get subscription data from Convex
-        subscription_data = await get_subscription_from_db(user_id)
+        # First try to get subscription data from Convex
+        subscription_data = None
+        try:
+            subscription_data = await get_subscription_from_db(user_id)
+            if subscription_data:
+                logger.info(f"Found subscription data in Convex for user {user_id}")
+        except Exception as convex_error:
+            logger.warning(f"Failed to get subscription from Convex for user {user_id}: {str(convex_error)}")
+            # Continue with direct Stripe lookup
         
+        # If we have subscription data from Convex, try to use it
         if subscription_data:
             # Extract customer ID for potential fallback
             stripe_customer_id = subscription_data.get("stripeCustomerId")
@@ -91,6 +101,7 @@ async def get_subscription_status(user_id: str):
                     # Primary approach: Get subscription directly by ID
                     subscription = stripe.Subscription.retrieve(stripe_subscription_id)
                     status = subscription.status
+                    is_subscribed = status in ['active', 'trialing', 'past_due']
                     
                     # Extract plan information
                     plan_id = subscription_data.get("planId")
@@ -100,11 +111,14 @@ async def get_subscription_status(user_id: str):
                     # Map plan_id to SubscriptionPlanType value
                     if plan_id == "basic":
                         tier = "monthly_basic" if subscription_data.get("interval") != "yearly" else "yearly_basic"
+                        plan_name = "Basic Monthly" if subscription_data.get("interval") != "yearly" else "Basic Yearly"
                     elif plan_id == "pro":
                         tier = "monthly_pro" if subscription_data.get("interval") != "yearly" else "yearly_pro"
+                        plan_name = "Pro Monthly" if subscription_data.get("interval") != "yearly" else "Pro Yearly"
                     else:
                         # Default to monthly_basic if no valid plan is found
                         tier = "monthly_basic"
+                        plan_name = "Basic Monthly"
                         
                     current_period_end = datetime.fromtimestamp(subscription.current_period_end)
                     cancel_at_period_end = subscription.cancel_at_period_end
@@ -135,11 +149,12 @@ async def get_subscription_status(user_id: str):
                                 
                                 # Extract subscription details
                                 status = subscription.status
+                                is_subscribed = status in ['active', 'trialing', 'past_due']
                                 
                                 # Determine plan tier from subscription items
                                 if subscription.items and subscription.items.data:
                                     price_id = subscription.items.data[0].price.id
-                                    tier = _map_price_id_to_tier(price_id)
+                                    tier, plan_name = _map_price_id_to_tier(price_id)
                                     
                                 current_period_end = datetime.fromtimestamp(subscription.current_period_end)
                                 cancel_at_period_end = subscription.cancel_at_period_end
@@ -157,6 +172,7 @@ async def get_subscription_status(user_id: str):
                                 logger.info(f"No active subscription found for customer {stripe_customer_id}")
                                 # Fall back to Convex data but mark as inactive
                                 status = "inactive"
+                                is_subscribed = False
                                 tier = subscription_data.get("planId", "monthly_basic")
                                 if isinstance(tier, dict) and tier.get("_id"):
                                     tier = tier.get("name", "monthly_basic").lower()
@@ -173,34 +189,159 @@ async def get_subscription_status(user_id: str):
                         except stripe.error.StripeError as stripe_err:
                             logger.error(f"Stripe error finding subscription for customer {stripe_customer_id}: {str(stripe_err)}")
                             status = "inactive"
+                            is_subscribed = False
                             tier = "monthly_basic"
+                            plan_name = "Basic Monthly"
                             cancel_at_period_end = False
                     else:
-                        # No customer ID available, mark as inactive
-                        logger.warning(f"No Stripe customer ID found for user {user_id}")
-                        status = "inactive"
-                        tier = "monthly_basic"
-                        cancel_at_period_end = False
-                        
-                        # Update Convex to reflect inactive status if we have a subscription ID
-                        if stripe_subscription_id:
-                            await update_subscription_in_db(stripe_subscription_id, {
-                                "status": "inactive",
-                                "cancel_at_period_end": False
-                            })
+                        # No customer ID available, try to get it from Stripe by email
+                        try:
+                            # Try to get customer ID from Stripe using email
+                            customer_id = await get_customer_id_from_db(user_id)
+                            if customer_id:
+                                # Found customer ID, try to find active subscriptions
+                                subscription = await _find_active_subscription_by_customer(customer_id)
+                                if subscription:
+                                    # Update subscription ID in Convex
+                                    await _update_subscription_id_in_convex(user_id, subscription.id)
+                                    
+                                    # Extract subscription details
+                                    status = subscription.status
+                                    is_subscribed = status in ['active', 'trialing', 'past_due']
+                                    
+                                    # Determine plan tier from subscription items
+                                    if subscription.items and subscription.items.data:
+                                        price_id = subscription.items.data[0].price.id
+                                        tier, plan_name = _map_price_id_to_tier(price_id)
+                                        
+                                    current_period_end = datetime.fromtimestamp(subscription.current_period_end)
+                                    cancel_at_period_end = subscription.cancel_at_period_end
+                                    
+                                    # Update Convex with the latest subscription data
+                                    await save_subscription_to_db(
+                                        user_id=user_id,
+                                        stripe_subscription_id=subscription.id,
+                                        stripe_customer_id=customer_id,
+                                        status=status,
+                                        current_period_start=subscription.current_period_start,
+                                        current_period_end=subscription.current_period_end,
+                                        cancel_at_period_end=subscription.cancel_at_period_end,
+                                        plan_id=tier.split('_')[1] if '_' in tier else 'basic',
+                                        interval=tier.split('_')[0] if '_' in tier else 'monthly'
+                                    )
+                                    
+                                    logger.info(f"Successfully created subscription data in Convex for user {user_id}")
+                                else:
+                                    # No active subscription found for customer
+                                    logger.info(f"No active subscription found for customer {customer_id}")
+                                    status = "inactive"
+                                    is_subscribed = False
+                                    tier = "monthly_basic"
+                                    plan_name = "Basic Monthly"
+                                    cancel_at_period_end = False
+                            else:
+                                # No customer ID available, mark as inactive
+                                logger.warning(f"No Stripe customer ID found for user {user_id}")
+                                status = "inactive"
+                                is_subscribed = False
+                                tier = "monthly_basic"
+                                plan_name = "Basic Monthly"
+                                cancel_at_period_end = False
+                        except Exception as e:
+                            logger.error(f"Error getting customer ID for user {user_id}: {str(e)}")
+                            status = "inactive"
+                            is_subscribed = False
+                            tier = "monthly_basic"
+                            plan_name = "Basic Monthly"
+                            cancel_at_period_end = False
                         
                 except Exception as e:
                     # Handle other Stripe API errors
                     logger.error(f"Error retrieving subscription from Stripe: {str(e)}")
                     # Fall back to Convex data
                     status = subscription_data.get("status", "inactive")
+                    is_subscribed = status in ['active', 'trialing', 'past_due']
                     tier = subscription_data.get("planId", "monthly_basic")
                     if isinstance(tier, dict) and tier.get("_id"):
                         tier = tier.get("name", "monthly_basic").lower()
+                        
+                    # Map plan_id to plan_name
+                    if tier == "basic" or tier == "monthly_basic":
+                        plan_name = "Basic Monthly"
+                    elif tier == "pro" or tier == "monthly_pro":
+                        plan_name = "Pro Monthly"
+                    elif tier == "yearly_basic":
+                        plan_name = "Basic Yearly"
+                    elif tier == "yearly_pro":
+                        plan_name = "Pro Yearly"
+                    else:
+                        plan_name = "Basic Monthly"
+                        
                     current_period_end = subscription_data.get("currentPeriodEnd")
                     if current_period_end:
                         current_period_end = datetime.fromtimestamp(current_period_end)
                     cancel_at_period_end = subscription_data.get("cancelAtPeriodEnd", False)
+        else:
+            # No subscription data from Convex, try to get customer ID and check Stripe directly
+            try:
+                # Try to get customer ID from Stripe using email
+                customer_id = await get_customer_id_from_db(user_id)
+                if customer_id:
+                    # Found customer ID, try to find active subscriptions
+                    subscription = await _find_active_subscription_by_customer(customer_id)
+                    if subscription:
+                        # Update subscription ID in Convex
+                        await _update_subscription_id_in_convex(user_id, subscription.id)
+                        
+                        # Extract subscription details
+                        status = subscription.status
+                        is_subscribed = status in ['active', 'trialing', 'past_due']
+                        
+                        # Determine plan tier from subscription items
+                        if subscription.items and subscription.items.data:
+                            price_id = subscription.items.data[0].price.id
+                            tier, plan_name = _map_price_id_to_tier(price_id)
+                            
+                        current_period_end = datetime.fromtimestamp(subscription.current_period_end)
+                        cancel_at_period_end = subscription.cancel_at_period_end
+                        
+                        # Update Convex with the latest subscription data
+                        await save_subscription_to_db(
+                            user_id=user_id,
+                            stripe_subscription_id=subscription.id,
+                            stripe_customer_id=customer_id,
+                            status=status,
+                            current_period_start=subscription.current_period_start,
+                            current_period_end=subscription.current_period_end,
+                            cancel_at_period_end=subscription.cancel_at_period_end,
+                            plan_id=tier.split('_')[1] if '_' in tier else 'basic',
+                            interval=tier.split('_')[0] if '_' in tier else 'monthly'
+                        )
+                        
+                        logger.info(f"Successfully created subscription data in Convex for user {user_id}")
+                    else:
+                        # No active subscription found for customer
+                        logger.info(f"No active subscription found for customer {customer_id}")
+                        status = "inactive"
+                        is_subscribed = False
+                        tier = "monthly_basic"
+                        plan_name = "Basic Monthly"
+                        cancel_at_period_end = False
+                else:
+                    # No customer ID available, mark as inactive
+                    logger.warning(f"No Stripe customer ID found for user {user_id}")
+                    status = "inactive"
+                    is_subscribed = False
+                    tier = "monthly_basic"
+                    plan_name = "Basic Monthly"
+                    cancel_at_period_end = False
+            except Exception as e:
+                logger.error(f"Error getting customer ID for user {user_id}: {str(e)}")
+                status = "inactive"
+                is_subscribed = False
+                tier = "monthly_basic"
+                plan_name = "Basic Monthly"
+                cancel_at_period_end = False
         
         # Get quotas based on the determined tier
         quotas = PRICE_CONFIG.get(tier, {}).get("quotas", {})
@@ -208,7 +349,9 @@ async def get_subscription_status(user_id: str):
         return {
             "user_id": user_id,
             "status": status,
+            "is_subscribed": is_subscribed,
             "plan_type": tier,
+            "plan_name": plan_name,
             "current_period_end": current_period_end,
             "cancel_at_period_end": cancel_at_period_end,
             "quotas": quotas
@@ -218,7 +361,11 @@ async def get_subscription_status(user_id: str):
         return {
             "user_id": user_id,
             "status": "inactive",
+            "is_subscribed": False,
             "plan_type": "monthly_basic",
+            "plan_name": "Basic Monthly",
+            "current_period_end": None,
+            "cancel_at_period_end": False,
             "quotas": PRICE_CONFIG.get("monthly_basic", {}).get("quotas", {})
         }
 
@@ -283,25 +430,25 @@ async def _update_subscription_id_in_convex(user_id: str, subscription_id: str) 
         return False
 
 
-def _map_price_id_to_tier(price_id: str) -> str:
+def _map_price_id_to_tier(price_id: str) -> tuple:
     """
-    Map a Stripe price ID to a subscription tier.
+    Map a Stripe price ID to a subscription tier and plan name.
     
     Args:
         price_id: The Stripe price ID
         
     Returns:
-        The subscription tier (e.g., 'monthly_basic', 'yearly_pro')
+        Tuple of (subscription_tier, plan_name)
     """
-    # Map from the known price IDs to tiers
-    price_to_tier = {
-        "price_1RPSD8HUK9gLy34mXfLOgdgB": "monthly_basic",  # Basic plan ($15)
-        "price_1RPSDCHUK9gLy34mNjjBT53L": "monthly_pro"     # Pro plan ($25)
+    # Map from the known price IDs to tiers and plan names
+    price_mapping = {
+        "price_1RPSD8HUK9gLy34mXfLOgdgB": ("monthly_basic", "Basic Monthly"),  # Basic plan ($15)
+        "price_1RPSDCHUK9gLy34mNjjBT53L": ("monthly_pro", "Pro Monthly")      # Pro plan ($25)
     }
     
-    # Add yearly plans if they exist
-    # price_to_tier["price_YEARLY_BASIC_ID"] = "yearly_basic"
-    # price_to_tier["price_YEARLY_PRO_ID"] = "yearly_pro"
+    # Add yearly plans
+    price_mapping["price_1RPSDgHUK9gLy34mUVZcXYZ"] = ("yearly_basic", "Basic Yearly")  # Basic yearly plan
+    price_mapping["price_1RPSDkHUK9gLy34mabcDEF"] = ("yearly_pro", "Pro Yearly")      # Pro yearly plan
     
-    # Return the mapped tier or default to monthly_basic
-    return price_to_tier.get(price_id, "monthly_basic")
+    # Return the mapped tier and plan name or default to monthly_basic
+    return price_mapping.get(price_id, ("monthly_basic", "Basic Monthly"))
