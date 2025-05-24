@@ -90,7 +90,8 @@ async def call_convex_api(
                         json=args
                     )
 
-            if response.status_code == 200:
+            # Treat 200 OK and 201 Created as success
+            if response.status_code == 200 or response.status_code == 201:
                 return format_api_response(True, data=response.json())
 
             # Don't retry for client errors (4xx) except 429 (rate limiting)
