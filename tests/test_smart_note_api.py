@@ -17,6 +17,12 @@ MOCK_USER_ID = "test_user_123"
 BASE_SMART_NOTE_PATH = "/api/v1/smart-note"
 
 async def override_verify_api_key(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    """
+    Mocks API key verification for testing by validating the provided bearer token.
+    
+    If the bearer token matches the predefined mock API key, returns a mock user identity and scopes.
+    Raises an HTTP 401 Unauthorized exception if the token is invalid or missing.
+    """
     if credentials and credentials.scheme == "Bearer" and credentials.credentials == MOCK_API_KEY:
         return {"user_id": MOCK_USER_ID, "scopes": ["test:scope"], "key_id": "mock_key_id"}
     raise HTTPException(
@@ -32,9 +38,20 @@ client = TestClient(app)
 
 @pytest.fixture(scope="module")
 def auth_headers():
+    """
+    Provides authorization headers containing the mock API key for authenticated test requests.
+    
+    Returns:
+        A dictionary with the Authorization header set to use the mock bearer token.
+    """
     return {"Authorization": f"Bearer {MOCK_API_KEY}"}
 
 def test_smart_note_crud_workflow(auth_headers):
+    """
+    Performs an end-to-end test of the Smart Note API's CRUD operations.
+    
+    This test covers creating, retrieving (by ID and by user), updating (full and partial), deleting, and verifying deletion of a Smart Note resource using the FastAPI application. It asserts correct status codes, response structures, and data integrity at each step of the workflow.
+    """
     note_id = None
     created_at_ts = 1678886400000 # Example timestamp
 

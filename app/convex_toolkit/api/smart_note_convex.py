@@ -15,7 +15,9 @@ async def create_note(
     analysis_id: Optional[str] = None
 ) -> Dict[str, Any]:
     """
-    Create a new SmartNote in Convex with only the fields expected by the Convex mutation.
+    Creates a new SmartNote in the Convex backend with the specified fields.
+    
+    Required fields include user ID, content, platform, and creation timestamp. Optional fields such as type, template input, and analysis ID are included if provided. Returns the API response as a dictionary, or an error message if the environment variable is missing or the API call fails.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
@@ -38,7 +40,18 @@ async def create_note(
 
 async def create_analysis(note_id: str, platform: str, output: Optional[dict] = None, error: Optional[str] = None) -> Dict[str, Any]:
     """
-    Create a new analysis in Convex, linked to a note.
+    Creates a new analysis entry in the Convex backend linked to a specific note.
+    
+    The analysis includes the note ID, platform, optional output data, and an optional error message. The creation timestamp is set automatically in milliseconds.
+    
+    Args:
+        note_id: The unique identifier of the note to associate with the analysis.
+        platform: The platform where the note originated.
+        output: Optional dictionary containing analysis results.
+        error: Optional error message describing any issues with the analysis.
+    
+    Returns:
+        A dictionary containing the API response, including success status and any returned data or error message.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
@@ -57,7 +70,14 @@ async def create_analysis(note_id: str, platform: str, output: Optional[dict] = 
 
 async def update_note_with_analysis(note_id: str, analysis_id: str) -> Dict[str, Any]:
     """
-    Update a note with its linked analysisId.
+    Updates a note by setting its associated analysis ID.
+    
+    Args:
+        note_id: The unique identifier of the note to update.
+        analysis_id: The analysis ID to associate with the note.
+    
+    Returns:
+        The API response as a dictionary indicating success or failure.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
@@ -73,7 +93,13 @@ async def update_note_with_analysis(note_id: str, analysis_id: str) -> Dict[str,
 
 async def get_notes_by_user(user_id: str) -> Dict[str, Any]:
     """
-    Query notes for a given user.
+    Retrieves all SmartNotes associated with a specified user.
+    
+    Args:
+        user_id: The unique identifier of the user whose notes are to be fetched.
+    
+    Returns:
+        A dictionary containing the API response with the user's notes, or an error message if the request fails or the environment variable is not set.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
@@ -87,7 +113,13 @@ async def get_notes_by_user(user_id: str) -> Dict[str, Any]:
 
 async def get_analysis_by_note(note_id: str) -> Dict[str, Any]:
     """
-    Query analysis for a given note.
+    Retrieves the analysis associated with a specific note.
+    
+    Args:
+        note_id: The unique identifier of the note whose analysis is to be fetched.
+    
+    Returns:
+        A dictionary containing the analysis data for the note, or an error message if the request fails or the environment variable is not set.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
@@ -100,7 +132,14 @@ async def get_analysis_by_note(note_id: str) -> Dict[str, Any]:
 
 async def get_note_by_id(note_id: str, user_id: str) -> Dict[str, Any]:
     """
-    Fetch a single note by its noteId, requiring userId for the Convex query.
+    Retrieves a specific SmartNote by its ID, requiring user authorization.
+    
+    Args:
+        note_id: The unique identifier of the note to retrieve.
+        user_id: The user ID for authorization.
+    
+    Returns:
+        A dictionary containing the note data if found, or an error message.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
@@ -116,8 +155,9 @@ async def get_note_by_id(note_id: str, user_id: str) -> Dict[str, Any]:
 
 async def get_previous_analyses(note_id: str = None, user_id: str = None, platform: str = None, limit: int = 3) -> list:
     """
-    Fetch previous analyses for a note, or for a user/platform if note_id is not provided.
-    Returns a list of analysis dicts, most recent first.
+    Retrieves previous analyses for a specific note or for a user and platform.
+    
+    If `note_id` is provided, returns all analyses for that note. Otherwise, if both `user_id` and `platform` are given, returns up to `limit` recent analyses for the user on that platform. Returns an empty list if no results are found or if required parameters are missing.
     """
     if not CONVEX_HTTP_URL:
         return []
@@ -143,8 +183,15 @@ async def get_previous_analyses(note_id: str = None, user_id: str = None, platfo
 
 async def update_note(note_id: str, user_id: str, update_fields: dict) -> Dict[str, Any]:
     """
-    Update a SmartNote in Convex by noteId with the provided fields, requiring userId for auth.
-    Uses PATCH /api/notes/:noteId
+    Updates fields of a SmartNote identified by note_id, requiring user_id for authorization.
+    
+    Args:
+        note_id: The unique identifier of the note to update.
+        user_id: The user performing the update, used for authorization.
+        update_fields: A dictionary of fields and values to update in the note.
+    
+    Returns:
+        The API response as a dictionary, including success status and any error messages.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
@@ -164,8 +211,14 @@ async def update_note(note_id: str, user_id: str, update_fields: dict) -> Dict[s
 
 async def delete_note(note_id: str, user_id: str) -> Dict[str, Any]:
     """
-    Delete a SmartNote in Convex by noteId, requiring userId for auth.
-    Uses DELETE /api/notes/:noteId
+    Deletes a SmartNote by its ID, requiring user authorization.
+    
+    Args:
+        note_id: The unique identifier of the note to delete.
+        user_id: The user ID for authorization.
+    
+    Returns:
+        A dictionary containing the API response indicating success or failure.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
