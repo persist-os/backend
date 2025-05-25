@@ -14,7 +14,7 @@ from app.models.youtube_models import YouTubeAnalysisResponse
 from app.convex_toolkit.api.youtube_convex import get_youtube_token
 from app.youtube_toolkit.credentials import rebuild_google_credentials
 
-def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
+async def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
     """
     Runs the complete YouTube agent analysis pipeline for a given video and user.
 
@@ -43,21 +43,55 @@ def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
         return {"error": f"Could not extract video ID from URL: {video_url}", "video_url": video_url, "user_id": user_id}
 
     # --- Build Google credentials from Convex token ---
-    token_response = get_youtube_token(user_id)
-    if not token_response or not token_response.get('success') or not token_response['data'].get('tokens'):
-        return {"error": "Could not fetch Google credentials from Convex.", "video_url": video_url, "user_id": user_id}
-    token = token_response['data']['tokens'][0]
-    creds = rebuild_google_credentials({
-        'access_token': token['accessToken'],
-        'refresh_token': token.get('refreshToken'),
-        'token_expiry': token.get('expiryDate'),
-        'token_type': token.get('tokenType', 'Bearer'),
-        'scope': token.get('scope')
-    })
+    try:
+        token_response = await get_youtube_token(user_id)
+        if not token_response or not token_response.get('success') or not token_response.get('data', {}).get('tokens'):
+            return {"error": "Could not fetch Google credentials from Convex.", "video_url": video_url, "user_id": user_id}
+            
+        token = token_response['data']['tokens'][0]
+        creds = rebuild_google_credentials({
+            'access_token': token['accessToken'],
+            'refresh_token': token.get('refreshToken'),
+            'token_expiry': token.get('expiryDate'),
+            'token_type': token.get('tokenType', 'Bearer'),
+            'scope': token.get('scope')
+        })
+        
+        # Fetch YouTube data
+        data, fetch_errors = await fetch_youtube_data(video_url, creds, user_id=user_id)
+    except Exception as e:
+        return {"error": f"Error initializing YouTube data fetch: {str(e)}", "video_url": video_url, "user_id": user_id}
 
-    data, fetch_errors = fetch_youtube_data(video_url, creds, user_id=user_id)
+    # Format data as markdown for better readability
+    def format_as_markdown(data, title):
+        if not data or isinstance(data, str):
+            return f"### {title}\n{data or 'No data available'}"
+            
+        if isinstance(data, dict):
+            if 'status' in data and data.get('status') == 'error':
+                return f"### {title}\nError: {data.get('message', 'Unknown error')}"
+                
+            markdown = f"### {title}\n"
+            for key, value in data.items():
+                if key == 'text' and title == 'Video Captions/Transcript':
+                    markdown += f"\n```\n{value}\n```\n"
+                elif isinstance(value, (list, dict)) and value:
+                    markdown += f"- **{key}**: {json.dumps(value, indent=2, default=str)}\n"
+                elif value:
+                    markdown += f"- **{key}**: {value}\n"
+            return markdown
+        return f"### {title}\n{str(data)}\n"
+    
+    # Prepare markdown sections
+    sections = [
+        f"# YouTube Video Analysis\n**Video URL**: {video_url}\n**Video ID**: {video_id}\n",
+        format_as_markdown(data['public_stats'], '📊 Public Video Statistics'),
+        format_as_markdown(data['analytics'], '📈 Detailed Analytics'),
+        format_as_markdown(data['captions'], '🎥 Video Captions/Transcript'),
+        format_as_markdown(data['comments'], '💬 Video Comments')
+    ]
 
-    agent_input = f"""Analyze the YouTube video based on the provided data.\nVideo URL: {video_url}\nVideo ID: {video_id}\n\nPublic Video Statistics (Data API):\n{data['public_stats']}\n\nDetailed Private Analytics (Analytics API - requires owner permission):\n{data['analytics']}\n\nVideo Captions/Transcript:\n{data['captions']}\n\nVideo Comments:\n{data['comments']}\n\nPlease perform a comprehensive analysis following the JSON format specified in your instructions. Focus on extracting insights even if some data points contain errors (e.g., analyze captions and comments even if analytics failed)."""
+    agent_input = '\n\n'.join(sections)
 
     ai_analysis_dict = None
     raw_agent_response = None
@@ -114,7 +148,8 @@ def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
     }
     try:
         print("Attempting to store analysis to Convex...")
-        storage_response = store_video_analysis(
+        print(f"Payload size: {len(json.dumps(analysis_data_payload)) / 1024:.2f} KB")
+        storage_response = await store_video_analysis(
             user_id=user_id,
             video_id=video_id,
             analysis_data=analysis_data_payload

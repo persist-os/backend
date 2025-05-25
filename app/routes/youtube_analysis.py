@@ -1,6 +1,7 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status, Form, Body
-from typing import Dict, Any
+from fastapi import APIRouter, HTTPException, status, Request, BackgroundTasks
+from fastapi.responses import JSONResponse
+from typing import Dict, Any, Optional
 from pydantic import BaseModel, Field
 from app.agents.youtube.runner import run_youtube_agent
 from app.convex_toolkit.api.youtube_convex import store_youtube_channel_data
@@ -30,46 +31,50 @@ class YouTubeAnalysisRequest(BaseModel):
         }
     }
 
-@router.post("/analyze", response_model=str)
-async def analyze_youtube_video(request: YouTubeAnalysisRequest):
+@router.post("/analyze", response_model=Dict[str, Any])
+async def analyze_youtube_video(
+    video_request: YouTubeAnalysisRequest,
+    background_tasks: BackgroundTasks,
+    request: Request
+):
     """
-    Analyzes a YouTube video using the YouTube agent.
-    Receives the video URL and user ID, triggers the analysis process,
-    and returns the agent's output as a plain string.
+    Analyze a YouTube video URL using the YouTube agent.
+    
+    This endpoint accepts a YouTube video URL and user ID, then returns an analysis 
+    of the video's content, engagement metrics, and other relevant information.
+    
+    Args:
+        video_request: The request payload containing the YouTube video URL and user ID
+        background_tasks: FastAPI background tasks for async processing
+        request: The incoming request object
+        
+    Returns:
+        Dict containing the analysis result or error details
     """
-    print(f"Received YouTube analysis request for URL: {request.video_url}, User: {request.user_id}")
     try:
-        analysis_result = run_youtube_agent(
-            video_url=request.video_url,
-            user_id=request.user_id
+        # Run the agent asynchronously with the provided user ID
+        result = await run_youtube_agent(
+            video_url=video_request.video_url,
+            user_id=video_request.user_id
         )
-        # If the agent returned an error dictionary, raise HTTPException
-        if isinstance(analysis_result, dict) and "error" in analysis_result:
-            error_msg = analysis_result["error"]
-            print(f"Analysis failed: {error_msg}")
-            status_code = 400 if "Could not extract video ID" in error_msg else 500
-            raise HTTPException(status_code=status_code, detail=error_msg)
-        # If the agent returned a dict, convert to string for output
-        if isinstance(analysis_result, dict):
-            return str(analysis_result)
-        # Otherwise, return the string output directly
-        return analysis_result
-    except HTTPException as http_exc:
-        raise http_exc
-    except Exception as e:
-        print(f"An unexpected error occurred during YouTube analysis: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"An unexpected error occurred during analysis: {str(e)}"
-        )
-
+        
+        if "error" in result:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"error": result["error"]}
+            )
+            
+        return {"status": "success", "data": result}
+        
     except HTTPException as http_exc:
         # Re-raise HTTPException to ensure FastAPI handles it correctly
         raise http_exc
+        
     except Exception as e:
         # Catch any other unexpected errors during the process
-        print(f"An unexpected error occurred during YouTube analysis: {e}")
+        error_msg = f"An unexpected error occurred during YouTube analysis: {str(e)}"
+        print(error_msg)
         raise HTTPException(
-            status_code=500,
-            detail=f"An unexpected error occurred during analysis: {str(e)}"
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=error_msg
         )

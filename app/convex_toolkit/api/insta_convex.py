@@ -191,4 +191,36 @@ async def store_instagram_posts_bulk(
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)  
+    
+
+async def get_instagram_tokens(
+    user_id: str,
+) -> Dict[str, Any]:
+    """
+    Get Instagram tokens for a user.
+    
+    Args:
+        user_id: Convex user ID
+        
+    Returns:
+        Response containing the Instagram tokens if successful
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+
+    # Prepare the arguments for the query
+    args = {
+        "userId": user_id,
+    }
+
+    try:
+        # Call the Convex API using the generic function
+        response = await call_convex_api(f"api/users/{user_id}/instagram/tokens", method="GET", args=args)
+
+        # Return the response
+        return response
+
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
