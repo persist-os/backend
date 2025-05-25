@@ -2,6 +2,8 @@
 Payment-related functionality for Stripe integrations.
 This module handles checkout sessions, and payment methods.
 """
+import asyncio
+from typing import Any, Coroutine
 # Import stripe_init first to ensure API key is set
 from app.subscription.utility import stripe_init
 import stripe
@@ -54,7 +56,8 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
         if plan_id.startswith("price_"):
             # Check if this is a metered price
             try:
-                price = stripe.Price.retrieve(plan_id)
+                # Run blocking Stripe call in a thread
+                price = await asyncio.to_thread(stripe.Price.retrieve, plan_id)
                 is_metered = hasattr(price, 'recurring') and price.recurring.usage_type == 'metered'
                 
                 # If it's a metered price, we need to find the corresponding flat fee price
@@ -126,7 +129,8 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
         # Create embedded Checkout Session
         # Note: We only include the flat fee in the checkout session
         # The metered component will be added to the subscription after checkout
-        checkout_session = stripe.checkout.Session.create(
+        checkout_session = await asyncio.to_thread(
+            stripe.checkout.Session.create,
             customer=customer_id,
             payment_method_types=["card"],
             line_items=line_items,
@@ -186,7 +190,7 @@ async def report_usage_to_stripe(subscription_id: str, usage_quantity: int):
             return {"success": False, "error": "Invalid parameters for reporting usage"}
             
         # Retrieve the subscription to get the metered subscription item ID
-        subscription = stripe.Subscription.retrieve(subscription_id)
+        subscription = await asyncio.to_thread(stripe.Subscription.retrieve, subscription_id)
         
         # Find the metered subscription item
         metered_item_id = None
@@ -202,7 +206,8 @@ async def report_usage_to_stripe(subscription_id: str, usage_quantity: int):
             
         # Report the usage
         import time
-        usage_record = stripe.SubscriptionItem.create_usage_record(
+        usage_record = await asyncio.to_thread(
+            stripe.SubscriptionItem.create_usage_record,
             metered_item_id,
             quantity=usage_quantity,
             timestamp=int(time.time()),

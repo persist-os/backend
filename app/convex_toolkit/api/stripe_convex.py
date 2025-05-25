@@ -13,11 +13,33 @@ from fastapi import HTTPException
 from datetime import datetime
 
 from app.config import CONVEX_HTTP_URL
-
-# Create a shared httpx client for reuse
-async_client = httpx.AsyncClient(timeout=30.0)
+from app.subscription.utility.price_config import PRICE_CONFIG, get_price_info
 
 logger = logging.getLogger("stripe_convex")
+
+# Lazy-initialized singleton HTTP client
+_async_client: httpx.AsyncClient | None = None
+
+def get_async_client() -> httpx.AsyncClient:
+    """Return a singleton async client, creating it if necessary.
+    
+    Note: The client should be properly closed when the application shuts down.
+    Use the close_async_client() function to ensure proper cleanup.
+    """
+    global _async_client
+    if _async_client is None or _async_client.is_closed:
+        _async_client = httpx.AsyncClient(timeout=30.0)
+    return _async_client
+
+async def close_async_client() -> None:
+    """Close the async client if it exists.
+    
+    This should be called during application shutdown.
+    """
+    global _async_client
+    if _async_client is not None:
+        await _async_client.aclose()
+        _async_client = None
 
 # Subscription-related Convex API functions
 
@@ -42,7 +64,8 @@ async def save_customer(user_id: str, stripe_customer_id: str) -> Dict[str, Any]
         # Add more detailed logging
         logger.info(f"Saving Stripe customer {stripe_customer_id} for user {user_id} to Convex")
         logger.info(f"Convex API URL: {url}")
-        response = await async_client.post(url, json=payload)
+        client = get_async_client()
+        response = await client.post(url, json=payload)
         
         if response.status_code != 200:
             logger.error(f"Failed to save customer: {response.text}")
@@ -79,7 +102,8 @@ async def get_customer_id_from_db(user_id: str) -> Optional[str]:
         logger.info(f"Calling Convex API: {url} with payload: {payload}")
         
         # Use POST instead of GET since we're sending a payload
-        response = await async_client.post(url, json=payload)
+        client = get_async_client()
+        response = await client.post(url, json=payload)
         
         # Log the response status and content for debugging
         logger.info(f"Convex API response status: {response.status_code}")
@@ -179,26 +203,61 @@ async def save_subscription_to_db(
         
         # Set appropriate price_id based on plan and interval if not provided
         if not price_id:
-            # Updated price IDs from Stripe (retrieved via MCP server)
-            price_mapping = {
-                # Monthly plans
-                'monthly_basic': 'price_1RRIYbHUK9gLy34m5F6nqO0W',  # HeyContent Basic (monthly)
-                'monthly_pro': 'price_1RRIcaHUK9gLy34mubuE96it',    # HeyContent Pro (monthly)
-                # Yearly plans
-                'yearly_basic': 'price_1RRIYbHUK9gLy34m0yXrg6QA',   # HeyContent Basic (yearly)
-                'yearly_pro': 'price_1RRIcaHUK9gLy34m1BHbfK4F',     # HeyContent Pro (yearly)
-                # Legacy price IDs (kept for backward compatibility)
-                'basic_monthly_legacy': 'price_1RQBV6HUK9gLy34mb2C8iEEo',
-                'pro_monthly_legacy': 'price_1RQBUHHUK9gLy34mIA9wgROw',
-            }
-            price_id = price_mapping.get(normalized_plan, '')
-            if not price_id and normalized_plan.endswith('_monthly'):
-                # Try fallback to legacy price IDs
-                legacy_key = f"{normalized_plan}_legacy"
-                price_id = price_mapping.get(legacy_key, '')
+            try:
+                # Get price info from centralized configuration
+                plan_parts = plan_id.lower(), interval
+                price_info = get_price_info(plan_parts[0], plan_parts[1])
                 
-            logger.info(f"Using default price ID for {normalized_plan}: {price_id}")
-            
+                # Use the flat fee price ID as primary
+                price_id = price_info["flat_price_id"]
+                logger.info(f"Using flat fee price ID for {normalized_plan}: {price_id}")
+                
+                # Get the metered price ID for overage billing
+                metered_price_id = price_info["metered_price_id"]
+                logger.info(f"Using metered price ID for {normalized_plan}: {metered_price_id}")
+                
+            except ValueError as e:
+                logger.error(f"Invalid plan configuration: {e}")
+                # Fallback to hardcoded mapping for backward compatibility
+                price_mapping = {
+                    # Monthly plans - Flat fees (licensed usage)
+                    'monthly_basic': 'price_1RRehNQVZgE1OBX4CuwnDe5b',  # $10/month
+                    'monthly_pro': 'price_1RRerFQVZgE1OBX4wTnxSuhJ',    # $25/month
+                    # Yearly plans - Flat fees (licensed usage)
+                    'yearly_basic': 'price_1RReptQVZgE1OBX4YaL4kTBE',   # $100/year
+                    'yearly_pro': 'price_1RResKQVZgE1OBX4qM996Cpx',     # $249/year
+                    
+                    # Metered pricing IDs (for overage)
+                    'monthly_basic_metered': 'price_1RRehNQVZgE1OBX4AtIimVwD',  # $0.025/request
+                    'monthly_pro_metered': 'price_1RRerFQVZgE1OBX4z8AdUByq',    # $0.020/request
+                    'yearly_basic_metered': 'price_1RReqSQVZgE1OBX44UDlYf8a',   # $0.025/request
+                    'yearly_pro_metered': 'price_1RResKQVZgE1OBX4LmiS8Ras',     # $0.020/request
+                }
+                # Use the flat fee price ID as primary
+                price_id = price_mapping.get(normalized_plan, '')
+                logger.info(f"Using fallback flat fee price ID for {normalized_plan}: {price_id}")
+                
+                # Get the metered price ID for overage billing
+                metered_price_id = price_mapping.get(f"{normalized_plan}_metered", '')
+                logger.info(f"Using fallback metered price ID for {normalized_plan}: {metered_price_id}")
+        else:
+            # If price_id is provided, try to determine metered price ID from config
+            metered_price_id = None
+            try:
+                plan_parts = plan_id.lower(), interval
+                price_info = get_price_info(plan_parts[0], plan_parts[1])
+                metered_price_id = price_info["metered_price_id"]
+                logger.info(f"Found metered price ID from config: {metered_price_id}")
+            except ValueError:
+                # Fallback logic for metered price ID
+                if 'basic' in normalized_plan and 'monthly' in normalized_plan:
+                    metered_price_id = 'price_1RRehNQVZgE1OBX4AtIimVwD'
+                elif 'pro' in normalized_plan and 'monthly' in normalized_plan:
+                    metered_price_id = 'price_1RRerFQVZgE1OBX4z8AdUByq'
+                elif 'basic' in normalized_plan and 'yearly' in normalized_plan:
+                    metered_price_id = 'price_1RReqSQVZgE1OBX44UDlYf8a'
+                elif 'pro' in normalized_plan and 'yearly' in normalized_plan:
+                    metered_price_id = 'price_1RResKQVZgE1OBX4LmiS8Ras'
 
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/subscription"
         
@@ -217,10 +276,36 @@ async def save_subscription_to_db(
             "includedRequests": included_requests
         }
         
-        # Add subscription_item_id if provided
+        # Add subscription_item_id if provided (for backward compatibility)
         if subscription_item_id:
             payload["subscriptionItemId"] = subscription_item_id
             
+        # Add subscription items array for dual pricing structure
+        subscription_items = []
+        
+        # Add flat fee item (main subscription)
+        flat_item = {
+            "stripeItemId": subscription_item_id or f"si_flat_{stripe_subscription_id}",  # Use provided or generate
+            "priceId": price_id,
+            "type": "flat_fee",
+            "meterName": None,
+            "quantity": 1
+        }
+        subscription_items.append(flat_item)
+        
+        # Add metered item for overage billing if metered_price_id exists
+        if 'metered_price_id' in locals() and metered_price_id:
+            metered_item = {
+                "stripeItemId": f"si_metered_{stripe_subscription_id}",  # Generate for metered item
+                "priceId": metered_price_id,
+                "type": "metered",
+                "meterName": "api_requests",
+                "quantity": None  # Metered items don't have fixed quantity
+            }
+            subscription_items.append(metered_item)
+            
+        payload["items"] = subscription_items
+        
         logger.info(f"Flattened payload structure to match Convex expectations")
         logger.debug(f"planId: {normalized_plan}, status: {status}, stripeSubscriptionId: {stripe_subscription_id}")
         logger.debug(f"currentPeriodStart: {current_period_start}, currentPeriodEnd: {current_period_end}")
@@ -239,7 +324,8 @@ async def save_subscription_to_db(
         # Log the payload being sent
         logger.info(f"Saving subscription to Convex with payload: {json.dumps(payload)}")
         
-        response = await async_client.post(url, json=payload)
+        client = get_async_client()
+        response = await client.post(url, json=payload)
         
         if response.status_code != 200:
             logger.error(f"Failed to save subscription: {response.text}")
@@ -271,12 +357,12 @@ async def update_subscription_in_db(subscription_id: str, data: Dict[str, Any]) 
         # IMPORTANT: The Convex API expects a flattened data structure in the format expected by updateSubscriptionFromStripe
         # Format data according to what the Convex API expects
         
-        # Map Python backend field names to Convex API field names
+        # Map incoming snake_case fields to Convex API camelCase fields
         convex_field_mapping = {
             "status": "status",
-            "currentPeriodStart": "current_period_start",
-            "currentPeriodEnd": "current_period_end",
-            "cancelAtPeriodEnd": "cancel_at_period_end"
+            "current_period_start": "currentPeriodStart",
+            "current_period_end": "currentPeriodEnd",
+            "cancel_at_period_end": "cancelAtPeriodEnd"
         }
         
         # Create the data payload that matches what the Convex mutation expects
@@ -305,7 +391,8 @@ async def update_subscription_in_db(subscription_id: str, data: Dict[str, Any]) 
         
         logger.info(f"Formatted payload for Convex: {json.dumps(payload)}")
         
-        response = await async_client.patch(url, json=payload)
+        client = get_async_client()
+        response = await client.patch(url, json=payload)
         
         if response.status_code != 200:
             logger.error(f"Failed to update subscription: {response.text}")
@@ -330,7 +417,8 @@ async def get_user_id_from_subscription(subscription_id: str) -> Optional[str]:
     try:
         url = f"{CONVEX_HTTP_URL}/api/users/lookup/subscription/{subscription_id}"
         logger.info(f"Attempting to get user ID from subscription {subscription_id} via URL: {url}")
-        response = await async_client.get(url)
+        client = get_async_client()
+        response = await client.get(url)
         
         if response.status_code != 200:
             logger.error(f"Failed to get user from subscription {subscription_id}. Status: {response.status_code}, Response: {response.text}")
@@ -362,7 +450,8 @@ async def get_user_id_from_customer(customer_id: str) -> Optional[str]:
     try:
         url = f"{CONVEX_HTTP_URL}/api/users/lookup/customer/{customer_id}"
         logger.info(f"Looking up user by customer ID: {customer_id} via URL: {url}")
-        response = await async_client.get(url)
+        client = get_async_client()
+        response = await client.get(url)
         
         if response.status_code != 200:
             logger.error(f"Failed to get user from customer ID: {response.text}")
@@ -393,7 +482,8 @@ async def get_subscription_id_from_db(user_id: str) -> Optional[str]:
     """
     try:
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/subscription"
-        response = await async_client.get(url)
+        client = get_async_client()
+        response = await client.get(url)
         
         if response.status_code != 200:
             logger.error(f"Failed to get subscription: {response.text}")
@@ -420,7 +510,8 @@ async def get_subscription_from_db(user_id: str) -> Optional[Dict[str, Any]]:
     """
     try:
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/subscription"
-        response = await async_client.get(url)
+        client = get_async_client()
+        response = await client.get(url)
         
         if response.status_code != 200:
             logger.error(f"Failed to get subscription data: {response.text}")
@@ -448,7 +539,8 @@ async def update_customer_in_db(user_id: str, data: Dict[str, Any]) -> Dict[str,
         # Prepare payload with only non-None values
         payload = {k: v for k, v in data.items() if v is not None}
         
-        response = await async_client.post(url, json=payload)
+        client = get_async_client()
+        response = await client.post(url, json=payload)
         
         if response.status_code != 200:
             logger.error(f"Failed to update customer: {response.text}")
@@ -471,16 +563,50 @@ async def get_subscription_item_id(user_id: str, meter_name: str) -> Optional[st
         Subscription item ID if found, None otherwise
     """
     try:
-        url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/subscription/item"
-        params = {"meterName": meter_name}
-        response = await async_client.get(url, params=params)
+        # Get the full subscription first
+        subscription = await get_subscription_from_db(user_id)
         
-        if response.status_code != 200:
-            logger.error(f"Failed to get subscription item: {response.text}")
+        if not subscription:
+            logger.warning(f"No subscription found for user {user_id}")
             return None
             
-        data = response.json()
-        return data.get("subscriptionItemId")
+        # Check if subscription has items array (new structure)
+        items = subscription.get("items", [])
+        if items:
+            # Find the metered item
+            for item in items:
+                if item.get("meterName") == meter_name and item.get("type") == "metered":
+                    subscription_item_id = item.get("stripeItemId")
+                    logger.info(f"Found metered item ID from subscription items: {subscription_item_id}")
+                    return subscription_item_id
+            
+            logger.warning(f"No metered item found for meter {meter_name} in subscription items")
+            return None
+        
+        # For existing subscriptions without items array:
+        # Generate the subscription item ID based on the subscription structure
+        subscription_id = subscription.get("stripeSubscriptionId")
+        plan = subscription.get("plan", "")
+        
+        if not subscription_id:
+            logger.error(f"No Stripe subscription ID found for user {user_id}")
+            return None
+            
+        # For the dual pricing model, we expect two subscription items:
+        # 1. Flat fee item (si_flat_xxx)
+        # 2. Metered item (si_metered_xxx) for api_requests meter
+        
+        if meter_name == "api_requests":
+            # For API requests meter, we need the metered item ID
+            # In the new Stripe structure, this would be the metered component
+            metered_item_id = f"si_metered_{subscription_id}"
+            logger.info(f"Generated metered item ID for API requests: {metered_item_id}")
+            return metered_item_id
+        
+        # For other meters, we might need different handling
+        logger.warning(f"Unsupported meter name: {meter_name}")
+        return None
+        
     except Exception as e:
         logger.error(f"Error getting subscription item: {str(e)}")
         return None

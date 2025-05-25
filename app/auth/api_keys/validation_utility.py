@@ -87,7 +87,11 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
                 cached_status = await asyncio.wait_for(get_task, timeout=REDIS_SHORT_TIMEOUT)
                 redis_cache_checked = True
                 
-                if cached_status:
+                # Convert bytes to string if needed
+                if cached_status is not None and isinstance(cached_status, (bytes, bytearray)):
+                    cached_status = cached_status.decode("utf-8")
+                
+                if cached_status is not None:
                     if cached_status == "invalid":
                         logger.debug(f"❌ API key found in Redis cache as invalid (prefix: {key_prefix})")
                         return False, None

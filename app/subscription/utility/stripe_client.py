@@ -3,7 +3,7 @@ Stripe service orchestrator for HeyContent backend.
 Delegates all logic to focused modules for customer, subscription, webhook, and utility logic.
 """
 from datetime import datetime
-from typing import Dict, Any, Optional, List, Union
+from typing import Optional
 import stripe
 import logging
 import asyncio

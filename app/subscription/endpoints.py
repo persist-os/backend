@@ -92,12 +92,6 @@ async def cleanup_rate_limiter():
         finally:
             _redis_client = None
 
-# Register cleanup function for application shutdown
-@router.on_event("shutdown")
-async def shutdown_cleanup():
-    """Cleanup resources on application shutdown."""
-    await cleanup_rate_limiter()
-
 @router.post("/customer", response_model=SubscriptionResponse, status_code=status.HTTP_201_CREATED)
 async def create_customer_route(req: CreateCustomerRequest, response: Response):
     """Create or retrieve a Stripe customer

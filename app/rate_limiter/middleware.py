@@ -40,8 +40,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app: FastAPI):
         super().__init__(app)
         # Note: Rate limiter and Redis client will be initialized during startup
-        # We don't set them here as they may not be available yet
-        asyncio.create_task(self._start_telemetry_reporter())
+        # Telemetry reporter will be started in the FastAPI startup event
 
     async def dispatch(self, request: Request, call_next) -> Response:
         # Store request on self for _is_public_path to access
@@ -103,7 +102,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         rate_limit_key = f"{user_id}:{today_date}"
 
         # Unified usage tracking: rate limit, Stripe billing (non-blocking), all via Redis
-        is_allowed, retry_after, remaining = await track_usage(user_id, path)
+        is_allowed, retry_after, remaining = await track_usage(current_rate_limiter, user_id, path)
 
         if not is_allowed:
             request_counters["blocked"] += 1
@@ -153,6 +152,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/gmail/full-profile-collect",
             "/gmail/oauth/callback",
             "/api/v1/subscription/webhook",
+            "/.well-known/appspecific/com.chrome.devtools.json",
         ]
 
         # Allow API key creation without authentication
@@ -235,16 +235,24 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 from app.subscription.usage.stripe_usage import report_usage
 from app.rate_limiter.batch_sync import batch_sync_worker
 
-async def track_usage(user_id: str, route: str, meter_name: str = "api_requests"):
+async def track_usage(rate_limiter, user_id: str, route: str, meter_name: str = "api_requests"):
     """
     Unified rate limit + billing tracker. Increments Redis, triggers Stripe usage (non-blocking), returns (is_allowed, retry_after, remaining).
+    
+    Args:
+        rate_limiter: The rate limiter instance to use
+        user_id: The ID of the user to track usage for
+        route: The API route being accessed
+        meter_name: The name of the meter to track usage against (default: "api_requests")
+        
+    Returns:
+        Tuple[bool, int, int]: (is_allowed, retry_after_seconds, remaining_requests)
     """
-    global _rate_limiter
     # Use the current date for daily rate limiting
     today_date = datetime.utcnow().strftime("%Y%m%d")
     rate_limit_key = f"{user_id}:{today_date}"
     # 1. Check/increment rate limit in Redis
-    is_allowed, retry_after, remaining = await _rate_limiter.check_rate_limit(rate_limit_key, route)
+    is_allowed, retry_after, remaining = await rate_limiter.check_rate_limit(rate_limit_key, route)
     # 2. Fire-and-forget Stripe usage reporting if allowed
     if is_allowed:
         try:
@@ -269,12 +277,37 @@ def configure_rate_limiter(app: FastAPI):
 
     @app.on_event("startup")
     async def startup_event():
-        """Initialize Redis client and rate limiter strategy on application startup."""
+        """Initialize Redis client, rate limiter strategy, and telemetry reporter on application startup."""
         global _rate_limiter, _redis_client
         logger.info("Rate limiter startup sequence initiated.")
         # Always ensure a default rate limiter is set immediately
         _rate_limiter = RateLimiter(InMemoryRateLimitStrategy())
         logger.info("Default in-memory rate limiter initialized as fallback.")
+        
+        # Start the telemetry reporter in a background task
+        # We don't need to access the middleware instance directly
+        async def telemetry_reporter():
+            while True:
+                try:
+                    # Report telemetry every 60 seconds
+                    await asyncio.sleep(60)
+                    if _redis_client:
+                        # Report Redis metrics if available
+                        try:
+                            await _redis_client.ping()
+                            logger.debug("Redis connection is healthy")
+                        except Exception as e:
+                            logger.warning(f"Redis ping failed: {str(e)}")
+                except asyncio.CancelledError:
+                    logger.info("Telemetry reporter shutting down...")
+                    break
+                except Exception as e:
+                    logger.error(f"Error in telemetry reporter: {str(e)}")
+                    await asyncio.sleep(5)  # Prevent tight loop on errors
+        
+        # Start the telemetry reporter
+        app.state.telemetry_task = asyncio.create_task(telemetry_reporter())
+        logger.info("Telemetry reporter started.")
         try:
             # Attempt to get Redis client with timeout
             try:
@@ -301,8 +334,22 @@ def configure_rate_limiter(app: FastAPI):
 
     @app.on_event("shutdown")
     async def shutdown_event():
-        """Cleanly close Redis and Convex connections on application shutdown."""
+        """Cleanly close Redis, Convex connections, and telemetry reporter on application shutdown."""
         logger.info("Rate limiter shutdown sequence initiated.")
+        
+        # Cancel telemetry task if it exists
+        if hasattr(app.state, 'telemetry_task'):
+            try:
+                app.state.telemetry_task.cancel()
+                await asyncio.wait_for(app.state.telemetry_task, timeout=2.0)
+                logger.info("Telemetry reporter shut down successfully.")
+            except asyncio.CancelledError:
+                pass
+            except asyncio.TimeoutError:
+                logger.warning("Timeout while waiting for telemetry reporter to shut down.")
+            except Exception as e:
+                logger.error(f"Error shutting down telemetry reporter: {e}")
+        
         # Signal batch sync worker to shut down
         batch_shutdown_event.set()
         if batch_worker_task:
@@ -313,60 +360,7 @@ def configure_rate_limiter(app: FastAPI):
                 logger.warning("Timeout while shutting down batch sync worker.")
             except Exception as e:
                 logger.error(f"Error shutting down batch sync worker: {e}")
-        # Close Redis client if it exists
-        try:
-            from app.rate_limiter.redis_client import close_redis_client
-            await asyncio.wait_for(close_redis_client(), timeout=3.0)
-            logger.info("Redis client closed successfully.")
-        except asyncio.TimeoutError:
-            logger.warning("Timeout while closing Redis client during shutdown.")
-        except Exception as e:
-            logger.error(f"Error closing Redis client: {e}")
-        logger.info("Rate limiter shutdown complete.")
-
-    """Configures rate limiting middleware and initializes resources on startup/shutdown."""
-    
-    # Add the middleware BEFORE the startup event
-    app.add_middleware(RateLimitMiddleware)
-    logger.info("Rate limiter middleware added successfully.")
-
-    @app.on_event("startup")
-    async def startup_event():
-        """Initialize Redis client and rate limiter strategy on application startup."""
-        global _rate_limiter, _redis_client
-        logger.info("Rate limiter startup sequence initiated.")
-        
-        # Always ensure a default rate limiter is set immediately
-        _rate_limiter = RateLimiter(InMemoryRateLimitStrategy())
-        logger.info("Default in-memory rate limiter initialized as fallback.")
-        
-        try:
-            # Attempt to get Redis client with timeout
-            try:
-                redis_client_task = get_redis_client()
-                _redis_client = await asyncio.wait_for(redis_client_task, timeout=5.0)
                 
-                if _redis_client:
-                    # Create the Redis-based rate limiter 
-                    redis_rate_limiter = await create_rate_limiter(_redis_client)
-                    # Only replace the default if Redis connection succeeded
-                    _rate_limiter = redis_rate_limiter
-                    logger.info("Redis-based rate limiter initialized successfully.")
-                else:
-                    logger.warning("Redis client not available. Using default in-memory rate limiter.")
-            except asyncio.TimeoutError:
-                logger.error("Timeout connecting to Redis during startup. Using default in-memory rate limiter.")
-            except Exception as redis_error:
-                logger.error(f"Redis connection failed during startup: {redis_error}. Using default in-memory rate limiter.")
-                
-        except Exception as e:
-            logger.error(f"Error during rate limiter startup: {e}. Using default in-memory rate limiter.")
-
-    @app.on_event("shutdown")
-    async def shutdown_event():
-        """Cleanly close Redis and Convex connections on application shutdown."""
-        logger.info("Rate limiter shutdown sequence initiated.")
-        
         # Close Redis client if it exists
         try:
             from app.rate_limiter.redis_client import close_redis_client
@@ -377,15 +371,4 @@ def configure_rate_limiter(app: FastAPI):
         except Exception as e:
             logger.error(f"Error closing Redis client: {e}")
             
-        # Close Convex HTTP client if using ConvexRateLimitStrategy
-        if _rate_limiter and hasattr(_rate_limiter.strategy, "cleanup"):
-            try:
-                logger.info("Closing Convex rate limiter HTTP client...")
-                await asyncio.wait_for(_rate_limiter.strategy.cleanup(), timeout=3.0)
-                logger.info("Convex HTTP client closed successfully.")
-            except asyncio.TimeoutError:
-                logger.warning("Timeout while closing Convex HTTP client during shutdown.")
-            except Exception as e:
-                logger.error(f"Error closing Convex HTTP client: {e}")
-        
         logger.info("Rate limiter shutdown complete.")

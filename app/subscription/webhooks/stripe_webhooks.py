@@ -5,7 +5,9 @@ This module handles all Stripe webhook events and syncs data to Convex DB.
 # Import stripe_init first to ensure API key is set
 from app.subscription.utility import stripe_init
 import stripe
+import asyncio
 from fastapi import HTTPException
+
 from app.subscription.utility.stripe_utils import get_plan_interval_from_price_id, log_and_raise
 from app.convex_toolkit.api.stripe_convex import (
     save_subscription_to_db, update_subscription_in_db, get_user_id_from_subscription,
@@ -13,8 +15,7 @@ from app.convex_toolkit.api.stripe_convex import (
 )
 import logging
 import time
-from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 logger = logging.getLogger("stripe_webhooks")
 

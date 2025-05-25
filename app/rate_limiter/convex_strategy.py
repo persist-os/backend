@@ -20,8 +20,6 @@ async def batch_write_usage_to_convex(usage_dict, return_failed_keys: bool = Fal
     Each key is in the format 'ratelimit:user_id:date'.
     If return_failed_keys is True, returns a list of keys that failed to write.
     """
-    from app.convex_toolkit.api.rate_limit import add_rate_limit_request
-    import time
     failed_keys = []
     for key, count in usage_dict.items():
         try:
@@ -41,12 +39,11 @@ async def get_usage_from_convex(user_id: str, date: str):
     """
     Retrieve usage for a user/date from Convex. Returns count.
     """
-    from app.convex_toolkit.api.rate_limit import get_rate_limit_data
-    import time
     window_start = time.time() - 60*60*24  # last 24h
     key = f"ratelimit:{user_id}:{date}"
     try:
-        timestamps = await get_rate_limit_data(f"{user_id}:{date}", window_start)
+        # Use the same key format with 'ratelimit:' prefix for both read and write operations
+        timestamps = await get_rate_limit_data(key, window_start)
         return len(timestamps) if timestamps else 0
     except Exception as e:
         logger.error(f"Failed to fetch usage for {key} from Convex: {e}")

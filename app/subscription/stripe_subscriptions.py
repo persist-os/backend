@@ -68,8 +68,12 @@ async def create_subscription(user_id: str, payment_method_id: str, price_id: st
             "metadata": metadata or {"user_id": user_id}
         }
 
-        # Create subscription in Stripe
-        subscription = stripe.Subscription.create(**subscription_params)
+        # Create subscription in Stripe using executor to avoid blocking the event loop
+        loop = asyncio.get_running_loop()
+        subscription = await loop.run_in_executor(
+            None,  # Use default ThreadPoolExecutor
+            lambda: stripe.Subscription.create(**subscription_params)
+        )
         
         # Save to database
         result = await save_or_update_subscription(user_id, subscription, price_id)
@@ -173,8 +177,12 @@ async def update_payment_method(user_id: str, payment_method_id: str) -> Dict[st
         # Attach and set as default
         await attach_and_set_default_payment_method(customer_id, payment_method_id)
         
-        # Retrieve the payment method to return its details
-        payment_method = stripe.PaymentMethod.retrieve(payment_method_id)
+        # Retrieve the payment method asynchronously to avoid blocking the event loop
+        loop = asyncio.get_running_loop()
+        payment_method = await loop.run_in_executor(
+            None,  # Use default ThreadPoolExecutor
+            lambda: stripe.PaymentMethod.retrieve(payment_method_id)
+        )
         
         return {
             "success": True,

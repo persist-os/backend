@@ -36,14 +36,26 @@ async def get_or_create_customer(user_id: str, email: str, name: str = None):
         customers = stripe.Customer.list(email=email, limit=1)
         if customers and customers.data:
             customer = customers.data[0]
-            logger.info(f"Found existing Stripe customer by email for user {user_id}: {customer.id}")
             
-            # Save customer ID to Convex
-            result = await save_customer(user_id, customer.id)
-            if not result.get("success"):
-                logger.warning(f"Failed to save customer to Convex: {result.get('error')}")
+            # Verify the customer's metadata user_id matches the current user_id
+            customer_metadata = getattr(customer, 'metadata', {})
+            customer_user_id = customer_metadata.get('user_id')
+            
+            if customer_user_id and customer_user_id == user_id:
+                logger.info(f"Found existing Stripe customer by email for user {user_id}: {customer.id}")
                 
-            return customer.id
+                # Save customer ID to Convex
+                result = await save_customer(user_id, customer.id)
+                if not result.get("success"):
+                    logger.warning(f"Failed to save customer to Convex: {result.get('error')}")
+                    
+                return customer.id
+            else:
+                logger.warning(
+                    f"Found existing Stripe customer with matching email but different user ID. "
+                    f"Customer ID: {customer.id}, Expected user: {user_id}, Found user: {customer_user_id}"
+                )
+                # Continue to create a new customer if user_id doesn't match
     except Exception as e:
         logger.warning(f"Error checking for existing customer by email: {str(e)}")
     
@@ -76,11 +88,14 @@ async def attach_and_set_default_payment_method(customer_id: str, payment_method
     Attach a payment method to a customer and set as default.
     """
     try:
-        stripe.PaymentMethod.attach(payment_method_id, customer=customer_id)
-        stripe.Customer.modify(
+        # Use async version of the API calls
+        await stripe.PaymentMethod.attach_async(payment_method_id, customer=customer_id)
+        await stripe.Customer.modify_async(
             customer_id,
             invoice_settings={"default_payment_method": payment_method_id}
         )
     except stripe.error.StripeError as e:
-        logger.error(f"Failed to attach/set payment method: {str(e)}")
-        raise HTTPException(status_code=400, detail=str(e))
+        error_detail = str(e)
+        status_code = getattr(e, 'http_status', 500)
+        logger.error(f"Failed to attach/set payment method: {error_detail}")
+        raise HTTPException(status_code=status_code, detail=error_detail)

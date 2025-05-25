@@ -11,11 +11,8 @@ logger.setLevel(logging.INFO)
 YOUTUBE_REDIRECT_URI = f"{BACKEND_URL.rstrip('/')}/youtube/oauth/callback"
 
 def create_youtube_oauth_flow() -> Flow:
-    """
-    Creates an OAuth2 flow for YouTube API authentication.
-    Returns:
-        Flow: The OAuth2 flow object
-    """
+    # Creates an OAuth2 flow for YouTube API authentication.
+    # Returns: Flow: The OAuth2 flow object
     client_config = {
         "web": {
             "client_id": GOOGLE_CLIENT_ID,
@@ -32,11 +29,9 @@ def create_youtube_oauth_flow() -> Flow:
     )
 
 def exchange_code_for_youtube_tokens(code: str, redirect_uri: str = None) -> Credentials:
-    """
-    Exchanges authorization code for tokens using the provided redirect_uri.
-    The redirect_uri must match EXACTLY what was used in the initial authorization request, or Google will reject the request.
-    Logs the redirect_uri for debugging.
-    """
+    # Exchanges authorization code for tokens using the provided redirect_uri.
+    # The redirect_uri must match EXACTLY what was used in the initial authorization request, or Google will reject the request.
+    # Logs the redirect_uri for debugging.
     if redirect_uri is None:
         redirect_uri = YOUTUBE_REDIRECT_URI
     logger.info(f"[exchange_code_for_youtube_tokens] Using redirect_uri: {redirect_uri}")
