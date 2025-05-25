@@ -12,7 +12,7 @@ from .stripe_integration import StripeRateLimiter, create_stripe_rate_limiter
 __all__ = [
     "RateLimitStrategy",
     "InMemoryRateLimitStrategy",
-    "RedisRateLimiter",
+    "RedisRateLimitStrategy",
     "RateLimiter",
     "RateLimitMiddleware",
     "create_rate_limiter",

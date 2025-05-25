@@ -48,6 +48,9 @@ def set_up():
     """Loads environment variables from .env and returns them as a tuple."""
     load_dotenv()
 
+    global STRIPE_API_KEY
+    STRIPE_API_KEY = os.getenv("STRIPE_API_KEY")
+
     # Detect environment
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
     IS_CLOUD_RUN = os.getenv("K_SERVICE") is not None  # K_SERVICE is set in Cloud Run
@@ -115,7 +118,8 @@ def set_up():
         DEFAULT_AUTH_USER_RATE_LIMIT,
         DEFAULT_UNAUTH_USER_RATE_LIMIT,
         ENVIRONMENT,
-        IS_CLOUD_RUN
+        IS_CLOUD_RUN,
+        STRIPE_API_KEY
     )
 
 (
@@ -144,7 +148,8 @@ def set_up():
     DEFAULT_AUTH_USER_RATE_LIMIT,
     DEFAULT_UNAUTH_USER_RATE_LIMIT,
     ENVIRONMENT,
-    IS_CLOUD_RUN
+    IS_CLOUD_RUN,
+    STRIPE_API_KEY
 ) = set_up()
 
 # Log environment configuration when imported

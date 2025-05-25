@@ -13,7 +13,9 @@ from app.subscription.utility.price_config import PRICE_CONFIG
 from app.convex_toolkit.api.stripe_convex import (
     get_subscription_from_db,
     update_subscription_in_db,
-    get_subscription_item_id
+    get_subscription_item_id,
+    get_customer_id_from_db,
+    save_subscription_to_db
 )
 
 # Import from stripe_customers
@@ -99,7 +101,8 @@ async def get_subscription_status(user_id: str):
             if stripe_subscription_id:
                 try:
                     # Primary approach: Get subscription directly by ID
-                    subscription = stripe.Subscription.retrieve(stripe_subscription_id)
+                    loop = asyncio.get_running_loop()
+                    subscription = await loop.run_in_executor(None, stripe.Subscription.retrieve, stripe_subscription_id)
                     status = subscription.status
                     is_subscribed = status in ['active', 'trialing', 'past_due']
                     
@@ -383,9 +386,10 @@ async def _find_active_subscription_by_customer(customer_id: str) -> Optional[st
     """
     try:
         # List all subscriptions for the customer - include all statuses, not just active
-        subscriptions = stripe.Subscription.list(
-            customer=customer_id,
-            limit=10  # Get more subscriptions to find any valid ones
+        loop = asyncio.get_running_loop()
+        subscriptions = await loop.run_in_executor(
+            None,
+            lambda: stripe.Subscription.list(customer=customer_id, limit=10)
         )
         
         logger.info(f"Found {len(subscriptions.data) if subscriptions else 0} subscriptions for customer {customer_id}")
@@ -414,16 +418,13 @@ async def _update_subscription_id_in_convex(user_id: str, subscription_id: str) 
     This is called when we find a valid subscription but the stored ID was invalid.
     
     Args:
-        user_id: The user ID
         subscription_id: The new Stripe subscription ID
-        
     Returns:
         True if update was successful, False otherwise
     """
     try:
-        # Call the imported update_subscription_id_in_db function
-        await get_subscription_item_id(user_id, subscription_id)
-        logger.info(f"Updated subscription ID for user {user_id} to {subscription_id}")
+        await update_subscription_in_db(subscription_id, {"stripeSubscriptionId": subscription_id})
+        logger.info(f"Updated subscription ID in Convex to {subscription_id}")
         return True
     except Exception as e:
         logger.error(f"Error updating subscription ID in Convex: {str(e)}")

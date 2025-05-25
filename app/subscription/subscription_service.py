@@ -36,7 +36,6 @@ from app.subscription.usage.stripe_usage import (
 
 # Import from stripe_payments
 from app.subscription.payments.stripe_payments import (
-    create_checkout_session,
     handle_payment_webhook as handle_stripe_payment_webhook
 )
 from app.convex_toolkit.api.stripe_convex import get_customer_id_from_db
@@ -189,14 +188,15 @@ async def update_payment_method(user_id: str, payment_method_id: str) -> Dict[st
         payment_method = await update_stripe_payment_method(user_id, payment_method_id)
         
         # Format the response
+        pm_obj = payment_method["payment_method"]
         return {
-            "payment_method_id": payment_method.id,
-            "customer": payment_method.customer,
+            "payment_method_id": pm_obj.id,
+            "customer": pm_obj.customer,
             "card": {
-                "brand": payment_method.card.brand,
-                "last4": payment_method.card.last4,
-                "exp_month": payment_method.card.exp_month,
-                "exp_year": payment_method.card.exp_year
+                "brand": pm_obj.card.brand,
+                "last4": pm_obj.card.last4,
+                "exp_month": pm_obj.card.exp_month,
+                "exp_year": pm_obj.card.exp_year
             }
         }
     except Exception as e:
@@ -219,14 +219,14 @@ async def get_subscription_status(user_id: str) -> Dict[str, Any]:
         log_and_raise(f"Failed to get subscription status for user {user_id}", exc=e)
 
 
-async def create_checkout_session(
+async def create_local_checkout_session(
     user_id: str, 
     email: str,
     name: str,
     plan_id: str
 ) -> Dict[str, Any]:
     """
-    Create a checkout session for a user.
+    Local wrapper to create a checkout session for a user using the Stripe payments module.
     
     Args:
         user_id: The user's ID
@@ -238,7 +238,6 @@ async def create_checkout_session(
         Dict with checkout session information
     """
     try:
-        # Import and call the actual implementation from stripe_payments
         from app.subscription.payments.stripe_payments import create_checkout_session as stripe_create_checkout_session
         return await stripe_create_checkout_session(user_id, email, name, plan_id)
     except Exception as e:
@@ -286,7 +285,7 @@ async def handle_webhook_event(event: Dict[str, Any]) -> Dict[str, Any]:
             if event_type == "customer.subscription.created" or event_type == "customer.subscription.updated":
                 # Sync subscription data to Convex
                 logger.info(f"Syncing subscription {subscription_id} to Convex")
-                result = await handle_subscription_updated(subscription_id, event.get("data", {}))
+                result = await handle_subscription_updated(subscription_id, event["data"]["object"])
                 logger.info(f"Sync result: {result}")
                 return {"success": True, "message": f"Subscription {event_type} processed", "data": result}
                 
