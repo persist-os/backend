@@ -39,18 +39,20 @@ async def call_convex_api(
     retry_delay: int = 2
 ) -> Dict[str, Any]:
     """
-    Generic function to call any Convex API endpoint with retry logic.
+    Performs an HTTP request to a Convex API endpoint with configurable retry logic and error handling.
+    
+    Attempts the request up to `max_retries` times for transient errors such as server errors or rate limiting. Treats both HTTP 200 (OK) and 201 (Created) responses as successful. Returns a structured response indicating success or failure, including error details if all attempts fail.
     
     Args:
-        path (str): The API endpoint path
-        method (str): The HTTP method to use (GET, POST, PUT, DELETE)
-        args (Dict[str, Any]): The arguments to send (as query params for GET, as JSON body for others)
-        timeout (int): Request timeout in seconds
-        max_retries (int): Maximum number of retry attempts for transient errors
-        retry_delay (int): Delay between retries in seconds
+        path: The API endpoint path, relative to the Convex base URL.
+        method: The HTTP method to use (e.g., "GET", "POST", "PUT", "DELETE").
+        args: Arguments to send with the request (as query parameters for GET, as JSON body for other methods).
+        timeout: Request timeout in seconds.
+        max_retries: Maximum number of retry attempts for transient errors.
+        retry_delay: Delay between retries in seconds.
     
     Returns:
-        Dict[str, Any]: The JSON response from the API or an error dict
+        A dictionary containing the API response data on success, or error information on failure.
     """
 
     if not CONVEX_HTTP_URL:
