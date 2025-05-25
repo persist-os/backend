@@ -19,6 +19,44 @@ logger = logging.getLogger("batch_sync")
 BATCH_SYNC_INTERVAL = 60  # seconds
 USAGE_COUNTER_PREFIX = "ratelimit:"
 
+async def batch_sync_once(redis_client):
+    """
+    Perform a single batch sync: read usage, write to Convex, reset Redis, release lock.
+    For use in tests or manual batch runs.
+    """
+    LOCK_KEY = "batch_sync_lock"
+    LOCK_TTL = BATCH_SYNC_INTERVAL + 10  # seconds
+    import uuid
+    lock_id = str(uuid.uuid4())
+    # Acquire lock
+    have_lock = False
+    try:
+        have_lock = await redis_client.set(LOCK_KEY, lock_id, nx=True, ex=LOCK_TTL)
+    except Exception:
+        have_lock = False
+    if not have_lock:
+        return False  # Could not acquire lock
+    usage = await get_all_usage(redis_client)
+    if usage:
+        from app.rate_limiter.convex_strategy import batch_write_usage_to_convex
+        failed_keys = []
+        try:
+            failed_keys = await batch_write_usage_to_convex(usage, return_failed_keys=True)
+        except TypeError:
+            await batch_write_usage_to_convex(usage)
+            failed_keys = []
+        successful_keys = [k for k in usage.keys() if k not in failed_keys]
+        if successful_keys:
+            await reset_usage(redis_client, successful_keys)
+    # Release lock
+    try:
+        lock_val = await redis_client.get(LOCK_KEY)
+        if lock_val and lock_val.decode() == lock_id:
+            await redis_client.delete(LOCK_KEY)
+    except Exception:
+        pass
+    return True
+
 async def get_all_usage(redis_client: redis.Redis) -> Dict[str, int]:
     """
     Scan all Redis keys with usage prefix and return {key: count}, parallelizing zcard calls for scalability.

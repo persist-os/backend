@@ -102,7 +102,7 @@ async def create_subscription(
     try:
         # Validate plan and interval
         price_info = validate_plan_and_interval(plan_id, interval)
-        price_id = price_info["price_id"]
+        price_id = price_info["flat_price_id"]  # Always use flat price for this flow
         
         # Create metadata if not provided
         if metadata is None:
@@ -129,9 +129,10 @@ async def create_subscription(
             "subscription_id": subscription.id,
             "customer": subscription.customer,
             "status": subscription.status,
-            "current_period_end": subscription.current_period_end,
+            "current_period_end": subscription.get("current_period_end"),
             "plan": plan_id,
-            "interval": interval
+            "interval": interval,
+            "current_period_start": subscription.get("current_period_start")
         }
     except Exception as e:
         log_and_raise(f"Failed to create subscription for user {user_id}", exc=e)
@@ -166,9 +167,9 @@ async def cancel_subscription(
         return {
             "subscription_id": subscription.id,
             "status": subscription.status,
-            "cancel_at_period_end": subscription.cancel_at_period_end,
-            "canceled_at": getattr(subscription, "canceled_at", None),
-            "current_period_end": subscription.current_period_end
+            "cancel_at_period_end": subscription.get("cancel_at_period_end"),
+            "canceled_at": subscription.get("canceled_at"),
+            "current_period_end": subscription.get("current_period_end")
         }
     except Exception as e:
         log_and_raise(f"Failed to cancel subscription for user {user_id}", exc=e)
@@ -322,7 +323,8 @@ async def report_usage(
     quantity: int = 1, 
     meter_name: str = "api_requests",
     timestamp: Optional[int] = None,
-    rate_limiter = None
+    rate_limiter = None,
+    route: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Report usage for a user's subscription.
@@ -341,8 +343,6 @@ async def report_usage(
         # If rate limiter is provided, check rate limit first
         if rate_limiter:
             rate_limit_key = f"{user_id}:{meter_name}"
-            route = "/api"
-            
             is_allowed, retry_after, remaining = await rate_limiter.check_rate_limit(
                 rate_limit_key, route
             )

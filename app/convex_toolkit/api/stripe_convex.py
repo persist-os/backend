@@ -20,26 +20,39 @@ logger = logging.getLogger("stripe_convex")
 # Lazy-initialized singleton HTTP client
 _async_client: httpx.AsyncClient | None = None
 
+import os
+
 def get_async_client() -> httpx.AsyncClient:
-    """Return a singleton async client, creating it if necessary.
-    
+    """
+    Return a singleton async client, creating it if necessary.
+    - In production, uses a process-wide singleton for connection pooling.
+    - In test mode (pytest), always creates a new client to avoid event loop issues.
     Note: The client should be properly closed when the application shuts down.
     Use the close_async_client() function to ensure proper cleanup.
     """
     global _async_client
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        logger.debug("[stripe_convex] Creating new AsyncClient (test mode)")
+        return httpx.AsyncClient(timeout=30.0)
     if _async_client is None or _async_client.is_closed:
+        logger.debug("[stripe_convex] Creating new singleton AsyncClient")
         _async_client = httpx.AsyncClient(timeout=30.0)
     return _async_client
 
+
 async def close_async_client() -> None:
-    """Close the async client if it exists.
-    
-    This should be called during application shutdown.
+    """Close the singleton async client if it exists.
+    Should be called during application shutdown.
     """
     global _async_client
     if _async_client is not None:
-        await _async_client.aclose()
+        try:
+            await _async_client.aclose()
+            logger.debug("[stripe_convex] Closed singleton AsyncClient")
+        except Exception as e:
+            logger.warning(f"[stripe_convex] Exception closing AsyncClient: {e}")
         _async_client = None
+
 
 # Subscription-related Convex API functions
 
@@ -55,22 +68,15 @@ async def save_customer(user_id: str, stripe_customer_id: str) -> Dict[str, Any]
         Dict with operation result
     """
     try:
-        # Updated URL to match the correct Convex endpoint format
-        url = f"{CONVEX_HTTP_URL}/api/saveStripeCustomer"
-        payload = {
-            "userId": user_id,
-            "stripeCustomerId": stripe_customer_id
-        }
-        # Add more detailed logging
-        logger.info(f"Saving Stripe customer {stripe_customer_id} for user {user_id} to Convex")
-        logger.info(f"Convex API URL: {url}")
+        # Use the canonical Convex HTTP endpoint for saving customer
+        url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/customer"
+        payload = {"stripeCustomerId": stripe_customer_id}
+        logger.info(f"Saving Stripe customer {stripe_customer_id} for user {user_id} to Convex (URL: {url})")
         client = get_async_client()
         response = await client.post(url, json=payload)
-        
         if response.status_code != 200:
             logger.error(f"Failed to save customer: {response.text}")
             return {"success": False, "error": f"HTTP error {response.status_code}"}
-            
         return response.json()
     except Exception as e:
         logger.error(f"Error saving customer: {str(e)}")
@@ -92,37 +98,24 @@ async def get_customer_id_from_db(user_id: str) -> Optional[str]:
         
     try:
         logger.info(f"Getting Stripe customer ID for user {user_id} from Convex")
-        # Updated URL to match the correct Convex endpoint format
-        url = f"{CONVEX_HTTP_URL}/api/getStripeCustomer"
-        
-        # Create payload with userId
-        payload = {"userId": user_id}
-        
-        # Log the URL we're calling for debugging
-        logger.info(f"Calling Convex API: {url} with payload: {payload}")
-        
-        # Use POST instead of GET since we're sending a payload
+        # Use the canonical Convex HTTP endpoint for getting customer
+        url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/customer"
+        logger.info(f"Getting Stripe customer for user {user_id} from Convex (URL: {url})")
         client = get_async_client()
-        response = await client.post(url, json=payload)
-        
-        # Log the response status and content for debugging
+        response = await client.get(url)
         logger.info(f"Convex API response status: {response.status_code}")
-        
         if response.status_code == 404:
             logger.info(f"No Stripe customer found for user {user_id}")
             return None
         elif response.status_code != 200:
             logger.error(f"Failed to get customer: Status {response.status_code}, Response: {response.text}")
             return None
-            
         data = response.json()
         customer_id = data.get("stripeCustomerId")
-        
         if customer_id:
             logger.info(f"Found Stripe customer ID for user {user_id}: {customer_id}")
         else:
             logger.info(f"User {user_id} exists but has no Stripe customer ID")
-            
         return customer_id
     except Exception as e:
         logger.error(f"Error getting customer: {str(e)}")
@@ -186,6 +179,12 @@ async def save_subscription_to_db(
             logger.warning(f"Invalid plan ID: {plan_id}. Using 'basic' as default.")
             plan_id = 'basic'
             
+        # Normalize interval before validation
+        if interval == "monthly":
+            interval = "month"
+        elif interval == "yearly":
+            interval = "year"
+
         # Validate interval
         valid_intervals = ['month', 'year']
         if interval not in valid_intervals:
@@ -193,7 +192,7 @@ async def save_subscription_to_db(
             interval = 'month'
 
         # Map plan_id and interval to the format expected by Convex schema
-        # The schema expects: basic_monthly, pro_monthly, basic_yearly, pro_yearly
+        # The schema expects: monthly_basic, monthly_pro, yearly_basic, yearly_pro
         normalized_plan = f"{interval}ly_{plan_id}"
         
         # Validate status
@@ -261,6 +260,22 @@ async def save_subscription_to_db(
 
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/subscription"
         
+        # Map Stripe status to Convex-allowed status
+        if status in ("incomplete", "incomplete_expired"):
+            logger.warning(f"Mapping Stripe status '{status}' to Convex status 'past_due'")
+            status = "past_due"
+
+        # Validate and sanitize required fields for Convex
+        if not user_id or not isinstance(user_id, str):
+            logger.error(f"user_id is missing or not a string: {user_id}")
+            return {"success": False, "error": "userId must be a non-empty string"}
+        if included_requests is None or not isinstance(included_requests, int):
+            logger.warning(f"includedRequests was invalid ({included_requests}), defaulting to 100")
+            included_requests = 100
+        if not price_id:
+            logger.error("priceId is missing or empty!")
+            return {"success": False, "error": "priceId is required and must be non-empty"}
+
         # IMPORTANT: Flatten the payload to match what Convex expects
         # The Convex mutation expects top-level fields, not a nested subscription object
         payload = {
@@ -268,13 +283,14 @@ async def save_subscription_to_db(
             "stripeSubscriptionId": stripe_subscription_id,
             "stripeCustomerId": stripe_customer_id,
             "status": status,
-            "planId": normalized_plan,  # This is what Convex expects (basic_monthly, pro_monthly, etc.)
-            "priceId": price_id or "",
+            "planId": normalized_plan,  # This is what Convex expects (basic_monthly, etc.)
+            "priceId": price_id,
             "currentPeriodStart": current_period_start,
             "currentPeriodEnd": current_period_end,
             "cancelAtPeriodEnd": cancel_at_period_end,
             "includedRequests": included_requests
         }
+        logger.info(f"Payload to Convex: {json.dumps(payload)}")
         
         # Add subscription_item_id if provided (for backward compatibility)
         if subscription_item_id:

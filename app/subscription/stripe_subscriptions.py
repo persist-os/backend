@@ -64,7 +64,7 @@ async def create_subscription(user_id: str, payment_method_id: str, price_id: st
             "customer": customer_id,
             "items": [{"price": price_id}],
             "payment_behavior": "default_incomplete",
-            "expand": ["latest_invoice.payment_intent", "items.data"],
+            "expand": ["items.data"],  # Only expand items.data
             "metadata": metadata or {"user_id": user_id}
         }
 
@@ -139,10 +139,10 @@ async def cancel_subscription(user_id: str, cancel_at_period_end: bool = True, p
         
         # Update the subscription in the database
         result = await update_subscription_in_db(subscription_id, {
-            "cancel_at_period_end": subscription.cancel_at_period_end,
-            "status": subscription.status,
-            "current_period_end": subscription.current_period_end,
-            "canceled_at": subscription.canceled_at if hasattr(subscription, "canceled_at") else None
+            "cancel_at_period_end": subscription.get("cancel_at_period_end"),
+            "status": subscription.get("status"),
+            "current_period_end": subscription.get("current_period_end"),
+            "canceled_at": subscription.get("canceled_at")
         })
         
         if not result.get("success"):

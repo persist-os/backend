@@ -5,6 +5,7 @@ This module handles usage reporting, rate limiting, and usage summaries.
 # Import stripe_init first to ensure API key is set
 from app.subscription.utility import stripe_init
 import stripe
+import requests
 from fastapi import HTTPException
 import uuid
 from datetime import datetime
@@ -36,7 +37,12 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
     subscription_data = await get_subscription_from_db(user_id)
     stripe_customer_id = None
     if subscription_data:
-        stripe_customer_id = subscription_data.get("stripe_customer_id") or subscription_data.get("stripeCustomerId")
+        if isinstance(subscription_data, dict):
+            stripe_customer_id = subscription_data.get("stripe_customer_id") or subscription_data.get("stripeCustomerId")
+        elif isinstance(subscription_data, str):
+            stripe_customer_id = subscription_data
+        else:
+            logger.warning(f"Unexpected type for subscription_data: {type(subscription_data)}")
     if not stripe_customer_id:
         logger.warning(f"No Stripe customer ID found for user {user_id}")
         return {
@@ -69,20 +75,38 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
             }
             
         # Report usage using the new Meter Events API
-        meter_event = stripe.billing.MeterEvent.create(
-            event_name="api_requests",  # This should match the meter name configured in Stripe
-            payload={
-                "value": quantity,
-                "stripe_customer_id": stripe_customer_id,
-            },
-            timestamp=event_timestamp,
-            idempotency_key=idempotency_key
+        import os
+        stripe_api_key = os.getenv("STRIPE_API_KEY")
+        headers = {"Authorization": f"Bearer {stripe_api_key}"}
+        data = {
+            "event_name": event_name,
+            "timestamp": event_timestamp,
+            "payload[stripe_customer_id]": stripe_customer_id,
+            "payload[value]": quantity,
+            "idempotency_key": idempotency_key
+        }
+        response = requests.post(
+            "https://api.stripe.com/v1/billing/meter_events",
+            headers=headers,
+            data=data
         )
+        try:
+            response.raise_for_status()
+        except requests.HTTPError as e:
+            logger.error(f"Stripe API error: {e} | Status: {response.status_code} | Body: {response.text}")
+            return {
+                "success": False,
+                "error": f"Stripe API error: {e}",
+                "stripe_status": response.status_code,
+                "stripe_body": response.text
+            }
+        meter_event = response.json()
         
         logger.info(f"Reported usage for user {user_id}: {quantity} units of {event_name} (customer {stripe_customer_id})")
+        
         return {
             "success": True,
-            "usage_record_id": meter_event.id,
+            "usage_record_id": getattr(meter_event, "id", None),
             "quantity": quantity,
             "stripe_customer_id": stripe_customer_id,
             "subscription_item_id": subscription_item_id
@@ -166,6 +190,7 @@ async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
         return {
             "success": False,
             "error": "No subscription found",
+            "usage": 0,
             "total_usage": 0,
             "usage_records": []
         }
@@ -178,6 +203,7 @@ async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
         return {
             "success": False,
             "error": "Incomplete subscription data",
+            "usage": 0,
             "total_usage": 0,
             "usage_records": []
         }
@@ -187,15 +213,43 @@ async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
         subscription = stripe.Subscription.retrieve(subscription_id)
         
         # Get current billing period
-        current_period_start = subscription.current_period_start
-        current_period_end = subscription.current_period_end
+        current_period_start = subscription.get("current_period_start")
+        current_period_end = subscription.get("current_period_end")
         
-        # For meter events, we need a meter ID. Since we're using the new billing system,
-        # we'll try to get meter event summaries if meter is configured
-        # For now, we'll return subscription info without detailed usage as
-        # meter configuration requires setup in Stripe dashboard
-        
-        logger.info(f"Retrieved subscription {subscription_id} for billing period {current_period_start} to {current_period_end}")
+        # Use Stripe Meter Event Summary API to get usage summary for the current billing period
+        usage = 0
+        usage_records = []
+        try:
+            import os
+            meter_id = os.getenv("STRIPE_METER_ID") or "mtr_test_61Sb2Lrl8EihzyOQX41QVZgE1OBX499M"  # fallback to your meter id
+            stripe_api_key = os.getenv("STRIPE_API_KEY")
+            headers = {"Authorization": f"Bearer {stripe_api_key}"}
+            params = {
+                "customer": stripe_customer_id,
+                "start_time": current_period_start,
+                "end_time": current_period_end,
+                "value_grouping_window": "day"
+            }
+            response = requests.get(
+                f"https://api.stripe.com/v1/billing/meters/{meter_id}/event_summaries",
+                headers=headers,
+                params=params
+            )
+            response.raise_for_status()
+            summary_resp = response.json()
+            for event in summary_resp.get("data", []):
+                usage += float(event.get("aggregated_value", 0))
+                usage_records.append({
+                    "start_time": event.get("start_time"),
+                    "end_time": event.get("end_time"),
+                    "value": float(event.get("aggregated_value", 0))
+                })
+        except Exception as meter_e:
+            logger.error(f"Error retrieving usage from Stripe Meter Event Summary API: {meter_e}")
+            usage = 0
+            usage_records = []
+
+        logger.info(f"Retrieved subscription {subscription_id} for billing period {current_period_start} to {current_period_end} with usage={usage}")
         
         return {
             "success": True,
@@ -203,11 +257,12 @@ async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
             "stripe_customer_id": stripe_customer_id,
             "current_period_start": current_period_start,
             "current_period_end": current_period_end,
-            "total_usage": 0,  # Would be populated from meter event summaries
+            "usage": usage,
+            "total_usage": usage,
             "plan_id": subscription_data.get("planId"),
             "status": subscription.status,
-            "usage_records": [],  # Would be populated from meter event summaries
-            "note": "Usage tracking now uses Stripe's new meter events system. Configure meters in Stripe dashboard for detailed usage data."
+            "usage_records": usage_records,
+            "note": "Usage summary is based on Stripe Meter Event Summaries API."
         }
     except stripe.error.StripeError as e:
         logger.error(f"Failed to get usage summary: {str(e)}")
