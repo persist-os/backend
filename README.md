@@ -146,6 +146,12 @@ The server will be available at `http://127.0.0.1:8000` (or `http://<your-local-
 
 * Refer to specific test file comments or documentation for detailed instructions (e.g., setting up test data for `test_request.py`).
 
+* **Stripe Webhook:**
+    To test Stripe webhooks locally, use the following command:
+    ```bash
+    stripe listen --forward-to localhost:8000/api/v1/subscription/webhook
+    ```
+
 ## Development Practices
 
 * Follow standard Python coding conventions (PEP 8).
