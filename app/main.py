@@ -8,7 +8,7 @@ import os
 import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete, markdown
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete, markdown
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
 from contextlib import asynccontextmanager
@@ -168,6 +168,7 @@ app.include_router(instagram_delete.router)
 app.include_router(youtube.router)
 app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_batch_analysis.router, prefix="/api/v1", tags=["Youtube"])
+app.include_router(youtube_channel_insights.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_oauth_callback.router)
 
 app.include_router(gmail.router)
