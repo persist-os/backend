@@ -34,19 +34,17 @@ logger = logging.getLogger("stripe_subscriptions")
 _log_and_return_error = log_and_raise
 
 
-async def create_subscription(user_id: str, payment_method_id: str, price_id: str, metadata: Optional[dict] = None) -> Dict[str, Any]:
+async def create_subscription(user_id: str, payment_method_id: str, flat_price_id: str, metered_price_id: str, metadata: Optional[dict] = None) -> Dict[str, Any]:
     """
-    Create a Stripe subscription, attach/set payment method, and persist to Convex.
-    
+    Create a Stripe subscription with both flat and metered price items, attach/set payment method, and persist to Convex.
     Args:
         user_id: User ID in the system
         payment_method_id: Stripe payment method ID
-        price_id: Stripe price ID for the subscription
+        flat_price_id: Stripe flat price ID for the subscription
+        metered_price_id: Stripe metered price ID for overages
         metadata: Optional metadata to include with the subscription
-        
     Returns:
         The created Stripe subscription object
-        
     Raises:
         HTTPException: If there's an error creating the subscription
     """
@@ -59,12 +57,15 @@ async def create_subscription(user_id: str, payment_method_id: str, price_id: st
         # Attach/set payment method
         await attach_and_set_default_payment_method(customer_id, payment_method_id)
 
-        # Prepare subscription parameters
+        # Prepare subscription parameters with both flat and metered items
         subscription_params = {
             "customer": customer_id,
-            "items": [{"price": price_id}],
+            "items": [
+                {"price": flat_price_id, "quantity": 1},
+                {"price": metered_price_id}  # Do NOT include quantity for metered
+            ],
             "payment_behavior": "default_incomplete",
-            "expand": ["items.data"],  # Only expand items.data
+            "expand": ["items.data"],
             "metadata": metadata or {"user_id": user_id}
         }
 
@@ -74,17 +75,14 @@ async def create_subscription(user_id: str, payment_method_id: str, price_id: st
             None,  # Use default ThreadPoolExecutor
             lambda: stripe.Subscription.create(**subscription_params)
         )
-        
         # Save to database
-        result = await save_or_update_subscription(user_id, subscription, price_id)
+        result = await save_or_update_subscription(user_id, subscription, flat_price_id)
         if not result.get("success"):
             error_msg = result.get("error", "Unknown error")
             logger.error(f"Failed to save subscription to database: {error_msg}")
             log_and_raise(f"Failed to save subscription: {error_msg}", status_code=500)
-        
         logger.info(f"Successfully created subscription {subscription.id} for user {user_id}")
         return subscription
-        
     except stripe.error.StripeError as e:
         log_and_raise("Failed to create subscription", exc=e)
     except Exception as e:

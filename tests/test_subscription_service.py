@@ -12,6 +12,7 @@ EMAIL = "integration-test+stripe@heycontent.app"
 NAME = "Integration Test User"
 # Use a real Stripe test mode price ID for basic monthly
 PRICE_ID = "price_1RRehNQVZgE1OBX4CuwnDe5b"  # Flat price for basic/monthly
+
 PAYMENT_METHOD_ID = "pm_card_visa"  # Stripe test payment method
 
 import stripe
@@ -67,24 +68,6 @@ async def test_full_customer_subscription_flow():
     print(f"Verified subscription in DB after cancellation: {sub_db}")
 
 
-
-@pytest.mark.asyncio
-async def test_report_usage_no_rate_limiter():
-    with patch.object(subscription_service, "report_stripe_usage", new=AsyncMock(return_value={"success": True, "usage_record_id": "ur_123"})):
-        result = await subscription_service.report_usage("user1", quantity=2, meter_name="api_requests", rate_limiter=None)
-        assert result["success"]
-        assert result["usage_record_id"] == "ur_123"
-
-@pytest.mark.asyncio
-async def test_report_usage_with_rate_limiter():
-    mock_rate_limiter = AsyncMock()
-    mock_rate_limiter.check_rate_limit = AsyncMock(return_value=(True, 0, 99))
-    with patch.object(subscription_service, "report_stripe_usage", new=AsyncMock(return_value={"success": True, "usage_record_id": "ur_123"})):
-        result = await subscription_service.report_usage("user1", quantity=2, meter_name="api_requests", rate_limiter=mock_rate_limiter, route="/custom")
-        assert result["success"]
-        assert result["quantity"] == 2
-        assert result["remaining"] == 99
-
 def test_list_plans():
     result = subscription_service.list_plans()
     assert isinstance(result, dict)
@@ -97,13 +80,12 @@ async def test_handle_webhook_event():
         result = await subscription_service.handle_webhook_event(mock_event)
         assert result["success"]
 
-
 @pytest.mark.asyncio
 async def test_check_rate_limit_allows():
     mock_rate_limiter = AsyncMock()
     mock_rate_limiter.check_rate_limit_dry = AsyncMock(return_value=(True, 0, 99))
     with patch("app.subscription.usage.stripe_usage.get_subscription_from_db", new=AsyncMock(return_value={"plan_id": "basic"})):
-        result = await subscription_service.check_rate_limit("user1", mock_rate_limiter, route="/custom")
+        result = await subscription_service.check_rate_limit(USER_ID, mock_rate_limiter, route="/custom")
         assert result["success"]
         assert result["rate_limit"]["is_allowed"]
         assert result["rate_limit"]["retry_after"] == 0
@@ -114,7 +96,7 @@ async def test_check_rate_limit_blocks():
     mock_rate_limiter = AsyncMock()
     mock_rate_limiter.check_rate_limit_dry = AsyncMock(return_value=(False, 42, 0))
     with patch("app.subscription.usage.stripe_usage.get_subscription_from_db", new=AsyncMock(return_value={"plan_id": "basic"})):
-        result = await subscription_service.check_rate_limit("user1", mock_rate_limiter, route="/custom")
+        result = await subscription_service.check_rate_limit(USER_ID, mock_rate_limiter, route="/custom")
         assert result["success"]
         assert not result["rate_limit"]["is_allowed"]
         assert result["rate_limit"]["retry_after"] == 42

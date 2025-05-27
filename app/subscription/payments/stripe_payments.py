@@ -36,14 +36,8 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
         HTTPException: If there's an error creating the Checkout Session
     """
     try:
-        # Get or create customer ID
-        customer_id = await get_customer_id_from_db(user_id)
-        if not customer_id:
-            logger.warning(f"No Stripe customer ID found in DB for user {user_id}. Creating new Stripe customer.")
-            customer_id = await get_or_create_customer(user_id, email, name)
-            if not customer_id:
-                logger.error(f"Failed to create Stripe customer for user {user_id}.")
-                log_and_raise(f"Failed to create Stripe customer for user {user_id}.", status_code=400)
+        # Always get or create a valid Stripe customer
+        customer_id = await get_or_create_customer(user_id, email, name)
 
         # Determine price IDs based on plan_id
         price_id = None
@@ -54,17 +48,11 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
         
         # Handle direct price ID (legacy support)
         if plan_id.startswith("price_"):
-            # Check if this is a metered price
             try:
-                # Run blocking Stripe call in a thread
                 price = await asyncio.to_thread(stripe.Price.retrieve, plan_id)
                 is_metered = hasattr(price, 'recurring') and price.recurring.usage_type == 'metered'
-                
-                # If it's a metered price, we need to find the corresponding flat fee price
                 if is_metered:
                     logger.warning(f"Direct metered price ID provided: {plan_id}. Attempting to find corresponding flat fee price.")
-                    
-                    # Try to find the plan in our config by metered_price_id
                     found = False
                     for tier, tier_data in PRICE_CONFIG.items():
                         for interval, interval_data in tier_data.items():
@@ -77,12 +65,10 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
                                 break
                         if found:
                             break
-                    
                     if not found:
                         logger.error(f"Could not find corresponding flat fee price for metered price {plan_id}")
                         log_and_raise(f"Cannot create checkout with metered price {plan_id}. Please use a flat fee price or a plan ID.", status_code=400)
                 else:
-                    # Not a metered price, use it directly
                     price_id = plan_id
                     flat_price_id = plan_id
                     logger.info(f"Using direct flat fee price ID: {plan_id}")
@@ -90,23 +76,16 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
                 logger.error(f"Error retrieving price {plan_id}: {str(e)}")
                 log_and_raise(f"Invalid price ID: {plan_id}. Error: {str(e)}", status_code=400)
         else:
-            # Parse the plan ID to get the tier and interval
-            # Expected format: "monthly_basic", "yearly_pro", etc.
             parts = plan_id.split("_")
             if len(parts) != 2:
                 log_and_raise(f"Invalid plan ID format: {plan_id}. Expected format: 'interval_tier' (e.g., 'monthly_basic')", status_code=400)
-                
             interval, tier = parts
-            
-            # Swap if in reverse order
             if interval in ["basic", "pro"] and tier in ["monthly", "yearly"]:
                 interval, tier = tier, interval
-                
             try:
                 plan_info = PRICE_CONFIG[tier][interval]
                 flat_price_id = plan_info["flat_price_id"]
                 metered_price_id = plan_info["metered_price_id"]
-                # Always use the flat price for checkout
                 price_id = flat_price_id
                 is_metered = False
                 logger.info(f"Found plan info for {tier}/{interval}: flat_price_id={flat_price_id}, metered_price_id={metered_price_id}")
@@ -114,21 +93,10 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
                 log_and_raise(f"Invalid plan ID: {plan_id}. Error: {str(e)}", status_code=400)
 
         logger.info(f"Attempting to create Stripe Checkout Session for user_id: {user_id}, customer_id: {customer_id}, price_id: {price_id}")
-        
-        # Prepare line items
-        line_items = [{
-            "price": price_id
-        }]
-        
-        # Only add quantity for non-metered prices
+        line_items = [{"price": price_id}]
         if not is_metered:
             line_items[0]["quantity"] = 1
-        
         redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
-        
-        # Create embedded Checkout Session
-        # Note: We only include the flat fee in the checkout session
-        # The metered component will be added to the subscription after checkout
         checkout_session = await asyncio.to_thread(
             stripe.checkout.Session.create,
             customer=customer_id,
@@ -138,20 +106,18 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
             client_reference_id=user_id,
             metadata={
                 "user_id": user_id,
-                "plan_id": original_plan_id,  # Store the original plan ID
+                "plan_id": original_plan_id,
                 "flat_price_id": flat_price_id,
                 "metered_price_id": metered_price_id
             },
             ui_mode="embedded",
             return_url=redirect_url
         )
-
         logger.info(f"Created embedded Checkout Session for user {user_id}, plan {plan_id}")
         return {
             "client_secret": checkout_session.client_secret,
             "session_id": checkout_session.id
         }
-
     except stripe.error.StripeError as e:
         logger.error(f"Stripe API error occurred while creating embedded Checkout Session for user_id: {user_id}, price_id: {flat_price_id}.")
         logger.error(f"Stripe error type: {type(e).__name__}")

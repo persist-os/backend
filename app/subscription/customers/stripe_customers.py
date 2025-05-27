@@ -12,6 +12,21 @@ logger = logging.getLogger("stripe_customers")
 
 import asyncio
 
+async def _stripe_customer_exists(customer_id: str) -> bool:
+    """
+    Check if a Stripe customer exists by ID.
+    """
+    try:
+        stripe.Customer.retrieve(customer_id)
+        return True
+    except stripe.error.InvalidRequestError as e:
+        if "No such customer" in str(e):
+            return False
+        raise
+    except Exception as e:
+        logger.error(f"Unexpected error checking Stripe customer existence: {str(e)}")
+        raise
+
 async def get_or_create_customer(user_id: str, email: str, name: str = None):
     """
     Get existing Stripe customer or create a new one for the user.
@@ -20,35 +35,34 @@ async def get_or_create_customer(user_id: str, email: str, name: str = None):
     if not user_id:
         logger.error("Cannot get or create customer: user_id is empty")
         raise ValueError("User ID is required")
-        
     if not email:
         logger.error("Cannot create customer: email is empty")
         raise ValueError("Email is required to create a customer")
-    
+
     # Check if customer already exists in Convex
     existing_customer_id = await get_customer_id_from_db(user_id)
     if existing_customer_id:
-        logger.info(f"Customer already exists for user {user_id}: {existing_customer_id}")
-        return existing_customer_id
-    
+        # Check if this customer exists in Stripe
+        if await _stripe_customer_exists(existing_customer_id):
+            logger.info(f"Customer already exists for user {user_id}: {existing_customer_id}")
+            return existing_customer_id
+        else:
+            logger.warning(f"Customer ID {existing_customer_id} for user {user_id} not found in Stripe. Removing from Convex.")
+            # Remove invalid customer from Convex
+            await save_customer(user_id, None)
+
     # Also check if customer exists in Stripe by email
     try:
         customers = stripe.Customer.list(email=email, limit=1)
         if customers and customers.data:
             customer = customers.data[0]
-            
-            # Verify the customer's metadata user_id matches the current user_id
             customer_metadata = getattr(customer, 'metadata', {})
             customer_user_id = customer_metadata.get('user_id')
-            
             if customer_user_id and customer_user_id == user_id:
                 logger.info(f"Found existing Stripe customer by email for user {user_id}: {customer.id}")
-                
-                # Save customer ID to Convex
                 result = await save_customer(user_id, customer.id)
                 if not result.get("success"):
                     logger.warning(f"Failed to save customer to Convex: {result.get('error')}")
-                    
                 return customer.id
             else:
                 logger.warning(
@@ -58,7 +72,7 @@ async def get_or_create_customer(user_id: str, email: str, name: str = None):
                 # Continue to create a new customer if user_id doesn't match
     except Exception as e:
         logger.warning(f"Error checking for existing customer by email: {str(e)}")
-    
+
     # Create new Stripe customer
     try:
         logger.info(f"Creating new Stripe customer for user {user_id} with email {email}")
@@ -68,15 +82,11 @@ async def get_or_create_customer(user_id: str, email: str, name: str = None):
         }
         if name:
             customer_data["name"] = name
-        
         customer = stripe.Customer.create(**customer_data)
-        
-        # Save customer ID to Convex
         logger.info(f"Saving customer ID {customer.id} to Convex for user {user_id}")
         result = await save_customer(user_id, customer.id)
         if not result.get("success"):
             logger.warning(f"Failed to save customer to Convex: {result.get('error')}")
-            
         logger.info(f"Created Stripe customer for user {user_id}: {customer.id}")
         return customer.id
     except stripe.error.StripeError as e:

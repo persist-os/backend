@@ -10,16 +10,21 @@ from fastapi import HTTPException
 import uuid
 from datetime import datetime
 import logging
-from app.subscription.utility.stripe_utils import log_and_raise
 from app.convex_toolkit.api.stripe_convex import (
-    get_subscription_id_from_db, get_subscription_item_id, get_subscription_from_db
+    get_subscription_item_id, get_subscription_from_db
+)
+from app.subscription.utility.stripe_utils import log_and_raise
+from app.convex_toolkit.api.stripe_convex_usage import (
+    log_usage_event, get_usage_summary as convex_get_usage_summary, reset_usage_for_period as convex_reset_usage_for_period, update_user_usage as convex_update_user_usage
+    , get_last_reported_overage, set_last_reported_overage
 )
 
 logger = logging.getLogger("stripe_usage")
 
 async def report_usage(user_id: str, meter_name: str = "api_requests", quantity: int = 1, timestamp: int = None):
     """
-    Report usage to Stripe Meter Event API for a given user and meter.
+    Report usage to Stripe Meter Event API for a given user and meter, but only for overage (above included quota) and only if usage-based billing is enabled.
+    Also logs usage to Convex via the new usage endpoints.
     Args:
         user_id: The user's ID
         meter_name: The name of the meter/usage type to report (default: api_requests)
@@ -33,12 +38,21 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
     if quantity < 1:
         log_and_raise("Quantity must be at least 1", status_code=400)
 
-    # Get Stripe customer ID for the user
+    # Log usage event to Convex (always, for analytics and quota tracking)
+    now = timestamp or int(datetime.now().timestamp())
+    await log_usage_event(user_id, now, meter_name, "success", quantity)
+    await convex_update_user_usage(user_id, quantity)
+
+    # Get Stripe customer ID and plan info for the user
     subscription_data = await get_subscription_from_db(user_id)
     stripe_customer_id = None
+    included_requests = None
+    usage_based_billing_enabled = True  # Default to True
     if subscription_data:
         if isinstance(subscription_data, dict):
             stripe_customer_id = subscription_data.get("stripe_customer_id") or subscription_data.get("stripeCustomerId")
+            included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
+            usage_based_billing_enabled = subscription_data.get("usageBasedBillingEnabled", True)
         elif isinstance(subscription_data, str):
             stripe_customer_id = subscription_data
         else:
@@ -49,21 +63,39 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
             "success": False,
             "error": "No Stripe customer ID found for this user"
         }
-
+    if not included_requests:
+        # Fallback to config if not present in DB
+        plan_id = subscription_data.get("planId") or subscription_data.get("plan")
+        interval = subscription_data.get("interval") or "monthly"
+        try:
+            from app.subscription.utility.price_config import get_price_info
+            plan_info = get_price_info(plan_id.replace("monthly_", "").replace("yearly_", ""), interval.replace("ly", ""))
+            included_requests = plan_info["included_requests"]
+        except Exception:
+            included_requests = 0
+    # 1. Get total usage for the current period from Convex
+    usage_summary = await convex_get_usage_summary(user_id)
+    current_period_usage = usage_summary.get("total", 0)
+    # 2. Calculate overage
+    overage = max(0, current_period_usage - included_requests)
+    # 3. Track last reported overage to avoid double-reporting
+    last_reported = await get_last_reported_overage(user_id, meter_name)
+    delta = overage - (last_reported or 0)
+    # 4. Only report to Stripe if usage-based billing is enabled and there is new overage
+    if not usage_based_billing_enabled or delta <= 0:
+        return {
+            "success": True,
+            "message": "No overage to report to Stripe.",
+            "quantity": 0,
+            "stripe_customer_id": stripe_customer_id
+        }
+    # 5. Report only the delta to Stripe
     event_name = meter_name
-    event_timestamp = timestamp or int(datetime.now().timestamp())
-    payload = {
-        "stripe_customer_id": stripe_customer_id,
-        "value": int(quantity)
-    }
-    # Generate a deterministic idempotency key for this usage event
-    idempotency_key = f"usage-{user_id}-{event_name}-{event_timestamp}-{uuid.uuid4().hex[:8]}"
-
+    event_timestamp = now
     from app.subscription.usage.stripe_usage_retry import enqueue_failed_usage
     import redis.asyncio as redis
     redis_client = None
     try:
-        # Get the subscription item ID for the user's subscription
         subscription_item_id = await get_subscription_item_id(user_id, meter_name)
         if not subscription_item_id:
             logger.warning(f"No subscription item found for user {user_id} and meter {meter_name}. Usage will not be reported.")
@@ -73,8 +105,6 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
                 "user_id": user_id,
                 "meter_name": meter_name
             }
-            
-        # Report usage using the new Meter Events API
         import os
         stripe_api_key = os.getenv("STRIPE_API_KEY")
         headers = {"Authorization": f"Bearer {stripe_api_key}"}
@@ -82,8 +112,7 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
             "event_name": event_name,
             "timestamp": event_timestamp,
             "payload[stripe_customer_id]": stripe_customer_id,
-            "payload[value]": quantity,
-            "idempotency_key": idempotency_key
+            "payload[value]": delta
         }
         response = requests.post(
             "https://api.stripe.com/v1/billing/meter_events",
@@ -101,21 +130,19 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
                 "stripe_body": response.text
             }
         meter_event = response.json()
-        
-        logger.info(f"Reported usage for user {user_id}: {quantity} units of {event_name} (customer {stripe_customer_id})")
-        
+        logger.info(f"Reported overage for user {user_id}: {delta} units of {event_name} (customer {stripe_customer_id})")
+        # Update last reported overage
+        await set_last_reported_overage(user_id, meter_name, overage)
         return {
             "success": True,
             "usage_record_id": getattr(meter_event, "id", None),
-            "quantity": quantity,
+            "quantity": delta,
             "stripe_customer_id": stripe_customer_id,
             "subscription_item_id": subscription_item_id
         }
     except stripe.error.StripeError as e:
         error_msg = f"Stripe API error reporting usage: {str(e)}"
         logger.error(error_msg)
-        
-        # Enqueue for retry if Redis available
         try:
             from app.rate_limiter.redis_client import get_redis_client
             redis_client = await get_redis_client()
@@ -123,7 +150,7 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
                 await enqueue_failed_usage(redis_client, {
                     "user_id": user_id,
                     "meter_name": meter_name,
-                    "quantity": quantity,
+                    "quantity": delta,
                     "timestamp": event_timestamp,
                     "attempts": 1,
                     "error": str(e)
@@ -133,7 +160,6 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
                 logger.warning("Redis client not available, cannot enqueue failed usage event")
         except Exception as retry_e:
             logger.error(f"Could not enqueue failed Stripe usage event: {retry_e}")
-        
         return {
             "success": False,
             "error": error_msg,
@@ -141,11 +167,9 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
             "meter_name": meter_name,
             "retry_queued": redis_client is not None
         }
-        
     except Exception as e:
         error_msg = f"Unexpected error reporting usage: {str(e)}"
         logger.error(error_msg, exc_info=True)
-        
         try:
             from app.rate_limiter.redis_client import get_redis_client
             redis_client = await get_redis_client()
@@ -153,7 +177,7 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
                 await enqueue_failed_usage(redis_client, {
                     "user_id": user_id,
                     "meter_name": meter_name,
-                    "quantity": quantity,
+                    "quantity": delta,
                     "timestamp": event_timestamp,
                     "attempts": 1,
                     "error": str(e)
@@ -161,7 +185,6 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
                 logger.info(f"Enqueued failed usage event for retry after unexpected error")
         except Exception as retry_e:
             logger.error(f"Could not enqueue failed Stripe usage event: {retry_e}")
-            
         return {
             "success": False,
             "error": "An unexpected error occurred while reporting usage",
@@ -171,18 +194,7 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
         }
 
 async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
-    """Get usage summary for a user's current billing period.
-    
-    Args:
-        user_id: The user's ID
-        meter_name: The name of the meter/usage type to get usage for
-        
-    Returns:
-        dict: Contains usage data and subscription information
-        
-    Raises:
-        HTTPException: If there's an error getting usage summary
-    """
+    """Get usage summary for a user's current billing period, including overage. Uses Convex as the source of truth."""
     # Get subscription data
     subscription_data = await get_subscription_from_db(user_id)
     if not subscription_data:
@@ -192,84 +204,32 @@ async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
             "error": "No subscription found",
             "usage": 0,
             "total_usage": 0,
+            "overage": 0,
             "usage_records": []
         }
-    
-    stripe_customer_id = subscription_data.get("stripeCustomerId")
-    subscription_id = subscription_data.get("stripeSubscriptionId")
-    
-    if not subscription_id or not stripe_customer_id:
-        logger.warning(f"Incomplete subscription data for user {user_id}")
-        return {
-            "success": False,
-            "error": "Incomplete subscription data",
-            "usage": 0,
-            "total_usage": 0,
-            "usage_records": []
-        }
-    
-    try:
-        # Retrieve subscription from Stripe
-        subscription = stripe.Subscription.retrieve(subscription_id)
-        
-        # Get current billing period
-        current_period_start = subscription.get("current_period_start")
-        current_period_end = subscription.get("current_period_end")
-        
-        # Use Stripe Meter Event Summary API to get usage summary for the current billing period
-        usage = 0
-        usage_records = []
+    included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
+    if not included_requests:
+        plan_id = subscription_data.get("planId") or subscription_data.get("plan")
+        interval = subscription_data.get("interval") or "monthly"
         try:
-            import os
-            meter_id = os.getenv("STRIPE_METER_ID") or "mtr_test_61Sb2Lrl8EihzyOQX41QVZgE1OBX499M"  # fallback to your meter id
-            stripe_api_key = os.getenv("STRIPE_API_KEY")
-            headers = {"Authorization": f"Bearer {stripe_api_key}"}
-            params = {
-                "customer": stripe_customer_id,
-                "start_time": current_period_start,
-                "end_time": current_period_end,
-                "value_grouping_window": "day"
-            }
-            response = requests.get(
-                f"https://api.stripe.com/v1/billing/meters/{meter_id}/event_summaries",
-                headers=headers,
-                params=params
-            )
-            response.raise_for_status()
-            summary_resp = response.json()
-            for event in summary_resp.get("data", []):
-                usage += float(event.get("aggregated_value", 0))
-                usage_records.append({
-                    "start_time": event.get("start_time"),
-                    "end_time": event.get("end_time"),
-                    "value": float(event.get("aggregated_value", 0))
-                })
-        except Exception as meter_e:
-            logger.error(f"Error retrieving usage from Stripe Meter Event Summary API: {meter_e}")
-            usage = 0
-            usage_records = []
-
-        logger.info(f"Retrieved subscription {subscription_id} for billing period {current_period_start} to {current_period_end} with usage={usage}")
-        
-        return {
-            "success": True,
-            "subscription_id": subscription_id,
-            "stripe_customer_id": stripe_customer_id,
-            "current_period_start": current_period_start,
-            "current_period_end": current_period_end,
-            "usage": usage,
-            "total_usage": usage,
-            "plan_id": subscription_data.get("planId"),
-            "status": subscription.status,
-            "usage_records": usage_records,
-            "note": "Usage summary is based on Stripe Meter Event Summaries API."
-        }
-    except stripe.error.StripeError as e:
-        logger.error(f"Failed to get usage summary: {str(e)}")
-        log_and_raise("Failed to get usage summary", exc=e)
-    except Exception as e:
-        logger.error(f"Error getting usage summary: {str(e)}")
-        log_and_raise("Error getting usage summary", exc=e)
+            from app.subscription.utility.price_config import get_price_info
+            plan_info = get_price_info(plan_id.replace("monthly_", "").replace("yearly_", ""), interval.replace("ly", ""))
+            included_requests = plan_info["included_requests"]
+        except Exception:
+            included_requests = 0
+    # Fetch usage summary from Convex
+    usage_summary = await convex_get_usage_summary(user_id)
+    usage = usage_summary.get("total", 0)
+    overage = max(0, usage - included_requests)
+    return {
+        "success": True,
+        "usage": usage,
+        "total_usage": usage,
+        "overage": overage,
+        "included_requests": included_requests,
+        "usage_records": [],
+        "note": "Usage summary is based on Convex. Overage is usage minus included quota."
+    }
 
 async def check_rate_limit(user_id: str, rate_limiter, route: str = None):
     """Check rate limit for a user without consuming it.
