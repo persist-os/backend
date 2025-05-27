@@ -121,17 +121,28 @@ async def cancel_subscription(user_id: str, cancel_at_period_end: bool = True, p
 
         # Add cancellation reason to metadata if provided
         if cancellation_reason:
-            subscription = stripe.Subscription.retrieve(subscription_id)
+            loop = asyncio.get_running_loop()
+            subscription = await loop.run_in_executor(
+                None,
+                lambda: stripe.Subscription.retrieve(subscription_id)
+            )
             metadata = dict(subscription.metadata) if subscription.metadata else {}
             metadata["cancellation_reason"] = cancellation_reason
             update_params["metadata"] = metadata
 
         # Update the subscription in Stripe
-        subscription = stripe.Subscription.modify(subscription_id, **update_params)
+        loop = asyncio.get_running_loop()
+        subscription = await loop.run_in_executor(
+            None,
+            lambda: stripe.Subscription.modify(subscription_id, **update_params)
+        )
 
         # If immediate cancellation is requested, delete the subscription in Stripe
         if not cancel_at_period_end:
-            subscription = stripe.Subscription.delete(subscription_id)
+            subscription = await loop.run_in_executor(
+                None,
+                lambda: stripe.Subscription.delete(subscription_id)
+            )
 
         # Robustly sync the DB using save_or_update_subscription (ensures all fields are correct)
         user_id_for_db = user_id
