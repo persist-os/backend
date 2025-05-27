@@ -261,9 +261,12 @@ async def save_subscription_to_db(
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/subscription"
         
         # Map Stripe status to Convex-allowed status
-        if status in ("incomplete", "incomplete_expired"):
-            logger.warning(f"Mapping Stripe status '{status}' to Convex status 'past_due'")
-            status = "past_due"
+        # Only map statuses if absolutely necessary; otherwise, preserve Stripe's status
+        terminal_statuses = ["canceled", "incomplete_expired", "incomplete", "unpaid", "active", "trialing", "past_due", "dev", "tester"]
+        if status not in terminal_statuses:
+            logger.warning(f"Received unknown Stripe status '{status}', storing as-is but this may cause issues in the frontend.")
+        # Do NOT map 'incomplete' or 'incomplete_expired' to 'past_due' -- preserve Stripe status for DB integrity
+        # (Old logic removed)
 
         # Validate and sanitize required fields for Convex
         if not user_id or not isinstance(user_id, str):

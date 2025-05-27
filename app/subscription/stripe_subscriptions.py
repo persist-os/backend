@@ -93,17 +93,18 @@ async def create_subscription(user_id: str, payment_method_id: str, price_id: st
 
 async def cancel_subscription(user_id: str, cancel_at_period_end: bool = True, proration_behavior: Optional[str] = None, cancellation_reason: Optional[str] = None) -> Dict[str, Any]:
     """
-    Cancel a subscription for a user.
+    Cancel a subscription for a user, ensuring both Stripe and Convex (DB) are updated and in sync.
+    Handles all valid Stripe terminal statuses and robustly syncs the DB using save_or_update_subscription.
     
     Args:
         user_id: The user's ID
         cancel_at_period_end: Whether to cancel at the end of the current period (True) or immediately (False)
         proration_behavior: How to handle prorations when canceling ("create_prorations" or "none")
         cancellation_reason: Optional reason for cancellation
-        
+    
     Returns:
         The updated Stripe subscription object
-        
+    
     Raises:
         HTTPException: If there's an error canceling the subscription
     """
@@ -112,42 +113,43 @@ async def cancel_subscription(user_id: str, cancel_at_period_end: bool = True, p
         subscription_id = await get_subscription_id_from_db(user_id)
         if not subscription_id:
             log_and_raise("No active subscription found", status_code=404)
-        
+
         # Prepare subscription update parameters
         update_params = {
             "cancel_at_period_end": cancel_at_period_end
         }
-        
-        # If immediate cancellation is requested
-        if not cancel_at_period_end:
-            if proration_behavior:
-                update_params["proration_behavior"] = proration_behavior
-        
+        if not cancel_at_period_end and proration_behavior:
+            update_params["proration_behavior"] = proration_behavior
+
         # Add cancellation reason to metadata if provided
         if cancellation_reason:
             subscription = stripe.Subscription.retrieve(subscription_id)
-            metadata = subscription.metadata.copy() if subscription.metadata else {}
+            metadata = dict(subscription.metadata) if subscription.metadata else {}
             metadata["cancellation_reason"] = cancellation_reason
             update_params["metadata"] = metadata
-        
-        # Update the subscription
+
+        # Update the subscription in Stripe
         subscription = stripe.Subscription.modify(subscription_id, **update_params)
-        
-        # If immediate cancellation is requested, cancel the subscription
+
+        # If immediate cancellation is requested, delete the subscription in Stripe
         if not cancel_at_period_end:
             subscription = stripe.Subscription.delete(subscription_id)
-        
-        # Update the subscription in the database
-        result = await update_subscription_in_db(subscription_id, {
-            "cancel_at_period_end": subscription.get("cancel_at_period_end"),
-            "status": subscription.get("status"),
-            "current_period_end": subscription.get("current_period_end"),
-            "canceled_at": subscription.get("canceled_at")
-        })
-        
-        if not result.get("success"):
-            logger.warning(f"Failed to update subscription in database: {result.get('error')}")
-        
+
+        # Robustly sync the DB using save_or_update_subscription (ensures all fields are correct)
+        user_id_for_db = user_id
+        # Try to resolve user_id from subscription if possible (for safety)
+        try:
+            from app.subscription.utility.subscription_utils import resolve_user_id
+            resolved_user_id, _ = await resolve_user_id(subscription)
+            if resolved_user_id:
+                user_id_for_db = resolved_user_id
+        except Exception:
+            pass
+        from app.subscription.utility.subscription_utils import save_or_update_subscription
+        db_result = await save_or_update_subscription(user_id_for_db, subscription)
+        if not db_result.get("success"):
+            logger.warning(f"Failed to update subscription in database: {db_result.get('error')}")
+
         return subscription
     except stripe.error.StripeError as e:
         log_and_raise("Failed to cancel subscription", exc=e)
