@@ -97,109 +97,94 @@ async def save_smart_note(request: SmartNoteRequest) -> Dict[str, Any]:
             detail=f"Error saving note: {str(e)}"
         )
 
+def summarize_analyses(analyses):
+    summaries = []
+    for i, analysis in enumerate(analyses):
+        output = analysis.get("output", {})
+        platform = analysis.get("platform", "unknown")
+        content_type = output.get("contentStrategy", {}).get("overview", {}).get("contentType", "N/A")
+        core_idea = output.get("contentStrategy", {}).get("overview", {}).get("coreIdea", "N/A")
+        summary = f"{i+1}. Platform: {platform}, Type: {content_type}, Idea: {core_idea}"
+        summaries.append(summary)
+    return "\n".join(summaries) if summaries else "No previous analyses found."
+
 @router.post("/analyze", dependencies=[Depends(verify_api_key)])
 async def analyze_content(request: SmartNoteAnalyzeRequest, key_data: Dict[str, Any] = Depends(verify_api_key)) -> Dict[str, Any]:
     """
     Analyze content using the SmartNoteGemini agent, then store and link the analysis.
+    Now uses previous analyses to generate new, non-repetitive, platform-specific ideas.
     """
     # user_id_from_key = key_data.get("user_id") # Available if needed for logging or personalized prompts
 
     # 1. Fetch the original note's content to provide context to the agent.
-    # The SmartNoteAnalyzeRequest contains noteId, platform, and optionally userId & templateInput.
-    # We need the actual note content.
     original_note_response = await get_note_by_id(request.noteId, user_id=request.userId or key_data.get("user_id"))
     if not original_note_response.get("success") or not original_note_response.get("data"):
         raise HTTPException(status_code=404, detail=f"Original note with ID '{request.noteId}' not found or not accessible.")
     
     original_note_content = original_note_response.get("data", {}).get("content")
-    original_note_type = original_note_response.get("data", {}).get("type", "unknown") # Default if not present
-    # Assuming content_category might be derived or fixed for this agent, or could be part of original note
-    # For now, let's use a placeholder or make it part of SmartNoteRequest if it varies.
-    # We will use the platform from the analyze request.
-
+    original_note_type = original_note_response.get("data", {}).get("type", "unknown")
     if not original_note_content:
         raise HTTPException(status_code=404, detail=f"Content for note ID '{request.noteId}' is empty or could not be fetched.")
 
-    # 2. Prepare the request for the SmartNoteGemini agent
-    # The agent's _prepare_prompt uses content_note, note_type, content_category
-    # We'll use the original note's content and type.
-    # For content_category, if not on the original note, we might need a default or another source.
-    # Let's assume 'general' for now or it could be based on 'platform' or 'type'.
-    # The `SmartNoteGemini` class expects a `SmartNoteRequest` Pydantic model or a string.
-    # Let's construct the Pydantic model for clarity.
-    
-    agent_request_payload = {
-        "content_note": original_note_content,
-        "note_type": original_note_type,
-        "content_category": request.platform # Using platform as category for now, adjust if needed
-    }
-    
-    # Add templateInput to the prompt if provided in the analyze request
-    # The agent's _prepare_prompt doesn't explicitly handle templateInput yet.
-    # This would require modification in SmartNoteGemini._prepare_prompt or a different agent input structure.
-    # For now, we'll pass the core content.
-    # If templateInput is crucial, the agent needs to be adapted.
+    # 2. Fetch previous analyses for this user and platform (limit 5)
+    previous_analyses = await get_previous_analyses(
+        user_id=request.userId or key_data.get("user_id"),
+        platform=request.platform,
+        limit=5
+    )
+    previous_analyses_summary = summarize_analyses(previous_analyses)
+
+    # 3. Build the LLM prompt
+    prompt = f"""
+You are a content strategist. The user has previously created content on {request.platform}.
+Here are summaries of their last 5 analyses for this platform:
+{previous_analyses_summary}
+
+Given their history, suggest 3 new content ideas for {request.platform} that are different from what they've done before. 
+Make sure each idea is actionable, platform-specific, and leverages trends or gaps in their past content.
+
+Current Note: {original_note_content}
+"""
 
     smart_note_agent = SmartNoteGemini()
 
     try:
-        # 3. Call the Gemini agent to get the analysis text
-        # The analyze_note_content method in SmartNoteGemini now expects a SmartNoteRequest-like structure or string
-        # It internally uses self.model which is "gemini-2.0-flash-001"
-        analysis_text_response = await smart_note_agent.analyze_note_content(agent_request_payload)
-
+        # 4. Call the Gemini agent to get the analysis text
+        analysis_text_response = await smart_note_agent.analyze_note_content({"prompt": prompt})
         if not analysis_text_response:
             raise HTTPException(status_code=500, detail="Analysis generation failed or returned empty content.")
-
-        # 4. Parse the analysis text (expected to be JSON) into a dictionary
         try:
             analysis_output_dict = json.loads(analysis_text_response)
         except json.JSONDecodeError:
-            # Log the raw text for debugging if JSON parsing fails
             print(f"Failed to parse Gemini analysis text as JSON. Raw text: {analysis_text_response[:500]}...")
             raise HTTPException(status_code=500, detail="Failed to parse analysis response from Gemini.")
 
         # 5. Store the new analysis in Convex
-        # The create_analysis function expects note_id, platform, output (dict), error (str, optional)
         new_analysis_convex_response = await create_analysis(
             note_id=request.noteId,
             platform=request.platform,
             output=analysis_output_dict
         )
-
         if not new_analysis_convex_response.get("success"):
             raise HTTPException(status_code=500, detail=f"Failed to store new analysis: {new_analysis_convex_response.get('message')}")
-        
-        new_analysis_id = new_analysis_convex_response.get("data", {}).get("analysisId") # Assuming create_analysis returns data: { analysisId: ...}
-        if not new_analysis_id: # If using a direct Convex client it might be _id
-             new_analysis_id = new_analysis_convex_response.get("data", {}).get("_id")
-
-
+        new_analysis_id = new_analysis_convex_response.get("data", {}).get("analysisId")
+        if not new_analysis_id:
+            new_analysis_id = new_analysis_convex_response.get("data", {}).get("_id")
         if not new_analysis_id:
             raise HTTPException(status_code=500, detail="Failed to retrieve new analysis ID after storage.")
-
-        # 6. Link the new analysis ID back to the original note in Convex
         link_response = await update_note_with_analysis(note_id=request.noteId, analysis_id=new_analysis_id)
         if not link_response.get("success"):
-            # Log this, but maybe don't fail the whole request if analysis was stored
             print(f"Warning: Failed to link analysis ID {new_analysis_id} to note {request.noteId}: {link_response.get('message')}")
-            # Decide if this is a critical failure. For now, proceed with returning analysis.
-
         return {
             "success": True,
             "analysisId": new_analysis_id,
-            "data": analysis_output_dict, # Return the parsed analysis
+            "data": analysis_output_dict,
             "message": "Content analyzed and saved successfully."
         }
-
-    except HTTPException as http_exc: # Re-raise HTTPExceptions from agent or earlier
+    except HTTPException as http_exc:
         raise http_exc
     except Exception as e:
-        # Catch-all for other unexpected errors
         print(f"Unexpected error during content analysis: {str(e)}")
-        # Consider logging the full traceback here
-        # import traceback
-        # print(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"An unexpected error occurred during analysis: {str(e)}")
 
 @router.get("/{note_id}", dependencies=[Depends(verify_api_key)])

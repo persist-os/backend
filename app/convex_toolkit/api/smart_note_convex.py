@@ -179,4 +179,19 @@ async def delete_note(note_id: str, user_id: str) -> Dict[str, Any]:
         response = await call_convex_api(path, method="DELETE", args=request_body)
         return response
     except Exception as e:
-        return format_api_response(False, error=f"Error deleting note: {str(e)}") 
+        return format_api_response(False, error=f"Error deleting note: {str(e)}")
+
+async def get_smart_note_analyses_by_user(user_id: str, limit: int = 5) -> list:
+    """
+    Fetch the most recent Smart Note analyses for a user.
+    """
+    if not CONVEX_HTTP_URL:
+        return []
+    try:
+        args = {"userId": user_id, "limit": limit}
+        response = await call_convex_api("analyses:getByUser", method="GET", args=args)
+        if response.get("success") and response.get("data"):
+            return response["data"]
+        return []
+    except Exception as e:
+        return [] 
