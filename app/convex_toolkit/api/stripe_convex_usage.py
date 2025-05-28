@@ -14,7 +14,7 @@ def get_async_client() -> httpx.AsyncClient:
         _async_client = httpx.AsyncClient(timeout=30.0)
     return _async_client
 
-async def log_usage_event(user_id: str, timestamp: int, model: str, status: str, qty: int) -> dict:
+async def log_usage_event(user_id: str, timestamp: int, model: str, status: str, qty: int, request_id: str = None) -> dict:
     url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/usage/log"
     payload = {
         "userId": user_id,
@@ -23,6 +23,8 @@ async def log_usage_event(user_id: str, timestamp: int, model: str, status: str,
         "status": status,
         "qty": qty,
     }
+    if request_id:
+        payload["request_id"] = request_id
     logger.debug(f"[log_usage_event] Sending payload to {url}: {payload}")
     client = get_async_client()
     try:

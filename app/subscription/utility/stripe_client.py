@@ -50,6 +50,9 @@ from app.convex_toolkit.api.stripe_convex import get_subscription_from_db, updat
 # Import config
 from app.subscription.utility.price_config import PRICE_CONFIG
 
+# Import from stripe_utils
+from app.subscription.utility.stripe_utils import extract_subscription_details
+
 logger = logging.getLogger("stripe_client")
 
 async def create_customer(user_id: str, email: str):
@@ -100,11 +103,13 @@ async def get_subscription_status(user_id: str):
             stripe_subscription_id = subscription_data.get("stripeSubscriptionId")
             if stripe_subscription_id:
                 try:
-                    # Primary approach: Get subscription directly by ID
                     loop = asyncio.get_running_loop()
                     subscription = await loop.run_in_executor(None, stripe.Subscription.retrieve, stripe_subscription_id)
-                    status = subscription.status
-                    is_subscribed = status in ['active', 'trialing', 'past_due']
+                    details = extract_subscription_details(subscription)
+                    status = details["status"]
+                    is_subscribed = status in ["active", "trialing", "past_due"]
+                    current_period_end = datetime.fromtimestamp(details["current_period_end"]) if details["current_period_end"] else None
+                    cancel_at_period_end = details["cancel_at_period_end"]
                     
                     # Extract plan information
                     plan_id = subscription_data.get("planId")
@@ -123,24 +128,19 @@ async def get_subscription_status(user_id: str):
                         tier = "monthly_basic"
                         plan_name = "Basic Monthly"
                         
-                    current_period_end = datetime.fromtimestamp(subscription.current_period_end)
-                    cancel_at_period_end = subscription.cancel_at_period_end
-                    
                     # Update Convex if data is outdated
-                    if (subscription.current_period_end != subscription_data.get("current_period_end") or 
-                        subscription.cancel_at_period_end != subscription_data.get("cancel_at_period_end") or
+                    if (details["current_period_end"] != subscription_data.get("current_period_end") or \
+                        details["cancel_at_period_end"] != subscription_data.get("cancel_at_period_end") or
                         status != subscription_data.get("status")):
                         # update_subscription_in_db is synchronous
                         await update_subscription_in_db(stripe_subscription_id, {
                             "status": status,
-                            "current_period_end": subscription.current_period_end,
-                            "cancel_at_period_end": subscription.cancel_at_period_end
+                            "current_period_end": details["current_period_end"],
+                            "cancel_at_period_end": details["cancel_at_period_end"]
                         })
                         
-                except stripe.error.InvalidRequestError as e:
-                    # Subscription ID not found in Stripe - try fallback approach
-                    error_msg = str(e).lower()
-                    logger.warning(f"Subscription ID {stripe_subscription_id} not found in Stripe: {error_msg}")
+                except Exception as e:
+                    logger.error(f"Error retrieving subscription from Stripe: {str(e)}")
                     
                     # Fallback: If we have customer ID, try to find active subscriptions
                     if stripe_customer_id:

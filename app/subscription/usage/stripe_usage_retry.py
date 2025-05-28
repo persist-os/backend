@@ -36,6 +36,7 @@ async def dequeue_usage_event(redis_client: redis.Redis):
 async def stripe_usage_retry_worker(redis_client: redis.Redis, shutdown_event: asyncio.Event = None):
     """
     Background worker to retry failed Stripe usage events.
+    Only handles Stripe overage reporting, not usage logging to Convex.
     """
     logger.info("Stripe usage retry worker started.")
     while True:
@@ -44,6 +45,7 @@ async def stripe_usage_retry_worker(redis_client: redis.Redis, shutdown_event: a
             if usage_event:
                 attempts = usage_event.get("attempts", 0)
                 try:
+                    # Only handle Stripe overage reporting, not usage logging
                     await report_usage(
                         usage_event["user_id"],
                         usage_event.get("meter_name", "api_requests"),

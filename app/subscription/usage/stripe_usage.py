@@ -15,8 +15,7 @@ from app.convex_toolkit.api.stripe_convex import (
 )
 from app.subscription.utility.stripe_utils import log_and_raise
 from app.convex_toolkit.api.stripe_convex_usage import (
-    log_usage_event, get_usage_summary as convex_get_usage_summary, reset_usage_for_period as convex_reset_usage_for_period, update_user_usage as convex_update_user_usage
-    , get_last_reported_overage, set_last_reported_overage
+    log_usage_event, get_usage_summary as convex_get_usage_summary, reset_usage_for_period as convex_reset_usage_for_period, get_last_reported_overage, set_last_reported_overage
 )
 
 logger = logging.getLogger("stripe_usage")
@@ -24,7 +23,7 @@ logger = logging.getLogger("stripe_usage")
 async def report_usage(user_id: str, meter_name: str = "api_requests", quantity: int = 1, timestamp: int = None):
     """
     Report usage to Stripe Meter Event API for a given user and meter, but only for overage (above included quota) and only if usage-based billing is enabled.
-    Also logs usage to Convex via the new usage endpoints.
+    This function no longer logs usage events to Convex; usage logging is handled by middleware only.
     Args:
         user_id: The user's ID
         meter_name: The name of the meter/usage type to report (default: api_requests)
@@ -37,11 +36,6 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
     """
     if quantity < 1:
         log_and_raise("Quantity must be at least 1", status_code=400)
-
-    # Log usage event to Convex (always, for analytics and quota tracking)
-    now = timestamp or int(datetime.now().timestamp())
-    await log_usage_event(user_id, now, meter_name, "success", quantity)
-    await convex_update_user_usage(user_id, quantity)
 
     # Get Stripe customer ID and plan info for the user
     subscription_data = await get_subscription_from_db(user_id)
@@ -91,7 +85,7 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
         }
     # 5. Report only the delta to Stripe
     event_name = meter_name
-    event_timestamp = now
+    event_timestamp = timestamp or int(datetime.now().timestamp())
     from app.subscription.usage.stripe_usage_retry import enqueue_failed_usage
     import redis.asyncio as redis
     redis_client = None

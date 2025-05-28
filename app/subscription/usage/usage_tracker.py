@@ -4,7 +4,7 @@ Handles tracking request usage and reporting overages to Stripe.
 """
 import logging
 from app.convex_toolkit.api.stripe_convex_usage import (
-    log_usage_event, get_usage_summary as convex_get_usage_summary, update_user_usage as convex_update_user_usage
+    get_usage_summary as convex_get_usage_summary
 )
 from app.subscription.payments.stripe_payments import report_usage_to_stripe
 from app.rate_limiter.redis_client import get_redis_client
@@ -17,6 +17,7 @@ async def check_and_report_usage(user_id: str, subscription_data: dict, current_
     """
     Check if a user has exceeded their included request quota and report overages to Stripe if needed.
     Uses Convex for usage and quota tracking.
+    Only handles Stripe overage reporting; usage logging is handled by middleware.
     
     Args:
         user_id: The user's ID
@@ -67,12 +68,6 @@ async def check_and_report_usage(user_id: str, subscription_data: dict, current_
                 "can_proceed": False
             }
         try:
-            # Log usage event to Convex
-            import time
-            now = int(time.time())
-            await log_usage_event(user_id, now, meter_name, "success", new_requests)
-            await convex_update_user_usage(user_id, new_requests)
-
             # Get usage summary from Convex
             usage_summary = await convex_get_usage_summary(user_id)
             included_requests = usage_summary.get("included", 0)
@@ -84,7 +79,7 @@ async def check_and_report_usage(user_id: str, subscription_data: dict, current_
             if total_usage - new_requests <= included_requests and new_total_usage > included_requests:
                 # User just crossed the threshold - report the excess
                 excess_requests = new_total_usage - included_requests
-                logger.info(f"User {user_id} exceeded included requests ({included_requests}). Reporting {excess_requests} excess requests.")
+                logger.info(f"User {user_id} exceeded included requests ({included_requests}). Reporting {excess_requests} excess requests to Stripe.")
                 
                 # Report usage to Stripe
                 result = await report_usage_to_stripe(subscription_id, excess_requests)
@@ -93,7 +88,6 @@ async def check_and_report_usage(user_id: str, subscription_data: dict, current_
                     "success": True,
                     "usage_updated": True,
                     "current_usage": new_total_usage,
-                    "included_requests": included_requests,
                     "excess_requests": excess_requests,
                     "usage_reported": result.get("success", False),
                     "can_proceed": True
@@ -101,7 +95,7 @@ async def check_and_report_usage(user_id: str, subscription_data: dict, current_
             
             # If already over the limit, report the new requests directly
             elif new_total_usage > included_requests:
-                logger.info(f"User {user_id} already over limit. Reporting {new_requests} additional requests.")
+                logger.info(f"User {user_id} already over limit. Reporting {new_requests} additional requests to Stripe.")
                 
                 # Report new requests to Stripe
                 result = await report_usage_to_stripe(subscription_id, new_requests)
@@ -117,16 +111,12 @@ async def check_and_report_usage(user_id: str, subscription_data: dict, current_
                 }
             
             # User still within their included requests
-            else:
-                return {
-                    "success": True,
-                    "usage_updated": True,
-                    "current_usage": new_total_usage,
-                    "included_requests": included_requests,
-                    "excess_requests": 0,
-                    "usage_reported": False,
-                    "can_proceed": True
-                }
+            return {
+                "success": True,
+                "usage_updated": False,
+                "current_usage": new_total_usage,
+                "can_proceed": True
+            }
         finally:
             # Release lock only if we still own it
             if redis_client:

@@ -14,6 +14,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from .core import RateLimiter, create_rate_limiter, InMemoryRateLimitStrategy
 from .redis_client import get_redis_client, execute_with_retry
 from app.auth.auth_service import auth_service
+from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
+import uuid
 
 logger = logging.getLogger("rate_limiter")
 
@@ -94,15 +96,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # Attach user_id to request state for potential use in route handlers
         request.state.user_id = user_id
 
+        # Meter name extensibility: allow override via request.state.meter_name
+        meter_name = getattr(request.state, "meter_name", "api_requests")
+
         # Get current date in YYYYMMDD format for daily rate limiting
         today_date = datetime.utcnow().strftime("%Y%m%d")
-        
-        # Use user_id and date for rate limiting to enforce daily user limits
-        # Format: ratelimit:{user_id}:{date}
         rate_limit_key = f"{user_id}:{today_date}"
 
-        # Unified usage tracking: rate limit, Stripe billing (non-blocking), all via Redis
-        is_allowed, retry_after, remaining = await track_usage(current_rate_limiter, user_id, path)
+        # Unified usage tracking: rate limit, usage logging (Convex), all via Redis
+        is_allowed, retry_after, remaining = await self.track_and_log_usage(current_rate_limiter, user_id, rate_limit_key, request, meter_name)
 
         if not is_allowed:
             request_counters["blocked"] += 1
@@ -130,12 +132,34 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         })
         return response
 
+    async def track_and_log_usage(self, rate_limiter, user_id, rate_limit_key, request, meter_name):
+        """
+        Centralized usage tracker. Increments rate limit, logs usage to Convex, returns (is_allowed, retry_after, remaining).
+        """
+        is_allowed, retry_after, remaining = await rate_limiter.check_rate_limit(rate_limit_key, request.url.path)
+        if is_allowed:
+            try:
+                # Generate a unique request ID for idempotency
+                request_id = str(uuid.uuid4())
+                now = int(datetime.utcnow().timestamp())
+                await log_usage_event(
+                    user_id=user_id,
+                    timestamp=now,
+                    model=meter_name,
+                    status="success",
+                    qty=1,
+                    request_id=request_id
+                )
+            except Exception as e:
+                logger.error(f"Usage logging error: {e}")
+        return is_allowed, retry_after, remaining
+
     def _is_public_path(self, path: str) -> bool:
         """Checks if the path is considered public (no auth/rate limiting needed)."""
         # Allow all OPTIONS requests for CORS preflight
         if hasattr(self, 'request') and self.request.method == "OPTIONS":
             return True
-            
+
         # Updated list of common public paths
         public_prefixes = [
             "/docs",
@@ -151,6 +175,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/youtube/full-profile-collect",
             "/gmail/full-profile-collect",
             "/gmail/oauth/callback",
+            "/api/v1/subscription",
+            "/subscription",
             "/api/v1/subscription/webhook",
             "/.well-known/appspecific/com.chrome.devtools.json",
         ]

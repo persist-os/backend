@@ -325,19 +325,16 @@ async def report_usage(
 ) -> Dict[str, Any]:
     """
     Report usage for a user's subscription.
-    - Always logs usage to Convex.
     - Only calls report_stripe_usage if overage, flag, and delta conditions are met.
     """
     try:
-        from app.convex_toolkit.api.stripe_convex_usage import log_usage_event, update_user_usage, get_last_reported_overage, set_last_reported_overage, get_usage_summary as convex_get_usage_summary
+        from app.convex_toolkit.api.stripe_convex_usage import get_last_reported_overage, set_last_reported_overage, get_usage_summary as convex_get_usage_summary
         from app.convex_toolkit.api.stripe_convex import get_subscription_from_db
         from app.subscription.utility.price_config import get_price_info
         from fastapi import HTTPException
         import time
-        # Log usage event to Convex (always)
+        # Usage logging is now handled by middleware; do not log usage here
         now = timestamp or int(time.time())
-        await log_usage_event(user_id, now, meter_name, "success", quantity)
-        await update_user_usage(user_id, quantity)
         # Get subscription data
         subscription_data = await get_subscription_from_db(user_id)
         if not subscription_data:
