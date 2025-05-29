@@ -330,6 +330,7 @@ async def create_checkout_session_route(req: CreateCheckoutSessionRequest, respo
             email=req.email,
             name=req.name,
             plan_id=req.price_id,  # price_id is used as plan_id for compatibility; see service logic
+            return_url=req.return_url
         )
         return {
             "success": True,

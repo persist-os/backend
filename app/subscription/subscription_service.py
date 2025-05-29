@@ -6,6 +6,7 @@ import logging
 import stripe
 from datetime import datetime
 from typing import Dict, Any, Optional, List, Union
+from app.config import FRONTEND_URL
 
 # Import utility functions
 from app.subscription.utility.stripe_utils import log_and_raise, validate_plan_and_interval
@@ -217,27 +218,19 @@ async def get_subscription_status(user_id: str) -> Dict[str, Any]:
         log_and_raise(f"Failed to get subscription status for user {user_id}", exc=e)
 
 
-async def create_local_checkout_session(
-    user_id: str, 
+async def create_checkout_session(
+    user_id: str,
     email: str,
     name: str,
-    plan_id: str
+    plan_id: str,
+    return_url: str = None
 ) -> Dict[str, Any]:
     """
-    Local wrapper to create a checkout session for a user using the Stripe payments module.
-    
-    Args:
-        user_id: The user's ID
-        plan_id: The plan ID or price ID
-        success_url: URL to redirect to on successful payment
-        cancel_url: URL to redirect to if payment is cancelled
-        
-    Returns:
-        Dict with checkout session information
+    Service wrapper to create a checkout session for a user using the Stripe payments module.
     """
     try:
         from app.subscription.payments.stripe_payments import create_checkout_session as stripe_create_checkout_session
-        return await stripe_create_checkout_session(user_id, email, name, plan_id)
+        return await stripe_create_checkout_session(user_id, email, name, plan_id, return_url=return_url)
     except Exception as e:
         log_and_raise(f"Failed to create checkout session for user {user_id}", exc=e)
 
@@ -431,7 +424,7 @@ async def create_customer_portal_session(user_id: str, email: str = None, return
         logger.info(f"Using Stripe customer {customer_id} for user {user_id}")
         # Set a default return URL if none is provided
         if not return_url:
-            return_url = "http://localhost:3000/dashboard/settings/subscription"
+            return_url = f"{FRONTEND_URL.rstrip('/')}/settings"
             logger.info(f"Using default return URL: {return_url}")
         else:
             logger.info(f"Using provided return URL: {return_url}")

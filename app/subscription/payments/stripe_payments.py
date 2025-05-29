@@ -18,7 +18,7 @@ from app.config import FRONTEND_URL
 
 logger = logging.getLogger("stripe_payments")
 
-async def create_checkout_session(user_id: str, email: str, name: str, plan_id: str):
+async def create_checkout_session(user_id: str, email: str, name: str, plan_id: str, return_url: str = None):
     # NOTE: This function is async. You must await it wherever it is called.
     """
     Create a Stripe Checkout Session for subscription payment (embedded UI).
@@ -28,6 +28,7 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
         email: The user's email
         name: The user's name
         plan_id: The plan ID (e.g., 'monthly_basic', 'monthly_pro', 'yearly_basic', 'yearly_pro') or price ID
+        return_url: The return URL after payment completion
 
     Returns:
         dict: Contains the Checkout Session client_secret and session ID
@@ -96,7 +97,8 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
         line_items = [{"price": price_id}]
         if not is_metered:
             line_items[0]["quantity"] = 1
-        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
+        # Always redirect to the frontend /settings page, ignore return_url
+        redirect_url = return_url or f"{FRONTEND_URL.rstrip('/')}/settings"
         checkout_session = await asyncio.to_thread(
             stripe.checkout.Session.create,
             customer=customer_id,
