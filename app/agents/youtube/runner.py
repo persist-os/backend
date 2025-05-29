@@ -13,6 +13,7 @@ from app.convex_toolkit.api.youtube_convex import store_video_analysis
 from app.models.youtube_models import YouTubeAnalysisResponse
 from app.convex_toolkit.api.youtube_convex import get_youtube_token
 from app.youtube_toolkit.credentials import rebuild_google_credentials
+from app.utility.json_to_markdown import json_to_markdown, MarkdownConverter
 
 async def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
     """
@@ -62,33 +63,55 @@ async def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
     except Exception as e:
         return {"error": f"Error initializing YouTube data fetch: {str(e)}", "video_url": video_url, "user_id": user_id}
 
-    # Format data as markdown for better readability
-    def format_as_markdown(data, title):
-        if not data or isinstance(data, str):
-            return f"### {title}\n{data or 'No data available'}"
-            
-        if isinstance(data, dict):
-            if 'status' in data and data.get('status') == 'error':
-                return f"### {title}\nError: {data.get('message', 'Unknown error')}"
-                
-            markdown = f"### {title}\n"
-            for key, value in data.items():
-                if key == 'text' and title == 'Video Captions/Transcript':
-                    markdown += f"\n```\n{value}\n```\n"
-                elif isinstance(value, (list, dict)) and value:
-                    markdown += f"- **{key}**: {json.dumps(value, indent=2, default=str)}\n"
-                elif value:
-                    markdown += f"- **{key}**: {value}\n"
-            return markdown
-        return f"### {title}\n{str(data)}\n"
+    # Create markdown converter optimized for AI prompt usage
+    markdown_converter = MarkdownConverter(
+        compact_mode=False,  # Use full headers for better AI comprehension
+        max_text_length=2000,  # Allow longer text for detailed analysis
+        max_list_items=15,  # Show more items for comprehensive analysis
+        exclude_fields={'_id', 'token', 'apiKey', 'credentials'}
+    )
     
-    # Prepare markdown sections
+    # Prepare markdown sections using the new utility
+    header_section = f"# YouTube Video Analysis\n**Video URL**: {video_url}\n**Video ID**: {video_id}\n"
+    
+    # Convert each data section to markdown
+    stats_section = json_to_markdown(
+        data['public_stats'], 
+        title="📊 Public Video Statistics",
+        compact_mode=False
+    )
+    
+    analytics_section = json_to_markdown(
+        data['analytics'], 
+        title="📈 Detailed Analytics",
+        compact_mode=False
+    )
+    
+    # Special handling for captions to preserve text formatting
+    captions_data = data['captions']
+    if captions_data and isinstance(captions_data, dict) and 'text' in captions_data:
+        captions_section = f"### 🎥 Video Captions/Transcript\n\n```\n{captions_data['text']}\n```"
+    else:
+        captions_section = json_to_markdown(
+            captions_data, 
+            title="🎥 Video Captions/Transcript",
+            compact_mode=False
+        )
+    
+    comments_section = json_to_markdown(
+        data['comments'], 
+        title="💬 Video Comments",
+        compact_mode=False,
+        max_list_items=20  # Show more comments for sentiment analysis
+    )
+
+    # Combine all sections
     sections = [
-        f"# YouTube Video Analysis\n**Video URL**: {video_url}\n**Video ID**: {video_id}\n",
-        format_as_markdown(data['public_stats'], '📊 Public Video Statistics'),
-        format_as_markdown(data['analytics'], '📈 Detailed Analytics'),
-        format_as_markdown(data['captions'], '🎥 Video Captions/Transcript'),
-        format_as_markdown(data['comments'], '💬 Video Comments')
+        header_section,
+        stats_section,
+        analytics_section,
+        captions_section,
+        comments_section
     ]
 
     agent_input = '\n\n'.join(sections)
