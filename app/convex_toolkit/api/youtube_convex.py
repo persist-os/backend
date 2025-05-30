@@ -4,8 +4,11 @@ import time
 from typing import Dict, Any
 from app.config import CONVEX_HTTP_URL
 from .base import format_api_response, call_convex_api
+import aiohttp
+import logging
 
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
+logger = logging.getLogger(__name__)
 
 def store_youtube_video_data(
     user_id: str,
@@ -265,3 +268,45 @@ def store_video_analysis(
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
+
+async def get_video_analysis(user_id: str, video_id: str) -> Dict[str, Any]:
+    """
+    Get video analysis data from Convex.
+    
+    Args:
+        user_id (str): The user's ID in our system
+        video_id (str): The YouTube video ID
+        
+    Returns:
+        Dict[str, Any]: Video analysis data or None if not found
+    """
+    if not CONVEX_HTTP_URL:
+        return None
+
+    try:
+        # Construct the path for the query
+        path = f"/api/youtubeQueries/getVideoAnalysis"
+        
+        # Prepare the arguments
+        args = {
+            "userId": user_id,
+            "videoId": video_id
+        }
+        
+        # Make the request to Convex
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                f"{CONVEX_HTTP_URL}{path}",
+                json=args,
+                headers={"Content-Type": "application/json"}
+            ) as response:
+                if response.status == 200:
+                    result = await response.json()
+                    return result
+                else:
+                    logger.error(f"Error fetching video analysis: {response.status}")
+                    return None
+                    
+    except Exception as e:
+        logger.error(f"Error in get_video_analysis: {str(e)}")
+        return None
