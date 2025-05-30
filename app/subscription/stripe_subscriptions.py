@@ -76,7 +76,7 @@ async def create_subscription(user_id: str, payment_method_id: str, flat_price_i
             lambda: stripe.Subscription.create(**subscription_params)
         )
         # Save to database
-        result = await save_or_update_subscription(user_id, subscription, flat_price_id)
+        result = await save_or_update_subscription(user_id, subscription, flat_price_id, metered_price_id)
         if not result.get("success"):
             error_msg = result.get("error", "Unknown error")
             logger.error(f"Failed to save subscription to database: {error_msg}")
@@ -112,36 +112,37 @@ async def cancel_subscription(user_id: str, cancel_at_period_end: bool = True, p
         if not subscription_id:
             log_and_raise("No active subscription found", status_code=404)
 
-        # Prepare subscription update parameters
-        update_params = {
-            "cancel_at_period_end": cancel_at_period_end
-        }
-        if not cancel_at_period_end and proration_behavior:
-            update_params["proration_behavior"] = proration_behavior
-
-        # Add cancellation reason to metadata if provided
-        if cancellation_reason:
+        # If immediate cancellation is requested, delete the subscription in Stripe directly
+        if not cancel_at_period_end:
             loop = asyncio.get_running_loop()
             subscription = await loop.run_in_executor(
                 None,
-                lambda: stripe.Subscription.retrieve(subscription_id)
+                lambda: stripe.Subscription.delete(subscription_id)
             )
-            metadata = dict(subscription.metadata) if subscription.metadata else {}
-            metadata["cancellation_reason"] = cancellation_reason
-            update_params["metadata"] = metadata
+        else:
+            # Prepare subscription update parameters
+            update_params = {
+                "cancel_at_period_end": cancel_at_period_end
+            }
+            if proration_behavior:
+                update_params["proration_behavior"] = proration_behavior
 
-        # Update the subscription in Stripe
-        loop = asyncio.get_running_loop()
-        subscription = await loop.run_in_executor(
-            None,
-            lambda: stripe.Subscription.modify(subscription_id, **update_params)
-        )
+            # Add cancellation reason to metadata if provided
+            if cancellation_reason:
+                loop = asyncio.get_running_loop()
+                subscription_obj = await loop.run_in_executor(
+                    None,
+                    lambda: stripe.Subscription.retrieve(subscription_id)
+                )
+                metadata = dict(subscription_obj.metadata) if subscription_obj.metadata else {}
+                metadata["cancellation_reason"] = cancellation_reason
+                update_params["metadata"] = metadata
 
-        # If immediate cancellation is requested, delete the subscription in Stripe
-        if not cancel_at_period_end:
+            # Update the subscription in Stripe
+            loop = asyncio.get_running_loop()
             subscription = await loop.run_in_executor(
                 None,
-                lambda: stripe.Subscription.delete(subscription_id)
+                lambda: stripe.Subscription.modify(subscription_id, **update_params)
             )
 
         # Robustly sync the DB using save_or_update_subscription (ensures all fields are correct)

@@ -289,6 +289,7 @@ async def get_status_route(user_id: str, response: Response, request: Request):
             status_data['plan_type'] = 'yearly_pro'
             
         logger.info(f"Mapped subscription status for user {user_id}: {status_data}")
+        logger.info(f"Full subscription status response for user {user_id}: {status_data}")
         return status_data
     except HTTPException as e:
         # Pass through HTTP exceptions from service layer
@@ -508,4 +509,4 @@ async def stripe_webhook_route(request: Request, response: Response):
 @router.post("/report-usage", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
 async def report_usage_route(req: ReportUsageRequest, response: Response, request: Request):
     request.state.is_public = True
-    # ... existing code ...
+    return {"success": False, "error": "Not implemented"}

@@ -11,6 +11,8 @@ from fastapi import Request, Depends, HTTPException, status
 from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
+from contextlib import asynccontextmanager
+import httpx
 
 # Configure logging at the start
 logging.basicConfig(
@@ -57,6 +59,11 @@ handler.setFormatter(formatter)
 logging.getLogger().addHandler(handler)
 
 # --- FastAPI Initialization ---
+async def lifespan(app: FastAPI):
+    app.state.async_client = httpx.AsyncClient(timeout=30.0)
+    yield
+    await app.state.async_client.aclose()
+
 app = FastAPI(
     title="Content Backend",
     description="AI-powered content creation and optimization platform",
@@ -65,7 +72,8 @@ app = FastAPI(
     redoc_url="/redoc",
     openapi_url="/openapi.json",
     dependencies=[Depends(get_api_key_or_token)],
-    swagger_ui_parameters={"persistAuthorization": True}
+    swagger_ui_parameters={"persistAuthorization": True},
+    lifespan=lifespan
 )
 
 # Custom OpenAPI schema with security settings

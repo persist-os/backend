@@ -11,21 +11,10 @@ PRICE_CONFIG = {
             "currency": "usd",
             "interval": "month",
             "flat_fee": 10,  # $10/month
-            "included_requests": 400,
+            "included_requests": 100,
             "overage_rate": 0.025,  # $0.025 per extra request
             "flat_price_id": "price_1RRehNQVZgE1OBX4CuwnDe5b",  # Flat fee price ID
             "metered_price_id": "price_1RRehNQVZgE1OBX4AtIimVwD"  # Metered price ID
-        },
-        "yearly": {
-            "product_id": "prod_SMNb8wvPLxXE3X",
-            "lookup_key": "yearly_basic",
-            "currency": "usd",
-            "interval": "year",
-            "flat_fee": 100,  # $100/year
-            "included_requests": 4800,
-            "overage_rate": 0.025,  # $0.025 per extra request
-            "flat_price_id": "price_1RReptQVZgE1OBX4YaL4kTBE",  # Flat fee price ID
-            "metered_price_id": "price_1RReqSQVZgE1OBX44UDlYf8a"  # Metered price ID
         },
     },
     "pro": {
@@ -45,7 +34,7 @@ PRICE_CONFIG = {
             "lookup_key": "yearly_pro",
             "currency": "usd",
             "interval": "year",
-            "flat_fee": 249,  # $249/year
+            "flat_fee": 300,  # $300/year, 17% discount. Real price is 249
             "included_requests": 12000,
             "overage_rate": 0.020,  # $0.020 per extra request
             "flat_price_id": "price_1RResKQVZgE1OBX4qM996Cpx",  # Flat fee price ID

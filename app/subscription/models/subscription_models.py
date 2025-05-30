@@ -173,6 +173,7 @@ class SubscriptionStatus(BaseModel):
     quotas: Dict[str, Dict[str, Any]] = Field(..., description="Usage quotas for the subscription")
     stripe_customer_id: Optional[str] = Field(None, description="Stripe customer ID")
     stripe_subscription_id: Optional[str] = Field(None, description="Stripe subscription ID")
+    price: Optional[float] = Field(None, description="Price of the current plan in dollars")
 
 class CreateCheckoutSessionRequest(BaseModel):
     """

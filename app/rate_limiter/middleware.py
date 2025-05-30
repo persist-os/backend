@@ -23,7 +23,7 @@ logger = logging.getLogger("rate_limiter")
 request_counters = {"total": 0, "allowed": 0, "blocked": 0, "errors": 0, "auth_failures": 0}
 
 # Global rate limiter instance - initialized with default in-memory
-_rate_limiter: Optional[RateLimiter] = None
+_rate_limiter: Optional[RateLimiter] = RateLimiter(InMemoryRateLimitStrategy())
 _redis_client: Optional[redis.Redis] = None
 
 # Constants
@@ -47,11 +47,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         # Store request on self for _is_public_path to access
         self.request = request
-        
+        logger.info(f"[USAGE] RateLimitMiddleware dispatch called for {request.method} {request.url.path}")
+        logger.info(f"[USAGE] Using rate limiter: {type(_rate_limiter).__name__}")
         # Use the globally configured rate limiter, which will be set during startup
         current_rate_limiter = _rate_limiter
         if not current_rate_limiter:
-            # This will happen until startup is complete
             logger.debug("Rate limiter not initialized yet. Allowing request.")
             return await call_next(request)
 
@@ -59,7 +59,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         method = request.method
 
         if self._is_public_path(path):
-            logger.debug(f"Skipping rate limit for public path: {method} {path}")
+            logger.info(f"[USAGE] Skipping rate limit for public path: {method} {path}")
             # For OPTIONS requests, add CORS headers
             if method == "OPTIONS":
                 response = Response(status_code=204)
@@ -73,16 +73,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         user_id = None
         try:
             # Extract user ID using the auth service
-            # The auth_service.authenticate_request internally:
-            # 1. Gets API key from request header
-            # 2. Hashes the API key
-            # 3. Looks up the hashed key in Convex
-            # 4. Retrieves the associated user_id
-            # This ensures we rate limit by user identity, not by API key
             user_id = await auth_service.authenticate_request(request)
             if not user_id:
                 raise ValueError("Authentication service returned None user ID.")
-            logger.debug(f"Authenticated user ID: {user_id} for {method} {path}")
+            logger.info(f"[USAGE] Authenticated user ID: {user_id} for {method} {path}")
         except Exception as auth_error:
             logger.warning(f"Authentication failed for {method} {path}: {auth_error}")
             request_counters["auth_failures"] += 1
@@ -139,17 +133,22 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         is_allowed, retry_after, remaining = await rate_limiter.check_rate_limit(rate_limit_key, request.url.path)
         if is_allowed:
             try:
-                # Generate a unique request ID for idempotency
+                import httpx
+                from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
                 request_id = str(uuid.uuid4())
                 now = int(datetime.utcnow().timestamp())
-                await log_usage_event(
-                    user_id=user_id,
-                    timestamp=now,
-                    model=meter_name,
-                    status="success",
-                    qty=1,
-                    request_id=request_id
-                )
+                async with httpx.AsyncClient() as client:
+                    result = await log_usage_event(
+                        user_id=user_id,
+                        timestamp=now,
+                        model=meter_name,
+                        status="success",
+                        qty=1,
+                        client=client,
+                        request_id=request_id
+                    )
+                    if not result.get("success", True):
+                        logger.error(f"Convex usage log failed: {result}")
             except Exception as e:
                 logger.error(f"Usage logging error: {e}")
         return is_allowed, retry_after, remaining

@@ -129,7 +129,7 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
         await set_last_reported_overage(user_id, meter_name, overage)
         return {
             "success": True,
-            "usage_record_id": getattr(meter_event, "id", None),
+            "usage_record_id": meter_event.get("id"),
             "quantity": delta,
             "stripe_customer_id": stripe_customer_id,
             "subscription_item_id": subscription_item_id

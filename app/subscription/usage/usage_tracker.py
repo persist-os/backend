@@ -3,6 +3,7 @@ Usage tracking for subscription plans.
 Handles tracking request usage and reporting overages to Stripe.
 """
 import logging
+from fastapi import Request
 from app.convex_toolkit.api.stripe_convex_usage import (
     get_usage_summary as convex_get_usage_summary
 )
@@ -13,7 +14,7 @@ import uuid
 
 logger = logging.getLogger("usage_tracker")
 
-async def check_and_report_usage(user_id: str, subscription_data: dict, current_usage: int, new_requests: int = 1):
+async def check_and_report_usage(user_id: str, subscription_data: dict, current_usage: int, new_requests: int = 1, request: Request = None):
     """
     Check if a user has exceeded their included request quota and report overages to Stripe if needed.
     Uses Convex for usage and quota tracking.
@@ -24,6 +25,7 @@ async def check_and_report_usage(user_id: str, subscription_data: dict, current_
         subscription_data: The user's subscription data from Convex
         current_usage: The user's current usage count for the billing period
         new_requests: Number of new requests to add (default: 1)
+        request: FastAPI request object
         
     Returns:
         dict: Result containing updated usage information and whether overages were reported
@@ -51,6 +53,14 @@ async def check_and_report_usage(user_id: str, subscription_data: dict, current_
         retry_delay = 0.2
         redis_client = await get_redis_client()
         have_lock = False
+        if redis_client is None:
+            logger.warning(f"Redis unavailable for usage lock for user {user_id}. Proceeding without lock (best-effort usage reporting).")
+            return {
+                "success": True,
+                "usage_updated": False,
+                "current_usage": current_usage + new_requests,
+                "can_proceed": True
+            }
         for attempt in range(max_retries):
             if redis_client:
                 try:
@@ -69,11 +79,13 @@ async def check_and_report_usage(user_id: str, subscription_data: dict, current_
             }
         try:
             # Get usage summary from Convex
-            usage_summary = await convex_get_usage_summary(user_id)
+            if request is None:
+                raise ValueError("Request object must be provided to access app.state.async_client")
+            usage_summary = await convex_get_usage_summary(user_id, request.app.state.async_client)
             included_requests = usage_summary.get("included", 0)
             total_usage = usage_summary.get("total", 0)
             overage = usage_summary.get("overage", 0)
-            new_total_usage = total_usage
+            new_total_usage = total_usage + new_requests
             
             # Check if user has exceeded their included requests
             if total_usage - new_requests <= included_requests and new_total_usage > included_requests:
