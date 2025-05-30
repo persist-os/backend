@@ -33,10 +33,10 @@ async def generate_smartnote_ideas(userId: str, limit: int = 5) -> Dict[str, Any
 
 @router.post("/execute")
 async def execute_smartnote_idea(
-    userId: str = Body(...),
-    idea: str = Body(...),
-    note: str = Body(None),
-    context: dict = Body(None)
+    userId: str = Body,
+    idea: str = Body,
+    note: str = Body,
+    context: dict = Body
 ) -> Dict[str, Any]:
     agent_input = f"User: {userId}\nIdea: {idea}\n"
     if note:
