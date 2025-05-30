@@ -27,11 +27,13 @@ def validate_plan_and_interval(plan_id: str, interval: str):
 def get_plan_interval_from_price_id(price_id: str):
     """
     Given a Stripe price ID, return (plan, interval) tuple. Raises HTTPException if not found.
+    Always uses PRICE_CONFIG for lookup; never hardcodes mappings.
     """
     for plan, intervals in PRICE_CONFIG.items():
         for interval, info in intervals.items():
-            if info["price_id"] == price_id:
+            if info.get("flat_price_id") == price_id or info.get("metered_price_id") == price_id:
                 return plan, interval
+    logger.error(f"Unknown price_id: {price_id} (not found in PRICE_CONFIG)")
     raise HTTPException(status_code=400, detail=f"Unknown price_id: {price_id}")
 
 def log_and_raise(msg: str, exc: Exception = None, status_code: int = 400):
@@ -129,46 +131,44 @@ def extract_subscription_details(subscription: Dict[str, Any]) -> Dict[str, Any]
 async def resolve_plan_details(price_id: str) -> Tuple[str, str]:
     """
     Resolve plan ID and interval from a Stripe price ID using its lookup_key.
-    Raises HTTPException if lookup_key is missing or not found in PRICE_CONFIG.
-    
+    Falls back to local PRICE_CONFIG mapping if lookup_key is missing or not found.
     Args:
         price_id: The Stripe price ID
-        
     Returns:
         Tuple of (plan_id, interval)
     """
     if not price_id:
         log_and_raise(f"Critical: resolve_plan_details called with no price_id.")
-        # The above will raise, but to satisfy linters/type checkers:
-        raise HTTPException(status_code=400, detail="price_id is required") 
+        raise HTTPException(status_code=400, detail="price_id is required")
 
     try:
         price = stripe.Price.retrieve(price_id)
         stripe_lookup_key = price.get("lookup_key")
 
-        if not stripe_lookup_key:
-            log_and_raise(f"Critical: Stripe Price object {price_id} is missing a lookup_key. Please configure it in Stripe.")
-            # The above will raise, but to satisfy linters/type checkers:
-            raise HTTPException(status_code=500, detail=f"Price {price_id} missing lookup_key")
-
-        for p_id, intervals_config in PRICE_CONFIG.items():
-            for i_val, config_details in intervals_config.items():
-                if config_details.get("lookup_key") == stripe_lookup_key:
-                    logger.info(f"Resolved plan_id: {p_id}, interval: {i_val} using lookup_key: {stripe_lookup_key} from price: {price_id}")
-                    return p_id, i_val
-        
-        # If the loop completes, the lookup_key was not found in PRICE_CONFIG
-        log_and_raise(f"Critical: Stripe lookup_key '{stripe_lookup_key}' (from Price ID {price_id}) not found in PRICE_CONFIG. Please update price_config.py.")
-        # The above will raise, but to satisfy linters/type checkers:
-        raise HTTPException(status_code=500, detail=f"Lookup_key {stripe_lookup_key} not configured")
-
+        if stripe_lookup_key:
+            for p_id, intervals_config in PRICE_CONFIG.items():
+                for i_val, config_details in intervals_config.items():
+                    if config_details.get("lookup_key") == stripe_lookup_key:
+                        logger.info(f"Resolved plan_id: {p_id}, interval: {i_val} using lookup_key: {stripe_lookup_key} from price: {price_id}")
+                        return p_id, i_val
+            # If lookup_key not found in config, log and fall back
+            logger.warning(f"Stripe lookup_key '{stripe_lookup_key}' (from Price ID {price_id}) not found in PRICE_CONFIG. Falling back to local price_id mapping.")
+        else:
+            logger.warning(f"Stripe Price object {price_id} is missing a lookup_key. Falling back to local price_id mapping.")
+        # Fallback: use local mapping
+        for plan, intervals in PRICE_CONFIG.items():
+            for interval, info in intervals.items():
+                if info.get("flat_price_id") == price_id or info.get("metered_price_id") == price_id:
+                    logger.info(f"Fallback: resolved plan_id: {plan}, interval: {interval} using price_id: {price_id}")
+                    return plan, interval
+        # If still not found, raise
+        log_and_raise(f"Critical: Could not resolve plan/interval for price_id {price_id} via lookup_key or local mapping.")
+        raise HTTPException(status_code=500, detail=f"Could not resolve plan/interval for price_id {price_id}")
     except stripe.error.StripeError as e:
         log_and_raise(f"Stripe API error while resolving plan details for price {price_id}: {str(e)}", exc=e, status_code=e.http_status or 500)
-        # The above will raise, but to satisfy linters/type checkers:
         raise HTTPException(status_code=500, detail=f"Stripe error for {price_id}")
     except Exception as e:
         log_and_raise(f"Unexpected error resolving plan details for price {price_id}: {str(e)}", exc=e, status_code=500)
-        # The above will raise, but to satisfy linters/type checkers:
         raise HTTPException(status_code=500, detail=f"Unexpected error for {price_id}")
 
 def prepare_convex_update_data(subscription_details: Dict[str, Any], 
