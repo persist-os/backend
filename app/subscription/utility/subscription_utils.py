@@ -168,9 +168,9 @@ async def save_or_update_subscription(
             cancel_at_period_end=sub_data.get('cancelAtPeriodEnd', False),
             plan_id=sub_data['planId'],
             interval=sub_data['interval'],
-            flat_price_id=sub_data.get('flat_price_id'),
-            metered_price_id=sub_data.get('metered_price_id'),
+            price_id=sub_data.get('flat_price_id'),
             included_requests=sub_data['included_requests'],
+            used_requests=0,
             subscription_item_id=sub_data.get('subscription_item_id')
         )
         if not result.get("success"):

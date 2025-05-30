@@ -134,7 +134,11 @@ async def get_subscription_status(user_id: str):
                         current_period_end=details["current_period_end"],
                         cancel_at_period_end=details["cancel_at_period_end"],
                         plan_id=tier,
-                        interval=interval
+                        interval=interval,
+                        price_id=None,
+                        included_requests=100,
+                        used_requests=0,
+                        subscription_item_id=None
                     )
                     
                 except Exception as e:
@@ -173,7 +177,11 @@ async def get_subscription_status(user_id: str):
                                     current_period_end=subscription.current_period_end,
                                     cancel_at_period_end=subscription.cancel_at_period_end,
                                     plan_id=tier,
-                                    interval=interval
+                                    interval=interval,
+                                    price_id=None,
+                                    included_requests=100,
+                                    used_requests=0,
+                                    subscription_item_id=None
                                 )
                                 logger.info(f"Successfully updated subscription data from Stripe for user {user_id}")
                             else:
@@ -217,7 +225,11 @@ async def get_subscription_status(user_id: str):
                                         current_period_end=subscription.current_period_end,
                                         cancel_at_period_end=subscription.cancel_at_period_end,
                                         plan_id=tier,
-                                        interval=interval
+                                        interval=interval,
+                                        price_id=None,
+                                        included_requests=100,
+                                        used_requests=0,
+                                        subscription_item_id=None
                                     )
                                     logger.info(f"Successfully created subscription data in Convex for user {user_id}")
                                 else:

@@ -1,5 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, patch
+import asyncio
 
 from app.subscription import subscription_service
 
@@ -101,3 +102,27 @@ async def test_check_rate_limit_blocks():
         assert not result["rate_limit"]["is_allowed"]
         assert result["rate_limit"]["retry_after"] == 42
         assert result["rate_limit"]["remaining"] == 0
+
+from app.convex_toolkit.api import stripe_convex
+
+@pytest.mark.asyncio
+async def test_save_subscription_to_db_real_user():
+    """Test saving a subscription to Convex DB for a real user."""
+    # Use a real plan_id and price_id if possible
+    result = await stripe_convex.save_subscription_to_db(
+        user_id="kGD6bwI9nFcKIiZfEZY1OwMxh2Q2",
+        stripe_subscription_id="sub_test456",
+        stripe_customer_id="cus_test456",
+        status="active",
+        current_period_start=1717000000,
+        current_period_end=1719600000,
+        cancel_at_period_end=False,
+        plan_id="monthly_basic",
+        interval="month",
+        price_id="price_1RUY1yHUK9gLy34mTNL6rTTQ",  # Use a real price ID from your Stripe/Convex config
+        included_requests=100,
+        used_requests=0,
+        subscription_item_id="si_test456"
+    )
+    print("Result for real user save_subscription_to_db:", result)
+    assert result["success"], f"Failed to save subscription for real user: {result}"
