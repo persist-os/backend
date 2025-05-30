@@ -13,7 +13,7 @@ from app.convex_toolkit.api.youtube_convex import store_video_analysis
 from app.models.youtube_models import YouTubeAnalysisResponse
 from app.convex_toolkit.api.youtube_convex import get_youtube_token
 from app.youtube_toolkit.credentials import rebuild_google_credentials
-from app.utility.json_to_markdown import json_to_markdown, MarkdownConverter
+from app.utility.json_to_markdown import json_to_markdown
 
 async def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
     """
@@ -63,14 +63,6 @@ async def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
     except Exception as e:
         return {"error": f"Error initializing YouTube data fetch: {str(e)}", "video_url": video_url, "user_id": user_id}
 
-    # Create markdown converter optimized for AI prompt usage
-    markdown_converter = MarkdownConverter(
-        compact_mode=False,  # Use full headers for better AI comprehension
-        max_text_length=2000,  # Allow longer text for detailed analysis
-        max_list_items=15,  # Show more items for comprehensive analysis
-        exclude_fields={'_id', 'token', 'apiKey', 'credentials'}
-    )
-    
     # Prepare markdown sections using the new utility
     header_section = f"# YouTube Video Analysis\n**Video URL**: {video_url}\n**Video ID**: {video_id}\n"
     
