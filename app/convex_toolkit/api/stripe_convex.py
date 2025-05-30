@@ -171,7 +171,7 @@ async def save_subscription_to_db(
         if status not in valid_statuses:
             logger.warning(f"Invalid status: {status}. This may cause issues in the frontend.")
         
-        # Set appropriate price_id based on normalized plan_id if not provided
+        # Set appropriate price_id and metered_price_id based on normalized plan_id if not provided
         if not price_id:
             try:
                 plan_parts = plan_id.split('_', 1)
@@ -180,8 +180,8 @@ async def save_subscription_to_db(
                 interval, plan = plan_parts
                 price_info = get_price_info(plan, interval)
                 price_id = price_info["flat_price_id"]
+                metered_price_id = price_info.get("metered_price_id")
                 logger.info(f"Using flat fee price ID for {normalized_plan}: {price_id}")
-                metered_price_id = price_info["metered_price_id"]
                 logger.info(f"Using metered price ID for {normalized_plan}: {metered_price_id}")
             except ValueError as e:
                 logger.error(f"Invalid plan configuration: {e}")
@@ -194,7 +194,7 @@ async def save_subscription_to_db(
                     raise ValueError(f"Invalid normalized plan_id: {plan_id}")
                 interval, plan = plan_parts
                 price_info = get_price_info(plan, interval)
-                metered_price_id = price_info["metered_price_id"]
+                metered_price_id = price_info.get("metered_price_id")
                 logger.info(f"Found metered price ID from config: {metered_price_id}")
             except ValueError as e:
                 logger.error(f"Invalid plan configuration for metered price: {e}")
@@ -220,7 +220,9 @@ async def save_subscription_to_db(
             "stripeCustomerId": stripe_customer_id,
             "status": status,
             "planId": normalized_plan,  # This is what Convex expects (monthly_pro, etc.)
+            "plan": normalized_plan,    # Add this line to match Convex schema
             "priceId": price_id,
+            "meteredPriceId": metered_price_id,  # Always include meteredPriceId
             "currentPeriodStart": current_period_start,
             "currentPeriodEnd": current_period_end,
             "cancelAtPeriodEnd": cancel_at_period_end,

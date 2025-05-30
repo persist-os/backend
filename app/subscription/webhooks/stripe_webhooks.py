@@ -45,7 +45,11 @@ async def handle_checkout_session_completed(event_data: Dict[str, Any]) -> Dict[
         current_period_end=subscription.current_period_end,
         cancel_at_period_end=subscription.cancel_at_period_end,
         plan_id=plan_id,
-        interval=interval
+        interval=interval,
+        price_id=price_id,
+        included_requests=100,
+        used_requests=0,
+        subscription_item_id=None
     )
     
     if not result.get("success"):
