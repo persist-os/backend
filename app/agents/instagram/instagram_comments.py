@@ -3,17 +3,17 @@ import string
 from agno.agent import Agent
 from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
-from app.models.instagram import CommentAnalysis
+from app.models.instagram_models import CommentAnalysis
 from app.agents.gemini_flash_utils import get_gemini_flash_client
 from app.agents.instagram.utils import load_instagram_prompts
 
 # Load prompt templates for agent description and instructions
-comments_prompts, user_prompts, media_prompts = load_instagram_prompts()
+comments_prompts, user_prompts, media_prompts, post_prompts, activity_prompts = load_instagram_prompts()
 
 # Initialize Gemini client for Vertex AI
 client = get_gemini_flash_client()
 
-# Create and configure the Instagram comment analysis agent
+# Create and configure the Instagram comments analysis agent
 instagram_comments_agent = Agent(
     name="Instagram Comments Analysis Agent",
     model=Gemini(

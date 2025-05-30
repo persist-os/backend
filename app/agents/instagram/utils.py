@@ -30,6 +30,8 @@ def load_instagram_prompts():
     comments_prompts = {}
     user_prompts = {}
     media_prompts = {}
+    post_prompts = {}
+    activity_prompts = {}
 
     try:
         comments_prompts["description"] = load_prompt(f"instagram_comments/description")
@@ -49,5 +51,16 @@ def load_instagram_prompts():
     except FileNotFoundError:
         pass
 
+    try:
+        post_prompts["description"] = load_prompt(f"instagram_posts/description")
+        post_prompts["instructions"] = load_prompt(f"instagram_posts/instructions")
+    except FileNotFoundError:
+        pass
 
-    return comments_prompts, user_prompts, media_prompts
+    try:
+        activity_prompts["description"] = load_prompt(f"instagram_activity/description")
+        activity_prompts["instructions"] = load_prompt(f"instagram_activity/instructions")
+    except FileNotFoundError:
+        pass
+
+    return comments_prompts, user_prompts, media_prompts, post_prompts, activity_prompts
