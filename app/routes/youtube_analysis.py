@@ -1,4 +1,3 @@
-
 from fastapi import APIRouter, HTTPException, status, Request, BackgroundTasks
 from fastapi.responses import JSONResponse
 from typing import Dict, Any, Optional
@@ -7,6 +6,7 @@ from app.agents.youtube.runner import run_youtube_agent
 from app.convex_toolkit.api.youtube_convex import store_youtube_channel_data
 from app.youtube_toolkit.credentials import rebuild_google_credentials
 from app.youtube_toolkit.channel import fetch_youtube_profile
+from app.utility.json_to_markdown import clean_analysis_insights
 
 router = APIRouter(
     prefix="/youtube",
@@ -19,13 +19,15 @@ class YouTubeAnalysisRequest(BaseModel):
     """Request model for YouTube analysis."""
     video_url: str = Field(..., description="The URL of the YouTube video to analyze.")
     user_id: str = Field(..., description="The ID of the user requesting the analysis.")
+    format: Optional[str] = Field(default="markdown", description="Response format: 'json', 'markdown', or 'both'")
 
     model_config = {
         "json_schema_extra": {
             "examples": [
                 {
                     "video_url": "https://www.youtube.com/watch",
-                    "user_id": "user123"
+                    "user_id": "user123",
+                    "format": "markdown"
                 }
             ]
         }
@@ -63,8 +65,41 @@ async def analyze_youtube_video(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 content={"error": result["error"]}
             )
-            
-        return {"status": "success", "data": result}
+        
+        # Prepare response based on requested format
+        response_data = {"status": "success", "data": result}
+        
+        # Add markdown version if requested
+        if video_request.format in ["markdown", "both"]:
+            try:
+                
+                markdown_content = clean_analysis_insights(
+                    insights_data=result
+                )
+                
+                print(f"DEBUG: Markdown: {markdown_content}")
+                
+                if video_request.format == "markdown":
+                    return {"status": "success", "markdown": markdown_content}
+                else:  # both
+                    response_data["markdown"] = markdown_content
+            except Exception as e:
+                # If markdown conversion fails, log detailed error
+                print(f"ERROR: Markdown conversion failed: {str(e)}")
+                print(f"ERROR: Exception type: {type(e)}")
+                import traceback
+                print(f"ERROR: Full traceback: {traceback.format_exc()}")
+                
+                # For markdown-only requests, return the error instead of falling back to JSON
+                if video_request.format == "markdown":
+                    return {
+                        "status": "error", 
+                        "error": f"Markdown conversion failed: {str(e)}",
+                        "fallback_data": result
+                    }
+                # For "both" requests, continue with just JSON
+        
+        return response_data
         
     except HTTPException as http_exc:
         # Re-raise HTTPException to ensure FastAPI handles it correctly

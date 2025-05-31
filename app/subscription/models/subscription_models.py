@@ -173,6 +173,7 @@ class SubscriptionStatus(BaseModel):
     quotas: Dict[str, Dict[str, Any]] = Field(..., description="Usage quotas for the subscription")
     stripe_customer_id: Optional[str] = Field(None, description="Stripe customer ID")
     stripe_subscription_id: Optional[str] = Field(None, description="Stripe subscription ID")
+    price: Optional[float] = Field(None, description="Price of the current plan in dollars")
 
 class CreateCheckoutSessionRequest(BaseModel):
     """
@@ -182,6 +183,7 @@ class CreateCheckoutSessionRequest(BaseModel):
     email: str = Field(..., description="User's email")
     name: str = Field(..., description="User's name")
     price_id: str = Field(..., description="Stripe price ID for the plan")
+    return_url: Optional[str] = Field(None, description="URL to redirect to after payment")
 
 class CreatePortalSessionRequest(BaseModel):
     """Request model for creating a Stripe Customer Portal Session"""

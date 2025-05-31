@@ -93,7 +93,8 @@ async def cleanup_rate_limiter():
             _redis_client = None
 
 @router.post("/customer", response_model=SubscriptionResponse, status_code=status.HTTP_201_CREATED)
-async def create_customer_route(req: CreateCustomerRequest, response: Response):
+async def create_customer_route(req: CreateCustomerRequest, response: Response, request: Request):
+    request.state.is_public = True
     """Create or retrieve a Stripe customer
     
     This endpoint creates a new customer in Stripe or retrieves an existing one.
@@ -126,7 +127,8 @@ async def create_customer_route(req: CreateCustomerRequest, response: Response):
         }
 
 @router.get("/plans", response_model=Dict[str, Any], status_code=status.HTTP_200_OK)
-async def list_plans_route(response: Response):
+async def list_plans_route(response: Response, request: Request):
+    request.state.is_public = True
     """List available subscription plans
     
     This endpoint returns all available subscription plans with their details,
@@ -147,7 +149,8 @@ async def list_plans_route(response: Response):
         return {"success": False, "error": "Internal server error"}
 
 @router.post("", response_model=SubscriptionResponse, status_code=status.HTTP_201_CREATED)
-async def create_subscription_route(req: CreateSubscriptionRequest, response: Response):
+async def create_subscription_route(req: CreateSubscriptionRequest, response: Response, request: Request):
+    request.state.is_public = True
     """Create a new subscription
     
     This endpoint creates a new subscription in Stripe for the specified user and plan.
@@ -185,7 +188,8 @@ async def create_subscription_route(req: CreateSubscriptionRequest, response: Re
         }
 
 @router.post("/cancel", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
-async def cancel_subscription_route(req: CancelSubscriptionRequest, response: Response):
+async def cancel_subscription_route(req: CancelSubscriptionRequest, response: Response, request: Request):
+    request.state.is_public = True
     """Cancel an existing subscription
     
     This endpoint cancels a subscription for the specified user.
@@ -222,7 +226,8 @@ async def cancel_subscription_route(req: CancelSubscriptionRequest, response: Re
         }
 
 @router.post("/payment-method", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
-async def update_payment_method_route(req: UpdatePaymentMethodRequest, response: Response):
+async def update_payment_method_route(req: UpdatePaymentMethodRequest, response: Response, request: Request):
+    request.state.is_public = True
     """Update the default payment method for a subscription
     
     This endpoint updates the default payment method for a user's subscription.
@@ -253,7 +258,8 @@ async def update_payment_method_route(req: UpdatePaymentMethodRequest, response:
         }
 
 @router.get("/status/{user_id}", response_model=SubscriptionStatus, status_code=status.HTTP_200_OK)
-async def get_status_route(user_id: str, response: Response):
+async def get_status_route(user_id: str, response: Response, request: Request):
+    request.state.is_public = True
     """Get subscription status for a user
     
     This endpoint retrieves the current subscription status for a user,
@@ -283,6 +289,7 @@ async def get_status_route(user_id: str, response: Response):
             status_data['plan_type'] = 'yearly_pro'
             
         logger.info(f"Mapped subscription status for user {user_id}: {status_data}")
+        logger.info(f"Full subscription status response for user {user_id}: {status_data}")
         return status_data
     except HTTPException as e:
         # Pass through HTTP exceptions from service layer
@@ -307,7 +314,8 @@ async def get_status_route(user_id: str, response: Response):
         }
 
 @router.post("/checkout-session", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
-async def create_checkout_session_route(req: CreateCheckoutSessionRequest, response: Response):
+async def create_checkout_session_route(req: CreateCheckoutSessionRequest, response: Response, request: Request):
+    request.state.is_public = True
     """
     Create a Stripe Checkout Session for subscription payment (embedded UI).
 
@@ -323,6 +331,7 @@ async def create_checkout_session_route(req: CreateCheckoutSessionRequest, respo
             email=req.email,
             name=req.name,
             plan_id=req.price_id,  # price_id is used as plan_id for compatibility; see service logic
+            return_url=req.return_url
         )
         return {
             "success": True,
@@ -345,7 +354,8 @@ async def create_checkout_session_route(req: CreateCheckoutSessionRequest, respo
         }
 
 @router.post("/portal-session", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
-async def create_portal_session_route(req: CreatePortalSessionRequest, response: Response):
+async def create_portal_session_route(req: CreatePortalSessionRequest, response: Response, request: Request):
+    request.state.is_public = True
     """Create a Stripe Customer Portal Session
     
     This endpoint creates a customer portal session for a user to manage their subscription.
@@ -380,124 +390,10 @@ async def create_portal_session_route(req: CreatePortalSessionRequest, response:
             "error": "Internal server error"
         }
 
-@router.post("/report-usage", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
-async def report_usage_route(req: ReportUsageRequest, response: Response):
-    """Report usage for metered billing with rate limiting
-    
-    This endpoint reports usage for a user's subscription and checks rate limits.
-    It integrates with Stripe's usage-based billing system.
-    """
-    try:
-        # Get rate limiter
-        rate_limiter = await get_rate_limiter()
-        
-        # Call service layer to report usage with rate limiting
-        usage_data = await report_usage(
-            user_id=req.user_id,
-            quantity=req.quantity,
-            meter_name=req.meter_name,
-            timestamp=req.timestamp,
-            rate_limiter=rate_limiter
-        )
-        
-        # Check if rate limit was exceeded
-        if not usage_data.get("success", True):
-            response.status_code = status.HTTP_429_TOO_MANY_REQUESTS
-            
-        return {
-            "success": usage_data.get("success", True),
-            "message": usage_data.get("message", "Usage reported successfully"),
-            "error": usage_data.get("error", None),
-            "data": {
-                "quantity": req.quantity,
-                "remaining": usage_data.get("remaining", 0),
-                "retry_after": usage_data.get("retry_after", None)
-            }
-        }
-    except HTTPException as e:
-        # Pass through HTTP exceptions from service layer
-        response.status_code = e.status_code
-        return {
-            "success": False,
-            "error": e.detail
-        }
-    except Exception as e:
-        # Log unexpected errors
-        logger.error(f"Unexpected error reporting usage: {str(e)}")
-        response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
-        return {
-            "success": False,
-            "error": "Internal server error"
-        }
-
-@router.get("/usage/{user_id}", response_model=UsageSummaryResponse, status_code=status.HTTP_200_OK)
-async def get_usage_route(user_id: str, response: Response, meter_name: str = "api_requests"):
-    """Get usage summary for current billing period
-    
-    This endpoint retrieves the usage summary for a user's subscription,
-    including total usage and usage records for the current billing period.
-    """
-    try:
-        # Call service layer to get usage summary
-        usage_data = await get_usage_summary(user_id, meter_name)
-        return usage_data
-    except HTTPException as e:
-        # Pass through HTTP exceptions from service layer
-        response.status_code = e.status_code
-        return {
-            "success": False,
-            "error": e.detail,
-            "total_usage": 0,
-            "usage_records": []
-        }
-    except Exception as e:
-        # Log unexpected errors
-        logger.error(f"Unexpected error getting usage summary: {str(e)}")
-        response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
-        return {
-            "success": False,
-            "error": "Internal server error",
-            "total_usage": 0,
-            "usage_records": []
-        }
-
-@router.get("/rate-limit/{user_id}", response_model=RateLimitResponse)
-async def check_rate_limit_route(user_id: str, response: Response):
-    """Check current rate limit status without consuming it
-    
-    This endpoint checks the current rate limit status for a user without
-    consuming the rate limit. It is useful for clients to check if they
-    can make a request before actually making it.
-    """
-    try:
-        # Get rate limiter
-        rate_limiter = await get_rate_limiter()
-        
-        # Call service layer to check rate limit
-        rate_limit_data = await check_rate_limit(user_id, rate_limiter)
-        
-        return {
-            "success": True,
-            "rate_limit": rate_limit_data
-        }
-    except HTTPException as e:
-        # Pass through HTTP exceptions from service layer
-        response.status_code = e.status_code
-        return {
-            "success": False,
-            "error": e.detail
-        }
-    except Exception as e:
-        # Log unexpected errors
-        logger.error(f"Unexpected error checking rate limit: {str(e)}")
-        response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
-        return {
-            "success": False,
-            "error": "Internal server error"
-        }
 
 @router.post("/sync-subscription/{subscription_id}", response_model=Dict[str, Any], status_code=status.HTTP_200_OK)
-async def sync_subscription_route(subscription_id: str, response: Response):
+async def sync_subscription_route(subscription_id: str, response: Response, request: Request):
+    request.state.is_public = True
     """
     Manually sync a subscription from Stripe to Convex
     
@@ -530,6 +426,7 @@ async def sync_subscription_route(subscription_id: str, response: Response):
 
 @router.post("/webhook")
 async def stripe_webhook_route(request: Request, response: Response):
+    request.state.is_public = True
     """Handle Stripe webhook events
     
     This endpoint handles webhook events from Stripe, such as subscription updates,
@@ -608,3 +505,8 @@ async def stripe_webhook_route(request: Request, response: Response):
         logger.error(f"Unexpected error handling webhook: {str(e)}")
         response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
         return {"success": False, "error": "Internal server error"}
+
+@router.post("/report-usage", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
+async def report_usage_route(req: ReportUsageRequest, response: Response, request: Request):
+    request.state.is_public = True
+    return {"success": False, "error": "Not implemented"}

@@ -10,8 +10,6 @@ from typing import Dict, Optional, Tuple, Any
 from datetime import datetime
 
 from .core import RateLimiter, RateLimitStrategy
-from app.subscription.usage.stripe_usage import report_usage
-from app.convex_toolkit.api.stripe_convex import get_subscription_from_db
 
 logger = logging.getLogger("stripe_rate_limiter")
 
@@ -46,7 +44,7 @@ class StripeRateLimiter(RateLimiter):
         
     async def check_rate_limit(self, rate_limit_key: str, route: str) -> Tuple[bool, int, int]:
         """
-        Check if a request should be rate limited and report usage to Stripe.
+        Check if a request should be rate limited.
         
         Args:
             rate_limit_key: The unique identifier for rate limiting (format: user_id:date)
@@ -58,42 +56,7 @@ class StripeRateLimiter(RateLimiter):
         # First check the rate limit using the parent implementation
         is_allowed, retry_after, remaining = await super().check_rate_limit(rate_limit_key, route)
         
-        # Extract user_id from rate_limit_key (format is typically user_id:date)
-        user_id = rate_limit_key.split(':')[0] if ':' in rate_limit_key else rate_limit_key
-        
-        # Only report to Stripe if the request is allowed and reporting is enabled
-        if is_allowed and self.report_to_stripe:
-            try:
-                # Report usage asynchronously to avoid blocking
-                await self._report_to_stripe(user_id, 1)  # Report 1 unit of usage
-            except Exception as e:
-                # Log the error but don't fail the request
-                logger.error(f"Failed to report usage to Stripe for user {user_id}: {str(e)}")
-        
         return is_allowed, retry_after, remaining
-    
-    async def _report_to_stripe(self, user_id: str, quantity: int = 1):
-        """
-        Report usage to Stripe Billing Meters.
-        
-        Args:
-            user_id: The user's ID
-            quantity: The number of units to report
-        """
-        try:
-            # Check if user has an active subscription
-            subscription_data = await get_subscription_from_db(user_id)
-            if not subscription_data:
-                logger.debug(f"No subscription found for user {user_id}, skipping Stripe usage reporting")
-                return
-                
-            # Report usage to Stripe via the subscription service
-            await report_usage(user_id, self.stripe_event_name, quantity)
-            logger.debug(f"Reported {quantity} units of {self.stripe_event_name} to Stripe for user {user_id}")
-            
-        except Exception as e:
-            logger.error(f"Error reporting usage to Stripe: {str(e)}")
-            # Don't re-raise the exception to avoid affecting the request flow
 
 async def create_stripe_rate_limiter(
     strategy: Optional[RateLimitStrategy] = None,

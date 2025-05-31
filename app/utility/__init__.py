@@ -10,6 +10,14 @@ from .util_functions import (
     load_prompts
 )
 
+from .json_to_markdown import (
+    MarkdownConverter,
+    json_to_markdown,
+    youtube_to_markdown,
+    insights_to_markdown,
+    user_context_to_markdown
+)
+
 __all__ = [
     'load_prompt',
     'safe_json_load',
@@ -19,5 +27,10 @@ __all__ = [
     'get_timestamp',
     'parse_datetime',
     'transform_creator_data',
-    'load_prompts'
+    'load_prompts',
+    'MarkdownConverter',
+    'json_to_markdown',
+    'youtube_to_markdown',
+    'insights_to_markdown',
+    'user_context_to_markdown'
 ]

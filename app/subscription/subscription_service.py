@@ -6,6 +6,7 @@ import logging
 import stripe
 from datetime import datetime
 from typing import Dict, Any, Optional, List, Union
+from app.config import FRONTEND_URL
 
 # Import utility functions
 from app.subscription.utility.stripe_utils import log_and_raise, validate_plan_and_interval
@@ -87,27 +88,25 @@ async def create_subscription(
     metadata: Optional[Dict[str, str]] = None
 ) -> Dict[str, Any]:
     """
-    Create a subscription for a user.
-    
+    Create a subscription for a user with both flat and metered price items.
     Args:
         user_id: The user's ID
         plan_id: The plan ID (e.g., 'basic', 'pro')
         payment_method_id: The Stripe payment method ID
         interval: The billing interval ('monthly' or 'yearly')
         metadata: Optional metadata for the subscription
-        
     Returns:
         Dict with subscription information
     """
     try:
         # Validate plan and interval
         price_info = validate_plan_and_interval(plan_id, interval)
-        price_id = price_info["flat_price_id"]  # Always use flat price for this flow
-        
+        flat_price_id = price_info["flat_price_id"]
+        metered_price_id = price_info["metered_price_id"]
+
         # Create metadata if not provided
         if metadata is None:
             metadata = {}
-        
         # Add standard metadata
         metadata.update({
             "user_id": user_id,
@@ -115,15 +114,14 @@ async def create_subscription(
             "interval": interval,
             "source": "api"
         })
-        
-        # Create the subscription
+        # Create the subscription with both price IDs
         subscription = await create_stripe_subscription(
             user_id=user_id,
             payment_method_id=payment_method_id,
-            price_id=price_id,
+            flat_price_id=flat_price_id,
+            metered_price_id=metered_price_id,
             metadata=metadata
         )
-        
         # Format the response
         return {
             "subscription_id": subscription.id,
@@ -220,27 +218,19 @@ async def get_subscription_status(user_id: str) -> Dict[str, Any]:
         log_and_raise(f"Failed to get subscription status for user {user_id}", exc=e)
 
 
-async def create_local_checkout_session(
-    user_id: str, 
+async def create_checkout_session(
+    user_id: str,
     email: str,
     name: str,
-    plan_id: str
+    plan_id: str,
+    return_url: str = None
 ) -> Dict[str, Any]:
     """
-    Local wrapper to create a checkout session for a user using the Stripe payments module.
-    
-    Args:
-        user_id: The user's ID
-        plan_id: The plan ID or price ID
-        success_url: URL to redirect to on successful payment
-        cancel_url: URL to redirect to if payment is cancelled
-        
-    Returns:
-        Dict with checkout session information
+    Service wrapper to create a checkout session for a user using the Stripe payments module.
     """
     try:
         from app.subscription.payments.stripe_payments import create_checkout_session as stripe_create_checkout_session
-        return await stripe_create_checkout_session(user_id, email, name, plan_id)
+        return await stripe_create_checkout_session(user_id, email, name, plan_id, return_url=return_url)
     except Exception as e:
         log_and_raise(f"Failed to create checkout session for user {user_id}", exc=e)
 
@@ -328,57 +318,57 @@ async def report_usage(
 ) -> Dict[str, Any]:
     """
     Report usage for a user's subscription.
-    
-    Args:
-        user_id: The user's ID
-        quantity: The quantity to report
-        meter_name: The name of the meter to report usage for
-        timestamp: Optional timestamp for the usage
-        rate_limiter: Optional rate limiter instance
-        
-    Returns:
-        Dict with usage reporting information
+    - Only calls report_stripe_usage if overage, flag, and delta conditions are met.
     """
     try:
-        # If rate limiter is provided, check rate limit first
-        if rate_limiter:
-            rate_limit_key = f"{user_id}:{meter_name}"
-            is_allowed, retry_after, remaining = await rate_limiter.check_rate_limit(
-                rate_limit_key, route
-            )
-            
-            if not is_allowed:
-                return {
-                    "success": False,
-                    "error": f"Rate limit exceeded. Try again in {retry_after} seconds.",
-                    "retry_after": retry_after,
-                    "remaining": remaining
-                }
-            
-            # If using rate limiter, only report additional usage if quantity > 1
-            if quantity > 1:
-                additional_quantity = quantity - 1
-                await report_stripe_usage(user_id, meter_name, additional_quantity, timestamp)
-                
+        from app.convex_toolkit.api.stripe_convex_usage import get_last_reported_overage, set_last_reported_overage, get_usage_summary as convex_get_usage_summary
+        from app.convex_toolkit.api.stripe_convex import get_subscription_from_db
+        from app.subscription.utility.price_config import get_price_info
+        from fastapi import HTTPException
+        import time
+        # Usage logging is now handled by middleware; do not log usage here
+        now = timestamp or int(time.time())
+        # Get subscription data
+        subscription_data = await get_subscription_from_db(user_id)
+        if not subscription_data:
+            return {"success": False, "error": "No subscription found for this user"}
+        included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
+        usage_based_billing_enabled = subscription_data.get("usageBasedBillingEnabled", True)
+        if not included_requests:
+            plan_id = subscription_data.get("planId") or subscription_data.get("plan")
+            interval = subscription_data.get("interval") or "monthly"
+            try:
+                plan_info = get_price_info(plan_id.replace("monthly_", "").replace("yearly_", ""), interval.replace("ly", ""))
+                included_requests = plan_info["included_requests"]
+            except Exception:
+                included_requests = 0
+        # Fetch usage summary from Convex
+        usage_summary = await convex_get_usage_summary(user_id)
+        usage = usage_summary.get("total", 0)
+        overage = max(0, usage - included_requests)
+        last_reported = await get_last_reported_overage(user_id, meter_name)
+        delta = overage - (last_reported or 0)
+        # Only call Stripe if all conditions are met
+        if usage_based_billing_enabled and delta > 0:
+            result = await report_stripe_usage(user_id, meter_name, delta, timestamp)
+            if result.get("success"):
+                await set_last_reported_overage(user_id, meter_name, overage)
             return {
                 "success": True,
-                "message": f"Usage reported successfully: {quantity} units",
+                "message": f"Usage reported successfully: {quantity} units (overage: {delta})",
                 "quantity": quantity,
-                "remaining": remaining
+                "usage_record_id": result.get("usage_record_id"),
+                "overage": delta
             }
-        
-        # If no rate limiter, report usage directly
-        result = await report_stripe_usage(user_id, meter_name, quantity, timestamp)
-        
-        if not result.get("success"):
-            return result
-            
+        # Otherwise, just return success for logging usage
         return {
             "success": True,
-            "message": f"Usage reported successfully: {quantity} units",
+            "message": f"Usage reported successfully: {quantity} units (no overage)",
             "quantity": quantity,
-            "usage_record_id": result.get("usage_record_id")
+            "overage": 0
         }
+    except HTTPException as e:
+        raise e
     except Exception as e:
         log_and_raise(f"Failed to report usage for user {user_id}", exc=e)
 
@@ -419,61 +409,32 @@ async def check_rate_limit(user_id: str, rate_limiter, route: str = None) -> Dic
 async def create_customer_portal_session(user_id: str, email: str = None, return_url: Optional[str] = None) -> Dict[str, Any]:
     """
     Create a customer portal session for a user.
-    
-    Args:
-        user_id: The user's ID
-        email: The user's email (required if customer needs to be created)
-        return_url: URL to redirect to after the portal session
-        
-    Returns:
-        Dict with portal session information
     """
     if not user_id:
         logger.error("Cannot create portal session: user_id is empty")
         raise ValueError("User ID is required to create a portal session")
-        
+    if not email:
+        logger.error("Cannot create portal session: email is required if customer needs to be created")
+        raise ValueError("Email is required to create a customer portal session")
     try:
         logger.info(f"Creating portal session for user {user_id}")
-        
-        # Get the customer ID for the user from Convex directly
-        logger.info(f"Checking for existing Stripe customer for user {user_id}")
-        customer_id = await get_customer_id_from_db(user_id)
-        
-        # If no customer exists and email is provided, create one
-        if not customer_id:
-            if not email:
-                logger.error(f"No Stripe customer found for user {user_id} and no email provided to create one")
-                raise ValueError(f"No Stripe customer found for user {user_id} and no email provided to create one")
-                
-            logger.info(f"No existing customer found. Creating new Stripe customer for user {user_id} with email {email}")
-            # Create a new customer using the get_or_create_customer function (imported as create_stripe_customer)
-            customer_id = await create_stripe_customer(user_id, email)
-            
-            if not customer_id:
-                logger.error(f"Failed to create Stripe customer for user {user_id}")
-                raise ValueError(f"Failed to create Stripe customer for user {user_id}")
-                
-            logger.info(f"Successfully created Stripe customer {customer_id} for user {user_id}")
-        else:
-            logger.info(f"Found existing Stripe customer {customer_id} for user {user_id}")
-        
+        # Always get or create a valid Stripe customer
+        from app.subscription.customers.stripe_customers import get_or_create_customer
+        customer_id = await get_or_create_customer(user_id, email)
+        logger.info(f"Using Stripe customer {customer_id} for user {user_id}")
         # Set a default return URL if none is provided
         if not return_url:
-            return_url = "https://app.heycontent.ai/dashboard/settings/subscription"
+            return_url = f"{FRONTEND_URL.rstrip('/')}/settings"
             logger.info(f"Using default return URL: {return_url}")
         else:
             logger.info(f"Using provided return URL: {return_url}")
-        
         # Create the portal session
         logger.info(f"Creating Stripe portal session for customer {customer_id}")
         session = stripe.billing_portal.Session.create(
             customer=customer_id,
             return_url=return_url
         )
-        
         logger.info(f"Successfully created portal session {session.id} for user {user_id}")
-        
-        # Return the session URL and session ID
         return {
             "url": session.url,
             "session_id": session.id

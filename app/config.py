@@ -23,21 +23,6 @@ YOUTUBE_SCOPES = [
 
 # Stripe configuration
 STRIPE_API_KEY = os.getenv("STRIPE_API_KEY")
-SUBSCRIPTION_TIERS = {
-    "basic": {
-        "fast_requests": 2000,
-        "slow_requests": 10000,
-        "support_level": "basic",
-        "price": 10
-    },
-    "pro": {
-        "fast_requests": 5000,
-        "slow_requests": 25000,
-        "support_level": "priority",
-        "analytics": "advanced",
-        "price": 25
-    }
-}
 
 # Global backend URL
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")

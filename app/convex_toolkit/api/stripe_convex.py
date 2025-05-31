@@ -158,113 +158,50 @@ async def save_subscription_to_db(
         Dict with operation result
     """
     try:
-        # Validate required fields
-        required_fields = {
-            'user_id': user_id,
-            'stripe_subscription_id': stripe_subscription_id,
-            'stripe_customer_id': stripe_customer_id,
-            'status': status,
-            'current_period_end': current_period_end
-        }
-
-        missing_fields = [field for field, value in required_fields.items() if not value]
-        if missing_fields:
-            error_msg = f"Missing required fields: {', '.join(missing_fields)}"
+        # Validate plan_id against normalized planIds
+        known_normalized = [f"{interval}_{plan}" for plan, intervals in PRICE_CONFIG.items() for interval in intervals]
+        if plan_id not in known_normalized:
+            error_msg = f"Invalid plan_id: {plan_id}. Known normalized planIds: {known_normalized}"
             logger.error(error_msg)
             return {"success": False, "error": error_msg}
-            
-        # Validate plan_id against known plans
-        valid_plans = ['basic', 'pro']
-        if plan_id.lower() not in valid_plans:
-            logger.warning(f"Invalid plan ID: {plan_id}. Using 'basic' as default.")
-            plan_id = 'basic'
-            
-        # Normalize interval before validation
-        if interval == "monthly":
-            interval = "month"
-        elif interval == "yearly":
-            interval = "year"
+        normalized_plan = plan_id
 
-        # Validate interval
-        valid_intervals = ['month', 'year']
-        if interval not in valid_intervals:
-            logger.warning(f"Invalid interval: {interval}. Using 'month' as default.")
-            interval = 'month'
-
-        # Map plan_id and interval to the format expected by Convex schema
-        # The schema expects: monthly_basic, monthly_pro, yearly_basic, yearly_pro
-        normalized_plan = f"{interval}ly_{plan_id}"
-        
         # Validate status
         valid_statuses = ['active', 'past_due', 'canceled', 'incomplete', 'incomplete_expired', 'dev', 'tester', 'unpaid']
         if status not in valid_statuses:
             logger.warning(f"Invalid status: {status}. This may cause issues in the frontend.")
         
-        # Set appropriate price_id based on plan and interval if not provided
+        # Set appropriate price_id and metered_price_id based on normalized plan_id if not provided
         if not price_id:
             try:
-                # Get price info from centralized configuration
-                plan_parts = plan_id.lower(), interval
-                price_info = get_price_info(plan_parts[0], plan_parts[1])
-                
-                # Use the flat fee price ID as primary
+                plan_parts = plan_id.split('_', 1)
+                if len(plan_parts) != 2:
+                    raise ValueError(f"Invalid normalized plan_id: {plan_id}")
+                interval, plan = plan_parts
+                price_info = get_price_info(plan, interval)
                 price_id = price_info["flat_price_id"]
+                metered_price_id = price_info.get("metered_price_id")
                 logger.info(f"Using flat fee price ID for {normalized_plan}: {price_id}")
-                
-                # Get the metered price ID for overage billing
-                metered_price_id = price_info["metered_price_id"]
                 logger.info(f"Using metered price ID for {normalized_plan}: {metered_price_id}")
-                
             except ValueError as e:
                 logger.error(f"Invalid plan configuration: {e}")
-                # Fallback to hardcoded mapping for backward compatibility
-                price_mapping = {
-                    # Monthly plans - Flat fees (licensed usage)
-                    'monthly_basic': 'price_1RRehNQVZgE1OBX4CuwnDe5b',  # $10/month
-                    'monthly_pro': 'price_1RRerFQVZgE1OBX4wTnxSuhJ',    # $25/month
-                    # Yearly plans - Flat fees (licensed usage)
-                    'yearly_basic': 'price_1RReptQVZgE1OBX4YaL4kTBE',   # $100/year
-                    'yearly_pro': 'price_1RResKQVZgE1OBX4qM996Cpx',     # $249/year
-                    
-                    # Metered pricing IDs (for overage)
-                    'monthly_basic_metered': 'price_1RRehNQVZgE1OBX4AtIimVwD',  # $0.025/request
-                    'monthly_pro_metered': 'price_1RRerFQVZgE1OBX4z8AdUByq',    # $0.020/request
-                    'yearly_basic_metered': 'price_1RReqSQVZgE1OBX44UDlYf8a',   # $0.025/request
-                    'yearly_pro_metered': 'price_1RResKQVZgE1OBX4LmiS8Ras',     # $0.020/request
-                }
-                # Use the flat fee price ID as primary
-                price_id = price_mapping.get(normalized_plan, '')
-                logger.info(f"Using fallback flat fee price ID for {normalized_plan}: {price_id}")
-                
-                # Get the metered price ID for overage billing
-                metered_price_id = price_mapping.get(f"{normalized_plan}_metered", '')
-                logger.info(f"Using fallback metered price ID for {normalized_plan}: {metered_price_id}")
+                return {"success": False, "error": f"Invalid plan configuration: {e}"}
         else:
-            # If price_id is provided, try to determine metered price ID from config
             metered_price_id = None
             try:
-                plan_parts = plan_id.lower(), interval
-                price_info = get_price_info(plan_parts[0], plan_parts[1])
-                metered_price_id = price_info["metered_price_id"]
+                plan_parts = plan_id.split('_', 1)
+                if len(plan_parts) != 2:
+                    raise ValueError(f"Invalid normalized plan_id: {plan_id}")
+                interval, plan = plan_parts
+                price_info = get_price_info(plan, interval)
+                metered_price_id = price_info.get("metered_price_id")
                 logger.info(f"Found metered price ID from config: {metered_price_id}")
-            except ValueError:
-                # Fallback logic for metered price ID
-                if 'basic' in normalized_plan and 'monthly' in normalized_plan:
-                    metered_price_id = 'price_1RRehNQVZgE1OBX4AtIimVwD'
-                elif 'pro' in normalized_plan and 'monthly' in normalized_plan:
-                    metered_price_id = 'price_1RRerFQVZgE1OBX4z8AdUByq'
-                elif 'basic' in normalized_plan and 'yearly' in normalized_plan:
-                    metered_price_id = 'price_1RReqSQVZgE1OBX44UDlYf8a'
-                elif 'pro' in normalized_plan and 'yearly' in normalized_plan:
-                    metered_price_id = 'price_1RResKQVZgE1OBX4LmiS8Ras'
+            except ValueError as e:
+                logger.error(f"Invalid plan configuration for metered price: {e}")
+                return {"success": False, "error": f"Invalid plan configuration for metered price: {e}"}
 
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/subscription"
         
-        # Map Stripe status to Convex-allowed status
-        if status in ("incomplete", "incomplete_expired"):
-            logger.warning(f"Mapping Stripe status '{status}' to Convex status 'past_due'")
-            status = "past_due"
-
         # Validate and sanitize required fields for Convex
         if not user_id or not isinstance(user_id, str):
             logger.error(f"user_id is missing or not a string: {user_id}")
@@ -276,22 +213,22 @@ async def save_subscription_to_db(
             logger.error("priceId is missing or empty!")
             return {"success": False, "error": "priceId is required and must be non-empty"}
 
-        # IMPORTANT: Flatten the payload to match what Convex expects
-        # The Convex mutation expects top-level fields, not a nested subscription object
+        # Flatten the payload to match what Convex expects
         payload = {
             "userId": user_id,
             "stripeSubscriptionId": stripe_subscription_id,
             "stripeCustomerId": stripe_customer_id,
             "status": status,
-            "planId": normalized_plan,  # This is what Convex expects (basic_monthly, etc.)
+            "planId": normalized_plan,  # This is what Convex expects (monthly_pro, etc.)
+            "plan": normalized_plan,    # Add this line to match Convex schema
             "priceId": price_id,
+            "meteredPriceId": metered_price_id,  # Always include meteredPriceId
             "currentPeriodStart": current_period_start,
             "currentPeriodEnd": current_period_end,
             "cancelAtPeriodEnd": cancel_at_period_end,
             "includedRequests": included_requests
         }
-        logger.info(f"Payload to Convex: {json.dumps(payload)}")
-        
+
         # Add subscription_item_id if provided (for backward compatibility)
         if subscription_item_id:
             payload["subscriptionItemId"] = subscription_item_id
@@ -378,7 +315,13 @@ async def update_subscription_in_db(subscription_id: str, data: Dict[str, Any]) 
             "status": "status",
             "current_period_start": "currentPeriodStart",
             "current_period_end": "currentPeriodEnd",
-            "cancel_at_period_end": "cancelAtPeriodEnd"
+            "cancel_at_period_end": "cancelAtPeriodEnd",
+            "plan_id": "planId",
+            "interval": "interval",
+            "price_id": "priceId",
+            "included_requests": "includedRequests",
+            "subscription_item_id": "subscriptionItemId",
+            # Add more fields as needed
         }
         
         # Create the data payload that matches what the Convex mutation expects
@@ -392,9 +335,9 @@ async def update_subscription_in_db(subscription_id: str, data: Dict[str, Any]) 
         # Handle special case for status
         if "status" in data:
             payload["data"]["status"] = data["status"]
-            
-        # Always include timestamp for when this update was performed
-        payload["data"]["last_synced_at"] = int(datetime.now().timestamp())
+
+        # DO NOT include last_synced_at in the payload! Convex sets lastSyncedAt internally.
+        # (Removed: payload["data"]["last_synced_at"] = int(datetime.now().timestamp()))
         
         logger.info(f"Mapped fields to Convex format: {json.dumps(payload)}")
         logger.debug(f"Original data: {data}")

@@ -16,6 +16,7 @@ from app.convex_toolkit.api.stripe_convex import (
 import logging
 import time
 from typing import Dict, Any
+from app.subscription.utility.subscription_utils import resolve_user_id, save_or_update_subscription
 
 logger = logging.getLogger("stripe_webhooks")
 
@@ -44,7 +45,11 @@ async def handle_checkout_session_completed(event_data: Dict[str, Any]) -> Dict[
         current_period_end=subscription.current_period_end,
         cancel_at_period_end=subscription.cancel_at_period_end,
         plan_id=plan_id,
-        interval=interval
+        interval=interval,
+        price_id=price_id,
+        included_requests=100,
+        used_requests=0,
+        subscription_item_id=None
     )
     
     if not result.get("success"):
@@ -58,45 +63,19 @@ async def handle_subscription_updated(event_data: Dict[str, Any]) -> Dict[str, A
     """Handle customer.subscription.updated event"""
     subscription_id = event_data.id
     status = event_data.status
-    
-    user_id = await get_user_id_from_subscription(subscription_id)
+
+    # Always resolve user_id and use save_or_update_subscription for a full update
+    user_id, _ = await resolve_user_id(event_data)
     if not user_id:
         logger.error(f"No user found for subscription {subscription_id}")
         return {"status": "error", "message": "No user found for subscription"}
-    
-    # Check if this is a plan change by examining the items
-    items = event_data.items.data
-    if items and len(items) > 0:
-        price_id = items[0].price.id
-        plan_id, interval = get_plan_interval_from_price_id(price_id)
-        
-        # Update with new plan information
-        result = await update_subscription_in_db(
-            subscription_id=subscription_id,
-            data={
-                "status": status,
-                "current_period_start": event_data.current_period_start,
-                "current_period_end": event_data.current_period_end,
-                "cancel_at_period_end": event_data.cancel_at_period_end,
-                "plan_id": plan_id,
-                "interval": interval
-            }
-        )
-    else:
-        # Just update the subscription status
-        result = await update_subscription_in_db(
-            subscription_id=subscription_id,
-            data={
-                "status": status,
-                "current_period_start": event_data.current_period_start,
-                "current_period_end": event_data.current_period_end,
-                "cancel_at_period_end": event_data.cancel_at_period_end
-            }
-        )
-    
+
+    # Always perform a full update to Convex with all relevant fields
+    result = await save_or_update_subscription(user_id, event_data)
+
     if not result.get("success"):
         logger.warning(f"Failed to update subscription in Convex: {result.get('error')}")
-        
+
     logger.info(f"Subscription updated for user {user_id}, new status: {status}")
     return {"status": "success"}
 
