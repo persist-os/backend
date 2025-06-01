@@ -10,6 +10,7 @@ import logging
 from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete, markdown, platform_metadata
+from app.routes import smart_note_ideas
 
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
@@ -95,7 +96,7 @@ origins = [
     "content-backend-216038426364.us-central1.run.app",
     "https://backend.hicontent.co", "http://backend.hicontent.co", "backend.hicontent.co",
     # Allow all origins in development mode for easier testing
-    "*"
+    #"*"
 ]
 
 is_production = os.getenv("ENVIRONMENT", "development").lower() == "production"
@@ -157,6 +158,7 @@ async def health_check():
 # Main 
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
+app.include_router(smart_note_ideas.router, prefix="/api/v1", tags=["Smart Note Ideas"])
 
 # Utilities
 app.include_router(markdown.router, prefix="/api/v1", tags=["Markdown"])

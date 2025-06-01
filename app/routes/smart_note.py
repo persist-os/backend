@@ -277,3 +277,44 @@ async def delete_smart_note(note_id: str, key_data: Dict[str, Any] = Depends(ver
     # Assuming the Convex DELETE /api/notes/:noteId endpoint returns a success indicator
     # e.g., {"success": true, "data": {"deletedCount": 1}} or similar
     return {"success": True, "message": "Note deleted successfully", "data": delete_response.get("data")}
+
+@router.post("/generate-prompts", dependencies=[Depends(verify_api_key)])
+async def generate_prompts(request: Request, key_data: Dict[str, Any] = Depends(verify_api_key)):
+    body = await request.json()
+    note_id = body.get("noteId")
+    user_id = body.get("userId") or key_data.get("user_id")
+    platform = body.get("platform")
+    if not note_id or not user_id:
+        raise HTTPException(status_code=400, detail="Missing noteId or userId in request body")
+    # Fetch the note content
+    note_response = await get_note_by_id(note_id, user_id)
+    if not note_response.get("success") or not note_response.get("data"):
+        raise HTTPException(status_code=404, detail="Note not found or not accessible")
+    note_content = note_response.get("data", {}).get("content")
+    note_type = note_response.get("data", {}).get("type", "unknown")
+    content_category = note_response.get("data", {}).get("platform", platform or "unknown")
+    if not note_content:
+        raise HTTPException(status_code=404, detail="Note content is empty or missing")
+    # Use SmartNoteGemini to generate prompts
+    agent = SmartNoteGemini()
+    # Prepare the request for the agent
+    agent_request = agent.SmartNoteRequest(
+        content_note=note_content,
+        note_type=note_type,
+        content_category=content_category
+    )
+    ai_response = await agent.analyze_note_content(agent_request)
+    if not ai_response:
+        raise HTTPException(status_code=500, detail="AI did not return any prompts")
+    # Try to parse the response as a list of prompts
+    try:
+        # If the AI returns a JSON list, parse it
+        prompts = json.loads(ai_response)
+        if isinstance(prompts, dict) and "prompts" in prompts:
+            prompts = prompts["prompts"]
+        if not isinstance(prompts, list):
+            prompts = [str(prompts)]
+    except Exception:
+        # Fallback: split by newlines if not JSON
+        prompts = [line.strip() for line in ai_response.split("\n") if line.strip()]
+    return {"prompts": prompts}
