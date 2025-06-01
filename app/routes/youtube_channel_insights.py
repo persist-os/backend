@@ -11,9 +11,10 @@ from typing import Dict, Any, Optional, List
 from pydantic import BaseModel, Field
 from app.agents.youtube.batch_analysis import analyze_video_batch, format_insights_for_display
 from app.youtube_toolkit.channel import fetch_all_channel_videos
-from app.convex_toolkit.api.youtube_convex import get_youtube_token, get_video_analysis, store_video_analysis
+from app.convex_toolkit.api.youtube_convex import get_youtube_token, get_video_analysis, store_video_analysis, get_all_video_analyses
 from app.youtube_toolkit.credentials import rebuild_google_credentials
 import logging
+import json
 
 router = APIRouter(
     prefix="/youtube",
@@ -104,6 +105,30 @@ async def get_or_create_video_analysis(
         "statistics": video.get('statistics', {})
     }
 
+async def get_existing_analyses(user_id: str, max_videos: int) -> List[Dict[str, Any]]:
+    """
+    Get all existing video analyses for a user, limited by max_videos.
+    
+    Args:
+        user_id: The user's ID
+        max_videos: Maximum number of videos to return
+        
+    Returns:
+        List of video analyses
+    """
+    analyses = await get_all_video_analyses(user_id)
+    if not analyses:
+        return []
+    
+    # Sort by most recent first (assuming analyses have a timestamp)
+    sorted_analyses = sorted(
+        analyses,
+        key=lambda x: x.get('timestamp', 0),
+        reverse=True
+    )
+    
+    return sorted_analyses[:max_videos]
+
 @router.post("/channel-insights", response_model=Dict[str, Any])
 async def get_channel_insights(
     request: ChannelInsightsRequest,
@@ -141,59 +166,84 @@ async def get_channel_insights(
             'scope': token.get('scope')
         })
         
-        # Fetch all videos from the channel
-        logger.info(f"Fetching videos for user {request.user_id}")
-        videos = fetch_all_channel_videos(
-            credentials=credentials,
-            user_id=request.user_id,
-            max_results=request.max_videos,
-            include_captions=request.include_captions,
-            include_comments=request.include_comments
-        )
-        
-        if isinstance(videos, str) and videos.startswith("Error"):
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={"status": "error", "error": videos}
+        # First try to get videos from YouTube API
+        try:
+            logger.info(f"Fetching videos for user {request.user_id}")
+            videos = fetch_all_channel_videos(
+                credentials=credentials,
+                user_id=request.user_id,
+                max_results=request.max_videos,
+                include_captions=request.include_captions,
+                include_comments=request.include_comments
             )
-            
-        if not videos:
-            return JSONResponse(
-                status_code=status.HTTP_404_NOT_FOUND,
-                content={"status": "error", "error": "No videos found for this channel"}
-            )
-            
-        # Get or create analysis for each video
-        analyses = []
-        for video in videos:
-            try:
-                analysis = await get_or_create_video_analysis(
-                    user_id=request.user_id,
-                    video=video,
-                    force_refresh=request.force_refresh
-                )
-                if analysis:
-                    analyses.append(analysis)
-            except Exception as e:
-                logger.error(f"Error processing video {video.get('id', 'unknown')}: {str(e)}")
-                continue
+            if not videos:
+                raise HTTPException(status_code=404, detail="No videos found for this channel")
+        except Exception as e:
+            error_msg = str(e)
+            if "quotaExceeded" in error_msg:
+                logger.warning("YouTube API quota exceeded, falling back to existing analyses")
+                # Get existing analyses from Convex
+                existing_analyses = await get_existing_analyses(request.user_id, request.max_videos)
                 
-        if not analyses:
-            return JSONResponse(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"status": "error", "error": "Failed to analyze any videos"}
-            )
-            
-        # Run batch analysis on the video analyses
-        logger.info(f"Running batch analysis on {len(analyses)} videos")
-        insights = analyze_video_batch(analyses)
-        
-        # Format insights for display
-        formatted_insights = format_insights_for_display(insights)
-        
+                # Log the raw data from Convex
+                logger.info(f"Raw fallback analyses data from Convex: {json.dumps(existing_analyses, indent=2)}")
+                
+                if not existing_analyses:
+                    raise HTTPException(
+                        status_code=429,
+                        detail="YouTube API quota exceeded and no existing analyses found"
+                    )
+                
+                # Transform the analyses into the format expected by the channel analysis
+                videos = []
+                for analysis in existing_analyses:
+                    # Extract the analysis data from the cached structure
+                    analysis_data = analysis.get('analysis', {})
+                    ai_analysis = analysis_data.get('aiAnalysis', {})
+                    
+                    video_data = {
+                        "id": analysis["videoId"],
+                        "snippet": {
+                            "title": analysis.get("title", "Untitled Video"),
+                            "published_at": analysis.get("publishedAt", "")
+                        },
+                        "statistics": analysis.get("statistics", {}),
+                        "analysis": {
+                            "mainTopics": ai_analysis.get("mainTopics", []),
+                            "contentType": ai_analysis.get("contentType", ""),
+                            "engagementTriggers": ai_analysis.get("engagementTriggers", []),
+                            "performanceScore": ai_analysis.get("performanceScore", 0),
+                            "performanceScoreExplanation": ai_analysis.get("performanceScoreExplanation", ""),
+                            "audienceReaction": ai_analysis.get("audienceReaction", {}),
+                            "competitiveEdge": ai_analysis.get("competitiveEdge", {}),
+                            "narrativeAnalysis": ai_analysis.get("narrativeAnalysis", {}),
+                            "optimizationRecommendations": ai_analysis.get("optimizationRecommendations", {}),
+                            "suggestionsForNextVideos": ai_analysis.get("suggestionsForNextVideos", {})
+                        }
+                    }
+                    videos.append(video_data)
+                
+                # Log the transformed data before passing to analyze_video_batch
+                logger.info(f"Transformed fallback analyses data ready for batch analysis: {json.dumps(videos, indent=2)}")
+                
+                # Run batch analysis on existing analyses
+                insights = analyze_video_batch(videos)
+                
+                # Add a note about using existing analyses
+                insights["note"] = "Using existing analyses due to YouTube API quota limits"
+                
+                return {
+                    "status": "success",
+                    "data": insights
+                }
+            else:
+                raise HTTPException(status_code=500, detail=f"Error fetching YouTube videos: {error_msg}")
+
+        # If we got here, we have fresh videos from the API
+        insights = analyze_video_batch(videos)
         return {
             "status": "success",
-            "data": formatted_insights
+            "data": insights
         }
         
     except Exception as e:

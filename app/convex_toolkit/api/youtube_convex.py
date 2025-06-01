@@ -1,7 +1,7 @@
 import os
 import json
 import time
-from typing import Dict, Any
+from typing import Dict, Any, List
 from app.config import CONVEX_HTTP_URL
 from .base import format_api_response, call_convex_api
 import aiohttp
@@ -310,3 +310,32 @@ async def get_video_analysis(user_id: str, video_id: str) -> Dict[str, Any]:
     except Exception as e:
         logger.error(f"Error in get_video_analysis: {str(e)}")
         return None
+
+async def get_all_video_analyses(user_id: str) -> List[Dict[str, Any]]:
+    """
+    Get all video analyses for a user from Convex.
+    
+    Args:
+        user_id (str): The user's ID in our system
+        
+    Returns:
+        List[Dict[str, Any]]: List of video analyses
+    """
+    if not CONVEX_HTTP_URL:
+        return []
+
+    try:
+        # Use the correct endpoint path that matches the Convex query function name
+        path = f"/api/youtubeQueries/getVideoAnalyses"
+        args = {
+            "userId": user_id
+        }
+        response = await call_convex_api(path, method="POST", args=args)
+        
+        if response.get('success') and response.get('data'):
+            return response['data']
+        return []
+        
+    except Exception as e:
+        logger.error(f"Error fetching all video analyses: {str(e)}")
+        return []
