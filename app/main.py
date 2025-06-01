@@ -158,8 +158,8 @@ async def health_check():
 # --- Routers ---
 # Main 
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
-app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
-app.include_router(smart_note_ideas.router, prefix="/api/v1", tags=["Smart Note Ideas"])
+app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Notes"])
+app.include_router(smart_note_ideas.router, prefix="/api/v1", tags=["Smart Notes"])
 
 # Utilities
 app.include_router(markdown.router, prefix="/api/v1", tags=["Markdown"])

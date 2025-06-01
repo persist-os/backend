@@ -48,9 +48,18 @@ async def run_smart_note_agent(content: str) -> Dict[str, Any]:
         # If agent_content is a Pydantic model, convert to dict
         if hasattr(agent_content, 'model_dump'):
             agent_content = agent_content.model_dump()
-        # Filter out any extra fields before parsing
+        # Filter out any extra fields before parsing, skip non-serializable types
         allowed_fields = set(SmartNotesResponse.model_fields.keys())
-        filtered_result = {k: v for k, v in (agent_content.items() if isinstance(agent_content, dict) else {}) if k in allowed_fields}
+        filtered_result = {}
+        if isinstance(agent_content, dict):
+            for k, v in agent_content.items():
+                if k in allowed_fields:
+                    # Only include serializable values
+                    try:
+                        json.dumps(v)
+                        filtered_result[k] = v
+                    except Exception:
+                        filtered_result[k] = str(v)
         print(f"[runner] Filtered agent output: {repr(filtered_result)[:1000]}")
         try:
             parsed = SmartNotesResponse(**filtered_result)

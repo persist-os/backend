@@ -9,9 +9,10 @@ from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.models.smart_note import SmartNotesResponse
 from app.agents.smart_notes.utils import load_smart_note_prompts
 from app.agents.gemini_flash_utils import get_gemini_flash_client
+from app.utility.util_functions import load_prompts
 
 # Load prompt templates for agent description and instructions
-prompts = load_smart_note_prompts()
+prompts = load_prompts(type="smart_note_gemini")
 
 # Initialize Gemini client for Vertex AI
 client = get_gemini_flash_client()
