@@ -98,15 +98,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 return response
             return await call_next(request)
 
-        # --- ONLY APPLY USAGE/QUOTA/RATE LOGIC FOR METERED ROUTES ---
-        if not is_metered_route(path):
-            logger.info(f"[USAGE] Skipping ALL usage/rate/quota logic for non-metered path: {method} {path}")
-            return await call_next(request)
-
-        request_counters["total"] += 1
+        # --- AUTHENTICATION FOR ALL NON-PUBLIC ROUTES ---
         user_id = None
         try:
-            # Extract user ID using the auth service
             user_id = await auth_service.authenticate_request(request)
             if not user_id:
                 raise ValueError("Authentication service returned None user ID.")
@@ -114,7 +108,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         except Exception as auth_error:
             logger.warning(f"Authentication failed for {method} {path}: {auth_error}")
             request_counters["auth_failures"] += 1
-            # Let the auth dependency handle the response ideally, but provide fallback
             return JSONResponse(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 content={"error": "Authentication required", "detail": str(auth_error) or "Valid API key or token required.", "path": path},
@@ -124,18 +117,21 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # Attach user_id to request state for potential use in route handlers
         request.state.user_id = user_id
 
-        # Meter name extensibility: allow override via request.state.meter_name
+        # --- ONLY APPLY USAGE/QUOTA/RATE LOGIC FOR METERED ROUTES ---
+        if not is_metered_route(path):
+            logger.info(f"[USAGE] Skipping ALL usage/rate/quota logic for non-metered path: {method} {path}")
+            return await call_next(request)
+
+        # Metered route: apply quota, billing, rate limiting, etc.
+        request_counters["total"] += 1
         meter_name = getattr(request.state, "meter_name", "api_requests")
-
-        # Only report usage for metered routes
-        should_meter = is_metered_route(path)
-
-        # Get current date in YYYYMMDD format for daily rate limiting
+        should_meter = True
         today_date = datetime.utcnow().strftime("%Y%m%d")
         rate_limit_key = f"{user_id}:{today_date}"
 
-        # Unified usage tracking: rate limit, usage logging (Convex), all via Redis
-        is_allowed, retry_after, remaining = await self.track_and_log_usage(current_rate_limiter, user_id, rate_limit_key, request, meter_name, should_meter=should_meter)
+        is_allowed, retry_after, remaining = await self.track_and_log_usage(
+            current_rate_limiter, user_id, rate_limit_key, request, meter_name, should_meter=should_meter
+        )
 
         if not is_allowed:
             request_counters["blocked"] += 1
