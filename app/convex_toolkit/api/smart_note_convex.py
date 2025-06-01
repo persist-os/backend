@@ -33,6 +33,7 @@ async def create_analysis(note_id: str, platform: str, output: Optional[dict] = 
     
     try:
         response = await call_convex_api("api/analyses/create", method="POST", args=args)
+        # Response: { success, analysisId }
         return response
     except Exception as e:
         return format_api_response(False, error=f"Error creating analysis: {str(e)}")
@@ -59,6 +60,7 @@ async def update_note_with_analysis(note_id: str, analysis_id: str, user_id: str
     
     try:
         response = await call_convex_api(path, method="POST", args=args)
+        # Response: { success, data }
         return response
     except Exception as e:
         return format_api_response(False, error=f"Error linking analysis to note: {str(e)}")
@@ -83,7 +85,9 @@ async def get_note_by_id(note_id: str, user_id: str) -> Dict[str, Any]:
     args = {"userId": user_id}  # Pass userId as query parameter
     
     try:
-        return await call_convex_api(path, method="GET", args=args)
+        response = await call_convex_api(path, method="GET", args=args)
+        # Response: { success, note }
+        return response
     except Exception as e:
         return format_api_response(False, error=f"Error querying note: {str(e)}")
 
@@ -105,6 +109,7 @@ async def get_notes_by_user(user_id: str) -> Dict[str, Any]:
     path = f"api/users/{user_id}/notes"
     try:
         response = await call_convex_api(path, method="GET", args={})
+        # Response: { success, notes }
         return response
     except Exception as e:
         return format_api_response(False, error=f"Error querying notes: {str(e)}")
@@ -124,28 +129,25 @@ async def get_previous_analyses(note_id: str = None, user_id: str = None, platfo
     try:
         if note_id:
             if not is_valid_convex_id(note_id):
-                return []
+                return {}
             # Fetch analyses for this specific note
             path = f"api/notes/{note_id}/analyses"
             response = await call_convex_api(path, method="GET", args={})
-            if response.get("success") and response.get("data"):
-                analyses = response.get("data", {}).get("analyses", [])
-                return analyses if isinstance(analyses, list) else [analyses]
-            return []
+            # Response: { success, analyses }
+            return response
         elif user_id and platform:
             if not is_valid_convex_id(user_id, expected_length=20):
-                return []
+                return {}
             # Fetch recent analyses for this user and platform
             path = "api/analyses/by-user-platform"
             args = {"userId": user_id, "platform": platform, "limit": limit}
             response = await call_convex_api(path, method="GET", args=args)
-            if response.get("success") and response.get("data"):
-                return response["data"]
-            return []
+            # Response: { success, data }
+            return response
         else:
-            return []
+            return {}
     except Exception as e:
-        return []
+        return {}
 
 async def get_smart_note_analyses_by_user(user_id: str, limit: int = 5) -> list:
     """
@@ -163,11 +165,10 @@ async def get_smart_note_analyses_by_user(user_id: str, limit: int = 5) -> list:
         path = f"api/analyses/by-user/{user_id}"
         args = {"limit": limit}
         response = await call_convex_api(path, method="GET", args=args)
-        if response.get("success") and response.get("data"):
-            return response["data"]
-        return []
+        # Response: { success, data }
+        return response
     except Exception as e:
-        return []
+        return {}
 
 async def update_note(note_id: str, user_id: str, update_fields: dict) -> Dict[str, Any]:
     """
@@ -211,6 +212,8 @@ async def delete_note(note_id: str, user_id: str) -> Dict[str, Any]:
     Args:
         note_id: The note ID to delete
         user_id: User ID for authorization
+    
+    Response: { success, message }
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
@@ -249,6 +252,7 @@ async def get_analyses_by_note(note_id: str) -> Dict[str, Any]:
     path = f"api/notes/{note_id}/analyses"
     try:
         response = await call_convex_api(path, method="GET", args={})
+        # Response: { success, analyses }
         return response
     except Exception as e:
         return format_api_response(False, error=f"Error querying analyses: {str(e)}") 
