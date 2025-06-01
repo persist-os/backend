@@ -16,16 +16,22 @@ from app.utility import load_prompt
 # Initialize Gemini client
 client = get_gemini_flash_client()
 
-class VideoInsight(BaseModel):
-    insight: str = Field(..., description="The key insight discovered from the analysis")
-    explanation: str = Field(..., description="Detailed explanation of why this insight is important and how it can be applied")
+class InsightCardData(BaseModel):
+    """Data structure for insight cards in the UI."""
+    platform: str = Field(default="youtube", description="The platform this insight is for")
+    title: str = Field(..., description="The main title of the insight")
+    impact: str = Field(..., description="The impact level of the insight (e.g., 'Impact: high')")
+    highlightColor: str = Field(default="bg-heycontent-light-yellow", description="Background color for the insight card")
+    whyNow: List[str] = Field(..., description="List of reasons why this insight is relevant now")
+    actionSteps: List[str] = Field(..., description="List of actionable steps to implement the insight")
+    expectedOutcome: str = Field(..., description="The expected outcome of implementing the action steps")
+    outcomeColor: str = Field(default="bg-heycontent-light-green", description="Background color for the outcome section")
+    sourceDetails: List[str] = Field(..., description="List of details about the source of the insight")
+    relatedItems: List[Dict[str, str]] = Field(default=[], description="List of related items with labels and values")
 
 class BatchAnalysisResponse(BaseModel):
-    topic_performance: List[VideoInsight] = Field(..., description="Insights about how different topics perform")
-    content_optimization: List[VideoInsight] = Field(..., description="Insights about content optimization opportunities")
-    engagement_patterns: List[VideoInsight] = Field(..., description="Insights about engagement patterns and what drives success")
-    growth_opportunities: List[VideoInsight] = Field(..., description="Insights about potential growth opportunities")
-    best_practices: List[VideoInsight] = Field(..., description="Insights about best practices derived from successful videos")
+    """Response model for batch analysis containing insights in card format."""
+    insights: List[InsightCardData] = Field(..., description="List of insights formatted for the UI cards")
 
 def create_batch_analysis_agent() -> Agent:
     """
@@ -64,19 +70,19 @@ def analyze_video_batch(analyses: List[Dict[str, Any]]) -> BatchAnalysisResponse
         analyses: List of video analysis results
         
     Returns:
-        BatchAnalysisResponse containing insights across different categories
+        BatchAnalysisResponse containing insights formatted for UI cards
     """
     agent = create_batch_analysis_agent()
     
     # Run the agent with the analyses
     result = agent.run(
-        message=f"Analyze these video analyses and provide insights: {analyses}",
+        message=f"Analyze these video analyses and provide insights in the format of actionable cards: {analyses}",
         stream=False
     )
     
     return result.content if hasattr(result, 'content') else result
 
-def format_insights_for_display(insights: BatchAnalysisResponse) -> Dict[str, List[Dict[str, str]]]:
+def format_insights_for_display(insights: BatchAnalysisResponse) -> Dict[str, List[Dict[str, Any]]]:
     """
     Format insights for display in a user-friendly format.
     
@@ -84,27 +90,22 @@ def format_insights_for_display(insights: BatchAnalysisResponse) -> Dict[str, Li
         insights: BatchAnalysisResponse containing the insights
         
     Returns:
-        Dict containing formatted insights by category
+        Dict containing formatted insights ready for UI display
     """
     return {
-        "topic_performance": [
-            {"insight": i.insight, "explanation": i.explanation}
-            for i in insights.topic_performance
-        ],
-        "content_optimization": [
-            {"insight": i.insight, "explanation": i.explanation}
-            for i in insights.content_optimization
-        ],
-        "engagement_patterns": [
-            {"insight": i.insight, "explanation": i.explanation}
-            for i in insights.engagement_patterns
-        ],
-        "growth_opportunities": [
-            {"insight": i.insight, "explanation": i.explanation}
-            for i in insights.growth_opportunities
-        ],
-        "best_practices": [
-            {"insight": i.insight, "explanation": i.explanation}
-            for i in insights.best_practices
+        "insights": [
+            {
+                "platform": insight.platform,
+                "title": insight.title,
+                "impact": insight.impact,
+                "highlightColor": insight.highlightColor,
+                "whyNow": insight.whyNow,
+                "actionSteps": insight.actionSteps,
+                "expectedOutcome": insight.expectedOutcome,
+                "outcomeColor": insight.outcomeColor,
+                "sourceDetails": insight.sourceDetails,
+                "relatedItems": insight.relatedItems
+            }
+            for insight in insights.insights
         ]
     } 
