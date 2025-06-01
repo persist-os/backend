@@ -1,8 +1,7 @@
 from fastapi import APIRouter, HTTPException, Body, Depends, Request, status
 from typing import List, Dict, Any
 from app.convex_toolkit.api.smart_note_convex import get_notes_by_user, get_smart_note_analyses_by_user
-from app.agents.smart_note_gemini import SmartNoteGemini
-from app.routes.smart_note import verify_api_key  # Reuse the dependency
+
 
 router = APIRouter(prefix="/smart-note/ideas", tags=["Smart Note Ideas"])
 
@@ -19,21 +18,61 @@ def summarize_notes(notes):
         return "No raw notes found."
     return "\n".join([f"- {n.get('content', '')}" for n in notes])
 
+def unwrap_convex_data(response, key=None):
+    """Utility function to handle unwrapping potentially nested data in Convex responses."""
+    if not response or not isinstance(response, dict):
+        return []
+        
+    # If key is specified, try to get that specific key
+    if key and key in response:
+        data = response[key]
+    else:
+        # Otherwise, try to get data from the common patterns
+        data = response.get("data")
+        
+    # Unwrap if double-wrapped (common in Convex responses)
+    if isinstance(data, dict) and "data" in data:
+        data = data["data"]
+        
+    # If still looking for a specific key and it's in the unwrapped data
+    if key and isinstance(data, dict) and key in data:
+        return data[key]
+        
+    return data or []
+
 @router.post("/")
-async def generate_hybrid_ideas(request: Request, key_data: Dict[str, Any] = Depends(verify_api_key)) -> Dict[str, Any]:
+async def generate_hybrid_ideas(request: Request) -> Dict[str, Any]:
     body = await request.json()
-    user_id = key_data.get("user_id")
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
     platform = body.get("platform")
     limit = body.get("limit", 5)
     if not platform:
         raise HTTPException(status_code=400, detail="Platform is required")
     # Fetch and filter notes
     notes_response = await get_notes_by_user(user_id)
-    notes = notes_response.get("data", {}).get("notes", [])
+    if not notes_response.get("success"):
+        raise HTTPException(status_code=404, detail=f"Failed to fetch notes: {notes_response.get('message')}")
+    
+    # Properly unwrap the notes data which might be nested
+    notes = unwrap_convex_data(notes_response, "notes")
+    if not isinstance(notes, list):
+        notes = []
+    
     notes_for_platform = [n for n in notes if n.get("platform") == platform]
     notes_summary = summarize_notes(notes_for_platform)
+    
     # Fetch analyses  
-    analyses = await get_smart_note_analyses_by_user(user_id, limit)
+    analyses_response = await get_smart_note_analyses_by_user(user_id, limit)
+    if not analyses_response.get("success"):
+        raise HTTPException(status_code=404, detail=f"Failed to fetch analyses: {analyses_response.get('message')}")
+    
+    # Properly unwrap analyses data - may be in 'data' or directly in response
+    analyses = unwrap_convex_data(analyses_response)
+    if not isinstance(analyses, list):
+        analyses = []
+        
     analyses_for_platform = [a for a in analyses if a.get("platform") == platform]
     analyses_summary = summarize_smartnote_analyses(analyses_for_platform)
     # Build prompt based on both notes and analyses
@@ -50,9 +89,11 @@ async def generate_hybrid_ideas(request: Request, key_data: Dict[str, Any] = Dep
     return {"ideas": ideas}
 
 @router.post("/execute")
-async def execute_smartnote_idea(request: Request, key_data: Dict[str, Any] = Depends(verify_api_key)) -> Dict[str, Any]:
+async def execute_smartnote_idea(request: Request) -> Dict[str, Any]:
     body = await request.json()
-    user_id = key_data.get("user_id")
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
     idea = body.get("idea")
     note = body.get("note")
     context = body.get("context")

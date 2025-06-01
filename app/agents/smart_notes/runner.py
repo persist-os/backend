@@ -5,34 +5,79 @@ Coordinates the full analysis workflow, including data fetching, agent execution
 """
 import time
 import json
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from app.agents.smart_notes.agent import smart_note_agent
-from app.models.smart_note import SmartNoteResponse
+from app.models.smart_note import SmartNotesResponse
 
-def run_smart_note_agent(user_id: str, smart_note_id: str) -> Dict[str, Any]:
+async def run_smart_note_agent(content: str) -> Dict[str, Any]:
     """
-    Runs the complete Smart Note agent analysis pipeline for a given user and smart note.
-
-    Args:
-        user_id (str): The user requesting the analysis.
-        smart_note_id (str): The ID of the smart note to analyze.
-
-    Returns:
-        Dict[str, Any]:
-            - On success: The structured analysis result as a dictionary.
-            - On failure: A dictionary with error details and context.
-
+    Stateless Smart Note agent runner: run the agent on provided note content only.
     All errors are caught and reported in the returned dictionary. No exceptions are propagated.
     """
-    start_time = time.time()
+    from app.models.smart_note import SmartNotesResponse
+    import logging
+    import traceback
+    if not content:
+        return {
+            "success": False,
+            "error": "Note content is empty; cannot analyze."
+        }
     try:
-        analysis_result = smart_note_agent.run(smart_note_id, stream=False)
-        # Note: Analysis storage functionality is not available via current API endpoints
+        print(f"[runner] Passing note content to agent: {content[:100]}...")
+        # Print the expected schema for Gemini
+        print("[runner] SmartNotesResponse schema:")
+        print(SmartNotesResponse.model_json_schema())
+        # Print the prompt that will be sent to Gemini
+        print(f"[runner] Agent prompt (truncated): {content[:500]}")
+        try:
+            raw_result = smart_note_agent.run(content, stream=False)
+        except Exception as model_exc:
+            print("[runner] Exception during Gemini agent run:")
+            traceback.print_exc()
+            return {
+                "success": False,
+                "error": f"Gemini agent invocation error: {str(model_exc)}",
+                "trace": traceback.format_exc()
+            }
+        print(f"[runner] Raw agent output: {repr(raw_result)[:1000]}")
+        # If output is RunResponse, extract .content
+        if hasattr(raw_result, 'content'):
+            agent_content = raw_result.content
+        else:
+            agent_content = raw_result
+        # If agent_content is a Pydantic model, convert to dict
+        if hasattr(agent_content, 'model_dump'):
+            agent_content = agent_content.model_dump()
+        # Filter out any extra fields before parsing
+        allowed_fields = set(SmartNotesResponse.model_fields.keys())
+        filtered_result = {k: v for k, v in (agent_content.items() if isinstance(agent_content, dict) else {}) if k in allowed_fields}
+        print(f"[runner] Filtered agent output: {repr(filtered_result)[:1000]}")
+        try:
+            parsed = SmartNotesResponse(**filtered_result)
+        except Exception as parse_error:
+            print("[runner] Failed to parse agent output into SmartNotesResponse:")
+            traceback.print_exc()
+            # Fallback: if filtered_result is not serializable, return as string
+            safe_filtered = filtered_result
+            if not isinstance(filtered_result, dict):
+                safe_filtered = str(filtered_result)
+            return {
+                "success": False,
+                "error": f"Agent output did not match schema: {str(parse_error)}",
+                "raw": str(raw_result),
+                "filtered": safe_filtered,
+                "trace": traceback.format_exc()
+            }
         return {
             "success": True,
-            "data": analysis_result,
-            "message": "Analysis completed successfully. Note: Storage functionality is not available."
+            "data": parsed.model_dump()
         }
     except Exception as agent_error:
-        return {"error": f"Agent execution/parsing failed: {str(agent_error)}"}
-        
+        print("[runner] Agent error during execution:")
+        traceback.print_exc()
+        return {
+            "success": False,
+            "error": f"Agent error: {str(agent_error)}",
+            "trace": traceback.format_exc()
+        }
+    

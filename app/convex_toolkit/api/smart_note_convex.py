@@ -1,6 +1,25 @@
 import time
 from typing import Dict, Any, Optional, List
 from .base import call_convex_api, format_api_response
+
+async def create_note(payload: dict) -> dict:
+    """
+    Create a new SmartNote in Convex.
+    Corresponds to: POST /api/notes
+    Args:
+        payload: Dictionary of fields for the new note (must include userId, content, platform, etc.)
+    Returns:
+        Convex API response with success flag and created note data.
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+    try:
+        response = await call_convex_api("api/notes", method="POST", args=payload)
+        # Response: { success, data }
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error creating note: {str(e)}")
+
 import os
 
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")

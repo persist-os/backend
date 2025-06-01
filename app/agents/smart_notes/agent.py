@@ -6,7 +6,7 @@ Sets up the Smart Note analysis agent using the Gemini model. Loads prompts, ini
 from agno.agent import Agent
 from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
-from app.models.smart_note import SmartNoteResponse
+from app.models.smart_note import SmartNotesResponse
 from app.agents.smart_notes.utils import load_smart_note_prompts
 from app.agents.gemini_flash_utils import get_gemini_flash_client
 
@@ -29,8 +29,10 @@ smart_note_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client
     ),
-    response_model=SmartNoteResponse,
+    response_model=SmartNotesResponse,
+    parse_response=True,
     description=prompts["description"],
     instructions=prompts["instructions"],
-    add_datetime_to_instructions=True
+    add_datetime_to_instructions=True,
+    debug_mode=True
 )
