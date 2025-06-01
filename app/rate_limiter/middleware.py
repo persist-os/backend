@@ -14,6 +14,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from .core import RateLimiter, create_rate_limiter, InMemoryRateLimitStrategy
 from .redis_client import get_redis_client, execute_with_retry
 from app.auth.auth_service import auth_service
+from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
+import uuid
 
 logger = logging.getLogger("rate_limiter")
 
@@ -21,7 +23,7 @@ logger = logging.getLogger("rate_limiter")
 request_counters = {"total": 0, "allowed": 0, "blocked": 0, "errors": 0, "auth_failures": 0}
 
 # Global rate limiter instance - initialized with default in-memory
-_rate_limiter: Optional[RateLimiter] = None
+_rate_limiter: Optional[RateLimiter] = RateLimiter(InMemoryRateLimitStrategy())
 _redis_client: Optional[redis.Redis] = None
 
 # Constants
@@ -40,14 +42,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app: FastAPI):
         super().__init__(app)
         # Note: Rate limiter and Redis client will be initialized during startup
-        # We don't set them here as they may not be available yet
-        asyncio.create_task(self._start_telemetry_reporter())
+        # Telemetry reporter will be started in the FastAPI startup event
 
     async def dispatch(self, request: Request, call_next) -> Response:
+        # Store request on self for _is_public_path to access
+        self.request = request
+        logger.info(f"[USAGE] RateLimitMiddleware dispatch called for {request.method} {request.url.path}")
+        logger.info(f"[USAGE] Using rate limiter: {type(_rate_limiter).__name__}")
         # Use the globally configured rate limiter, which will be set during startup
         current_rate_limiter = _rate_limiter
         if not current_rate_limiter:
-            # This will happen until startup is complete
             logger.debug("Rate limiter not initialized yet. Allowing request.")
             return await call_next(request)
 
@@ -55,23 +59,24 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         method = request.method
 
         if self._is_public_path(path):
-            logger.debug(f"Skipping rate limit for public path: {method} {path}")
+            logger.info(f"[USAGE] Skipping rate limit for public path: {method} {path}")
+            # For OPTIONS requests, add CORS headers
+            if method == "OPTIONS":
+                response = Response(status_code=204)
+                response.headers["Access-Control-Allow-Origin"] = "*"
+                response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+                response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+                return response
             return await call_next(request)
 
         request_counters["total"] += 1
         user_id = None
         try:
             # Extract user ID using the auth service
-            # The auth_service.authenticate_request internally:
-            # 1. Gets API key from request header
-            # 2. Hashes the API key
-            # 3. Looks up the hashed key in Convex
-            # 4. Retrieves the associated user_id
-            # This ensures we rate limit by user identity, not by API key
             user_id = await auth_service.authenticate_request(request)
             if not user_id:
                 raise ValueError("Authentication service returned None user ID.")
-            logger.debug(f"Authenticated user ID: {user_id} for {method} {path}")
+            logger.info(f"[USAGE] Authenticated user ID: {user_id} for {method} {path}")
         except Exception as auth_error:
             logger.warning(f"Authentication failed for {method} {path}: {auth_error}")
             request_counters["auth_failures"] += 1
@@ -85,29 +90,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # Attach user_id to request state for potential use in route handlers
         request.state.user_id = user_id
 
+        # Meter name extensibility: allow override via request.state.meter_name
+        meter_name = getattr(request.state, "meter_name", "api_requests")
+
         # Get current date in YYYYMMDD format for daily rate limiting
         today_date = datetime.utcnow().strftime("%Y%m%d")
-        
-        # Use user_id and date for rate limiting to enforce daily user limits
-        # Format: ratelimit:{user_id}:{date}
         rate_limit_key = f"{user_id}:{today_date}"
 
-        try:
-            # Check rate limit using the configured strategy and the user-date composite key
-            # This ensures all API keys for the same user contribute to the same rate limit counter
-            is_allowed, retry_after, remaining = await current_rate_limiter.check_rate_limit(rate_limit_key, path)
-        except Exception as limiter_error:
-            # This catches errors from RateLimiter.check_rate_limit itself (which already logs strategy errors)
-            logger.error(f"RateLimiter check failed for user {user_id}, path {path}. Allowing request (fail-open). Error: {limiter_error}")
-            request_counters["errors"] += 1
-            # Fail open: Allow the request but use default headers indicating potential issue
-            response = await call_next(request)
-            response.headers.update({
-                "X-RateLimit-Limit": str(current_rate_limiter.requests_per_window),
-                "X-RateLimit-Remaining": "0", # Indicate potential issue
-                "X-RateLimit-Reset": str(int(time.time() + current_rate_limiter.window_minutes * 60))
-            })
-            return response
+        # Unified usage tracking: rate limit, usage logging (Convex), all via Redis
+        is_allowed, retry_after, remaining = await self.track_and_log_usage(current_rate_limiter, user_id, rate_limit_key, request, meter_name)
 
         if not is_allowed:
             request_counters["blocked"] += 1
@@ -135,8 +126,39 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         })
         return response
 
+    async def track_and_log_usage(self, rate_limiter, user_id, rate_limit_key, request, meter_name):
+        """
+        Centralized usage tracker. Increments rate limit, logs usage to Convex, returns (is_allowed, retry_after, remaining).
+        """
+        is_allowed, retry_after, remaining = await rate_limiter.check_rate_limit(rate_limit_key, request.url.path)
+        if is_allowed:
+            try:
+                import httpx
+                from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
+                request_id = str(uuid.uuid4())
+                now = int(datetime.utcnow().timestamp())
+                async with httpx.AsyncClient() as client:
+                    result = await log_usage_event(
+                        user_id=user_id,
+                        timestamp=now,
+                        model=meter_name,
+                        status="success",
+                        qty=1,
+                        client=client,
+                        request_id=request_id
+                    )
+                    if not result.get("success", True):
+                        logger.error(f"Convex usage log failed: {result}")
+            except Exception as e:
+                logger.error(f"Usage logging error: {e}")
+        return is_allowed, retry_after, remaining
+
     def _is_public_path(self, path: str) -> bool:
         """Checks if the path is considered public (no auth/rate limiting needed)."""
+        # Allow all OPTIONS requests for CORS preflight
+        if hasattr(self, 'request') and self.request.method == "OPTIONS":
+            return True
+
         # Updated list of common public paths
         public_prefixes = [
             "/docs",
@@ -152,6 +174,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/youtube/full-profile-collect",
             "/gmail/full-profile-collect",
             "/gmail/oauth/callback",
+            "/api/v1/subscription",
+            "/subscription",
+            "/api/v1/subscription/webhook",
+            "/.well-known/appspecific/com.chrome.devtools.json",
         ]
 
         # Allow API key creation without authentication
@@ -230,50 +256,136 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         except Exception as e:
             logger.error(f"Failed to log rate limit violation to Redis for user {user_id}: {e}")
 
+# --- Unified usage tracking function ---
+from app.subscription.usage.stripe_usage import report_usage
+from app.rate_limiter.batch_sync import batch_sync_worker
+
+async def track_usage(rate_limiter, user_id: str, route: str, meter_name: str = "api_requests"):
+    """
+    Unified rate limit + billing tracker. Increments Redis, triggers Stripe usage (non-blocking), returns (is_allowed, retry_after, remaining).
+    
+    Args:
+        rate_limiter: The rate limiter instance to use
+        user_id: The ID of the user to track usage for
+        route: The API route being accessed
+        meter_name: The name of the meter to track usage against (default: "api_requests")
+        
+    Returns:
+        Tuple[bool, int, int]: (is_allowed, retry_after_seconds, remaining_requests)
+    """
+    # Use the current date for daily rate limiting
+    today_date = datetime.utcnow().strftime("%Y%m%d")
+    rate_limit_key = f"{user_id}:{today_date}"
+    # 1. Check/increment rate limit in Redis
+    is_allowed, retry_after, remaining = await rate_limiter.check_rate_limit(rate_limit_key, route)
+    # 2. Fire-and-forget Stripe usage reporting if allowed
+    if is_allowed:
+        try:
+            asyncio.create_task(report_usage(user_id, meter_name, 1))
+        except Exception as e:
+            logger.error(f"Stripe usage reporting error (non-blocking): {e}")
+    return is_allowed, retry_after, remaining
+
+
 def configure_rate_limiter(app: FastAPI):
     """Configures rate limiting middleware and initializes resources on startup/shutdown."""
-    
+    global _redis_client
+    from app.rate_limiter.batch_sync import batch_sync_worker
+    import asyncio
     # Add the middleware BEFORE the startup event
     app.add_middleware(RateLimitMiddleware)
     logger.info("Rate limiter middleware added successfully.")
 
+    # Batch sync shutdown event
+    batch_shutdown_event = asyncio.Event()
+    batch_worker_task = None
+
     @app.on_event("startup")
     async def startup_event():
-        """Initialize Redis client and rate limiter strategy on application startup."""
+        """Initialize Redis client, rate limiter strategy, and telemetry reporter on application startup."""
         global _rate_limiter, _redis_client
         logger.info("Rate limiter startup sequence initiated.")
-        
         # Always ensure a default rate limiter is set immediately
         _rate_limiter = RateLimiter(InMemoryRateLimitStrategy())
         logger.info("Default in-memory rate limiter initialized as fallback.")
         
+        # Start the telemetry reporter in a background task
+        # We don't need to access the middleware instance directly
+        async def telemetry_reporter():
+            while True:
+                try:
+                    # Report telemetry every 60 seconds
+                    await asyncio.sleep(60)
+                    if _redis_client:
+                        # Report Redis metrics if available
+                        try:
+                            await _redis_client.ping()
+                            logger.debug("Redis connection is healthy")
+                        except Exception as e:
+                            logger.warning(f"Redis ping failed: {str(e)}")
+                except asyncio.CancelledError:
+                    logger.info("Telemetry reporter shutting down...")
+                    break
+                except Exception as e:
+                    logger.error(f"Error in telemetry reporter: {str(e)}")
+                    await asyncio.sleep(5)  # Prevent tight loop on errors
+        
+        # Start the telemetry reporter
+        app.state.telemetry_task = asyncio.create_task(telemetry_reporter())
+        logger.info("Telemetry reporter started.")
         try:
             # Attempt to get Redis client with timeout
             try:
                 redis_client_task = get_redis_client()
                 _redis_client = await asyncio.wait_for(redis_client_task, timeout=5.0)
-                
                 if _redis_client:
                     # Create the Redis-based rate limiter 
                     redis_rate_limiter = await create_rate_limiter(_redis_client)
                     # Only replace the default if Redis connection succeeded
                     _rate_limiter = redis_rate_limiter
                     logger.info("Redis-based rate limiter initialized successfully.")
+                    # Start batch sync worker for Redis ➜ Convex
+                    nonlocal batch_worker_task
+                    batch_worker_task = asyncio.create_task(batch_sync_worker(_redis_client, batch_shutdown_event))
+                    logger.info("Batch sync worker started.")
                 else:
                     logger.warning("Redis client not available. Using default in-memory rate limiter.")
             except asyncio.TimeoutError:
                 logger.error("Timeout connecting to Redis during startup. Using default in-memory rate limiter.")
             except Exception as redis_error:
                 logger.error(f"Redis connection failed during startup: {redis_error}. Using default in-memory rate limiter.")
-                
         except Exception as e:
             logger.error(f"Error during rate limiter startup: {e}. Using default in-memory rate limiter.")
 
     @app.on_event("shutdown")
     async def shutdown_event():
-        """Cleanly close Redis and Convex connections on application shutdown."""
+        """Cleanly close Redis, Convex connections, and telemetry reporter on application shutdown."""
         logger.info("Rate limiter shutdown sequence initiated.")
         
+        # Cancel telemetry task if it exists
+        if hasattr(app.state, 'telemetry_task'):
+            try:
+                app.state.telemetry_task.cancel()
+                await asyncio.wait_for(app.state.telemetry_task, timeout=2.0)
+                logger.info("Telemetry reporter shut down successfully.")
+            except asyncio.CancelledError:
+                pass
+            except asyncio.TimeoutError:
+                logger.warning("Timeout while waiting for telemetry reporter to shut down.")
+            except Exception as e:
+                logger.error(f"Error shutting down telemetry reporter: {e}")
+        
+        # Signal batch sync worker to shut down
+        batch_shutdown_event.set()
+        if batch_worker_task:
+            try:
+                await asyncio.wait_for(batch_worker_task, timeout=5.0)
+                logger.info("Batch sync worker shut down successfully.")
+            except asyncio.TimeoutError:
+                logger.warning("Timeout while shutting down batch sync worker.")
+            except Exception as e:
+                logger.error(f"Error shutting down batch sync worker: {e}")
+                
         # Close Redis client if it exists
         try:
             from app.rate_limiter.redis_client import close_redis_client
@@ -284,15 +396,4 @@ def configure_rate_limiter(app: FastAPI):
         except Exception as e:
             logger.error(f"Error closing Redis client: {e}")
             
-        # Close Convex HTTP client if using ConvexRateLimitStrategy
-        if _rate_limiter and hasattr(_rate_limiter.strategy, "cleanup"):
-            try:
-                logger.info("Closing Convex rate limiter HTTP client...")
-                await asyncio.wait_for(_rate_limiter.strategy.cleanup(), timeout=3.0)
-                logger.info("Convex HTTP client closed successfully.")
-            except asyncio.TimeoutError:
-                logger.warning("Timeout while closing Convex HTTP client during shutdown.")
-            except Exception as e:
-                logger.error(f"Error closing Convex HTTP client: {e}")
-        
         logger.info("Rate limiter shutdown complete.")

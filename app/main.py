@@ -8,8 +8,11 @@ import os
 import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete, markdown
+from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
+from contextlib import asynccontextmanager
+import httpx
 
 # Configure logging at the start
 logging.basicConfig(
@@ -56,6 +59,11 @@ handler.setFormatter(formatter)
 logging.getLogger().addHandler(handler)
 
 # --- FastAPI Initialization ---
+async def lifespan(app: FastAPI):
+    app.state.async_client = httpx.AsyncClient(timeout=30.0)
+    yield
+    await app.state.async_client.aclose()
+
 app = FastAPI(
     title="Content Backend",
     description="AI-powered content creation and optimization platform",
@@ -64,7 +72,8 @@ app = FastAPI(
     redoc_url="/redoc",
     openapi_url="/openapi.json",
     dependencies=[Depends(get_api_key_or_token)],
-    swagger_ui_parameters={"persistAuthorization": True}
+    swagger_ui_parameters={"persistAuthorization": True},
+    lifespan=lifespan
 )
 
 # Custom OpenAPI schema with security settings
@@ -82,7 +91,9 @@ origins = [
     "https://content-backend-216038426364.us-central1.run.app",
     "http://content-backend-216038426364.us-central1.run.app",
     "content-backend-216038426364.us-central1.run.app",
-    "https://backend.hicontent.co", "http://backend.hicontent.co", "backend.hicontent.co"
+    "https://backend.hicontent.co", "http://backend.hicontent.co", "backend.hicontent.co",
+    # Allow all origins in development mode for easier testing
+    "*"
 ]
 
 is_production = os.getenv("ENVIRONMENT", "development").lower() == "production"
@@ -145,6 +156,9 @@ async def health_check():
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(smart_note.router, prefix="/api/v1", tags=["Smart Note"])
 
+# Utilities
+app.include_router(markdown.router, prefix="/api/v1", tags=["Markdown"])
+
 # Social media
 app.include_router(instagram.router)
 app.include_router(instagram_analysis.router, prefix="/api/v1", tags=["Instagram"])
@@ -161,3 +175,6 @@ app.include_router(gmail_oauth_callback.router)
 
 # API
 app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
+
+# Subscription
+app.include_router(subscription_endpoints.router, prefix="/api/v1", tags=["Subscription"])

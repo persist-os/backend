@@ -259,7 +259,7 @@ async def create_rate_limiter(redis_client: Optional[redis.Redis] = None) -> Rat
 
     # Import here to avoid circular imports
     from app.config import CONVEX_HTTP_URL, IS_CLOUD_RUN
-    from .convex_strategy import ConvexRateLimitStrategy
+    from app.rate_limiter.convex_fallback import ConvexRateLimitStrategy
     
     strategy: RateLimitStrategy
     
