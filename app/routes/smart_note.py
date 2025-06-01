@@ -1,32 +1,40 @@
 from fastapi import APIRouter, HTTPException, Depends, Request, status
 from typing import Dict, Any, Optional
 from pydantic import BaseModel, Field
-from app.agents.smart_note_gemini import SmartNoteGemini
-from app.convex_toolkit.api.smart_note_convex import create_note, get_note_by_id, get_notes_by_user, get_previous_analyses, get_analysis_by_note, update_note, delete_note
+from app.agents.smart_notes.runner import run_smart_note_agent
+from app.convex_toolkit.api.smart_note_convex import (
+    get_note_by_id, get_notes_by_user, get_analyses_by_note, 
+    update_note, delete_note, create_analysis, update_note_with_analysis, 
+    get_previous_analyses
+)
 from app.utility.util_functions import load_prompt
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from app.auth.api_keys.validation_utility import validate_api_key_with_cache
+
 import json
 import html
 
-router = APIRouter(
-    prefix="/smart-note",
-    tags=["Smart Note"],
-    responses={404: {"description": "Not found"}},
-)
+import logging
+logger = logging.getLogger("smart_note")
+
+from pydantic import BaseModel, Extra, ValidationError
+
+class SmartNoteUpdateModel(BaseModel, extra=Extra.allow):
+    content: str | None = None
+    platform: str | None = None
+    type: str | None = None
+    templateInput: dict | None = None
+    analysisId: str | None = None
+    # Accept any extra fields, but only update allowed fields
 
 class SmartNoteRequest(BaseModel):
-    userId: str = Field(..., description="User ID for the note owner")
     content: str = Field(..., description="The note content")
     platform: str = Field(..., description="Platform (e.g., 'web', 'instagram')")
-    createdAt: int = Field(..., description="Timestamp in ms since epoch")
     type: Optional[str] = Field(None, description="Type of the note (e.g., 'brainstorm')")
     templateInput: Optional[Dict[str, Any]] = Field(None, description="Optional template input")
     analysisId: Optional[str] = Field(None, description="Optional analysis ID")
 
     model_config = {
         "json_schema_extra": {
-            "required": ["userId", "content", "platform", "createdAt"],
+            "required": ["content", "platform"],
             "additionalProperties": False
         }
     }
@@ -34,7 +42,6 @@ class SmartNoteRequest(BaseModel):
 class SmartNoteAnalyzeRequest(BaseModel):
     noteId: str = Field(..., description="ID of the note to analyze")
     platform: str = Field(..., description="Platform (e.g., 'web', 'instagram')")
-    userId: Optional[str] = Field(None, description="User ID for personalization")
     templateInput: Optional[Dict[str, Any]] = Field(None, description="Optional template input")
 
     model_config = {
@@ -44,199 +51,192 @@ class SmartNoteAnalyzeRequest(BaseModel):
         }
     }
 
-security = HTTPBearer(auto_error=False)
+router = APIRouter(
+    prefix="/smart-note",
+    tags=["Smart Notes"],
+    responses={404: {"description": "Not found"}},
+)
 
-async def verify_api_key(credentials: HTTPAuthorizationCredentials = Depends(security)):
-    if credentials is None or not credentials.credentials:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid API key.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    api_key = credentials.credentials
-    is_valid, key_data = await validate_api_key_with_cache(api_key)
-    if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid API key.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return key_data
+from fastapi import Body
 
-@router.post("/save", dependencies=[Depends(verify_api_key)])
-async def save_smart_note(request: SmartNoteRequest) -> Dict[str, Any]:
+@router.post("/save")
+async def save_smart_note(request: Request, body: dict = Body(...)) -> Dict[str, Any]:
     """
-    Save a SmartNote to Convex. Does not trigger analysis or fetch platform data.
+    Create a new smart note. Requires content and platform. Returns the created note.
     """
-    try:
-        note_response = await create_note(
-            user_id=request.userId,
-            content=request.content,
-            platform=request.platform,
-            created_at=request.createdAt,
-            type=request.type,
-            template_input=request.templateInput,
-            analysis_id=request.analysisId
-        )
-        if not note_response.get("success"):
-            raise HTTPException(status_code=500, detail=note_response.get("message", "Failed to save note"))
-        # The actual noteId string is nested inside the 'data' dict returned by call_convex_api, under the key 'noteId'
-        note_id_value = note_response.get("data", {}).get("noteId")
-        if not note_id_value:
-            # Fallback or error if noteId is not found where expected
-            raise HTTPException(status_code=500, detail="Failed to retrieve noteId from Convex response")
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in API key data")
+    content = body.get("content")
+    platform = body.get("platform")
+    if not content or not platform:
+        raise HTTPException(status_code=400, detail="Both 'content' and 'platform' fields are required.")
+    # Compose payload for Convex
+    payload = {
+        "content": content,
+        "platform": platform,
+        "type": body.get("type"),
+        "templateInput": body.get("templateInput"),
+        "analysisId": body.get("analysisId"),
+        "userId": user_id
+    }
+    # Remove None values
+    payload = {k: v for k, v in payload.items() if v is not None}
+    print(f"[save_smart_note] Incoming payload: {json.dumps(payload)[:500]}")
+    from app.convex_toolkit.api.smart_note_convex import create_note
+    result = await create_note(payload)
+    print(f"[save_smart_note] Convex response: {json.dumps(result)[:500]}")
+    note_data = result.get("data")
+    note_id = None
+    # Extract note_id from nested structure if present
+    if note_data:
+        if isinstance(note_data, dict) and "note" in note_data and isinstance(note_data["note"], dict):
+            note_id = note_data["note"].get("_id") or note_data["note"].get("id")
+        else:
+            note_id = note_data.get("_id") or note_data.get("id")
+    if not result.get("success"):
+        print(f"[save_smart_note] ERROR: Convex create_note failed: {result.get('message')}")
+        raise HTTPException(status_code=400, detail=result.get("message", "Failed to create note"))
+    if not note_id:
+        print(f"[save_smart_note] WARNING: Note created but no note_id found in response data: {json.dumps(note_data)[:500]}")
+    else:
+        print(f"[save_smart_note] Note created with note_id: {note_id}")
+    # Return the note object itself as 'data' for frontend compatibility
+    note_obj = note_data["note"] if isinstance(note_data, dict) and "note" in note_data else note_data
+    return {"success": True, "data": note_obj, "noteId": note_id, "message": "Note created successfully"}
 
-        return {
-            "success": True,
-            "noteId": note_id_value,
-            "message": "Note saved successfully"
-        }
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error saving note: {str(e)}"
-        )
+def summarize_analyses(analyses):
+    summaries = []
+    for i, analysis in enumerate(analyses):
+        output = analysis.get("output", {})
+        platform = analysis.get("platform", "unknown")
+        content_type = output.get("contentStrategy", {}).get("overview", {}).get("contentType", "N/A")
+        core_idea = output.get("contentStrategy", {}).get("overview", {}).get("coreIdea", "N/A")
+        summary = f"{i+1}. Platform: {platform}, Type: {content_type}, Idea: {core_idea}"
+        summaries.append(summary)
+    return "\n".join(summaries) if summaries else "No previous analyses found."
 
 @router.post("/analyze")
-async def analyze_content(request: SmartNoteAnalyzeRequest) -> Dict[str, Any]:
-    """
-    Analyze content using the SmartNoteGemini agent, using previous analyses as context.
-    """
-    try:
-        # 1. Fetch the note analysis by noteId
-        analysis_response = await get_analysis_by_note(request.noteId)
-        if not analysis_response or not analysis_response.get("success"):
-            raise HTTPException(status_code=404, detail="Analysis not found for the given noteId")
-        analysis_data = analysis_response.get("data")
-
-        # Validate analysis_data structure
-        expected_keys = {"contentStrategy", "platformStrategy", "productionPlan", "growthStrategy", "recommendations", "metrics"}
-        if not isinstance(analysis_data, dict) or not expected_keys.intersection(analysis_data.keys()):
-            raise HTTPException(status_code=422, detail="Analysis data is missing required structure.")
-
-        # Safely format analysis_data as a readable summary string
-        try:
-            analysis_str = json.dumps(analysis_data, indent=2, ensure_ascii=False)
-        except Exception:
-            analysis_str = str(analysis_data)
-
-        # Sanitize/escape any user-provided content before including in the prompt
-        safe_analysis_str = html.escape(analysis_str)
-
-        # 2. Load prompt template and construct prompt
-        instructions = load_prompt("smart_note_gemini/instructions")
-        description = load_prompt("smart_note_gemini/description")
-
-        prompt = f"""
-{instructions}
-
-{description}
-
-Analysis Data (sanitized):
-{safe_analysis_str}
-"""
-
-        # 3. (Scaffold) Call Gemini agent (to be implemented)
-        result = {"prompt": prompt}
-
-        return {
-            "success": True,
-            "data": result,
-            "message": "Prompt constructed successfully (scaffold)"
-        }
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error analyzing content: {str(e)}"
-        )
-
-@router.get("/{note_id}", dependencies=[Depends(verify_api_key)])
-async def get_smart_note(note_id: str, key_data: Dict[str, Any] = Depends(verify_api_key)) -> Dict[str, Any]:
-    """
-    Fetch a SmartNote by its noteId.
-    """
-    user_id = key_data.get("user_id")
+async def analyze_content(request: Request) -> Dict[str, Any]:
+    body = await request.json()
+    user_id = getattr(request.state, "user_id", None)
     if not user_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in API key data")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
+    content = body.get("content")
+    if not content:
+        raise HTTPException(status_code=400, detail="'content' is required for analysis.")
+    agent_result = await run_smart_note_agent(content)
+    return agent_result
 
-    convex_response = await get_note_by_id(note_id, user_id=user_id)
-    
-    if not convex_response.get("success"):
-        # If the call to Convex itself failed (e.g., network issue, or Convex returned success:false)
-        raise HTTPException(status_code=404, detail=convex_response.get("message", "Failed to fetch note from Convex"))
-    
-    # The actual note object from Convex is nested under the "note" key in its successful response data
-    # and call_convex_api wraps this in another "data" key.
-    # So, convex_response.get("data") is {"success": true, "note": {...}}
-    actual_note_data = convex_response.get("data", {}).get("note")
-    
-    if actual_note_data is None:
-        # This case means Convex call was "successful" but didn't return a note object where expected
-        # This could happen if the Convex endpoint successfully processed the request but found no note (e.g. returns {"success":true, "note":null})
-        # or if the structure is different than expected.
-        raise HTTPException(status_code=404, detail="Note data not found in Convex response or structure mismatch")
-
-    return {"success": True, "data": actual_note_data}
-
-@router.get("/user/{user_id}", dependencies=[Depends(verify_api_key)])
-async def get_smart_notes_by_user(user_id: str) -> Dict[str, Any]:
-    """
-    Fetch all SmartNotes for a given user.
-    """
+@router.get("/user")
+async def get_my_notes(request: Request) -> Dict[str, Any]:
+    logger.info(f"[GET /user] Incoming request: {request.method} {request.url}")
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        logger.warning("[GET /user] User ID not found in request state (authentication failed)")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
     convex_response = await get_notes_by_user(user_id)
+    logger.info(f"[GET /user] Convex response for user {user_id}: {convex_response}")
     if not convex_response.get("success"):
-        raise HTTPException(status_code=404, detail=convex_response.get("message", "Notes not found for user"))
-    
-    # The actual list of notes from Convex is nested under the "notes" key
-    # in its successful response data, which call_convex_api wraps in another "data" key.
-    # So, convex_response.get("data") is {"success": true, "notes": [...]}
+        logger.warning(f"[GET /user] No notes found for user {user_id}. Returning empty list.")
+        return {"success": True, "data": []}
     actual_notes_list = convex_response.get("data", {}).get("notes")
-
     if actual_notes_list is None:
-        # This case means Convex call was "successful" but didn't return a list of notes where expected.
-        # It could be an empty list (which is fine) or a different structure.
-        # If an empty list is valid, this check might need to be just for None if an empty list is an error.
-        # For now, assume None means an issue, but an empty list is a valid "no notes found" scenario.
-        raise HTTPException(status_code=404, detail="Notes data not found in Convex response or structure mismatch")
-
+        logger.warning(f"[GET /user] Notes data missing or structure mismatch for user {user_id}. Returning empty list.")
+        return {"success": True, "data": []}
     return {"success": True, "data": actual_notes_list}
 
-@router.put("/{note_id}", dependencies=[Depends(verify_api_key)])
-@router.patch("/{note_id}", dependencies=[Depends(verify_api_key)])
-async def update_smart_note(note_id: str, update_fields: Dict[str, Any], key_data: Dict[str, Any] = Depends(verify_api_key)) -> Dict[str, Any]:
+@router.get("/by-id/{note_id}")
+async def get_smart_note(request: Request, note_id: str) -> Dict[str, Any]:
+    logger.info(f"[GET /by-id/{note_id}] Incoming request: {request.method} {request.url}")
+    if not note_id or not isinstance(note_id, str) or len(note_id) < 6:
+        logger.error(f"[GET /by-id/{note_id}] Invalid note_id format: {note_id}")
+        raise HTTPException(status_code=400, detail=f"Error: Invalid note_id format: {note_id}")
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        logger.warning(f"[GET /by-id/{note_id}] User ID not found in request state (authentication failed)")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
+    note = await get_note_by_id(note_id, user_id)
+    logger.info(f"[GET /by-id/{note_id}] Convex response: {note}")
+    if not note.get("success"):
+        logger.warning(f"[GET /by-id/{note_id}] Note not found for id: {note_id}")
+        raise HTTPException(status_code=404, detail=note.get("message", f"Note not found for id: {note_id}"))
+    actual_note_data = note.get("data", {}).get("note")
+    if actual_note_data is None:
+        logger.warning(f"[GET /by-id/{note_id}] Note data not found in Convex response or structure mismatch")
+        raise HTTPException(status_code=404, detail="Note data not found in Convex response or structure mismatch")
+    return {"success": True, "data": actual_note_data}
+
+@router.put("/{note_id}")
+@router.patch("/{note_id}")
+async def update_smart_note(request: Request, note_id: str, update_fields: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Update a SmartNote by noteId. Accepts a dict of fields to update.
-    Requires userId for authorization, obtained from API key.
+    Robust save/update endpoint for Smart Notes. If note exists, update it; if not, create it (upsert).
+    Accepts all relevant fields, validates input, returns full note, warns on unknown fields, and enforces ownership.
     """
-    user_id = key_data.get("user_id")
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
     if not user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in API key data")
 
-    # The update_fields from the request body is directly used as the "updates" part of the Convex request
-    update_response = await update_note(note_id, user_id=user_id, update_fields=update_fields)
-    
-    if not update_response.get("success"):
-        raise HTTPException(status_code=400, detail=update_response.get("message", "Failed to update note"))
-    
-    # Assuming the Convex PATCH /api/notes/:noteId endpoint returns the updated note object
-    # (or a success indicator) in update_response.get("data")
-    return {"success": True, "data": update_response.get("data"), "message": "Note updated successfully"}
+    allowed_fields = {"content", "platform", "type", "templateInput", "analysisId"}
+    update_fields_filtered = {k: v for k, v in update_fields.items() if k in allowed_fields and v is not None}
+    extra_fields = [k for k in update_fields if k not in allowed_fields]
+    if extra_fields:
+        print(f"Warning: Ignoring extra fields in update_smart_note: {extra_fields}")
 
-@router.delete("/{note_id}", dependencies=[Depends(verify_api_key)])
-async def delete_smart_note(note_id: str, key_data: Dict[str, Any] = Depends(verify_api_key)) -> Dict[str, Any]:
-    """
-    Delete a SmartNote by noteId.
-    Requires userId for authorization, obtained from API key.
-    """
-    user_id = key_data.get("user_id")
+    if not update_fields_filtered:
+        raise HTTPException(status_code=400, detail="No valid fields provided for update. Allowed: content, platform, type, templateInput, analysisId.")
+
+    # Type checking for common fields
+    if "content" in update_fields_filtered and not isinstance(update_fields_filtered["content"], str):
+        raise HTTPException(status_code=400, detail="'content' field must be a string.")
+    if "platform" in update_fields_filtered and not isinstance(update_fields_filtered["platform"], str):
+        raise HTTPException(status_code=400, detail="'platform' field must be a string.")
+    if "type" in update_fields_filtered and not isinstance(update_fields_filtered["type"], str):
+        raise HTTPException(status_code=400, detail="'type' field must be a string.")
+    if "templateInput" in update_fields_filtered and not isinstance(update_fields_filtered["templateInput"], dict):
+        raise HTTPException(status_code=400, detail="'templateInput' field must be a dictionary/object.")
+    if "analysisId" in update_fields_filtered and not isinstance(update_fields_filtered["analysisId"], str):
+        raise HTTPException(status_code=400, detail="'analysisId' field must be a string.")
+
+    # Try to update the note; if not found, create it (upsert)
+    update_response = await update_note(note_id, user_id=user_id, update_fields=update_fields_filtered)
+    if update_response.get("success"):
+        # Get the full, updated note
+        get_response = await get_note_by_id(note_id, user_id)
+        if get_response.get("success") and get_response.get("data"):
+            return {"success": True, "data": get_response["data"], "message": "Note updated successfully"}
+        else:
+            return {"success": True, "data": update_response.get("data"), "message": "Note updated, but could not fetch full note data."}
+    else:
+        # If update failed due to not found, try to create the note (upsert)
+        error_msg = update_response.get("message", "Failed to update note")
+        if "not found" in error_msg.lower() or "does not exist" in error_msg.lower():
+            # Compose creation payload
+            from app.convex_toolkit.api.smart_note_convex import create_note
+            create_payload = update_fields_filtered.copy()
+            create_payload["noteId"] = note_id
+            create_payload["userId"] = user_id
+            create_resp = await create_note(create_payload)
+            if create_resp.get("success"):
+                return {"success": True, "data": create_resp.get("data"), "message": "Note created successfully (upsert)."}
+            else:
+                raise HTTPException(status_code=400, detail=f"Failed to create note after update not found: {create_resp.get('message')}")
+        raise HTTPException(status_code=400, detail=error_msg)
+
+
+@router.delete("/{note_id}")
+async def delete_smart_note(request: Request, note_id: str) -> Dict[str, Any]:
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
     if not user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in API key data")
-
     delete_response = await delete_note(note_id, user_id=user_id)
-    
     if not delete_response.get("success"):
         raise HTTPException(status_code=400, detail=delete_response.get("message", "Failed to delete note"))
-    
-    # Assuming the Convex DELETE /api/notes/:noteId endpoint returns a success indicator
-    # e.g., {"success": true, "data": {"deletedCount": 1}} or similar
     return {"success": True, "message": "Note deleted successfully", "data": delete_response.get("data")}

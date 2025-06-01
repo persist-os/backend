@@ -1,20 +1,16 @@
 import pytest
 from fastapi.testclient import TestClient
-from fastapi import status, Depends, HTTPException
+from fastapi import status, Depends, HTTPException, FastAPI
 from fastapi.security import HTTPAuthorizationCredentials
 
-# Assuming your FastAPI app instance is in app.main
-# and verify_api_key is in app.routes.smart_note
-from app.main import app
-from app.routes.smart_note import verify_api_key as original_verify_api_key
-from app.routes.smart_note import security # security = HTTPBearer(auto_error=False)
+# Patch: Do NOT import app.main or anything that triggers subscription/stripe code
+from app.routes.smart_note import router as smart_note_router, verify_api_key as original_verify_api_key, security
 
 # Mock API key data for testing
 MOCK_API_KEY = "test_api_key"
 MOCK_USER_ID = "test_user_123"
 
-# Define the base path for these tests based on main.py router inclusion
-BASE_SMART_NOTE_PATH = "/api/v1/smart-note"
+BASE_SMART_NOTE_PATH = "/smart-note"  # No /api/v1 prefix since we mount directly
 
 async def override_verify_api_key(credentials: HTTPAuthorizationCredentials = Depends(security)):
     if credentials and credentials.scheme == "Bearer" and credentials.credentials == MOCK_API_KEY:
@@ -25,7 +21,9 @@ async def override_verify_api_key(credentials: HTTPAuthorizationCredentials = De
         headers={"WWW-Authenticate": "Bearer"},
     )
 
-# Apply the dependency override for testing
+# Create a minimal FastAPI app for just this router
+app = FastAPI()
+app.include_router(smart_note_router)
 app.dependency_overrides[original_verify_api_key] = override_verify_api_key
 
 client = TestClient(app)
@@ -108,14 +106,7 @@ def test_smart_note_crud_workflow(auth_headers):
     response_get_after_patch = client.get(f"{BASE_SMART_NOTE_PATH}/{note_id}", headers=auth_headers)
     assert response_get_after_patch.json()["data"]["content"] == "Further updated content via PATCH"
     assert response_get_after_patch.json()["data"]["type"] == "brainstorm"
-    # Ensure other fields from PUT are retained if PATCH is partial, but templateInput was not part of PUT
-    # If templateInput was set during create and should persist, this assertion might need adjustment
-    # or the field should be re-added to PUT if it's indeed updatable after schema fix.
     assert response_get_after_patch.json()["data"]["platform"] == "mobile"
-    # Check if templateInput is still there from the initial create, assuming it's not cleared by update
-    # This depends on how Convex PATCH works (partial vs full update if not specified)
-    # For now, let's assume it might be absent or null after the PUT if it wasn't in the PUT payload.
-    # We can add a more specific check if needed once PUT/PATCH behavior for unmentioned fields is clear.
     print("Note updated via PATCH successfully.")
 
     # 6. Delete the Smart Note

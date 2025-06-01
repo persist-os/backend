@@ -6,7 +6,7 @@ Loads required prompt templates from disk for agent initialization. Raises if an
 from app.utility.util_functions import load_prompt
 from typing import Dict
 
-PROMPT_DIR = "smart_note"
+PROMPT_DIR = "smart_note_gemini"
 REQUIRED_PROMPTS = ["description", "instructions"]
 
 def load_smart_note_prompts() -> Dict[str, str]:
