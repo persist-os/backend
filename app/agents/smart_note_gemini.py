@@ -129,6 +129,38 @@ class SmartNoteGemini:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Error analyzing content: {str(e)}")
 
+    async def analyze_note_content(self, content_note: Union[str, SmartNoteRequest]) -> Optional[str]:
+        """Analyze the note content using Gemini and return the text response."""
+        prompt_text = self._prepare_prompt(content_note)
+        generation_config = self._get_generation_config()
+        
+        try:
+            # Get the model using the client and the model ID stored in self.model
+            # Assuming self.client is the genai.Client instance for Vertex AI
+            # and self.model is the string model ID like "gemini-2.0-flash-001"
+            model_instance = self.client.models.get(self.model) 
+            
+            # Generate content
+            response = await model_instance.generate_content_async(
+                contents=[prompt_text], 
+                generation_config=generation_config
+            )
+            
+            if response and response.text:
+                return response.text
+            else:
+                # Handle cases where response might be empty or not have text
+                # Log this occurrence for debugging
+                print(f"Gemini response for prompt '{prompt_text[:100]}...' was empty or lacked text.")
+                return None
+        except Exception as e:
+            # Log the exception and re-raise or handle as appropriate
+            print(f"Error during Gemini content generation: {e}")
+            # Depending on desired behavior, you might return None or raise an HTTPException
+            # For now, returning None, the route handler will need to manage this.
+            # Consider raising a specific exception type if the caller needs to distinguish errors.
+            raise HTTPException(status_code=500, detail=f"Gemini content generation failed: {str(e)}")
+
 # Example usage
 if __name__ == "__main__":
     analyzer = SmartNoteGemini()

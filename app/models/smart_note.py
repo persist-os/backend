@@ -71,7 +71,7 @@ class Demographics(BaseModel, JSONDataMixin):
     model_config = {
         "json_schema_extra": {
             "required": ["primaryAge", "interests", "behavior", "psychographicsData"],
-            "additionalProperties": False
+            
         }
     }
     
@@ -92,7 +92,7 @@ class EngagementPatterns(BaseModel, JSONDataMixin):
     model_config = {
         "json_schema_extra": {
             "required": ["peak_times", "frequency", "platformPreferencesData", "interactionTypesData"],
-            "additionalProperties": False
+            
         }
     }
     
@@ -121,7 +121,7 @@ class ContentPreferences(BaseModel, JSONDataMixin):
     model_config = {
         "json_schema_extra": {
             "required": ["formats", "topics", "styleData", "lengthData"],
-            "additionalProperties": False
+            
         }
     }
     
@@ -149,7 +149,7 @@ class AudienceInsights(BaseModel, JSONDataMixin):
     model_config = {
         "json_schema_extra": {
             "required": ["demographicsData", "engagementPatternsData", "contentPreferencesData"],
-            "additionalProperties": False
+            
         }
     }
     
@@ -185,7 +185,7 @@ class TrendItem(BaseModel):
     model_config = {
         "json_schema_extra": {
             "required": ["name", "value", "score"],
-            "additionalProperties": False
+            
         }
     }
 
@@ -208,7 +208,7 @@ class CategorizationAnalysisOutput(BaseModel, JSONDataMixin):
                 "coreIdea", "keyThemes", "trendData", "trendAnalysis",
                 "audienceData", "platformOptimization"
             ],
-            "additionalProperties": False
+            
         }
     }
     
@@ -260,7 +260,7 @@ class PlatformOptimizationOutput(BaseModel, JSONDataMixin):
                 "algorithmTrends", "crossPlatformSuggestions", "competitorBenchmarking",
                 "platformStrategies", "workflow", "performanceMetrics", "crossPlatformStrategy"
             ],
-            "additionalProperties": False
+            
         }
     }
 
@@ -335,7 +335,7 @@ class ProductionPlanningOutput(BaseModel, JSONDataMixin):
                 "postProductionNotes", "teamRoles", "soloCreatorTips",
                 "costConsiderations"
             ],
-            "additionalProperties": False
+            
         }
     }
     
@@ -375,7 +375,7 @@ class MonetizationGrowthOutput(BaseModel, JSONDataMixin):
                 "monetizationStrategies", "growthStrategy",
                 "brandPartnerships", "performanceTracking"
             ],
-            "additionalProperties": False
+            
         }
     }
     
@@ -425,7 +425,7 @@ class FinalReport(BaseModel, JSONDataMixin):
                 "contentStrategyData", "platformStrategyData", "productionPlanData",
                 "growthStrategyData", "recommendationsData", "metricsData"
             ],
-            "additionalProperties": False
+            
         }
     }
     
@@ -483,7 +483,7 @@ class ReferencesOutput(BaseModel, JSONDataMixin):
     model_config = {
         "json_schema_extra": {
             "required": ["references"],
-            "additionalProperties": False
+            
         }
     }
     
@@ -512,7 +512,7 @@ class SmartNotesResponse(BaseModel, JSONDataMixin):
                 "platformOptimization", "productionPlanning",
                 "monetizationGrowth", "references", "finalReport"
             ],
-            "additionalProperties": False
+            
         }
     }
     
