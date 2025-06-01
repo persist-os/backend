@@ -34,28 +34,23 @@ def mock_convex(monkeypatch):
         return {"success": False, "data": None}
     monkeypatch.setattr("app.routes.smart_note.get_note_by_id", mock_get_note_by_id)
 
-    # Mock get_previous_analyses
-    async def mock_get_previous_analyses(user_id, platform, limit):
-        if platform == "instagram":
-            return [
-                {"output": {"contentStrategy": {"overview": {"contentType": "video", "coreIdea": "AI tips"}}}, "platform": "instagram"},
-                {"output": {"contentStrategy": {"overview": {"contentType": "carousel", "coreIdea": "Motivation"}}}, "platform": "instagram"},
-            ]
-        return []
-    monkeypatch.setattr("app.routes.smart_note.get_previous_analyses", mock_get_previous_analyses)
-
-    # Mock create_analysis and update_note_with_analysis
-    async def mock_create_analysis(note_id, platform, output):
-        return {"success": True, "data": {"analysisId": "analysis123"}}
-    async def mock_update_note_with_analysis(note_id, analysis_id):
-        return {"success": True}
-    monkeypatch.setattr("app.routes.smart_note.create_analysis", mock_create_analysis)
-    monkeypatch.setattr("app.routes.smart_note.update_note_with_analysis", mock_update_note_with_analysis)
+    # Mock get_analyses_by_note (replaces get_previous_analyses)
+    async def mock_get_analyses_by_note(note_id):
+        return {
+            "success": True, 
+            "data": {
+                "analyses": [
+                    {"output": {"contentStrategy": {"overview": {"contentType": "video", "coreIdea": "AI tips"}}}, "platform": "instagram"},
+                    {"output": {"contentStrategy": {"overview": {"contentType": "carousel", "coreIdea": "Motivation"}}}, "platform": "instagram"},
+                ]
+            }
+        }
+    monkeypatch.setattr("app.routes.smart_note.get_analyses_by_note", mock_get_analyses_by_note)
 
     # Mock Gemini agent
     class MockAgent:
         async def analyze_note_content(self, payload):
-            return '{"ideas": ["Idea 1", "Idea 2", "Idea 3"]}'
+            return '{"ideas": ["Idea 1", "Idea 2", "Idea 3"], "platform": "instagram", "contentStrategy": {"overview": {"contentType": "video", "coreIdea": "AI tips"}}}'
     monkeypatch.setattr("app.routes.smart_note.SmartNoteGemini", lambda: MockAgent())
 
 # --- Tests ---
@@ -70,7 +65,6 @@ def test_analyze_success(valid_api_key, mock_convex):
     assert response.status_code == status.HTTP_200_OK
     data = response.json()
     assert data["success"] is True
-    assert "analysisId" in data
     assert "ideas" in data["data"]
 
 def test_analyze_no_previous_analyses(valid_api_key, mock_convex):

@@ -95,6 +95,7 @@ origins = [
     "http://content-backend-216038426364.us-central1.run.app",
     "content-backend-216038426364.us-central1.run.app",
     "https://backend.hicontent.co", "http://backend.hicontent.co", "backend.hicontent.co",
+    "https://www.heycontent.co", "http://www.heycontent.co",
     # Allow all origins in development mode for easier testing
     #"*"
 ]

@@ -1,7 +1,8 @@
-from fastapi import APIRouter, HTTPException, Body
+from fastapi import APIRouter, HTTPException, Body, Depends, Request, status
 from typing import List, Dict, Any
 from app.convex_toolkit.api.smart_note_convex import get_notes_by_user, get_smart_note_analyses_by_user
 from app.agents.smart_note_gemini import SmartNoteGemini
+from app.routes.smart_note import verify_api_key  # Reuse the dependency
 
 router = APIRouter(prefix="/smart-note/ideas", tags=["Smart Note Ideas"])
 
@@ -19,28 +20,29 @@ def summarize_notes(notes):
     return "\n".join([f"- {n.get('content', '')}" for n in notes])
 
 @router.post("/")
-async def generate_hybrid_ideas(userId: str, platform: str, limit: int = 5) -> Dict[str, Any]:
+async def generate_hybrid_ideas(request: Request, key_data: Dict[str, Any] = Depends(verify_api_key)) -> Dict[str, Any]:
+    body = await request.json()
+    user_id = key_data.get("user_id")
+    platform = body.get("platform")
+    limit = body.get("limit", 5)
+    if not platform:
+        raise HTTPException(status_code=400, detail="Platform is required")
     # Fetch and filter notes
-    notes_response = await get_notes_by_user(userId)
+    notes_response = await get_notes_by_user(user_id)
     notes = notes_response.get("data", {}).get("notes", [])
     notes_for_platform = [n for n in notes if n.get("platform") == platform]
     notes_summary = summarize_notes(notes_for_platform)
-    
-    # Fetch analyses
-    analyses = await get_smart_note_analyses_by_user(userId, limit)
-    # Optionally filter analyses by platform if not already filtered in the function
+    # Fetch analyses  
+    analyses = await get_smart_note_analyses_by_user(user_id, limit)
     analyses_for_platform = [a for a in analyses if a.get("platform") == platform]
     analyses_summary = summarize_smartnote_analyses(analyses_for_platform)
-    
-    # Build prompt
+    # Build prompt based on both notes and analyses
     prompt = (
         f"Here are the user's raw notes for {platform}:\n{notes_summary}\n\n"
         f"Here are their previous analyses for {platform}:\n{analyses_summary}\n\n"
         "Based on both, suggest at least 3 new, unique, actionable content ideas for this platform. "
         "Avoid repeating previous ideas. Be specific and creative."
     )
-    
-    # AI call
     agent = SmartNoteGemini()
     ideas = agent.run(prompt)
     if isinstance(ideas, str):
@@ -48,13 +50,13 @@ async def generate_hybrid_ideas(userId: str, platform: str, limit: int = 5) -> D
     return {"ideas": ideas}
 
 @router.post("/execute")
-async def execute_smartnote_idea(
-    userId: str = Body,
-    idea: str = Body,
-    note: str = Body,
-    context: dict = Body
-) -> Dict[str, Any]:
-    agent_input = f"User: {userId}\nIdea: {idea}\n"
+async def execute_smartnote_idea(request: Request, key_data: Dict[str, Any] = Depends(verify_api_key)) -> Dict[str, Any]:
+    body = await request.json()
+    user_id = key_data.get("user_id")
+    idea = body.get("idea")
+    note = body.get("note")
+    context = body.get("context")
+    agent_input = f"User: {user_id}\nIdea: {idea}\n"
     if note:
         agent_input += f"Note: {note}\n"
     if context:

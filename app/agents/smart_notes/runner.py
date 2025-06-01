@@ -7,7 +7,6 @@ import time
 import json
 from typing import Dict, Any
 from app.agents.smart_notes.agent import smart_note_agent
-from app.convex_toolkit.api.smart_note_convex import store_smart_note
 from app.models.smart_note import SmartNoteResponse
 
 def run_smart_note_agent(user_id: str, smart_note_id: str) -> Dict[str, Any]:
@@ -28,6 +27,12 @@ def run_smart_note_agent(user_id: str, smart_note_id: str) -> Dict[str, Any]:
     start_time = time.time()
     try:
         analysis_result = smart_note_agent.run(smart_note_id, stream=False)
+        # Note: Analysis storage functionality is not available via current API endpoints
+        return {
+            "success": True,
+            "data": analysis_result,
+            "message": "Analysis completed successfully. Note: Storage functionality is not available."
+        }
     except Exception as agent_error:
         return {"error": f"Agent execution/parsing failed: {str(agent_error)}"}
         
