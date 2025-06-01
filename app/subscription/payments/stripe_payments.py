@@ -113,7 +113,8 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
                 "metered_price_id": metered_price_id
             },
             ui_mode="embedded",
-            return_url=redirect_url
+            return_url=redirect_url,
+            allow_promotion_codes=True  # Enables promotion code field in Checkout
         )
         logger.info(f"Created embedded Checkout Session for user {user_id}, plan {plan_id}")
         return {
