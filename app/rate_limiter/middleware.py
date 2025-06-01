@@ -29,6 +29,35 @@ _redis_client: Optional[redis.Redis] = None
 # Constants
 REDIS_SHORT_TIMEOUT = 2.0  # Short timeout for Redis operations
 
+# =======================================================================
+# METERED_ROUTE_PREFIXES
+# -----------------------------------------------------------------------
+# CRITICAL: ONLY these route prefixes are counted towards ALL usage metering,
+# quota, rate limiting, and Stripe billing. If a route is NOT listed here,
+# it is FULLY EXCLUDED from all usage/quota/rate/billing logic.
+#
+# To meter a new AI-powered or billable route, add its prefix here.
+#
+# Matching is PREFIX-based (not exact match), so subpaths are included.
+#
+# WARNING: Changing this list affects billing and user quotas!
+# =======================================================================
+METERED_ROUTE_PREFIXES = [
+    "/api/v1/chat",                        # AI chat endpoint
+    "/api/v1/smart-note/analyze",          # Smart note analysis (AI)
+    "/api/v1/smart-note/ideas/generate",   # Idea generation (AI)
+    "/api/v1/instagram/analyze",           # Instagram analysis (AI)
+    "/api/v1/youtube/analyze",             # YouTube analysis (AI)
+    "/api/v1/gmail/analyze-inbox"          # Gmail inbox analysis (AI)
+]
+
+def is_metered_route(path: str) -> bool:
+    """
+    Return True if the given path should be counted towards ALL usage metering.
+    ONLY these prefixes are considered for quota, rate limiting, and Stripe usage.
+    """
+    return any(path.startswith(prefix) for prefix in METERED_ROUTE_PREFIXES)
+
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """
@@ -69,6 +98,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 return response
             return await call_next(request)
 
+        # --- ONLY APPLY USAGE/QUOTA/RATE LOGIC FOR METERED ROUTES ---
+        if not is_metered_route(path):
+            logger.info(f"[USAGE] Skipping ALL usage/rate/quota logic for non-metered path: {method} {path}")
+            return await call_next(request)
+
         request_counters["total"] += 1
         user_id = None
         try:
@@ -93,12 +127,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # Meter name extensibility: allow override via request.state.meter_name
         meter_name = getattr(request.state, "meter_name", "api_requests")
 
+        # Only report usage for metered routes
+        should_meter = is_metered_route(path)
+
         # Get current date in YYYYMMDD format for daily rate limiting
         today_date = datetime.utcnow().strftime("%Y%m%d")
         rate_limit_key = f"{user_id}:{today_date}"
 
         # Unified usage tracking: rate limit, usage logging (Convex), all via Redis
-        is_allowed, retry_after, remaining = await self.track_and_log_usage(current_rate_limiter, user_id, rate_limit_key, request, meter_name)
+        is_allowed, retry_after, remaining = await self.track_and_log_usage(current_rate_limiter, user_id, rate_limit_key, request, meter_name, should_meter=should_meter)
 
         if not is_allowed:
             request_counters["blocked"] += 1
@@ -126,9 +163,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         })
         return response
 
-    async def track_and_log_usage(self, rate_limiter, user_id, rate_limit_key, request, meter_name):
+    async def track_and_log_usage(self, rate_limiter, user_id, rate_limit_key, request, meter_name, should_meter: bool = False):
         """
         Centralized usage tracker. Increments rate limit, logs usage to Convex, returns (is_allowed, retry_after, remaining).
+        Only reports usage to Stripe if should_meter is True.
         """
         is_allowed, retry_after, remaining = await rate_limiter.check_rate_limit(rate_limit_key, request.url.path)
         if is_allowed:
@@ -149,6 +187,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     )
                     if not result.get("success", True):
                         logger.error(f"Convex usage log failed: {result}")
+                # Only trigger Stripe usage reporting for metered routes
+                if should_meter:
+                    from app.subscription.usage.stripe_usage import report_usage
+                    import asyncio
+                    asyncio.create_task(report_usage(user_id, meter_name, 1))
             except Exception as e:
                 logger.error(f"Usage logging error: {e}")
         return is_allowed, retry_after, remaining

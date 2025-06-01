@@ -4,7 +4,7 @@ from app.convex_toolkit.api.smart_note_convex import get_notes_by_user, get_smar
 from app.agents.smart_notes.smart_notes_ideas.agent import idea_agent
 
 
-router = APIRouter(prefix="/smart-note/ideas", tags=["Smart Note Ideas"])
+router = APIRouter(prefix="/smart-note/ideas", tags=["Smart Notes"])
 
 def summarize_smartnote_analyses(analyses: List[Dict[str, Any]]) -> str:
     summaries = []
