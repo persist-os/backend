@@ -44,7 +44,10 @@ def create_instagram_auth_url(user_id: str) -> str:
 
     logger.info(f"[create_instagram_auth_url] Using INSTAGRAM_CLIENT_ID={INSTAGRAM_CLIENT_ID}")
     logger.info(f"[create_instagram_auth_url] Using INSTAGRAM_REDIRECT_URI={INSTAGRAM_REDIRECT_URI}")
-
+    logger.info("[create_instagram_auth_url] INSTAGRAM_REDIRECT_URI type: %s", 
+             type(INSTAGRAM_REDIRECT_URI))
+    logger.info("[create_instagram_auth_url] INSTAGRAM_REDIRECT_URI length: %d", 
+                len(INSTAGRAM_REDIRECT_URI) if INSTAGRAM_REDIRECT_URI else 0)
     # Build authentication URL
     scopes = ",".join(INSTAGRAM_SCOPES)
     auth_url = (
@@ -76,6 +79,12 @@ async def get_instagram_token(
             status_code=status.HTTP_400_BAD_REQUEST, 
             detail="Code is required"
         )
+    
+    logger.info("[get_instagram_token] Received code type: %s", type(actual_code))
+    logger.info("[get_instagram_token] Received code length: %d", 
+            len(actual_code) if actual_code else 0)
+    logger.info("[get_instagram_token] Using redirect URI: %s", INSTAGRAM_REDIRECT_URI)
+    
     try:
         logger.info("Processing Instagram code")
         result = await exchange_code_for_token(
