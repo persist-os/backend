@@ -384,9 +384,8 @@ async def get_usage_summary(user_id: str, meter_name: str = "api_requests") -> D
     Returns:
         Dict with usage summary information
     """
-    client = get_async_client()
     try:
-        return await get_stripe_usage_summary(user_id, meter_name, client)
+        return await get_stripe_usage_summary(user_id, meter_name)
     except Exception as e:
         log_and_raise(f"Failed to get usage summary for user {user_id}", exc=e)
 
