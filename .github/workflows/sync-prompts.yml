@@ -1,0 +1,27 @@
+name: Sync Prompts to Notion
+
+on:
+  push:
+    paths:
+      - 'app/prompts/**/*.txt'
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: 3.11
+
+      - name: Install Notion client
+        run: pip install notion-client
+
+      - name: Run sync script
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
+        run: python .github/scripts/sync_prompts.py
