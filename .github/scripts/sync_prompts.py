@@ -25,6 +25,9 @@ def get_path_tags(path):
     return []
 
 def split_text(text, max_length=2000):
+    # Always split at max_length, never over
+    if not text:
+        return [""]
     return [text[i:i+max_length] for i in range(0, len(text), max_length)]
 
 def sync_prompt(file_path):
@@ -36,6 +39,7 @@ def sync_prompt(file_path):
     rel_path = os.path.relpath(file_path)
 
     tags = get_path_tags(rel_path)
+    use_case = ", ".join(tags) if tags else ""
 
     # Check for existing entry
     existing = notion.databases.query(
@@ -50,6 +54,7 @@ def sync_prompt(file_path):
         "Last Updated": {
             "date": {"start": datetime.utcfromtimestamp(os.path.getmtime(file_path)).isoformat()}
         },
+        "Use Case": {"rich_text": [{"text": {"content": use_case}}]},
     }
 
     # Always set tags
