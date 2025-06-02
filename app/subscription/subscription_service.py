@@ -39,7 +39,7 @@ from app.subscription.usage.stripe_usage import (
 from app.subscription.payments.stripe_payments import (
     handle_payment_webhook as handle_stripe_payment_webhook
 )
-from app.convex_toolkit.api.stripe_convex import get_customer_id_from_db
+from app.convex_toolkit.api.stripe_convex import get_customer_id_from_db, get_async_client
 
 # Import from stripe_client
 from app.subscription.utility.stripe_client import get_subscription_status as get_stripe_subscription_status
@@ -342,17 +342,18 @@ async def report_usage(
                 included_requests = plan_info["included_requests"]
             except Exception:
                 included_requests = 0
+        client = get_async_client()
         # Fetch usage summary from Convex
-        usage_summary = await convex_get_usage_summary(user_id)
+        usage_summary = await convex_get_usage_summary(user_id, client)
         usage = usage_summary.get("total", 0)
         overage = max(0, usage - included_requests)
-        last_reported = await get_last_reported_overage(user_id, meter_name)
+        last_reported = await get_last_reported_overage(user_id, meter_name, client)
         delta = overage - (last_reported or 0)
         # Only call Stripe if all conditions are met
         if usage_based_billing_enabled and delta > 0:
             result = await report_stripe_usage(user_id, meter_name, delta, timestamp)
             if result.get("success"):
-                await set_last_reported_overage(user_id, meter_name, overage)
+                await set_last_reported_overage(user_id, meter_name, overage, client)
             return {
                 "success": True,
                 "message": f"Usage reported successfully: {quantity} units (overage: {delta})",
@@ -383,8 +384,9 @@ async def get_usage_summary(user_id: str, meter_name: str = "api_requests") -> D
     Returns:
         Dict with usage summary information
     """
+    client = get_async_client()
     try:
-        return await get_stripe_usage_summary(user_id, meter_name)
+        return await get_stripe_usage_summary(user_id, meter_name, client)
     except Exception as e:
         log_and_raise(f"Failed to get usage summary for user {user_id}", exc=e)
 
