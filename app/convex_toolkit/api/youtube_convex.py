@@ -311,12 +311,14 @@ async def get_video_analysis(user_id: str, video_id: str) -> Dict[str, Any]:
         logger.error(f"Error in get_video_analysis: {str(e)}")
         return None
 
-async def get_all_video_analyses(user_id: str) -> List[Dict[str, Any]]:
+async def get_all_video_analyses(user_id: str, include_raw: bool = False, max_videos: int = 10) -> List[Dict[str, Any]]:
     """
     Get all video analyses for a user from Convex.
     
     Args:
         user_id (str): The user's ID in our system
+        include_raw (bool): Whether to include raw analysis data (not used by Convex)
+        max_videos (int): Maximum number of videos to return (not used by Convex)
         
     Returns:
         List[Dict[str, Any]]: List of video analyses
@@ -325,17 +327,30 @@ async def get_all_video_analyses(user_id: str) -> List[Dict[str, Any]]:
         return []
 
     try:
-        # Use the correct endpoint path that matches the Convex query function name
-        path = f"/api/youtubeQueries/getVideoAnalyses"
-        args = {
-            "userId": user_id
-        }
-        response = await call_convex_api(path, method="POST", args=args)
+        # Use the correct HTTP endpoint that matches the Hono route
+        path = f"api/users/{user_id}/youtube/video-analyses"
         
-        if response.get('success') and response.get('data'):
-            return response['data']
-        return []
+        # Log the request details
+        logger.info(f"Making Convex API request with path: {path}")
+        logger.info(f"Request method: GET")
         
+        # Use the standard call_convex_api function like other functions
+        response = await call_convex_api(path, method="GET", args=None)
+        
+        if response.get("success"):
+            # Extract the data from the response
+            analyses_data = response.get("data", {}).get("data", [])
+            
+            # Apply limit if specified
+            if max_videos and isinstance(analyses_data, list) and len(analyses_data) > max_videos:
+                analyses_data = analyses_data[:max_videos]
+            
+            logger.info(f"Convex API response: {json.dumps(response, indent=2)}")
+            return analyses_data if isinstance(analyses_data, list) else []
+        else:
+            logger.error(f"Error from Convex API: {response.get('message', 'Unknown error')}")
+            return []
+                    
     except Exception as e:
         logger.error(f"Error fetching all video analyses: {str(e)}")
         return []
