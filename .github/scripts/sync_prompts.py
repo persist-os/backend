@@ -47,15 +47,13 @@ def split_text(text, max_length=2000):
     if not text:
         return [""]
     chunks = []
+    codepoints = [c for c in text]
     start = 0
-    while start < len(text):
-        # Python's slicing is Unicode-safe; this will not break surrogate pairs.
-        chunk = text[start:start+max_length]
-        # Defensive: ensure chunk is not over 2000 code points
-        while len(chunk) > max_length:
-            chunk = chunk[:-1]
+    while start < len(codepoints):
+        end = start + max_length
+        chunk = ''.join(codepoints[start:end])
         chunks.append(chunk)
-        start += len(chunk)
+        start = end
     return chunks
 
 def sync_prompt(file_path):
@@ -72,9 +70,10 @@ def sync_prompt(file_path):
         filter={"property": "Prompt Title", "title": {"equals": title}}
     )
 
+    chunks = split_text(content, 2000)
     properties = {
         "Prompt Title": {"title": [{"text": {"content": title}}]},
-        "Prompt Content": {"rich_text": [{"text": {"content": chunk}} for chunk in split_text(content, 2000)]},
+        "Prompt Content": {"rich_text": [{"text": {"content": chunks[0]}}]},
         "Source Path": {"rich_text": [{"text": {"content": rel_path}}]},
         "Last Updated": {
             "date": {"start": datetime.utcfromtimestamp(os.path.getmtime(file_path)).isoformat()}
@@ -84,6 +83,12 @@ def sync_prompt(file_path):
     # Always set tags
     if tags:
         properties["Tags"] = {"multi_select": [{"name": tag} for tag in tags]}
+
+    # If there are overflow chunks, add them to Prompt Continued
+    if len(chunks) > 1:
+        properties["Prompt Continued"] = {"rich_text": [
+            {"text": {"content": chunk}} for chunk in chunks[1:]
+        ]}
 
     if existing["results"]:
         # Overwrite all properties for the existing page
