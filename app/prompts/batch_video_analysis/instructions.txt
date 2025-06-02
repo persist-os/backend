@@ -25,17 +25,9 @@ When analyzing video data, focus on generating insights in the following format:
    - Provide clear next steps
    - Set clear expectations for outcomes
 
-4. Format each insight as a JSON object with these fields:
-   - platform: "youtube"
-   - title: The main insight title
-   - impact: The impact level
-   - highlightColor: "bg-heycontent-light-yellow"
-   - whyNow: List of reasons
-   - actionSteps: List of actionable steps
-   - expectedOutcome: Description of expected results
-   - outcomeColor: "bg-heycontent-light-green"
-   - sourceDetails: List of supporting details
-   - relatedItems: List of related metrics or data points
+4. IMPORTANT: When generating insights, ensure the relatedItems field contains objects with exactly two fields:
+   - label: string describing the metric or item
+   - value: string containing the value or measurement
 
 Example insight format:
 {
@@ -64,4 +56,4 @@ Example insight format:
     ]
 }
 
-Analyze the provided video data and generate insights following this format. Focus on actionable insights that can help improve content strategy and performance. 
+Analyze the provided video data and generate insights following this exact format. Focus on actionable insights that can help improve content strategy and performance. Ensure that relatedItems only contains objects with "label" and "value" string fields. 

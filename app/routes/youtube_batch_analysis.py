@@ -77,10 +77,10 @@ async def get_cached_analyses(user_id: str, max_videos: int) -> List[Dict[str, A
             logger.warning(f"No cached analyses found for user {user_id}")
             return []
         
-        # Sort by most recent first
+        # Sort by most recent first (use publishedAt as fallback for timestamp)
         sorted_analyses = sorted(
             analyses,
-            key=lambda x: x.get('timestamp', 0),
+            key=lambda x: x.get('publishedAt', ''),
             reverse=True
         )
         
@@ -88,12 +88,25 @@ async def get_cached_analyses(user_id: str, max_videos: int) -> List[Dict[str, A
         formatted_analyses = []
         for analysis in sorted_analyses[:max_videos]:
             try:
+                # The structure from Convex is:
+                # {
+                #   "id": "videoId", 
+                #   "title": "title",
+                #   "publishedAt": "date", 
+                #   "statistics": {...},
+                #   "analysis": {
+                #     "aiAnalysis": {...},
+                #     "analysisDate": "date",
+                #     "videoId": "videoId"
+                #   }
+                # }
+                
                 # Extract the analysis data from the cached structure
                 analysis_data = analysis.get('analysis', {})
                 ai_analysis = analysis_data.get('aiAnalysis', {})
                 
                 formatted_analysis = {
-                    "id": analysis["videoId"],
+                    "id": analysis.get("id"),  # Use top-level id field
                     "snippet": {
                         "title": analysis.get("title", "Untitled Video"),
                         "published_at": analysis.get("publishedAt", "")
@@ -114,7 +127,7 @@ async def get_cached_analyses(user_id: str, max_videos: int) -> List[Dict[str, A
                 }
                 formatted_analyses.append(formatted_analysis)
             except Exception as e:
-                logger.error(f"Error formatting analysis for video {analysis.get('videoId', 'unknown')}: {str(e)}")
+                logger.error(f"Error formatting analysis for video {analysis.get('id', 'unknown')}: {str(e)}")
                 continue
         
         if not formatted_analyses:
@@ -165,7 +178,7 @@ async def get_cached_video_analyses(
         # Sort by most recent first
         sorted_analyses = sorted(
             analyses,
-            key=lambda x: x.get('timestamp', 0),
+            key=lambda x: x.get('publishedAt', ''),
             reverse=True
         )
         
@@ -177,10 +190,9 @@ async def get_cached_video_analyses(
         for analysis in limited_analyses:
             try:
                 formatted_analysis = {
-                    "videoId": analysis.get("videoId"),
+                    "videoId": analysis.get("id"),  # Use top-level id field
                     "title": analysis.get("title", "Untitled Video"),
                     "publishedAt": analysis.get("publishedAt", ""),
-                    "timestamp": analysis.get("timestamp", 0),
                     "statistics": analysis.get("statistics", {}),
                 }
                 
@@ -205,7 +217,7 @@ async def get_cached_video_analyses(
                 
                 formatted_analyses.append(formatted_analysis)
             except Exception as e:
-                logger.error(f"Error formatting analysis for video {analysis.get('videoId', 'unknown')}: {str(e)}")
+                logger.error(f"Error formatting analysis for video {analysis.get('id', 'unknown')}: {str(e)}")
                 continue
         
         if not formatted_analyses:

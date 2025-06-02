@@ -5,7 +5,7 @@ This module contains the core functionality for analyzing multiple YouTube video
 and generating insights about content performance, trends, and optimization opportunities.
 """
 
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
 from agno.agent import Agent
 from agno.models.google import Gemini
@@ -15,6 +15,11 @@ from app.utility import load_prompt
 
 # Initialize Gemini client
 client = get_gemini_flash_client()
+
+class RelatedItem(BaseModel):
+    """A single related item with label and value."""
+    label: str = Field(..., description="The label for this item")
+    value: str = Field(..., description="The value for this item")
 
 class InsightCardData(BaseModel):
     """Data structure for insight cards in the UI."""
@@ -27,7 +32,7 @@ class InsightCardData(BaseModel):
     expectedOutcome: str = Field(..., description="The expected outcome of implementing the action steps")
     outcomeColor: str = Field(default="bg-heycontent-light-green", description="Background color for the outcome section")
     sourceDetails: List[str] = Field(..., description="List of details about the source of the insight")
-    relatedItems: List[Dict[str, str]] = Field(default=[], description="List of related items with labels and values")
+    relatedItems: List[RelatedItem] = Field(default=[], description="List of related items with labels and values")
 
 class BatchAnalysisResponse(BaseModel):
     """Response model for batch analysis containing insights in card format."""
@@ -104,7 +109,7 @@ def format_insights_for_display(insights: BatchAnalysisResponse) -> Dict[str, Li
                 "expectedOutcome": insight.expectedOutcome,
                 "outcomeColor": insight.outcomeColor,
                 "sourceDetails": insight.sourceDetails,
-                "relatedItems": insight.relatedItems
+                "relatedItems": [{"label": item.label, "value": item.value} for item in insight.relatedItems]
             }
             for insight in insights.insights
         ]
