@@ -24,22 +24,47 @@ def get_path_tags(path):
         pass
     return []
 
+def get_prompt_title(path):
+    # For app/prompts/folder/filename.txt -> folder_filename
+    # For app/prompts/filename.txt -> filename
+    parts = path.split(os.sep)
+    try:
+        idx = parts.index("prompts")
+        if len(parts) == idx + 2:
+            # Directly under prompts
+            return os.path.splitext(parts[-1])[0]
+        elif len(parts) > idx + 2:
+            folder = parts[idx + 1]
+            filename = os.path.splitext(parts[-1])[0]
+            return f"{folder}_{filename}"
+    except ValueError:
+        pass
+    return os.path.splitext(os.path.basename(path))[0]
+
 def split_text(text, max_length=2000):
-    # Always split at max_length, never over
+    # Notion API requires each rich_text block to be <= 2000 Unicode code points.
+    # This function splits the text safely, never breaking surrogate pairs or multi-byte characters.
     if not text:
         return [""]
-    return [text[i:i+max_length] for i in range(0, len(text), max_length)]
+    chunks = []
+    start = 0
+    while start < len(text):
+        # Python's slicing is Unicode-safe; this will not break surrogate pairs.
+        chunk = text[start:start+max_length]
+        # Defensive: ensure chunk is not over 2000 code points
+        while len(chunk) > max_length:
+            chunk = chunk[:-1]
+        chunks.append(chunk)
+        start += len(chunk)
+    return chunks
 
 def sync_prompt(file_path):
     with open(file_path, "r") as f:
         content = f.read()
 
-    filename = os.path.basename(file_path)
-    title = os.path.splitext(filename)[0]
     rel_path = os.path.relpath(file_path)
-
     tags = get_path_tags(rel_path)
-    use_case = ", ".join(tags) if tags else ""
+    title = get_prompt_title(rel_path)
 
     # Check for existing entry
     existing = notion.databases.query(
@@ -54,7 +79,6 @@ def sync_prompt(file_path):
         "Last Updated": {
             "date": {"start": datetime.utcfromtimestamp(os.path.getmtime(file_path)).isoformat()}
         },
-        "Use Case": {"rich_text": [{"text": {"content": use_case}}]},
     }
 
     # Always set tags
