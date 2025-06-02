@@ -466,8 +466,8 @@ def list_plans() -> Dict[str, Dict[str, Any]]:
                         f"{included_requests} requests/{interval}",
                         f"${overage_rate:.3f} per additional request",
                         "Priority support" if plan_id == "pro" else "Basic support",
-                        "API access" if plan_id == "pro" else "All content tools",
-                        "Advanced analytics" if plan_id == "pro" else None
+                        "All basic features" if plan_id == "pro" else "All content tools",
+                        "Advanced AI Insights" if plan_id == "pro" else None
                     ]
                     # Remove None from features
                     features = [f for f in features if f is not None]
