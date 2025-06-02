@@ -329,10 +329,14 @@ async def batch_analyze_youtube_videos(
                     
             if not analyses:
                 raise Exception("Failed to analyze any videos")
-                
+            
+            # Run batch analysis to generate aggregated insights from the individual analyses
+            logger.info(f"Running batch analysis on {len(analyses)} video analyses")
+            insights = analyze_video_batch(analyses)
+            
             return {
                 "status": "success",
-                "data": analyses
+                "data": insights
             }
             
         except Exception as e:

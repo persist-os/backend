@@ -26,6 +26,7 @@ logger.setLevel(logging.INFO)
 class ChannelInsightsRequest(BaseModel):
     """Request model for YouTube channel insights."""
     user_id: str = Field(..., description="The ID of the user requesting the analysis.")
+    channel_id: str = Field(..., description="The YouTube channel ID to analyze. Required for insights generation.")
     max_videos: Optional[int] = Field(50, description="Maximum number of videos to analyze. Defaults to 50.")
     include_captions: Optional[bool] = Field(True, description="Whether to include captions in the analysis.")
     include_comments: Optional[bool] = Field(True, description="Whether to include comments in the analysis.")
@@ -36,6 +37,7 @@ class ChannelInsightsRequest(BaseModel):
             "examples": [
                 {
                     "user_id": "user123",
+                    "channel_id": "channel123",
                     "max_videos": 10,
                     "include_captions": True,
                     "include_comments": True,
@@ -54,10 +56,11 @@ async def get_channel_insights(
     Analyze a YouTube channel and generate insights about content performance,
     trends, and optimization opportunities.
     
-    This endpoint leverages the batch analysis functionality to provide insights.
+    This endpoint requires a valid channel_id and leverages the batch analysis 
+    functionality to provide insights for that specific channel.
     
     Args:
-        request: The request payload containing user ID and optional parameters
+        request: The request payload containing user ID, channel ID and optional parameters
         request_obj: The incoming request object
         
     Returns:
@@ -67,6 +70,21 @@ async def get_channel_insights(
             - error: Error message if status is "error"
     """
     try:
+        # Validate that we have both user_id and channel_id
+        if not request.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="user_id is required for insights generation"
+            )
+        
+        if not request.channel_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="channel_id is required for insights generation. Please connect your YouTube channel first."
+            )
+        
+        logger.info(f"Generating insights for channel {request.channel_id} (user: {request.user_id})")
+        
         # Import and use the batch analysis functionality directly
         from app.routes.youtube_batch_analysis import batch_analyze_youtube_videos, BatchAnalysisRequest
         
@@ -81,12 +99,20 @@ async def get_channel_insights(
         # Use the existing batch analysis logic
         result = await batch_analyze_youtube_videos(batch_request, request_obj)
         
+        # Add channel context to the result
+        if result.get("status") == "success":
+            result["channel_id"] = request.channel_id
+            logger.info(f"Successfully generated insights for channel {request.channel_id}")
+        
         # Return the result directly (it's already in the correct format)
         return result
         
+    except HTTPException:
+        # Re-raise HTTP exceptions as they already have proper status codes
+        raise
     except Exception as e:
         error_msg = f"An unexpected error occurred during channel analysis: {str(e)}"
-        logger.error(error_msg)
+        logger.error(f"Error generating insights for channel {request.channel_id}: {error_msg}")
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"status": "error", "error": error_msg}
