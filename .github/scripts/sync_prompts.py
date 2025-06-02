@@ -2,6 +2,7 @@ import os
 import glob
 from notion_client import Client
 from datetime import datetime
+import unicodedata
 
 notion = Client(auth=os.environ["NOTION_TOKEN"])
 database_id = os.environ["NOTION_DATABASE_ID"]
@@ -41,20 +42,33 @@ def get_prompt_title(path):
         pass
     return os.path.splitext(os.path.basename(path))[0]
 
-def split_text(text, max_length=2000):
-    # Notion API requires each rich_text block to be <= 2000 Unicode code points.
-    # This function splits the text safely, never breaking surrogate pairs or multi-byte characters.
+def split_text(text, max_length=2000, max_total=4000):
+    """
+    Splits text into at most two chunks, each <= max_length code points, total <= max_total code points.
+    Tries to split at a word boundary for seamless continuation, but always enforces the hard limit.
+    If text is longer than max_total, the excess is truncated.
+    """
     if not text:
         return [""]
-    chunks = []
+    # Get code points as a list
     codepoints = [c for c in text]
-    start = 0
-    while start < len(codepoints):
-        end = start + max_length
-        chunk = ''.join(codepoints[start:end])
-        chunks.append(chunk)
-        start = end
-    return chunks
+    # Truncate to max_total code points
+    codepoints = codepoints[:max_total]
+    # If fits in one chunk
+    if len(codepoints) <= max_length:
+        return [''.join(codepoints)]
+    # Otherwise, split into two chunks
+    # Try to split at a word boundary before max_length, but always enforce the hard limit
+    split_at = max_length
+    for i in range(max_length, max(0, max_length-30), -1):
+        if codepoints[i-1].isspace():
+            split_at = i
+            break
+    chunk1 = ''.join(codepoints[:split_at])
+    chunk2 = ''.join(codepoints[split_at:])
+    # Ensure chunk2 is not over max_length
+    chunk2 = chunk2[:max_length]
+    return [chunk1, chunk2] if chunk2 else [chunk1]
 
 def sync_prompt(file_path):
     with open(file_path, "r") as f:
@@ -70,7 +84,7 @@ def sync_prompt(file_path):
         filter={"property": "Prompt Title", "title": {"equals": title}}
     )
 
-    chunks = split_text(content, 2000)
+    chunks = split_text(content, 2000, 4000)
     properties = {
         "Prompt Title": {"title": [{"text": {"content": title}}]},
         "Prompt Content": {"rich_text": [{"text": {"content": chunks[0]}}]},
@@ -84,10 +98,10 @@ def sync_prompt(file_path):
     if tags:
         properties["Tags"] = {"multi_select": [{"name": tag} for tag in tags]}
 
-    # If there are overflow chunks, add them to Prompt Continued
+    # If there is a second chunk, add it to Prompt Continued
     if len(chunks) > 1:
         properties["Prompt Continued"] = {"rich_text": [
-            {"text": {"content": chunk}} for chunk in chunks[1:]
+            {"text": {"content": chunks[1]}}
         ]}
 
     if existing["results"]:
