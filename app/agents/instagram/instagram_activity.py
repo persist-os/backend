@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Dict, Any
 from agno.agent import Agent
 from agno.models.google import Gemini
+from fastapi import logger
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.models.instagram_models import InstagramActivity
 from app.agents.gemini_flash_utils import get_gemini_flash_client
@@ -70,7 +71,7 @@ async def analyze_instagram_activity(activity_data: Dict[str, Any]) -> Dict[str,
         Dictionary containing the analysis results with content field
     """
     try:
-        print("DEBUG: Received activity data:", json.dumps(activity_data, indent=2))
+        logger.debug("Received activity data: %s", json.dumps(activity_data, indent=2))
         
         # Format the date in last_post
         if activity_data.get("last_post", {}).get("date"):

@@ -1,9 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query, Body
+from fastapi import APIRouter, HTTPException, status, Body
 import logging
-from typing import Dict, Any, Optional
 from pydantic import BaseModel, Field
-from app.agents.instagram.runner import run_agent, analyze_post, user_analytics
-from app.convex_toolkit.api.insta_convex import get_instagram_tokens
+from app.agents.instagram.runner import analyze_post, user_analytics
 
 router = APIRouter(
     prefix="/instagram",

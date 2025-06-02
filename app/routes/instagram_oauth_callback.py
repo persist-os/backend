@@ -34,23 +34,19 @@ async def instagram_oauth_callback(
     - Enqueues background task for full data collection
     Returns clear JSON success or error.
     """
-    print("=== Instagram OAuth Callback Received ===")  # Basic print for immediate visibility
     logger.info("=== Instagram OAuth Callback Received ===")
     
     # Log the full request URL and query parameters
-    print(f"Request URL: {request.url}")  # Basic print for immediate visibility
-    logger.info(f"[instagram_oauth_callback] Full request URL: {request.url}")
-    logger.info(f"[instagram_oauth_callback] Query parameters: {request.query_params}")
+    logger.info("[instagram_oauth_callback] Full request URL: %s", request.url)
+    logger.info("[instagram_oauth_callback] Query parameters: %s", request.query_params)
     
     # Get code and state from query parameters
     code = request.query_params.get("code")
     state = request.query_params.get("state")
     
-    print(f"Code received: {code is not None}")  # Basic print for immediate visibility
-    print(f"State received: {state is not None}")  # Basic print for immediate visibility
-    logger.info(f"[instagram_oauth_callback] Received code length: {len(code) if code else 0}")
-    logger.info(f"[instagram_oauth_callback] Received state length: {len(state) if state else 0}")
-    logger.info(f"[instagram_oauth_callback] Using redirect URI: {INSTAGRAM_REDIRECT_URI}")
+    logger.info("[instagram_oauth_callback] Received code length: %d", len(code) if code else 0)
+    logger.info("[instagram_oauth_callback] Received state length: %d", len(state) if state else 0)
+    logger.info("[instagram_oauth_callback] Using redirect URI: %s", INSTAGRAM_REDIRECT_URI)
     
     if not code or not state:
         logger.info("Missing code or state in query params")

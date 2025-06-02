@@ -7,8 +7,6 @@ from .base import format_api_response, call_convex_api
 logger = logging.getLogger(__name__)
 
 
-CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
-
 async def delete_instagram_data(user_id: str) -> Dict[str, Any]:
     """
     Delete all Instagram data for a user.
@@ -24,11 +22,10 @@ async def delete_instagram_data(user_id: str) -> Dict[str, Any]:
     
     try:
         response = await call_convex_api(f"instagram/{user_id}/delete", method="POST", args=None)
-        if response["success"]:
-            return response["data"]
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "user_id": user_id}}
+        if response.get("success"):
+            return response.get("data", {})
+        logger.error("Error from Convex: %s", response.get("message"))
+        return {"error": {"message": response.get("message"), "user_id": user_id}}
     except Exception as e:
         logger.error(f"Error deleting Instagram data for user {user_id}: {str(e)}")
         return {"error": {"message": str(e), "user_id": user_id}}
@@ -78,15 +75,14 @@ async def get_instagram_tokens(user_id: str) -> Dict[str, Any]:
 
     try:
         response = await call_convex_api(f"api/users/{user_id}/instagram/tokens", method="GET", args=None)
-        if response["success"]:
-            tokens = response["data"].get("tokens", [])
+        if response.get("success"):
+            tokens = response.get("data", {}).get("tokens", [])
             if not tokens:
-                logger.warning(f"No Instagram tokens found for user {user_id}")
+                logger.warning("No Instagram tokens found for user %s", user_id)
                 return {"error": {"message": "No Instagram tokens found", "user_id": user_id}}
             return tokens
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "user_id": user_id}}
+        logger.error("Error from Convex: %s", response.get("message"))
+        return {"error": {"message": response.get("message"), "user_id": user_id}}
     except Exception as e:
         logger.error(f"Error fetching Instagram tokens for user {user_id}: {str(e)}")
         return {"error": {"message": str(e), "user_id": user_id}}
@@ -126,11 +122,10 @@ async def update_instagram_token(
 
     try:
         response = await call_convex_api(f"api/users/{user_id}/instagram/token", method="POST", args=args)
-        if response["success"]:
-            return response["data"]
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "user_id": user_id}}
+        if response.get("success"):
+            return response.get("data", {})
+        logger.error("Error from Convex: %s", response.get("message"))
+        return {"error": {"message": response.get("message"), "user_id": user_id}}
     except Exception as e:
         logger.error(f"Error updating Instagram token for user {user_id}: {str(e)}")
         return {"error": {"message": str(e), "user_id": user_id}}
@@ -269,11 +264,10 @@ async def get_instagram_post(user_id: str, post_id: str) -> Dict[str, Any]:
 
     try:
         response = await call_convex_api(f"api/users/{user_id}/instagram/post/{post_id}", method="GET", args=None)
-        if response["success"]:
-            return response["data"]["post"] if response["data"] and response["data"]["post"] else {}
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "post_id": post_id}}
+        if response.get("success"):
+            return response.get("data", {}).get("post", {})
+        logger.error("Error from Convex: %s", response.get("message"))
+        return {"error": {"message": response.get("message"), "post_id": post_id}}
     except Exception as e:
         logger.error(f"Error fetching Instagram media {post_id}: {str(e)}")
         return {"error": {"message": str(e), "post_id": post_id}}
@@ -294,11 +288,10 @@ async def get_instagram_post_insights(user_id: str, post_id: str) -> Dict[str, A
 
     try:
         response = await call_convex_api(f"api/users/{user_id}/instagram/post/{post_id}/insights", method="GET", args=None)
-        if response["success"]:
-            return response["data"]["insights"] if response["data"] and response["data"]["insights"] else {}
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "post_id": post_id}}
+        if response.get("success"):
+            return response.get("data", {}).get("insights", {})
+        logger.error("Error from Convex: %s", response.get("message"))
+        return {"error": {"message": response.get("message"), "post_id": post_id}}
     except Exception as e:
         logger.error(f"Error fetching Instagram insights for post {post_id}: {str(e)}")
         return {"error": {"message": str(e), "post_id": post_id}}
@@ -319,11 +312,10 @@ async def get_instagram_post_comments(user_id: str, post_id: str) -> Dict[str, A
 
     try:
         response = await call_convex_api(f"api/users/{user_id}/instagram/post/{post_id}/comments", method="GET", args=None)
-        if response["success"]:
-            return response["data"]["comments"] if response["data"] and response["data"]["comments"] else []
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "post_id": post_id}}
+        if response.get("success"):
+            return response.get("data", {}).get("comments", [])
+        logger.error("Error from Convex: %s", response.get("message"))
+        return {"error": {"message": response.get("message"), "post_id": post_id}}
     except Exception as e:
         logger.error(f"Error fetching Instagram comments for post {post_id}: {str(e)}")
         return {"error": {"message": str(e), "post_id": post_id}}  

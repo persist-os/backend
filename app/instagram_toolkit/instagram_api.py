@@ -7,10 +7,9 @@ INSTAGRAM_API_BASE = "https://graph.instagram.com"
 
 async def exchange_code_for_token(code: str, client_id: str, client_secret: str, redirect_uri: str) -> Dict[str, Any]:
     """Exchange code for long-lived access token and fetch user data and media."""
-    logger.info(f"[exchange_code_for_token] Using redirect_uri: {redirect_uri}")
-    logger.info(f"[exchange_code_for_token] Using client_id: {client_id}")
-    logger.info(f"[exchange_code_for_token] Code length: {len(code) if code else 0}")
-    
+    logger.info("[exchange_code_for_token] Using redirect_uri: %s", redirect_uri)
+    logger.info("[exchange_code_for_token] Using client_id: %s", client_id)
+    logger.info("[exchange_code_for_token] Code length: %d", len(code) if code else 0)
     request_data = {
         "client_id": client_id,
         "client_secret": client_secret,
@@ -18,7 +17,7 @@ async def exchange_code_for_token(code: str, client_id: str, client_secret: str,
         "redirect_uri": redirect_uri,
         "code": code
     }
-    logger.info(f"[exchange_code_for_token] Request data: {request_data}")
+    logger.info("[exchange_code_for_token] Request data: %s", request_data)
     
     async with httpx.AsyncClient() as client:
         try:
