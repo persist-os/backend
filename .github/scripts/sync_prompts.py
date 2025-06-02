@@ -24,6 +24,9 @@ def get_path_tags(path):
         pass
     return []
 
+def split_text(text, max_length=2000):
+    return [text[i:i+max_length] for i in range(0, len(text), max_length)]
+
 def sync_prompt(file_path):
     with open(file_path, "r") as f:
         content = f.read()
@@ -42,7 +45,7 @@ def sync_prompt(file_path):
 
     properties = {
         "Prompt Title": {"title": [{"text": {"content": title}}]},
-        "Prompt Content": {"rich_text": [{"text": {"content": content[:2000]}}]},
+        "Prompt Content": {"rich_text": [{"text": {"content": chunk}} for chunk in split_text(content, 2000)]},
         "Source Path": {"rich_text": [{"text": {"content": rel_path}}]},
         "Last Updated": {
             "date": {"start": datetime.utcfromtimestamp(os.path.getmtime(file_path)).isoformat()}
@@ -54,6 +57,7 @@ def sync_prompt(file_path):
         properties["Tags"] = {"multi_select": [{"name": tag} for tag in tags]}
 
     if existing["results"]:
+        # Overwrite all properties for the existing page
         notion.pages.update(
             page_id=existing["results"][0]["id"],
             properties=properties
