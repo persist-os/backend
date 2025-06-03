@@ -95,39 +95,43 @@ async def generate_hybrid_ideas(request: Request) -> Dict[str, Any]:
     # Need to extract the actual ideas from within the RunResponse
     if hasattr(result, 'content') and hasattr(result, 'event') and result.event == 'RunResponse':
         # Extract from RunResponse.content which holds our SmartNoteIdeasResponse
-        if hasattr(result.content, 'ideas') and isinstance(result.content.ideas, list):
-            # Now process the ideas from the SmartNoteIdeasResponse
+        if hasattr(result.content, 'ideas_content') and isinstance(result.content.ideas_content, list):
+            # Now process the ideas from the simplified SmartNoteIdeasResponse
             formatted_ideas = []
-            for idea in result.content.ideas:
-                if hasattr(idea, 'model_dump'):
-                    idea_dict = idea.model_dump()
-                    # Create a formatted idea with proper structure
-                    formatted_ideas.append({
-                        "content": idea_dict.get("content", ""),
-                        "summary": idea_dict.get("summary"),
-                        "actionable_steps": idea_dict.get("actionable_steps", [])
-                    })
-                else:
-                    # Fallback if somehow the idea isn't a Pydantic model
-                    formatted_ideas.append({"content": str(idea)})
+            ideas_content = result.content.ideas_content
+            ideas_summaries = getattr(result.content, 'ideas_summaries', [])
+            ideas_steps = getattr(result.content, 'ideas_steps', [])
+            
+            # Combine the separate lists into structured ideas
+            for i, content in enumerate(ideas_content):
+                idea = {"content": content}
+                if i < len(ideas_summaries) and ideas_summaries[i]:
+                    idea["summary"] = ideas_summaries[i]
+                if ideas_steps:
+                    # For now, include all steps with each idea (could be improved)
+                    idea["actionable_steps"] = ideas_steps
+                formatted_ideas.append(idea)
+            
             return {"ideas": formatted_ideas}
     
     # Direct extraction from result if it's a SmartNoteIdeasResponse
-    elif hasattr(result, 'ideas') and isinstance(result.ideas, list):
+    elif hasattr(result, 'ideas_content') and isinstance(result.ideas_content, list):
         # Convert to dict for serialization, this guarantees no Timer objects
         formatted_ideas = []
-        for idea in result.ideas:
-            if hasattr(idea, 'model_dump'):
-                idea_dict = idea.model_dump()
-                # Create a formatted idea with proper structure
-                formatted_ideas.append({
-                    "content": idea_dict.get("content", ""),
-                    "summary": idea_dict.get("summary"),
-                    "actionable_steps": idea_dict.get("actionable_steps", [])
-                })
-            else:
-                # Fallback if somehow the idea isn't a Pydantic model
-                formatted_ideas.append({"content": str(idea)})
+        ideas_content = result.ideas_content
+        ideas_summaries = getattr(result, 'ideas_summaries', [])
+        ideas_steps = getattr(result, 'ideas_steps', [])
+        
+        # Combine the separate lists into structured ideas
+        for i, content in enumerate(ideas_content):
+            idea = {"content": content}
+            if i < len(ideas_summaries) and ideas_summaries[i]:
+                idea["summary"] = ideas_summaries[i]
+            if ideas_steps:
+                # For now, include all steps with each idea
+                idea["actionable_steps"] = ideas_steps
+            formatted_ideas.append(idea)
+        
         return {"ideas": formatted_ideas}
     else:
         # Fallback to our previous robust handling if something goes wrong
