@@ -1,9 +1,10 @@
 from fastapi import APIRouter, HTTPException, Body
 from pydantic import BaseModel, Field
-from typing import Any
+from typing import Any, Dict
 from app.agents.playground_agent import create_playground_agent, PlaygroundAgentResponse
 import logging
 import traceback
+from app.prompts.prompt_parser import parse_prompts
 
 router = APIRouter(prefix="/prompt-playground", tags=["Prompt Playground"])
 
@@ -17,6 +18,9 @@ class PlaygroundAnalyzeRequest(BaseModel):
 
 class PlaygroundAnalyzeResponse(BaseModel):
     output: Any
+
+class GetPromptsResponse(BaseModel):
+    prompts: Dict[str, Any]
 
 @router.post("/analyze", response_model=PlaygroundAnalyzeResponse)
 async def analyze_prompt_playground(
@@ -45,3 +49,15 @@ async def analyze_prompt_playground(
     except Exception as e:
         logger.error(f"Exception in playground analyze: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"Agent error: {str(e)}")
+
+@router.get("/get_prompts", response_model=GetPromptsResponse)
+async def get_prompts():
+    """
+    Return all available prompts in a structured format for the frontend.
+    """
+    try:
+        prompts = parse_prompts()
+        return GetPromptsResponse(prompts=prompts)
+    except Exception as e:
+        logger.error(f"Exception in get_prompts: {e}\n{traceback.format_exc()}")
+        raise HTTPException(status_code=500, detail=f"Prompt parsing error: {str(e)}")
