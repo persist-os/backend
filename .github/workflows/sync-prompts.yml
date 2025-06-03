@@ -15,8 +15,8 @@ jobs:
         with:
           python-version: 3.11
 
-      - name: Install Notion client
-        run: pip install notion-client
+      - name: Install dependencies
+        run: pip install notion-client python-dotenv
 
       - name: Run sync script
         env:
