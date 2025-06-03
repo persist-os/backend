@@ -10,8 +10,7 @@ if project_root not in sys.path:
 
 import asyncio
 from app.agents.instagram.runner import run_agent
-
-from app.models.instagram import UserDataAnalysis, CommentAnalysis, MediaDataAnalysis
+from app.models.instagram_models import UserDataAnalysis, CommentAnalysis, MediaDataAnalysis
 
 def print_analysis(analysis, title: str):
     print(f"\n=== {title} ===")

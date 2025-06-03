@@ -34,9 +34,19 @@ async def instagram_oauth_callback(
     - Enqueues background task for full data collection
     Returns clear JSON success or error.
     """
+    logger.info("=== Instagram OAuth Callback Received ===")
+    
+    # Log the full request URL and query parameters
+    logger.info("[instagram_oauth_callback] Full request URL: %s", request.url)
+    logger.info("[instagram_oauth_callback] Query parameters: %s", request.query_params)
+    
     # Get code and state from query parameters
     code = request.query_params.get("code")
     state = request.query_params.get("state")
+    
+    logger.info("[instagram_oauth_callback] Received code length: %d", len(code) if code else 0)
+    logger.info("[instagram_oauth_callback] Received state length: %d", len(state) if state else 0)
+    logger.info("[instagram_oauth_callback] Using redirect URI: %s", INSTAGRAM_REDIRECT_URI)
     
     if not code or not state:
         logger.info("Missing code or state in query params")
@@ -85,7 +95,7 @@ async def instagram_oauth_callback(
         
         token_store_result = await update_instagram_token(
             user_id=user_id,
-            instagram_id=user_instagram_id,
+            account_id=user_instagram_id,
             access_token=access_token,
             refresh_token=refresh_token,
             expires_at=expires_at or 0,

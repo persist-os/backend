@@ -12,7 +12,7 @@ def summarize_analyses(analyses: List[Dict[str, Any]]) -> str:
         try:
             analysis = YouTubeAnalysisResponse(**a) if not isinstance(a, YouTubeAnalysisResponse) else a
             topics = ', '.join(analysis.mainTopics)
-            titles = ', '.join(analysis.suggestionsForNextVideos.potentialTitles)
+            titles = ', '.join(analysis.potentialTitles)
             summaries.append(f"Topics: {topics}\nSuggested Titles: {titles}")
         except Exception:
             continue
