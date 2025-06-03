@@ -44,14 +44,14 @@ def client():
 
 def test_generate_raw_api_key_format():
     """Test if the generated key has the correct format and length."""
-    key = generate_raw_api_key()
+    key = generate_raw_api_key("test_user_id")  # Pass a dummy user_id
     assert isinstance(key, str)
     assert len(key) == 64  # 32 bytes * 2 hex chars/byte
     assert all(c in '0123456789abcdef' for c in key)
 
 def test_generate_raw_api_key_uniqueness():
     """Test if generated keys are unique (highly probable)."""
-    keys = {generate_raw_api_key() for _ in range(100)}
+    keys = {generate_raw_api_key(f"user_{i}") for i in range(100)}
     assert len(keys) == 100
 
 def test_hash_api_key_consistency():

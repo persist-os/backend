@@ -5,10 +5,10 @@ async def get_youtube_analyses_by_user(user_id: str, limit: int = 5) -> List[Dic
     """
     Fetch the last N YouTube video analyses for a user from Convex.
     """
-    args = {"userId": user_id, "limit": limit}
-    response = await call_convex_api("youtubeVideos:getByUser", method="GET", args=args)
+    params = f"?userId={user_id}&platform=youtube&limit={limit}"
+    path = f"/getAnalysesByUserPlatform{params}"
+    response = await call_convex_api(path, method="GET")
     if not response.get("success"):
         return []
-    videos = response.get("data", [])
-    # Extract the 'analysis' field from each video
-    return [video.get("analysis") for video in videos if video.get("analysis")] 
+    analyses = response.get("data", [])
+    return [a for a in analyses if a.get("output")] 
