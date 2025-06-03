@@ -3,8 +3,18 @@ import glob
 from notion_client import Client
 from dotenv import load_dotenv
 from datetime import datetime
-from app.notion_integration.notion_base import notion, NOTION_PROMPT_LIBRARY_DATABASE_ID
-from app.prompts.prompt_parser import parse_prompts
+import sys
+import os
+
+# Robust import logic for both script and module execution
+try:
+    from .notion_base import notion, NOTION_PROMPT_LIBRARY_DATABASE_ID
+    from ..prompts.prompt_parser import parse_prompts
+except (ImportError, SystemError):
+    # If running as a script (e.g., via GitHub Actions), patch sys.path for absolute imports
+    sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
+    from app.notion_integration.notion_base import notion, NOTION_PROMPT_LIBRARY_DATABASE_ID
+    from app.prompts.prompt_parser import parse_prompts
 
 PROMPTS_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "prompts")
 
