@@ -1,6 +1,8 @@
 from fastapi import APIRouter, HTTPException, Body
 from pydantic import BaseModel, Field
 from typing import Any, Dict
+from app.notion_integration.submit_feedback import submit_feedback
+
 from app.agents.playground_agent import create_playground_agent, PlaygroundAgentResponse
 import logging
 import traceback
@@ -21,6 +23,18 @@ class PlaygroundAnalyzeResponse(BaseModel):
 
 class GetPromptsResponse(BaseModel):
     prompts: Dict[str, Any]
+
+class PlaygroundFeedbackRequest(BaseModel):
+    name: str = Field(..., description="Name for the feedback entry (Notion title)")
+    prompt_title: str = Field(..., description="Prompt title (must match library)")
+    feedback: str = Field(..., description="Feedback text")
+    model_output: str = Field(..., description="Model output text")
+    rating: str = Field(..., description="Rating (e.g. '⭐⭐⭐⭐⭐ 5 - Excellent')")
+
+class PlaygroundFeedbackResponse(BaseModel):
+    ok: bool
+    result: Any = None
+    error: str = None
 
 @router.post("/analyze", response_model=PlaygroundAnalyzeResponse)
 async def analyze_prompt_playground(
@@ -49,6 +63,24 @@ async def analyze_prompt_playground(
     except Exception as e:
         logger.error(f"Exception in playground analyze: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"Agent error: {str(e)}")
+
+
+@router.post("/submit_feedback", response_model=PlaygroundFeedbackResponse)
+async def submit_playground_feedback(body: PlaygroundFeedbackRequest = Body(...)):
+    """
+    Submit feedback for a prompt to the Notion Prompt Feedback table.
+    All fields are required. Rating must match one of the Notion options.
+    """
+    result = submit_feedback(
+        prompt_title=body.prompt_title,
+        feedback=body.feedback,
+        model_output=body.model_output,
+        rating=body.rating,
+        name=body.name,
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Unknown error"))
+    return PlaygroundFeedbackResponse(ok=True, result=result["result"])
 
 @router.get("/get_prompts", response_model=GetPromptsResponse)
 async def get_prompts():
