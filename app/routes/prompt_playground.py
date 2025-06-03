@@ -38,12 +38,14 @@ class PlaygroundFeedbackResponse(BaseModel):
     error: str = None
 
 class PlaygroundEditRequest(BaseModel):
+    name: str = Field(..., description="Name for the edit request entry (Notion Name property)")
     request_title: str = Field(..., description="Short summary/title for the edit request")
     prompt_title: str = Field(..., description="Prompt title (must match library)")
-    edited_by: str = Field(..., description="Name or identifier of the editor")
-    justification: str = Field(..., description="Justification for the edit")
-    old_prompt: str = Field(..., description="Previous prompt content")
-    new_prompt: str = Field(..., description="New proposed prompt content")
+    justification: str = Field(..., description="Justification for the edit request")
+    old_description: str = Field(..., description="Previous description")
+    new_description: str = Field(..., description="New description")
+    old_instructions: str = Field(..., description="Previous instructions")
+    new_instructions: str = Field(..., description="New instructions")
     status: str = Field("Pending", description="Status for the edit request (default: Pending)")
     synced: bool = Field(False, description="Whether this edit has been synced (default: False)")
 
@@ -99,15 +101,19 @@ async def submit_playground_edit_request(body: PlaygroundEditRequest = Body(...)
     """
     Submit an edit request for a prompt to the Notion Prompt Edit Requests table.
     All fields are required except status/synced (defaults provided).
+    The edit request will include name, request_title, prompt_title, edited_by, old_description, new_description, old_instructions, new_instructions.
     """
     try:
+        from app.notion_integration.submit_edit_request import submit_edit_request
         result = submit_edit_request(
+            name=body.name,
             request_title=body.request_title,
             prompt_title=body.prompt_title,
-            edited_by=body.edited_by,
             justification=body.justification,
-            old_prompt=body.old_prompt,
-            new_prompt=body.new_prompt,
+            old_description=body.old_description,
+            new_description=body.new_description,
+            old_instructions=body.old_instructions,
+            new_instructions=body.new_instructions,
             status=body.status,
             synced=body.synced,
         )

@@ -188,4 +188,4 @@ app.include_router(platform_metadata.router, prefix="/api/v1", tags=["Platform M
 app.include_router(subscription_endpoints.router, prefix="/api/v1", tags=["Subscription"])
 
 # Prompt Playground
-app.include_router(prompt_playground.router, prefix="/api/v1", tags=["Prompt Playground"])
+app.include_router(prompt_playground.router, prefix="/api/v1")
