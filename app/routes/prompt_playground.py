@@ -85,8 +85,10 @@ async def submit_playground_feedback(body: PlaygroundFeedbackRequest = Body(...)
     Submit feedback for a prompt to the Notion Prompt Feedback table.
     All fields are required. Rating must match one of the Notion options.
     """
+    # Normalize prompt_title to use underscores
+    normalized_prompt_title = body.prompt_title.replace(' ', '_')
     result = submit_feedback(
-        prompt_title=body.prompt_title,
+        prompt_title=normalized_prompt_title,
         feedback=body.feedback,
         model_output=body.model_output,
         rating=body.rating,
@@ -108,7 +110,8 @@ async def submit_playground_edit_request(body: PlaygroundEditRequest = Body(...)
         result = submit_edit_request(
             name=body.name,
             request_title=body.request_title,
-            prompt_title=body.prompt_title,
+            # Normalize prompt_title to use underscores
+            prompt_title=body.prompt_title.replace(' ', '_'),
             justification=body.justification,
             old_description=body.old_description,
             new_description=body.new_description,
