@@ -95,7 +95,7 @@ async def instagram_oauth_callback(
         
         token_store_result = await update_instagram_token(
             user_id=user_id,
-            instagram_id=user_instagram_id,
+            account_id=user_instagram_id,
             access_token=access_token,
             refresh_token=refresh_token,
             expires_at=expires_at or 0,
