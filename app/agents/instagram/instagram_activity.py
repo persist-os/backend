@@ -6,15 +6,18 @@ It processes activity data to generate insights about posting patterns and conte
 """
 
 import json
+import logging
 from datetime import datetime
 from typing import Dict, Any
 from agno.agent import Agent
 from agno.models.google import Gemini
-from fastapi import logger
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.models.instagram_models import InstagramActivity
 from app.agents.gemini_flash_utils import get_gemini_flash_client
 from app.agents.instagram.utils import load_instagram_prompts
+
+# Set up logger
+logger = logging.getLogger(__name__)
 
 # Load prompt templates for agent description and instructions
 comments_prompts, user_prompts, media_prompts, post_prompts, activity_prompts = load_instagram_prompts()
@@ -60,6 +63,16 @@ def format_percentage(value: str) -> str:
     except (ValueError, TypeError):
         return "No recent activity"
 
+def replace_nulls(data: Any) -> Any:
+    """Replace null values with 'No recent activity'."""
+    if isinstance(data, dict):
+        return {k: replace_nulls(v) for k, v in data.items()}
+    elif isinstance(data, list):
+        return [replace_nulls(item) for item in data]
+    elif data is None:
+        return "No recent activity"
+    return data
+
 async def analyze_instagram_activity(activity_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     Analyze Instagram activity data using the Gemini model.
@@ -95,20 +108,20 @@ Rules:
 4. Do not add or remove fields
 5. Return valid JSON only"""
         
-        print("DEBUG: Sending to agent:", agent_input)
+        logger.debug("Sending to agent: %s", agent_input)
         
         # Run the agent with the formatted input
         response = instagram_activity_agent.run(agent_input, stream=False)
         
-        print("DEBUG: Raw agent response:", response)
+        logger.debug("Raw agent response: %s", response)
         
         # Extract the data from the response
         analysis_data = None
         if hasattr(response, 'data'):
-            print("DEBUG: Found response.data:", response.data)
+            logger.debug("Found response.data: %s", response.data)
             analysis_data = response.data
         elif hasattr(response, 'content'):
-            print("DEBUG: Found response.content:", response.content)
+            logger.debug("Found response.content: %s", response.content)
             try:
                 # Try to parse the content as JSON
                 if isinstance(response.content, str):
@@ -134,19 +147,19 @@ Rules:
                         } if response.content.media_distribution else None
                     }
             except json.JSONDecodeError as e:
-                print("DEBUG: JSON decode error:", str(e))
+                logger.error("JSON decode error: %s", str(e))
                 # If parsing fails, use the input data
                 analysis_data = activity_data
         else:
-            print("DEBUG: No data or content found in response, using input data")
+            logger.debug("No data or content found in response, using input data")
             # If we can't find the data in the expected places, use the input data
             analysis_data = activity_data
         
-        print("DEBUG: Analysis data before validation:", json.dumps(analysis_data, indent=2))
+        logger.debug("Analysis data before validation: %s", json.dumps(analysis_data, indent=2))
         
         # Ensure all required fields are present and not empty
         if not isinstance(analysis_data, dict):
-            print("DEBUG: Analysis data is not a dict, using input data")
+            logger.debug("Analysis data is not a dict, using input data")
             analysis_data = activity_data
         
         # Ensure all required fields are present with correct names
@@ -158,19 +171,10 @@ Rules:
         
         for field, default_value in required_fields.items():
             if field not in analysis_data or not analysis_data[field]:
-                print(f"DEBUG: Missing or empty field {field}, using default value")
+                logger.debug("Missing or empty field %s, using default value", field)
                 analysis_data[field] = default_value
         
         # Replace null values with "No recent activity"
-        def replace_nulls(data):
-            if isinstance(data, dict):
-                return {k: replace_nulls(v) for k, v in data.items()}
-            elif isinstance(data, list):
-                return [replace_nulls(item) for item in data]
-            elif data is None:
-                return "No recent activity"
-            return data
-        
         analysis_data = replace_nulls(analysis_data)
         
         # Format the date and percentages in the final result
@@ -181,7 +185,7 @@ Rules:
             for key in analysis_data["media_distribution"]:
                 analysis_data["media_distribution"][key] = format_percentage(analysis_data["media_distribution"][key])
         
-        print("DEBUG: Final analysis data:", json.dumps(analysis_data, indent=2))
+        logger.debug("Final analysis data: %s", json.dumps(analysis_data, indent=2))
         
         # Return the analysis with content field
         result = {
@@ -191,11 +195,11 @@ Rules:
             "media_distribution": analysis_data["media_distribution"]
         }
         
-        print("DEBUG: Returning result:", json.dumps(result, indent=2))
+        logger.debug("Returning result: %s", json.dumps(result, indent=2))
         return result
         
     except Exception as e:
-        print("DEBUG: Error in analyze_instagram_activity:", str(e))
+        logger.error("Error in analyze_instagram_activity: %s", str(e))
         # On any error, return the input data with content field and replace nulls
         error_data = {
             "content": activity_data,
