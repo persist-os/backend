@@ -420,99 +420,84 @@ def clean_analysis_insights(insights_data: Dict) -> str:
         else:
             parts.append(f"**Main Topics:** {insights_data['mainTopics']}~~~")
     
-    # Audience Engagement
+    # Audience Engagement (flattened)
     audience_section = []
-    if 'audienceReaction' in insights_data:
-        audience_data = insights_data['audienceReaction']
-        if isinstance(audience_data, dict):
-            if 'overallSentiment' in audience_data and has_meaningful_value(audience_data['overallSentiment']):
-                sentiment = audience_data['overallSentiment']
-                if sentiment != 0 and sentiment != "0":
-                    audience_section.append(f"**Overall Sentiment:** {sentiment}~~~")
-            
-            if 'keyTakeaways' in audience_data and has_meaningful_value(audience_data['keyTakeaways']):
-                takeaways = audience_data['keyTakeaways']
-                if isinstance(takeaways, list):
-                    audience_section.append("**Key Takeaways:**~~~")
-                    for takeaway in takeaways[:3]:  # Limit to top 3
-                        audience_section.append(f"- {takeaway}~~~")
-                else:
-                    audience_section.append(f"**Key Takeaways:** {takeaways}~~~")
-    
+    if 'overallSentiment' in insights_data and has_meaningful_value(insights_data['overallSentiment']):
+        sentiment = insights_data['overallSentiment']
+        if sentiment != 0 and sentiment != "0":
+            audience_section.append(f"**Overall Sentiment:** {sentiment}~~~")
+
+    if 'comment_keyTakeaways' in insights_data and has_meaningful_value(insights_data['comment_keyTakeaways']):
+        takeaways = insights_data['comment_keyTakeaways']
+        if isinstance(takeaways, list):
+            audience_section.append("**Key Takeaways:**~~~")
+            for takeaway in takeaways[:3]:  # Limit to top 3
+                audience_section.append(f"- {takeaway}~~~")
+        else:
+            audience_section.append(f"**Key Takeaways:** {takeaways}~~~")
+
     if audience_section:
         parts.append("~~~## 👥 Audience Insights~~~")
         parts.extend(audience_section)
     
-    # Content Analysis
+    # Content Analysis (flattened)
     narrative_section = []
-    if 'narrativeAnalysis' in insights_data:
-        narrative_data = insights_data['narrativeAnalysis']
-        if isinstance(narrative_data, dict):
-            if 'narrativeScore' in narrative_data and has_meaningful_value(narrative_data['narrativeScore']):
-                score = format_score(narrative_data['narrativeScore'])
-                narrative_section.append(f"**Narrative Score:** {score}~~~")
-            
-            if 'emotionalJourney' in narrative_data and has_meaningful_value(narrative_data['emotionalJourney']):
-                narrative_section.append(f"**Emotional Journey:** {narrative_data['emotionalJourney']}~~~")
-            
-            if 'pacingAndFlow' in narrative_data and has_meaningful_value(narrative_data['pacingAndFlow']):
-                narrative_section.append(f"**Pacing & Flow:** {narrative_data['pacingAndFlow']}~~~")
-    
+    if 'narrativeScore' in insights_data and has_meaningful_value(insights_data['narrativeScore']):
+        score = format_score(insights_data['narrativeScore'])
+        narrative_section.append(f"**Narrative Score:** {score}~~~")
+
+    if 'emotionalJourney' in insights_data and has_meaningful_value(insights_data['emotionalJourney']):
+        narrative_section.append(f"**Emotional Journey:** {insights_data['emotionalJourney']}~~~")
+
+    if 'pacingAndFlow' in insights_data and has_meaningful_value(insights_data['pacingAndFlow']):
+        narrative_section.append(f"**Pacing & Flow:** {insights_data['pacingAndFlow']}~~~")
+
     if narrative_section:
         parts.append("~~~## 🎬 Content Analysis~~~")
         parts.extend(narrative_section)
     
-    # Optimization Recommendations
+    # Optimization Recommendations (flattened)
     recommendations_section = []
-    if 'optimizationRecommendations' in insights_data:
-        rec_data = insights_data['optimizationRecommendations']
-        if isinstance(rec_data, dict):
-            if 'narrativeImprovements' in rec_data and has_meaningful_value(rec_data['narrativeImprovements']):
-                recommendations_section.append(f"**Narrative Improvements:** {rec_data['narrativeImprovements']}~~~")
-            
-            if 'engagementEnhancements' in rec_data and has_meaningful_value(rec_data['engagementEnhancements']):
-                recommendations_section.append(f"**Engagement Ideas:** {rec_data['engagementEnhancements']}~~~")
-            
-            if 'cognitiveFlowOptimizations' in rec_data and has_meaningful_value(rec_data['cognitiveFlowOptimizations']):
-                recommendations_section.append(f"**Flow Optimization:** {rec_data['cognitiveFlowOptimizations']}~~~")
-    
+    if 'narrativeImprovements' in insights_data and has_meaningful_value(insights_data['narrativeImprovements']):
+        recommendations_section.append(f"**Narrative Improvements:** {insights_data['narrativeImprovements']}~~~")
+
+    if 'engagementEnhancements' in insights_data and has_meaningful_value(insights_data['engagementEnhancements']):
+        recommendations_section.append(f"**Engagement Ideas:** {insights_data['engagementEnhancements']}~~~")
+
+    if 'cognitiveFlowOptimizations' in insights_data and has_meaningful_value(insights_data['cognitiveFlowOptimizations']):
+        recommendations_section.append(f"**Flow Optimization:** {insights_data['cognitiveFlowOptimizations']}~~~")
+
     if recommendations_section:
         parts.append("~~~## 💡 Recommendations~~~")
         parts.extend(recommendations_section)
     
-    # Growth Opportunities
+    # Growth Opportunities (flattened)
     growth_section = []
-    if 'competitiveEdge' in insights_data:
-        comp_data = insights_data['competitiveEdge']
-        if isinstance(comp_data, dict):
-            if 'uniqueStrengths' in comp_data and has_meaningful_value(comp_data['uniqueStrengths']):
-                strengths = comp_data['uniqueStrengths']
-                if isinstance(strengths, list):
-                    strengths_text = ", ".join(strengths)
-                    growth_section.append(f"**Unique Strengths:** {strengths_text}~~~")
-                else:
-                    growth_section.append(f"**Unique Strengths:** {strengths}~~~")
-            
-            if 'growthVectors' in comp_data and has_meaningful_value(comp_data['growthVectors']):
-                vectors = comp_data['growthVectors']
-                if isinstance(vectors, list):
-                    vectors_text = ", ".join(vectors)
-                    growth_section.append(f"**Growth Opportunities:** {vectors_text}~~~")
-                else:
-                    growth_section.append(f"**Growth Opportunities:** {vectors}~~~")
-    
-    if 'suggestionsForNextVideos' in insights_data:
-        next_videos = insights_data['suggestionsForNextVideos']
-        if isinstance(next_videos, dict):
-            if 'recommendedTopics' in next_videos and has_meaningful_value(next_videos['recommendedTopics']):
-                topics = next_videos['recommendedTopics']
-                if isinstance(topics, list):
-                    growth_section.append("**Content Ideas:**~~~")
-                    for topic in topics[:3]:  # Limit to top 3
-                        growth_section.append(f"- {topic}~~~")
-                else:
-                    growth_section.append(f"**Content Ideas:** {topics}~~~")
-    
+    if 'uniqueStrengths' in insights_data and has_meaningful_value(insights_data['uniqueStrengths']):
+        strengths = insights_data['uniqueStrengths']
+        if isinstance(strengths, list):
+            strengths_text = ", ".join(strengths)
+            growth_section.append(f"**Unique Strengths:** {strengths_text}~~~")
+        else:
+            growth_section.append(f"**Unique Strengths:** {strengths}~~~")
+
+    if 'growthVectors' in insights_data and has_meaningful_value(insights_data['growthVectors']):
+        vectors = insights_data['growthVectors']
+        if isinstance(vectors, list):
+            vectors_text = ", ".join(vectors)
+            growth_section.append(f"**Growth Opportunities:** {vectors_text}~~~")
+        else:
+            growth_section.append(f"**Growth Opportunities:** {vectors}~~~")
+
+    if 'recommendedTopics' in insights_data and has_meaningful_value(insights_data['recommendedTopics']):
+        topics = insights_data['recommendedTopics']
+        if isinstance(topics, list):
+            growth_section.append("**Content Ideas:**~~~")
+            for topic in topics[:3]:  # Limit to top 3
+                growth_section.append(f"- {topic}~~~")
+        else:
+            growth_section.append(f"**Content Ideas:** {topics}~~~")
+
     if growth_section:
         parts.append("~~~## 🚀 Growth Opportunities~~~")
         parts.extend(growth_section)
