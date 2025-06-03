@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, Body
 from pydantic import BaseModel, Field
 from typing import Any, Dict
 from app.notion_integration.submit_feedback import submit_feedback
+from app.notion_integration.submit_edit_request import submit_edit_request
 
 from app.agents.playground_agent import create_playground_agent, PlaygroundAgentResponse
 import logging
@@ -35,6 +36,17 @@ class PlaygroundFeedbackResponse(BaseModel):
     ok: bool
     result: Any = None
     error: str = None
+
+class PlaygroundEditRequest(BaseModel):
+    request_title: str = Field(..., description="Short summary/title for the edit request")
+    prompt_title: str = Field(..., description="Prompt title (must match library)")
+    edited_by: str = Field(..., description="Name or identifier of the editor")
+    justification: str = Field(..., description="Justification for the edit")
+    old_prompt: str = Field(..., description="Previous prompt content")
+    new_prompt: str = Field(..., description="New proposed prompt content")
+    status: str = Field("Pending", description="Status for the edit request (default: Pending)")
+    synced: bool = Field(False, description="Whether this edit has been synced (default: False)")
+
 
 @router.post("/analyze", response_model=PlaygroundAnalyzeResponse)
 async def analyze_prompt_playground(
@@ -81,6 +93,27 @@ async def submit_playground_feedback(body: PlaygroundFeedbackRequest = Body(...)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error", "Unknown error"))
     return PlaygroundFeedbackResponse(ok=True, result=result["result"])
+
+@router.post("/submit_edit_request", response_model=PlaygroundFeedbackResponse)
+async def submit_playground_edit_request(body: PlaygroundEditRequest = Body(...)):
+    """
+    Submit an edit request for a prompt to the Notion Prompt Edit Requests table.
+    All fields are required except status/synced (defaults provided).
+    """
+    try:
+        result = submit_edit_request(
+            request_title=body.request_title,
+            prompt_title=body.prompt_title,
+            edited_by=body.edited_by,
+            justification=body.justification,
+            old_prompt=body.old_prompt,
+            new_prompt=body.new_prompt,
+            status=body.status,
+            synced=body.synced,
+        )
+        return PlaygroundFeedbackResponse(ok=True, result=result)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 @router.get("/get_prompts", response_model=GetPromptsResponse)
 async def get_prompts():
