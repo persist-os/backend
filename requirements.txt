@@ -36,3 +36,4 @@ mcp
 google-cloud-tasks
 stripe
 email-validator
+notion_client
