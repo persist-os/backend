@@ -4,7 +4,7 @@ from fastapi import status, Depends, HTTPException, FastAPI
 from fastapi.security import HTTPAuthorizationCredentials
 
 # Patch: Do NOT import app.main or anything that triggers subscription/stripe code
-from app.routes.smart_note import router as smart_note_router, verify_api_key as original_verify_api_key, security
+from app.routes.smart_note import router as smart_note_router
 
 # Mock API key data for testing
 MOCK_API_KEY = "test_api_key"
@@ -24,7 +24,6 @@ async def override_verify_api_key(credentials: HTTPAuthorizationCredentials = De
 # Create a minimal FastAPI app for just this router
 app = FastAPI()
 app.include_router(smart_note_router)
-app.dependency_overrides[original_verify_api_key] = override_verify_api_key
 
 client = TestClient(app)
 
