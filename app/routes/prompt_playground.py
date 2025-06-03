@@ -1,0 +1,47 @@
+from fastapi import APIRouter, HTTPException, Body
+from pydantic import BaseModel, Field
+from typing import Any
+from app.agents.playground_agent import create_playground_agent, PlaygroundAgentResponse
+import logging
+import traceback
+
+router = APIRouter(prefix="/prompt-playground", tags=["Prompt Playground"])
+
+logger = logging.getLogger("prompt_playground")
+logger.setLevel(logging.INFO)
+
+class PlaygroundAnalyzeRequest(BaseModel):
+    description: str = Field(..., description="Agent description")
+    instructions: str = Field(..., description="Agent instructions")
+    message: str = Field(..., description="Message to send to the agent")
+
+class PlaygroundAnalyzeResponse(BaseModel):
+    output: Any
+
+@router.post("/analyze", response_model=PlaygroundAnalyzeResponse)
+async def analyze_prompt_playground(
+    body: PlaygroundAnalyzeRequest = Body(...)
+):
+    """
+    Run a playground agent with dynamic prompts and a message.
+    """
+    try:
+        logger.info(f"Received playground analyze request: description={body.description[:50]}, instructions={body.instructions[:50]}, message={body.message[:50]}")
+        agent = create_playground_agent(
+            description=body.description,
+            instructions=body.instructions
+        )
+        logger.info("Created playground agent. Running agent...")
+        result = agent.run(body.message)
+        logger.info(f"Agent run complete. Result type: {type(result)}. Result: {repr(result)[:500]}")
+        if hasattr(result, 'output'):
+            logger.info(f"Result has 'output' attribute. Output type: {type(result.output)}. Output: {repr(result.output)[:500]}")
+        else:
+            logger.info("Result does not have 'output' attribute.")
+        return PlaygroundAnalyzeResponse(output=result.output if hasattr(result, 'output') else result)
+    except ValueError as ve:
+        logger.error(f"ValueError in playground analyze: {ve}\n{traceback.format_exc()}")
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        logger.error(f"Exception in playground analyze: {e}\n{traceback.format_exc()}")
+        raise HTTPException(status_code=500, detail=f"Agent error: {str(e)}")

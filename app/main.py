@@ -9,7 +9,7 @@ import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
 
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete, markdown, platform_metadata
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete, markdown, platform_metadata, prompt_playground
 from app.routes import smart_note_ideas
 
 from app.subscription import endpoints as subscription_endpoints
@@ -186,3 +186,6 @@ app.include_router(platform_metadata.router, prefix="/api/v1", tags=["Platform M
 
 # Subscription
 app.include_router(subscription_endpoints.router, prefix="/api/v1", tags=["Subscription"])
+
+# Prompt Playground
+app.include_router(prompt_playground.router, prefix="/api/v1", tags=["Prompt Playground"])
