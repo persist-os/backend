@@ -47,11 +47,12 @@ def split_text_for_notion(text, max_len=2000):
 
 def build_blocks(description=None, instructions=None, content=None):
     blocks = []
+    # Description Section
     if description:
         blocks.append({
             "object": "block",
-            "type": "heading_2",
-            "heading_2": {"rich_text": [{"type": "text", "text": {"content": "Description"}}]}
+            "type": "heading_1",
+            "heading_1": {"rich_text": [{"type": "text", "text": {"content": "Description"}}]}
         })
         for chunk in split_text_for_notion(description):
             blocks.append({
@@ -59,11 +60,13 @@ def build_blocks(description=None, instructions=None, content=None):
                 "type": "paragraph",
                 "paragraph": {"rich_text": [{"type": "text", "text": {"content": chunk}}]}
             })
+        blocks.append({"object": "block", "type": "divider", "divider": {}})
+    # Instructions Section
     if instructions:
         blocks.append({
             "object": "block",
-            "type": "heading_2",
-            "heading_2": {"rich_text": [{"type": "text", "text": {"content": "Instructions"}}]}
+            "type": "heading_1",
+            "heading_1": {"rich_text": [{"type": "text", "text": {"content": "Instructions"}}]}
         })
         for chunk in split_text_for_notion(instructions):
             blocks.append({
@@ -71,7 +74,14 @@ def build_blocks(description=None, instructions=None, content=None):
                 "type": "paragraph",
                 "paragraph": {"rich_text": [{"type": "text", "text": {"content": chunk}}]}
             })
+        blocks.append({"object": "block", "type": "divider", "divider": {}})
+    # Single content (for root .txt files)
     if content:
+        blocks.append({
+            "object": "block",
+            "type": "heading_1",
+            "heading_1": {"rich_text": [{"type": "text", "text": {"content": "Prompt Content"}}]}
+        })
         for chunk in split_text_for_notion(content):
             blocks.append({
                 "object": "block",
