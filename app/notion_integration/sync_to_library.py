@@ -3,8 +3,8 @@ import glob
 from notion_client import Client
 from dotenv import load_dotenv
 from datetime import datetime
-from .notion_base import notion, NOTION_PROMPT_LIBRARY_DATABASE_ID
-from ..prompts.prompt_parser import parse_prompts
+from app.notion_integration.notion_base import notion, NOTION_PROMPT_LIBRARY_DATABASE_ID
+from app.prompts.prompt_parser import parse_prompts
 
 PROMPTS_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "prompts")
 
