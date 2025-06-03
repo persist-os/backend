@@ -100,8 +100,6 @@ def sync_prompt_to_library(folder_name, entry, rel_path, last_mod):
     # Prepare Notion properties
     props = {
         "Prompt Title": {"title": [{"text": {"content": folder_name}}]},
-        "Prompt Content": {"rich_text": []},
-        "Prompt Continued": {"rich_text": []},
         "Source Path": {"rich_text": [{"text": {"content": rel_path}}]},
         "Last Updated": {"date": {"start": last_mod}},
     }
