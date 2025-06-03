@@ -7,7 +7,8 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 import json
 
-# Test models with the patterns that are likely causing issues
+# Import the new flat YouTubeAnalysisResponse
+from app.models.youtube_models import YouTubeAnalysisResponse
 
 # NEW SIMPLIFIED MODEL - should not have empty items.type issues
 class SmartNoteIdeasResponse(BaseModel):
@@ -15,16 +16,6 @@ class SmartNoteIdeasResponse(BaseModel):
     ideas_content: List[str] = Field(default_factory=list, description="List of content ideas")
     ideas_summaries: List[str] = Field(default_factory=list, description="List of idea summaries")
     ideas_steps: List[str] = Field(default_factory=list, description="List of actionable steps for all ideas combined")
-
-class CommentAnalysis(BaseModel):
-    commentSectionScore: int = Field(description="Score rating the comment section quality")
-    keyTakeaways: List[str] = Field(default_factory=list, description="Key takeaways from comments")
-    questions: List[str] = Field(default_factory=list, description="Questions found in comments")
-
-class YouTubeAnalysisResponse(BaseModel):
-    mainTopics: List[str] = Field(default_factory=list, description="Main topics covered in the video")
-    contentType: str = Field(description="Type of content")
-    audienceReaction: CommentAnalysis = Field(description="Analysis of audience reaction from comments")
 
 def check_for_empty_items_type(obj, path=""):
     """Check for empty items.type in schema."""
@@ -92,7 +83,7 @@ def main():
     
     all_good = True
     all_good &= test_model(SmartNoteIdeasResponse, "SmartNoteIdeasResponse (FIXED)")
-    all_good &= test_model(YouTubeAnalysisResponse, "YouTubeAnalysisResponse")
+    all_good &= test_model(YouTubeAnalysisResponse, "YouTubeAnalysisResponse (FLAT)")
     
     print(f"\n{'='*60}")
     if all_good:
