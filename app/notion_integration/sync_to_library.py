@@ -41,6 +41,10 @@ def get_folder_name(path):
         pass
     return os.path.splitext(os.path.basename(path))[0]
 
+def split_text_for_notion(text, max_len=2000):
+    # Split text into chunks <= max_len (Notion API limit)
+    return [text[i:i+max_len] for i in range(0, len(text), max_len)]
+
 def build_blocks(description=None, instructions=None, content=None):
     blocks = []
     if description:
@@ -49,28 +53,31 @@ def build_blocks(description=None, instructions=None, content=None):
             "type": "heading_2",
             "heading_2": {"rich_text": [{"type": "text", "text": {"content": "Description"}}]}
         })
-        blocks.append({
-            "object": "block",
-            "type": "paragraph",
-            "paragraph": {"rich_text": [{"type": "text", "text": {"content": description}}]}
-        })
+        for chunk in split_text_for_notion(description):
+            blocks.append({
+                "object": "block",
+                "type": "paragraph",
+                "paragraph": {"rich_text": [{"type": "text", "text": {"content": chunk}}]}
+            })
     if instructions:
         blocks.append({
             "object": "block",
             "type": "heading_2",
             "heading_2": {"rich_text": [{"type": "text", "text": {"content": "Instructions"}}]}
         })
-        blocks.append({
-            "object": "block",
-            "type": "paragraph",
-            "paragraph": {"rich_text": [{"type": "text", "text": {"content": instructions}}]}
-        })
+        for chunk in split_text_for_notion(instructions):
+            blocks.append({
+                "object": "block",
+                "type": "paragraph",
+                "paragraph": {"rich_text": [{"type": "text", "text": {"content": chunk}}]}
+            })
     if content:
-        blocks.append({
-            "object": "block",
-            "type": "paragraph",
-            "paragraph": {"rich_text": [{"type": "text", "text": {"content": content}}]}
-        })
+        for chunk in split_text_for_notion(content):
+            blocks.append({
+                "object": "block",
+                "type": "paragraph",
+                "paragraph": {"rich_text": [{"type": "text", "text": {"content": chunk}}]}
+            })
     return blocks
 
 def remove_all_children(page_id):
