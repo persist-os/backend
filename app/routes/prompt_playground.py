@@ -3,11 +3,30 @@ from pydantic import BaseModel, Field
 from typing import Any, Dict
 from app.notion_integration.submit_feedback import submit_feedback
 from app.notion_integration.submit_edit_request import submit_edit_request
-
+from app.notion_integration.submit_agent_proposal import submit_agent_proposal
+from typing import List, Optional, Union # Make sure these are imported at the top if not already
+from datetime import date, datetime # Make sure these are imported at the top if not already
 from app.agents.playground_agent import create_playground_agent, PlaygroundAgentResponse
 import logging
 import traceback
 from app.prompts.prompt_parser import parse_prompts
+
+class AgentProposalRequest(BaseModel):
+    title: str = Field(..., description="Title of the agent proposal")
+    justification: Optional[str] = Field(None, description="Justification for the agent")
+    name: Optional[str] = Field(None, description="Name of the person submitting the proposal")
+    target_users: Optional[List[str]] = Field(None, description="List of target user group names (must match Notion options)")
+    use_cases: Optional[str] = Field(None, description="Use cases for the agent")
+    description: Optional[str] = Field(None, description="Detailed description of the agent")
+    status: Optional[str] = Field(None, description="Initial status of the proposal (e.g., 'Draft', 'In Review')")
+    instructions: Optional[str] = Field(None, description="Instructions for the agent or proposal review")
+    submission_date: Optional[Union[str, date, datetime]] = Field(None, description="Date of submission (ISO format string, or date/datetime object)")
+
+class AgentProposalResponse(BaseModel):
+    ok: bool
+    result: Any = None
+    error: str = None
+
 
 router = APIRouter(prefix="/prompt-playground", tags=["Prompt Playground"])
 
@@ -106,7 +125,6 @@ async def submit_playground_edit_request(body: PlaygroundEditRequest = Body(...)
     The edit request will include name, request_title, prompt_title, edited_by, old_description, new_description, old_instructions, new_instructions.
     """
     try:
-        from app.notion_integration.submit_edit_request import submit_edit_request
         result = submit_edit_request(
             name=body.name,
             request_title=body.request_title,
@@ -135,3 +153,35 @@ async def get_prompts():
     except Exception as e:
         logger.error(f"Exception in get_prompts: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"Prompt parsing error: {str(e)}")
+
+
+# --- Agent Proposal Submission --- #
+
+@router.post("/submit-agent-proposal", response_model=AgentProposalResponse)
+async def handle_submit_agent_proposal(body: AgentProposalRequest = Body(...)):
+    """
+    Submit an agent proposal to the Notion 'Agent Proposals' database.
+    """
+    try:
+        logger.info(f"Received agent proposal submission: title='{body.title}'")
+        
+        # The submit_agent_proposal function is designed to take keyword arguments
+        # directly from the Pydantic model's dict representation.
+        submission_payload = body.dict(exclude_none=True) # Exclude_none to handle optional fields gracefully
+
+        notion_page = submit_agent_proposal(**submission_payload)
+        
+        page_id = notion_page.get("id") if isinstance(notion_page, dict) else None
+        if page_id:
+            logger.info(f"Agent proposal '{body.title}' submitted successfully. Page ID: {page_id}")
+            return AgentProposalResponse(ok=True, result={"page_id": page_id})
+        else:
+            logger.error(f"Agent proposal '{body.title}' submission failed to return a page ID. Response: {notion_page}")
+            raise HTTPException(status_code=500, detail="Failed to submit agent proposal: Notion API did not return expected response.")
+
+    except HTTPException as http_exc: # Re-raise HTTPExceptions from submit_agent_proposal or validation
+        logger.warning(f"HTTPException during agent proposal submission for '{body.title}': {http_exc.detail}")
+        raise http_exc
+    except Exception as e:
+        logger.error(f"Error submitting agent proposal '{body.title}': {e}\n{traceback.format_exc()}")
+        raise HTTPException(status_code=500, detail=f"Failed to submit agent proposal: {str(e)}")
