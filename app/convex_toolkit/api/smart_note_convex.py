@@ -1,6 +1,10 @@
 import time
 from typing import Dict, Any, Optional, List
 from .base import call_convex_api, format_api_response
+import httpx
+import os
+
+CONVEX_HTTP_URL = os.environ["CONVEX_HTTP_URL"]
 
 def is_valid_convex_id(id_str: str, expected_length: int = 25) -> bool:
     # Convex IDs are typically long, base64-like strings (often 25+ chars)
@@ -41,6 +45,7 @@ async def create_analysis(note_id: str, platform: str, output: Optional[dict] = 
     }
     
     try:
+        print("DEBUG call_convex_api sending:", args)
         response = await call_convex_api("/createAnalysis", method="POST", args=args)
         return response
     except Exception as e:
@@ -154,9 +159,15 @@ async def update_note(note_id: str, user_id: str, update_fields: dict) -> Dict[s
     if not is_valid_convex_id(user_id, expected_length=20):
         return format_api_response(False, error=f"Invalid user_id format: {user_id}")
     
-    args = {"noteId": note_id, "userId": user_id, "updates": update_fields}
-    response = await call_convex_api("/updateNote", method="PATCH", args=args)
-    return response
+    payload = {"noteId": note_id, "updates": update_fields, "userId": user_id}
+    
+    print("DEBUG updateNote payload:", payload)
+    
+    url = f"{CONVEX_HTTP_URL}/updateNote"
+    async with httpx.AsyncClient() as client:
+        response = await client.patch(url, json=payload)
+        data = response.json()
+    return data
 
 async def delete_note(note_id: str, user_id: str) -> Dict[str, Any]:
     """
