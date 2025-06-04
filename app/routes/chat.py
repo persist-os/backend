@@ -2,6 +2,7 @@ from fastapi import APIRouter, Request, HTTPException, status
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
 from app.agents.chat_engine import chat_agent
+from app.agents.onboarding.runner import handle_onboarding_message
 from app.convex_toolkit import ConvexToolkit
 from app.utility import validate_required_fields
 from app.auth.auth_service import auth_service
@@ -60,14 +61,39 @@ async def chat_with_agent(
         except ValueError as e:
             return {"response": str(e), "status": "error"}
 
-        # Process the message using the chat agent
-        # Note: Not passing user_info parameter, letting the chat_agent fetch it for first messages
-        result = await chat_agent.process_message(
-            input_text=request.query,
-            user_id=request.user_id,
-            is_first_message=request.is_first_message,
-            session_id=request.session_id
-        )
+        # Check for special command to trigger onboarding
+        if request.query.strip().lower() == "hey content persona":
+            print(f"[chat_with_agent] Detected onboarding trigger, routing to onboarding agent")
+            # Use onboarding agent for persona setup
+            result = await handle_onboarding_message(
+                user_id=request.user_id,
+                message=request.query,
+                session_id=request.session_id
+            )
+            # Ensure the response matches the expected format
+            if isinstance(result, dict):
+                result = {
+                    "response": result.get("agent_response", ""),
+                    "status": result.get("status", "success"),
+                    "session_id": result.get("session_id", request.session_id or ""),
+                    "metadata": result.get("metadata", {})
+                }
+            else:
+                result = {
+                    "response": str(result) if result else "Starting persona setup...",
+                    "status": "success",
+                    "session_id": request.session_id or "",
+                    "metadata": {}
+                }
+        else:
+            # Process the message using the chat agent
+            # Note: Not passing user_info parameter, letting the chat_agent fetch it for first messages
+            result = await chat_agent.process_message(
+                input_text=request.query,
+                user_id=request.user_id,
+                is_first_message=request.is_first_message,
+                session_id=request.session_id
+            )
         
         # Log the session ID we're returning (especially important for first messages)
         if result.get("session_id") != request.session_id:
