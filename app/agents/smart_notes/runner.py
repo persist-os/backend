@@ -1,92 +1,133 @@
 """
 Smart Note Agent orchestration and pipeline logic.
 
-Coordinates the full analysis workflow, including data fetching, agent execution, response parsing, and result storage for Smart Note analysis.
+Coordinates the full analysis workflow, including data fetching, agent execution, response parsing, 
+and result storage for Smart Note analysis using the 7-agent architecture.
 """
 import time
 import json
-from typing import Dict, Any, Optional
-from app.agents.smart_notes.agent import smart_note_agent
-from app.models.smart_note import SmartNotesResponse
+import traceback
+import logging
+from typing import Dict, Any
+from agno.team import Team
+from agno.models.google import Gemini
+from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
+from app.agents.gemini_flash_utils import get_gemini_flash_client
+from app.agents.smart_notes.agent import (
+    audience_platform_agent,
+    pillar_intent_agent,
+    style_format_agent,
+    timing_trend_agent,
+    brand_optimization_agent,
+    content_remix_agent,
+    clarity_friction_agent,
+)
+from app.utility.util_functions import load_prompt
 
-async def run_smart_note_agent(content: str) -> Dict[str, Any]:
+# Load team prompts directly from files
+TEAM_DESCRIPTION = load_prompt("smart_note_team/description")
+TEAM_INSTRUCTIONS = load_prompt("smart_note_team/instructions")
+
+# Explicitly set Gemini as the Team's model for routing
+team_gemini_model = Gemini(
+    id="gemini-2.0-flash-exp",
+    vertexai=True,
+    project_id=GOOGLE_PROJECT_ID,
+    location=GOOGLE_LOCATION,
+    client=get_gemini_flash_client(),
+)
+
+# Set up the team with all 7 agents
+smart_note_team = Team(
+    members=[
+        audience_platform_agent,
+        pillar_intent_agent, 
+        style_format_agent,
+        timing_trend_agent,
+        brand_optimization_agent,
+        content_remix_agent,
+        clarity_friction_agent
+    ],
+    mode="route",
+    name="Smart Note Team",
+    description=TEAM_DESCRIPTION,
+    instructions=TEAM_INSTRUCTIONS,
+    model=team_gemini_model,
+    enable_agentic_context=True,
+    get_member_information_tool=True,
+)
+
+# The note parameter must be a dict with at least 'content' key.
+async def run_smart_note_agent(note: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Stateless Smart Note agent runner: run the agent on provided note content only.
-    All errors are caught and reported in the returned dictionary. No exceptions are propagated.
+    Run the smart note team on the provided note dict (must include 'content').
+    The note is wrapped as a user message and passed to the Team for LLM-based routing.
+    Returns markdown-formatted analysis from the selected agent.
     """
-    from app.models.smart_note import SmartNotesResponse
-    import logging
-    import traceback
-    if not content:
-        return {
-            "success": False,
-            "error": "Note content is empty; cannot analyze."
-        }
+    # Logger already imported at module level
+    
+    logger = logging.getLogger(__name__)
+    
+    if not isinstance(note, dict) or "content" not in note:
+        return {"success": False, "error": "Note must be a dict with 'content'."}
+    
     try:
-        print(f"[runner] Passing note content to agent: {content[:100]}...")
-        # Print the expected schema for Gemini
-        print("[runner] SmartNotesResponse schema:")
-        print(SmartNotesResponse.model_json_schema())
-        # Print the prompt that will be sent to Gemini
-        print(f"[runner] Agent prompt (truncated): {content[:500]}")
-        try:
-            raw_result = smart_note_agent.run(content, stream=False)
-        except Exception as model_exc:
-            print("[runner] Exception during Gemini agent run:")
-            traceback.print_exc()
-            return {
-                "success": False,
-                "error": f"Gemini agent invocation error: {str(model_exc)}",
-                "trace": traceback.format_exc()
-            }
-        print(f"[runner] Raw agent output: {repr(raw_result)[:1000]}")
-        # If output is RunResponse, extract .content
-        if hasattr(raw_result, 'content'):
-            agent_content = raw_result.content
-        else:
-            agent_content = raw_result
-        # If agent_content is a Pydantic model, convert to dict
-        if hasattr(agent_content, 'model_dump'):
-            agent_content = agent_content.model_dump()
-        # Filter out any extra fields before parsing, skip non-serializable types
-        allowed_fields = set(SmartNotesResponse.model_fields.keys())
-        filtered_result = {}
-        if isinstance(agent_content, dict):
-            for k, v in agent_content.items():
-                if k in allowed_fields:
-                    # Only include serializable values
-                    try:
-                        json.dumps(v)
-                        filtered_result[k] = v
-                    except Exception:
-                        filtered_result[k] = str(v)
-        print(f"[runner] Filtered agent output: {repr(filtered_result)[:1000]}")
-        try:
-            parsed = SmartNotesResponse(**filtered_result)
-        except Exception as parse_error:
-            print("[runner] Failed to parse agent output into SmartNotesResponse:")
-            traceback.print_exc()
-            # Fallback: if filtered_result is not serializable, return as string
-            safe_filtered = filtered_result
-            if not isinstance(filtered_result, dict):
-                safe_filtered = str(filtered_result)
-            return {
-                "success": False,
-                "error": f"Agent output did not match schema: {str(parse_error)}",
-                "raw": str(raw_result),
-                "filtered": safe_filtered,
-                "trace": traceback.format_exc()
-            }
-        return {
-            "success": True,
-            "data": parsed.model_dump()
+        # Ensure note content is not empty
+        if not note["content"].strip():
+            return {"success": False, "error": "Note content cannot be empty."}
+            
+        # Wrap the note as a user message for the LLM
+        message = {
+            "role": "user", 
+            "content": f"""Please analyze this note and provide structured feedback:
+
+{note['content']}"""
         }
-    except Exception as agent_error:
-        print("[runner] Agent error during execution:")
-        traceback.print_exc()
+        
+        # Run the team with explicit error handling
+        result = smart_note_team.run(message, stream=False)
+        
+        # Extract content from result
+        if hasattr(result, 'content'):
+            agent_content = result.content
+        else:
+            agent_content = result
+            
+        # Handle the response - we expect markdown content
+        if isinstance(agent_content, str):
+            # Clean up any potential preamble text
+            markdown_start = agent_content.find('#')
+            if markdown_start > 0:
+                agent_content = agent_content[markdown_start:]
+                logger.info("Cleaned up preamble text from markdown response")
+            
+            # Return the markdown content directly
+            return {
+                "success": True, 
+                "data": {
+                    "markdown_content": agent_content,
+                    "original_note": note["content"]
+                }
+            }
+        else:
+            # If we somehow got a non-string response, convert it
+            logger.warning(f"Unexpected non-string response type: {type(agent_content)}")
+            return {
+                "success": True, 
+                "data": {
+                    "markdown_content": str(agent_content),
+                    "original_note": note["content"]
+                }
+            }
+            
+    except Exception as e:
+        logger.error(f"Error in run_smart_note_agent: {str(e)}\n{traceback.format_exc()}")
         return {
-            "success": False,
-            "error": f"Agent error: {str(agent_error)}",
-            "trace": traceback.format_exc()
+            "success": False, 
+            "error": str(e), 
+            "trace": traceback.format_exc(),
+            "data": {
+                "original_note": note["content"]
+            }
         }
     
