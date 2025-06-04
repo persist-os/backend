@@ -224,14 +224,15 @@ async def get_user_api_keys(user_id: str) -> Optional[List[Dict[str, Any]]]:
         return None
 
     url = f"{CONVEX_HTTP_URL}{CONVEX_API_KEY_USER_KEYS_ENDPOINT}"
-    headers = {"Content-Type": "application/json"}
+    # Remove Content-Type header for GET requests
+    # headers = {"Content-Type": "application/json"}
 
     try:
         async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as client:
             response = await client.get(
                 url,
-                headers=headers,
-                params={"userId": user_id}
+                # headers=headers,  # Removed Content-Type for GET
+                params={"user_id": user_id}  # Use snake_case for consistency
             )
             response.raise_for_status()
 

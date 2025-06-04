@@ -4,11 +4,26 @@ from .base import call_convex_api, format_api_response
 import httpx
 import os
 
-CONVEX_HTTP_URL = os.environ["CONVEX_HTTP_URL"]
+# Safely retrieve CONVEX_HTTP_URL and handle missing variable
+CONVEX_HTTP_URL = os.environ.get("CONVEX_HTTP_URL")
+if not CONVEX_HTTP_URL:
+    raise RuntimeError("CONVEX_HTTP_URL environment variable is not set. Please set it in your environment to continue.")
 
-def is_valid_convex_id(id_str: str, expected_length: int = 25) -> bool:
+import re
+import re
+
+ def is_valid_convex_id(id_str: str, expected_length: int = 25) -> bool:
     # Convex IDs are typically long, base64-like strings (often 25+ chars)
-    return isinstance(id_str, str) and len(id_str) >= expected_length
+    # Base64 URL-safe characters: A-Z, a-z, 0-9, -, _
+    if not isinstance(id_str, str) or len(id_str) < expected_length:
+        return False
+    # Check for valid base64-like characters
+    return bool(re.match(r'^[A-Za-z0-9_-]+$', id_str))
+    # Base64 URL-safe characters: A-Z, a-z, 0-9, -, _
+    if not isinstance(id_str, str) or len(id_str) < expected_length:
+        return False
+    # Check for valid base64-like characters
+    return bool(re.match(r'^[A-Za-z0-9_-]+$', id_str))
 
 async def create_note(payload: dict) -> dict:
     """
@@ -45,7 +60,10 @@ async def create_analysis(note_id: str, platform: str, output: Optional[dict] = 
     }
     
     try:
-        print("DEBUG call_convex_api sending:", args)
+        # Consider using logging if debug output is needed
+        # import logging
+        # logger = logging.getLogger(__name__)
+        # logger.debug(f"call_convex_api sending: {args}")
         response = await call_convex_api("/createAnalysis", method="POST", args=args)
         return response
     except Exception as e:
@@ -100,10 +118,10 @@ async def get_notes_by_user(user_id: str) -> Dict[str, Any]:
     response = await call_convex_api("/getNotesByUser", method="GET", args=args)
     return response
 
-async def get_previous_analyses(note_id: str = None, user_id: str = None, platform: str = None, limit: int = 3) -> list:
+async def get_previous_analyses(note_id: str = None, user_id: str = None, platform: str = None, limit: int = 3) -> dict:
     """
     Fetch previous analyses for a note, or for a user/platform if note_id is not provided.
-    Returns a list of analysis dicts, most recent first.
+    Returns a dict with success flag and data or error message.
     
     Uses multiple endpoints:
     - GET /api/notes/:noteId/analyses (if note_id provided)
@@ -112,35 +130,35 @@ async def get_previous_analyses(note_id: str = None, user_id: str = None, platfo
     try:
         if note_id:
             if not is_valid_convex_id(note_id):
-                return {}
+                return format_api_response(False, error=f"Invalid note_id format: {note_id}")
             # Fetch analyses for this specific note
             response = await call_convex_api("/getAnalysesByNote", method="GET", args={"noteId": note_id})
             return response
         elif user_id and platform:
             if not is_valid_convex_id(user_id, expected_length=20):
-                return {}
+                return format_api_response(False, error=f"Invalid user_id format: {user_id}")
             # Fetch recent analyses for this user and platform
             response = await call_convex_api("/getAnalysesByUserPlatform", method="GET", args={"userId": user_id, "platform": platform, "limit": limit})
             return response
         else:
-            return {}
+            return format_api_response(False, error="Must provide either note_id or both user_id and platform.")
     except Exception as e:
-        return {}
+        return format_api_response(False, error=f"Error fetching previous analyses: {str(e)}")
 
-async def get_smart_note_analyses_by_user(user_id: str, limit: int = 5) -> list:
+async def get_smart_note_analyses_by_user(user_id: str, limit: int = 5) -> dict:
     """
     Fetch the most recent Smart Note analyses for a user.
     
     Corresponds to: GET /api/analyses/by-user/:userId?limit={limit}
     """
     if not is_valid_convex_id(user_id, expected_length=20):
-        return []
+        return format_api_response(False, error=f"Invalid user_id format: {user_id}")
     
     try:
         response = await call_convex_api("/getAnalysesByUser", method="GET", args={"userId": user_id, "limit": limit})
         return response
     except Exception as e:
-        return []
+        return format_api_response(False, error=f"Error fetching smart note analyses: {str(e)}")
 
 async def update_note(note_id: str, user_id: str, update_fields: dict) -> Dict[str, Any]:
     """
@@ -160,14 +178,11 @@ async def update_note(note_id: str, user_id: str, update_fields: dict) -> Dict[s
         return format_api_response(False, error=f"Invalid user_id format: {user_id}")
     
     payload = {"noteId": note_id, "updates": update_fields, "userId": user_id}
-    
-    print("DEBUG updateNote payload:", payload)
-    
-    url = f"{CONVEX_HTTP_URL}/updateNote"
-    async with httpx.AsyncClient() as client:
-        response = await client.patch(url, json=payload)
-        data = response.json()
-    return data
+    try:
+        response = await call_convex_api("/updateNote", method="PATCH", args=payload)
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error updating note: {str(e)}")
 
 async def delete_note(note_id: str, user_id: str) -> Dict[str, Any]:
     """

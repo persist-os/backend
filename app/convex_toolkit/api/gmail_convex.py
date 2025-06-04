@@ -2,8 +2,8 @@ import os
 from typing import Dict, Any
 from app.config import CONVEX_HTTP_URL
 from .base import format_api_response, call_convex_api
+import urllib.parse
 
-CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
 async def save_gmail_token(
     user_id: str,
@@ -47,7 +47,9 @@ async def get_gmail_token(
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
-    path = f"/getGmailTokens?userId={user_id}"
+    # Use urllib.parse.urlencode to safely encode the user_id parameter
+    query = urllib.parse.urlencode({'userId': user_id})
+    path = f"/getGmailTokens?{query}"
     try:
         response = await call_convex_api(path, method="GET", args=None)
         import logging

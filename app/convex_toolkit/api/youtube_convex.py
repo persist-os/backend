@@ -24,21 +24,9 @@ def store_youtube_video_data(
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
-
-    # Validate required fields
-    if not video_id or not video_data:
-        return format_api_response(False, error="Missing required fields: video_id or video_data")
-
-    args = {
-        "userId": user_id,
-        "videoId": video_id,
-        "videoData": video_data,
-    }
-
     try:
         path = f"/api/users/{user_id}/youtube/videos/{video_id}/analysis"
         args_body = {"analysisData": video_data}
-        response = call_convex_api(path, method="POST", args=args_body)
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
