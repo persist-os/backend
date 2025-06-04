@@ -12,7 +12,7 @@ def parse_prompts() -> Dict[str, Any]:
         if rel_root == ".":
             # Handle root-level .txt files
             for fname in files:
-                if fname.endswith(".txt") and fname not in ["description.txt", "instructions.txt"]:
+                if fname.endswith(".txt") and fname in ["description.txt", "instructions.txt"]:
                     key = fname.replace(".txt", "")
                     with open(os.path.join(root, fname), "r") as f:
                         prompts[key] = {

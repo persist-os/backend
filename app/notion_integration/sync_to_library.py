@@ -157,25 +157,49 @@ def sync_prompt_to_library(prompt_key, entry):
             }
         })
     
-    # Check for existing page
+    # Check for existing page by both Prompt Title and Source Path
+    source_path = entry.get('path', '')
+    
+    # First try to find by Source Path (most reliable)
     existing = notion.databases.query(
         database_id=NOTION_PROMPT_LIBRARY_DATABASE_ID,
-        filter={"property": "Source Path", "rich_text": {"equals": entry.get('path', '')}}
+        filter={
+            "and": [
+                {"property": "Source Path", "rich_text": {"equals": source_path}},
+                {"property": "Prompt Title", "title": {"equals": display_name}}
+            ]
+        }
     )
     
+    # If not found by both, try just by Source Path
+    if not existing["results"] and source_path:
+        existing = notion.databases.query(
+            database_id=NOTION_PROMPT_LIBRARY_DATABASE_ID,
+            filter={"property": "Source Path", "rich_text": {"equals": source_path}}
+        )
+    
+    # If still not found, try just by Prompt Title
+    if not existing["results"]:
+        existing = notion.databases.query(
+            database_id=NOTION_PROMPT_LIBRARY_DATABASE_ID,
+            filter={"property": "Prompt Title", "title": {"equals": display_name}}
+        )
+    
     if existing["results"]:
+        # If multiple matches found, use the first one
         page_id = existing["results"][0]["id"]
         remove_all_children(page_id)
         notion.blocks.children.append(page_id, children=blocks)
         notion.pages.update(page_id=page_id, properties=props)
-        print(f"[sync_to_library] Updated Notion page for {display_name}")
+        print(f"[sync_to_library] Updated Notion page '{display_name}' (ID: {page_id})")
     else:
-        notion.pages.create(
+        # Create new page if no existing match found
+        new_page = notion.pages.create(
             parent={"database_id": NOTION_PROMPT_LIBRARY_DATABASE_ID},
             properties=props,
             children=blocks
         )
-        print(f"[sync_to_library] Created Notion page for {display_name}")
+        print(f"[sync_to_library] Created new Notion page for '{display_name}' (ID: {new_page['id']})")
 
 def main():
     prompts = parse_prompts()
