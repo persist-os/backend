@@ -6,7 +6,9 @@ and result storage for Smart Note analysis using the 7-agent architecture.
 """
 import time
 import json
-from typing import Dict, Any, Optional
+import traceback
+import logging
+from typing import Dict, Any
 from agno.team import Team
 from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
@@ -60,12 +62,9 @@ async def run_smart_note_agent(note: Dict[str, Any]) -> Dict[str, Any]:
     """
     Run the smart note team on the provided note dict (must include 'content').
     The note is wrapped as a user message and passed to the Team for LLM-based routing.
-    Includes enhanced error handling and response validation.
+    Returns markdown-formatted analysis from the selected agent.
     """
-    import traceback
-    import logging
-    import json
-    from pydantic import ValidationError
+    # Logger already imported at module level
     
     logger = logging.getLogger(__name__)
     
@@ -77,14 +76,12 @@ async def run_smart_note_agent(note: Dict[str, Any]) -> Dict[str, Any]:
         if not note["content"].strip():
             return {"success": False, "error": "Note content cannot be empty."}
             
-        # Wrap the note as a user message for the LLM with clear formatting instructions
+        # Wrap the note as a user message for the LLM
         message = {
             "role": "user", 
             "content": f"""Please analyze this note and provide structured feedback:
 
-{note['content']}
-
-IMPORTANT: Your response MUST be valid JSON that matches the expected output format."""
+{note['content']}"""
         }
         
         # Run the team with explicit error handling
@@ -96,69 +93,41 @@ IMPORTANT: Your response MUST be valid JSON that matches the expected output for
         else:
             agent_content = result
             
-        # Handle different response formats
+        # Handle the response - we expect markdown content
         if isinstance(agent_content, str):
-            # Try to parse string as JSON if it's not already a dict
-            try:
-                # Extract JSON from the response, handling preamble text
-                json_start = agent_content.find('{')
-                json_end = agent_content.rfind('}')
-                
-                if json_start >= 0 and json_end > json_start:
-                    # Extract just the JSON part
-                    json_str = agent_content[json_start:json_end+1]
-                    try:
-                        agent_content = json.loads(json_str)
-                        logger.info(f"Successfully extracted JSON from response with preamble")
-                    except json.JSONDecodeError as e2:
-                        logger.error(f"Failed to parse extracted JSON: {str(e2)}")
-                        # Fall through to the next handler
-                else:
-                    # If no JSON-like structure found, create a fallback response
-                    logger.warning(f"Agent returned non-JSON string: {agent_content[:100]}...")
-                    return {
-                        "success": True, 
-                        "data": {
-                            "rewritten_note": note["content"],
-                            "error_message": "Agent response format error",
-                            "original_response": agent_content[:500]  # Truncate long responses
-                        }
-                    }
-            except json.JSONDecodeError as e:
-                logger.error(f"JSON parse error: {str(e)} in response: {agent_content[:100]}...")
-                return {
-                    "success": False, 
-                    "error": f"Failed to parse agent response as JSON: {str(e)}",
-                    "data": {
-                        "rewritten_note": note["content"],
-                        "error_message": f"JSON parsing error: {str(e)}"
-                    }
+            # Clean up any potential preamble text
+            markdown_start = agent_content.find('#')
+            if markdown_start > 0:
+                agent_content = agent_content[markdown_start:]
+                logger.info("Cleaned up preamble text from markdown response")
+            
+            # Return the markdown content directly
+            return {
+                "success": True, 
+                "data": {
+                    "markdown_content": agent_content,
+                    "original_note": note["content"]
                 }
-        
-        # If agent_content is a Pydantic model, convert to dict
-        if hasattr(agent_content, 'model_dump'):
-            agent_content = agent_content.model_dump()
+            }
+        else:
+            # If we somehow got a non-string response, convert it
+            logger.warning(f"Unexpected non-string response type: {type(agent_content)}")
+            return {
+                "success": True, 
+                "data": {
+                    "markdown_content": str(agent_content),
+                    "original_note": note["content"]
+                }
+            }
             
-        # Ensure required fields are present
-        if isinstance(agent_content, dict) and "rewritten_note" not in agent_content:
-            agent_content["rewritten_note"] = note["content"]
-            logger.warning("Added missing required field 'rewritten_note' to response")
-            
-        return {"success": True, "data": agent_content}
-        
-    except ValidationError as ve:
-        logger.error(f"Validation error: {str(ve)}")
-        return {
-            "success": False, 
-            "error": f"Response validation failed: {str(ve)}",
-            "data": {"rewritten_note": note["content"]}
-        }
     except Exception as e:
         logger.error(f"Error in run_smart_note_agent: {str(e)}\n{traceback.format_exc()}")
         return {
             "success": False, 
             "error": str(e), 
             "trace": traceback.format_exc(),
-            "data": {"rewritten_note": note["content"]}
+            "data": {
+                "original_note": note["content"]
+            }
         }
     

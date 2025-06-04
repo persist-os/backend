@@ -9,15 +9,6 @@ from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.agents.gemini_flash_utils import get_gemini_flash_client
 from app.utility.util_functions import load_prompt
-from .models import (
-    AudiencePlatformOutput,
-    PillarIntentOutput,
-    StyleFormatOutput,
-    TimingTrendOutput,
-    BrandOptimizationOutput,
-    ContentRemixOutput,
-    ClarityFrictionOutput
-)
 
 # Initialize Gemini client
 client = get_gemini_flash_client()
@@ -32,8 +23,7 @@ audience_platform_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client,
     ),
-    response_model=AudiencePlatformOutput,
-    parse_response=True,
+    markdown=True,
     description=load_prompt("smart_note_team/audience_platform/description"),
     instructions=load_prompt("smart_note_team/audience_platform/instructions"),
     add_datetime_to_instructions=True,
@@ -50,8 +40,7 @@ pillar_intent_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client,
     ),
-    response_model=PillarIntentOutput,
-    parse_response=True,
+    markdown=True,
     description=load_prompt("smart_note_team/content_pillar_intent/description"),
     instructions=load_prompt("smart_note_team/content_pillar_intent/instructions"),
     add_datetime_to_instructions=True,
@@ -68,8 +57,7 @@ style_format_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client,
     ),
-    response_model=StyleFormatOutput,
-    parse_response=True,
+    markdown=True,
     description=load_prompt("smart_note_team/style_format_environment/description"),
     instructions=load_prompt("smart_note_team/style_format_environment/instructions"),
     add_datetime_to_instructions=True,
@@ -86,8 +74,7 @@ timing_trend_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client,
     ),
-    response_model=TimingTrendOutput,
-    parse_response=True,
+    markdown=True,
     description=load_prompt("smart_note_team/timing_and_trend/description"),
     instructions=load_prompt("smart_note_team/timing_and_trend/instructions"),
     add_datetime_to_instructions=True,
@@ -104,8 +91,7 @@ brand_optimization_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client,
     ),
-    response_model=BrandOptimizationOutput,
-    parse_response=True,
+    markdown=True,
     description=load_prompt("smart_note_team/brand_optimization/description"),
     instructions=load_prompt("smart_note_team/brand_optimization/instructions"),
     add_datetime_to_instructions=True,
@@ -122,8 +108,7 @@ content_remix_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client,
     ),
-    response_model=ContentRemixOutput,
-    parse_response=True,
+    markdown=True,
     description=load_prompt("smart_note_team/content_remix/description"),
     instructions=load_prompt("smart_note_team/content_remix/instructions"),
     add_datetime_to_instructions=True,
@@ -140,8 +125,7 @@ clarity_friction_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client,
     ),
-    response_model=ClarityFrictionOutput,
-    parse_response=True,
+    markdown=True,
     description=load_prompt("smart_note_team/fallback_clarity/description"),
     instructions=load_prompt("smart_note_team/fallback_clarity/instructions"),
     add_datetime_to_instructions=True,
