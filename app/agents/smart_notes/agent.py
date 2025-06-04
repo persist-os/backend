@@ -7,22 +7,21 @@ from agno.agent import Agent
 from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.models.smart_note import SmartNotesResponse
-from app.agents.smart_notes.utils import load_smart_note_prompts
-from app.agents.gemini_flash_utils import get_gemini_flash_client
 from app.utility.util_functions import load_prompts
+from app.agents.gemini_flash_utils import get_gemini_flash_client
 
-# Load prompt templates for agent description and instructions
+# Placeholder response models (use SmartNotesResponse for all for now)
+BrainstormResponse = SmartNotesResponse
+SummaryResponse = SmartNotesResponse
+ActionResponse = SmartNotesResponse
+
+# Load prompts (placeholder, not important for now)
 prompts = load_prompts(type="smart_note_gemini")
-
-# Initialize Gemini client for Vertex AI
 client = get_gemini_flash_client()
 
-# Create and configure the Smart Note agent
-# - Uses Gemini model (Vertex AI)
-# - Response model is SmartNoteResponse
-# - Prompts and instructions loaded from prompt files
-smart_note_agent = Agent(
-    name="Smart Note Agent",
+# Define placeholder agents for different note types
+brainstorm_agent = Agent(
+    name="Brainstorm Agent",
     model=Gemini(
         id="gemini-2.0-flash-exp",
         vertexai=True,
@@ -30,10 +29,44 @@ smart_note_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client
     ),
-    response_model=SmartNotesResponse,
+    response_model=BrainstormResponse,
     parse_response=True,
-    description=prompts["description"],
-    instructions=prompts["instructions"],
+    description="Handles brainstorm notes.",
+    instructions="Analyze brainstorm notes.",
+    add_datetime_to_instructions=True,
+    debug_mode=True
+)
+
+summary_agent = Agent(
+    name="Summary Agent",
+    model=Gemini(
+        id="gemini-2.0-flash-exp",
+        vertexai=True,
+        project_id=GOOGLE_PROJECT_ID,
+        location=GOOGLE_LOCATION,
+        client=client
+    ),
+    response_model=SummaryResponse,
+    parse_response=True,
+    description="Handles summary notes.",
+    instructions="Analyze summary notes.",
+    add_datetime_to_instructions=True,
+    debug_mode=True
+)
+
+action_agent = Agent(
+    name="Action Agent",
+    model=Gemini(
+        id="gemini-2.0-flash-exp",
+        vertexai=True,
+        project_id=GOOGLE_PROJECT_ID,
+        location=GOOGLE_LOCATION,
+        client=client
+    ),
+    response_model=ActionResponse,
+    parse_response=True,
+    description="Handles action notes.",
+    instructions="Analyze action notes.",
     add_datetime_to_instructions=True,
     debug_mode=True
 )

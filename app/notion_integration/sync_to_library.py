@@ -96,56 +96,94 @@ def remove_all_children(page_id):
     for child in children:
         notion.blocks.delete(child['id'])
 
-def sync_prompt_to_library(folder_name, entry, rel_path, last_mod):
+def get_tags_for_entry(entry):
+    """Extract tags from entry, including both parent and child folder names."""
+    tags = set()
+    
+    # Add all path parts as tags
+    if entry.get('tags'):
+        for part in entry['tags']:
+            if part and part.lower() not in ['prompts', 'prompt']:  # Skip common non-tag directory names
+                tags.add(part)
+    
+    # Add the folder name as a tag if it's not already included
+    folder_name = entry.get('path', '').split(os.sep)[-1]
+    if folder_name and folder_name not in tags:
+        tags.add(folder_name)
+    
+    # Ensure we only return valid Notion tags
+    return [{"name": tag} for tag in tags if tag in NOTION_TAGS]
+
+def sync_prompt_to_library(prompt_key, entry):
+    # Get the display name (last part of the path)
+    display_name = entry.get('path', prompt_key).split(os.sep)[-1]
+    
     # Prepare Notion properties
     props = {
-        "Prompt Title": {"title": [{"text": {"content": folder_name}}]},
-        "Source Path": {"rich_text": [{"text": {"content": rel_path}}]},
-        "Last Updated": {"date": {"start": last_mod}},
+        "Prompt Title": {"title": [{"text": {"content": display_name}}]},
+        "Source Path": {"rich_text": [{"text": {"content": entry.get('path', prompt_key)}}]},
+        "Last Updated": {"date": {"start": datetime.utcnow().isoformat()}},
     }
-    # Set tags if matching
-    if folder_name in NOTION_TAGS:
-        props["Tags"] = {"multi_select": [{"name": folder_name}]}
+    
+    # Set tags from the entry
+    tags = get_tags_for_entry(entry)
+    if tags:
+        props["Tags"] = {"multi_select": tags}
+    
     # Build blocks for body
-    if isinstance(entry, dict) and "description" in entry and "instructions" in entry:
+    if "description" in entry and "instructions" in entry:
         blocks = build_blocks(description=entry["description"], instructions=entry["instructions"])
-    elif isinstance(entry, dict) and "content" in entry:
+    elif "content" in entry:
         blocks = build_blocks(content=entry["content"])
     else:
         blocks = build_blocks(content=str(entry))
+    
+    # Add a subtitle showing the full path for nested entries
+    if entry.get('is_nested', False):
+        blocks.insert(0, {
+            "object": "block",
+            "type": "paragraph",
+            "paragraph": {
+                "rich_text": [{
+                    "type": "text",
+                    "text": {
+                        "content": f"Category: {entry['path']}",
+                        "link": None
+                    },
+                    "annotations": {
+                        "color": "gray"
+                    }
+                }]
+            }
+        })
+    
     # Check for existing page
     existing = notion.databases.query(
         database_id=NOTION_PROMPT_LIBRARY_DATABASE_ID,
-        filter={"property": "Prompt Title", "title": {"equals": folder_name}}
+        filter={"property": "Source Path", "rich_text": {"equals": entry.get('path', '')}}
     )
+    
     if existing["results"]:
         page_id = existing["results"][0]["id"]
         remove_all_children(page_id)
         notion.blocks.children.append(page_id, children=blocks)
         notion.pages.update(page_id=page_id, properties=props)
-        print(f"[sync_to_library] Updated Notion page for {folder_name}")
+        print(f"[sync_to_library] Updated Notion page for {display_name}")
     else:
         notion.pages.create(
             parent={"database_id": NOTION_PROMPT_LIBRARY_DATABASE_ID},
             properties=props,
             children=blocks
         )
-        print(f"[sync_to_library] Created Notion page for {folder_name}")
+        print(f"[sync_to_library] Created Notion page for {display_name}")
 
 def main():
     prompts = parse_prompts()
-    for folder_name, entry in prompts.items():
-        # Figure out rel_path and last_mod for Source Path/Last Updated
-        if "description" in entry and "instructions" in entry:
-            rel_path = os.path.join(folder_name, "description.txt")
-            last_mod = get_last_modified(os.path.join(PROMPTS_DIR, rel_path))
-        elif "content" in entry:
-            rel_path = os.path.join(folder_name + ".txt")
-            last_mod = get_last_modified(os.path.join(PROMPTS_DIR, rel_path))
-        else:
-            rel_path = folder_name
-            last_mod = datetime.utcnow().isoformat()
-        sync_prompt_to_library(folder_name, entry, rel_path, last_mod)
+    for prompt_key, entry in prompts.items():
+        try:
+            sync_prompt_to_library(prompt_key, entry)
+        except Exception as e:
+            print(f"[sync_to_library] Error syncing {prompt_key}: {str(e)}")
 
 if __name__ == "__main__":
     main()
