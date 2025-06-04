@@ -27,6 +27,7 @@ def store_youtube_video_data(
     try:
         path = f"/api/users/{user_id}/youtube/videos/{video_id}/analysis"
         args_body = {"analysisData": video_data}
+        response = call_convex_api(path, method="POST", args=args_body)
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"

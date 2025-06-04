@@ -10,15 +10,9 @@ if not CONVEX_HTTP_URL:
     raise RuntimeError("CONVEX_HTTP_URL environment variable is not set. Please set it in your environment to continue.")
 
 import re
-import re
 
- def is_valid_convex_id(id_str: str, expected_length: int = 25) -> bool:
+def is_valid_convex_id(id_str: str, expected_length: int = 25) -> bool:
     # Convex IDs are typically long, base64-like strings (often 25+ chars)
-    # Base64 URL-safe characters: A-Z, a-z, 0-9, -, _
-    if not isinstance(id_str, str) or len(id_str) < expected_length:
-        return False
-    # Check for valid base64-like characters
-    return bool(re.match(r'^[A-Za-z0-9_-]+$', id_str))
     # Base64 URL-safe characters: A-Z, a-z, 0-9, -, _
     if not isinstance(id_str, str) or len(id_str) < expected_length:
         return False
@@ -81,8 +75,11 @@ async def update_note_with_analysis(note_id: str, analysis_id: str, user_id: str
         user_id: User ID for authorization
     """
     args = {"noteId": note_id, "analysisId": analysis_id, "userId": user_id}
-    response = await call_convex_api("/linkAnalysisToNote", method="POST", args=args)
-    return response
+    try:
+        response = await call_convex_api("/linkAnalysisToNote", method="POST", args=args)
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error linking analysis to note: {str(e)}")
 
 async def get_note_by_id(note_id: str, user_id: str) -> Dict[str, Any]:
     """
@@ -98,9 +95,11 @@ async def get_note_by_id(note_id: str, user_id: str) -> Dict[str, Any]:
         return format_api_response(False, error=f"Invalid note_id format: {note_id}")
     
     args = {"noteId": note_id, "userId": user_id}
-    response = await call_convex_api("/getNote", method="GET", args=args)
-    
-    return response
+    try:
+        response = await call_convex_api("/getNote", method="GET", args=args)
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error fetching note by id: {str(e)}")
 
 async def get_notes_by_user(user_id: str) -> Dict[str, Any]:
     """
@@ -115,8 +114,11 @@ async def get_notes_by_user(user_id: str) -> Dict[str, Any]:
         return format_api_response(False, error=f"Invalid user_id format: {user_id}")
     
     args = {"userId": user_id}
-    response = await call_convex_api("/getNotesByUser", method="GET", args=args)
-    return response
+    try:
+        response = await call_convex_api("/getNotesByUser", method="GET", args=args)
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error fetching notes by user: {str(e)}")
 
 async def get_previous_analyses(note_id: str = None, user_id: str = None, platform: str = None, limit: int = 3) -> dict:
     """
@@ -203,8 +205,11 @@ async def delete_note(note_id: str, user_id: str) -> Dict[str, Any]:
         return format_api_response(False, error=f"Invalid user_id format: {user_id}")
     
     args = {"noteId": note_id, "userId": user_id}
-    response = await call_convex_api("/deleteNote", method="DELETE", args=args)
-    return response
+    try:
+        response = await call_convex_api("/deleteNote", method="DELETE", args=args)
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error deleting note: {str(e)}")
 
 async def get_analyses_by_note(note_id: str) -> Dict[str, Any]:
     """
@@ -218,5 +223,8 @@ async def get_analyses_by_note(note_id: str) -> Dict[str, Any]:
     if not is_valid_convex_id(note_id):
         return format_api_response(False, error=f"Invalid note_id format: {note_id}")
     
-    response = await call_convex_api("/getAnalysesByNote", method="GET", args={"noteId": note_id})
-    return response 
+    try:
+        response = await call_convex_api("/getAnalysesByNote", method="GET", args={"noteId": note_id})
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error fetching analyses by note: {str(e)}") 
