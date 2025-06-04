@@ -1,0 +1,1 @@
+Determines the best timing for posting content and evaluates the relevance of trends or seasonal context.

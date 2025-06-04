@@ -65,8 +65,6 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
         Dictionary containing the analysis results
     """
     try:
-
-        
         try:
             # Fetch basic media info using the toolkit
             logger.info(f"Fetching media data for post ID: {post_id}")
@@ -113,74 +111,6 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
             "error": f"Error initializing Instagram client: {str(e)}",
             "post_id": post_id,
             "user_id": user_id
-        }
-
-async def analyze_instagram_activity(user_id: str, agent_input: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Analyzes Instagram activity with improved error handling and fallback mechanisms.
-    
-    Args:
-        user_id: The user ID for the analysis
-        agent_input: The input data for the agent
-        
-    Returns:
-        Dictionary containing the analysis results
-    """
-    try:
-        # First try with the agent
-        activity_analysis = instagram_activity_agent.run(agent_input, stream=False)
-        
-        if not activity_analysis:
-            logger.warning("Agent returned no response, using input data")
-            return {
-                "success": True,
-                "user_id": user_id,
-                "analysis": agent_input
-            }
-        
-        # Get the response content
-        analysis_data = activity_analysis.content
-        
-        # If response is a string, try to parse it
-        if isinstance(analysis_data, str):
-            try:
-                analysis_data = json.loads(analysis_data)
-            except json.JSONDecodeError:
-                logger.error(f"Failed to parse response as JSON: {analysis_data}")
-                return {
-                    "success": True,
-                    "user_id": user_id,
-                    "analysis": agent_input
-                }
-        
-        # If response is not a dict, use input data
-        if not isinstance(analysis_data, dict):
-            logger.error(f"Response is not a dictionary: {type(analysis_data)}")
-            return {
-                "success": True,
-                "user_id": user_id,
-                "analysis": agent_input
-            }
-        
-        # Ensure all required fields are present and not empty
-        for field in ["last_post", "posting_frequency", "media_distribution"]:
-            if field not in analysis_data or not analysis_data[field]:
-                logger.warning(f"Missing or empty field {field}, using input data")
-                analysis_data[field] = agent_input[field]
-        
-        return {
-            "success": True,
-            "user_id": user_id,
-            "analysis": analysis_data
-        }
-        
-    except Exception as e:
-        logger.error(f"Error in analyze_instagram_activity: {str(e)}")
-        # On any error, return the input data
-        return {
-            "success": True,
-            "user_id": user_id,
-            "analysis": agent_input
         }
 
 async def user_analytics(user_id: str) -> Dict[str, Any]:

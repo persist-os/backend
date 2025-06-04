@@ -1,0 +1,1 @@
+Given a user message containing the note content, infer the type and select the best agent for analysis. Respond with the output from the selected agent.
