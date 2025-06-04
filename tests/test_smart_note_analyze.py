@@ -14,8 +14,6 @@ print("httpx version in test:", httpx.__version__)
 isolated_app = FastAPI()
 isolated_app.include_router(smart_note.router)
 
-# Always override API key dependency for all tests
-isolated_app.dependency_overrides[smart_note.verify_api_key] = lambda: {"user_id": "test_user"}
 
 # --- Fixtures and Mocks ---
 

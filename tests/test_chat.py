@@ -18,7 +18,7 @@ def test_root():
     assert response.status_code == 200
     assert response.json() == {
         "message": "Content Backend API",
-        "version": "1.0.0",
+        "version": "0.0.1",
         "status": "running"
     }
 

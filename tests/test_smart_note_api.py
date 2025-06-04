@@ -1,16 +1,18 @@
 import pytest
 from fastapi.testclient import TestClient
 from fastapi import status, Depends, HTTPException, FastAPI
-from fastapi.security import HTTPAuthorizationCredentials
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 # Patch: Do NOT import app.main or anything that triggers subscription/stripe code
-from app.routes.smart_note import router as smart_note_router, verify_api_key as original_verify_api_key, security
+from app.routes.smart_note import router as smart_note_router
 
 # Mock API key data for testing
 MOCK_API_KEY = "test_api_key"
 MOCK_USER_ID = "test_user_123"
 
 BASE_SMART_NOTE_PATH = "/smart-note"  # No /api/v1 prefix since we mount directly
+
+security = HTTPBearer()
 
 async def override_verify_api_key(credentials: HTTPAuthorizationCredentials = Depends(security)):
     if credentials and credentials.scheme == "Bearer" and credentials.credentials == MOCK_API_KEY:
@@ -24,7 +26,6 @@ async def override_verify_api_key(credentials: HTTPAuthorizationCredentials = De
 # Create a minimal FastAPI app for just this router
 app = FastAPI()
 app.include_router(smart_note_router)
-app.dependency_overrides[original_verify_api_key] = override_verify_api_key
 
 client = TestClient(app)
 

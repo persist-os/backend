@@ -17,7 +17,7 @@ async def create_conversation(user_id: str, title: str, messages: list) -> Dict[
     """
     # Call the Convex API asynchronously
     result = await call_convex_api(
-        path=f"api/users/{user_id}/create_conversation",
+        path="/createConversation",
         method="POST",
         args={
             "userId": user_id,
@@ -47,7 +47,7 @@ async def add_message_to_conversation(
     """
     # Call the Convex API asynchronously
     result = await call_convex_api(
-        path=f"api/users/{user_id}/add_message_to_conversation",
+        path="/addMessageToConversation",
         method="POST",
         args={
             "userId": user_id,
