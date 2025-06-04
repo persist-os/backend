@@ -1,8 +1,12 @@
 from fastapi import APIRouter, HTTPException, Body, Depends, Request, status
 from typing import List, Dict, Any
+from pydantic import BaseModel
 from app.convex_toolkit.api.smart_note_convex import get_notes_by_user, get_smart_note_analyses_by_user
 from app.agents.smart_notes.smart_notes_ideas.agent import idea_agent
 
+class SmartNoteIdeasRequest(BaseModel):
+    platform: str
+    limit: int = 5
 
 router = APIRouter(prefix="/smart-note/ideas", tags=["Smart Notes"])
 
@@ -41,14 +45,25 @@ def unwrap_convex_data(response, key=None):
         
     return data or []
 
-@router.post("/generate")
-async def generate_hybrid_ideas(request: Request) -> Dict[str, Any]:
-    body = await request.json()
+@router.post("/generate", response_model=Dict[str, Any], summary="Generate Smart Note Ideas", response_description="Ideas generated successfully", tags=["Smart Notes"])
+async def generate_hybrid_ideas(
+    body: SmartNoteIdeasRequest,
+    request: Request
+) -> Dict[str, Any]:
+    """
+    Generate AI-powered smart note ideas for a user.
+    
+    - **platform**: Platform name (required)
+    - **limit**: Number of ideas to generate (default: 5)
+    
+    Requires Authorization header with a valid API key.
+    """
+    print("[SMART-NOTE-IDEAS] PARSED BODY:", body)
     user_id = getattr(request.state, "user_id", None)
     if not user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
-    platform = body.get("platform")
-    limit = body.get("limit", 5)
+    platform = body.platform
+    limit = body.limit
     if not platform:
         raise HTTPException(status_code=400, detail="Platform is required")
     # Fetch and filter notes
