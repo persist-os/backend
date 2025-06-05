@@ -147,8 +147,7 @@ class OnboardingManager:
         )
         
         persona_dict = await PersonaHelper.generate_persona(conversation)
-        await PersonaHelper.save_persona(session.user_id, persona_dict)
-        
+
         response_data = PersonaHelper.format_persona_response(persona_dict)
         response_data["session_id"] = session.session_id
         return response_data

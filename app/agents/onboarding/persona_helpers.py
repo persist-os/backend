@@ -6,7 +6,6 @@ import json
 from datetime import datetime, timezone
 
 from app.agents.onboarding.persona_agent import persona_agent
-from app.convex_toolkit.api.users import save_persona
 from app.models.persona_models import PersonaModel
 
 logger = logging.getLogger(__name__)
@@ -72,32 +71,6 @@ class PersonaHelper:
         except Exception as e:
             logger.error(f"Error parsing persona data: {str(e)}")
             raise ValueError(f"Invalid persona data: {str(e)}")
-    
-    @staticmethod
-    async def save_persona(user_id: str, persona_data: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Save persona data to Convex.
-        
-        Args:
-            user_id: ID of the user the persona belongs to
-            persona_data: The persona data to save
-            
-        Returns:
-            Result of the save operation
-        """
-        logger.info(f"[Persona Save] Starting to save persona for user {user_id}")
-        try:
-            result = await save_persona(user_id=user_id, persona=persona_data)
-            if result and 'success' in result and result['success']:
-                logger.info(f"[Persona Save] Successfully saved persona for user {user_id}")
-            else:
-                error_msg = result.get('message', 'Unknown error') if result else 'No response from server'
-                logger.error(f"[Persona Save] Failed to save persona: {error_msg}")
-            return result
-            
-        except Exception as e:
-            logger.error(f"[Persona Save] Error saving persona: {str(e)}", exc_info=True)
-            return {"success": False, "message": str(e)}
     
     @staticmethod
     def format_persona_response(persona: Dict[str, Any]) -> Dict[str, Any]:
