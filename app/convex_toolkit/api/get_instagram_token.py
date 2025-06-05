@@ -13,10 +13,9 @@ async def get_instagram_token(
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
     try:
-        # Use the new Convex HTTP Action endpoint
-        url = f"{CONVEX_HTTP_URL}/getInstagramTokens?userId={user_id}"
+        # Get Instagram tokens from Convex HTTP endpoint
         async with httpx.AsyncClient() as client:
-            response = await client.get(url)
+            response = await client.get(f"{CONVEX_HTTP_URL}/api/users/{user_id}/instagram/tokens")
             
             if response.status_code != 200:
                 return format_api_response(False, error=f"Failed to fetch Instagram tokens: {response.status_code}")
