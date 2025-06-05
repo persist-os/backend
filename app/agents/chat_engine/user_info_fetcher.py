@@ -183,25 +183,39 @@ def format_user_info(input_text: str, user_info: Optional[Union[Dict[str, Any], 
 
         # Persona section
         persona_section = ""
-        persona = user_info.get("persona_section") if isinstance(user_info, dict) else None
+        persona = user_info.get("persona") if isinstance(user_info, dict) else None
         if persona:
             if isinstance(persona, list):
                 persona_section = "Personas:\n"
                 for idx, p in enumerate(persona, 1):
                     persona_section += (
                         f"  Persona {idx}:\n"
-                        f"    Name: {p.get('name', 'N/A')}\n"
-                        f"    User ID: {p.get('userId', 'N/A')}\n"
-                        f"    Current Persona: {p.get('currentPersona', {}).get('description', 'N/A')}\n"
-                        f"    Future Vision: {p.get('futureVision', {}).get('description', 'N/A')}\n"
+                        f"    Current Name: {p.get('current_name', p.get('name', 'N/A'))}\n"
+                        f"    Future Name: {p.get('future_name', 'N/A')}\n"
+                        f"    Current Description: {p.get('current_description', p.get('currentPersona', {}).get('description', 'N/A'))}\n"
+                        f"    Future Vision: {p.get('future_description', p.get('futureVision', {}).get('description', 'N/A'))}\n"
+                        f"    Content Tone: {p.get('content_tone', 'N/A')}\n"
+                        f"    Content Voice: {p.get('content_voice', 'N/A')}\n"
+                        f"    Content Formats: {', '.join(p.get('content_formats', []))}\n"
+                        f"    Primary Topics: {', '.join(p.get('primary_topics', []))}\n"
+                        f"    Audience: {p.get('audience_type', 'N/A')}\n"
+                        f"    Unique Value: {p.get('unique_value', 'N/A')}\n"
                     )
             elif isinstance(persona, dict):
                 persona_section = (
                     "Persona:\n"
-                    f"  Name: {persona.get('name', 'N/A')}\n"
-                    f"  User ID: {persona.get('userId', 'N/A')}\n"
-                    f"  Current Persona: {persona.get('currentPersona', {}).get('description', 'N/A')}\n"
-                    f"  Future Vision: {persona.get('futureVision', {}).get('description', 'N/A')}\n"
+                    f"  Current Name: {persona.get('current_name', persona.get('name', 'N/A'))}\n"
+                    f"  Future Name: {persona.get('future_name', 'N/A')}\n"
+                    f"  Current Description: {persona.get('current_description', persona.get('currentPersona', {}).get('description', 'N/A'))}\n"
+                    f"  Future Vision: {persona.get('future_description', persona.get('futureVision', {}).get('description', 'N/A'))}\n"
+                    f"  Content Tone: {persona.get('content_tone', 'N/A')}\n"
+                    f"  Content Voice: {persona.get('content_voice', 'N/A')}\n"
+                    f"  Content Formats: {', '.join(persona.get('content_formats', []))}\n"
+                    f"  Primary Topics: {', '.join(persona.get('primary_topics', []))}\n"
+                    f"  Secondary Topics: {', '.join(persona.get('secondary_topics', []))}\n"
+                    f"  Audience: {persona.get('audience_type', 'N/A')}\n"
+                    f"  Unique Value: {persona.get('unique_value', 'N/A')}\n"
+                    f"  Goals: {', '.join(persona.get('goals', []))}\n"
                 )
             else:
                 persona_section = f"Persona: {str(persona)}\n"

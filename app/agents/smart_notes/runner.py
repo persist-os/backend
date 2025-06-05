@@ -8,11 +8,12 @@ import time
 import json
 import traceback
 import logging
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from agno.team import Team
 from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.agents.gemini_flash_utils import get_gemini_flash_client
+from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
 from app.agents.smart_notes.agent import (
     audience_platform_agent,
     pillar_intent_agent,
@@ -57,11 +58,15 @@ smart_note_team = Team(
 )
 
 # The note parameter must be a dict with at least 'content' key.
-async def run_smart_note_agent(note: Dict[str, Any]) -> Dict[str, Any]:
+async def run_smart_note_agent(note: Dict[str, Any], user_id: Optional[str] = None) -> Dict[str, Any]:
     """
     Run the smart note team on the provided note dict (must include 'content').
     The note is wrapped as a user message and passed to the Team for LLM-based routing.
     Returns markdown-formatted analysis from the selected agent.
+    
+    Args:
+        note: Dictionary containing note content and metadata
+        user_id: Optional user ID for persona context
     """
     # Logger already imported at module level
     
@@ -74,13 +79,28 @@ async def run_smart_note_agent(note: Dict[str, Any]) -> Dict[str, Any]:
         # Ensure note content is not empty
         if not note["content"].strip():
             return {"success": False, "error": "Note content cannot be empty."}
-            
+        
+        # Prepare the base message content
+        base_message = f"""Please analyze this note and provide structured feedback:
+
+{note['content']}"""
+        
+        # Add persona context if user_id is provided
+        message_content = base_message
+        if user_id:
+            try:
+                user_info = await get_user_info(user_id)
+                if user_info:
+                    message_content = format_user_info(base_message, user_info)
+                    logger.info(f"Added persona context for user {user_id}")
+            except Exception as e:
+                logger.warning(f"Failed to fetch persona context for user {user_id}: {str(e)}")
+                # Continue without persona context
+        
         # Wrap the note as a user message for the LLM
         message = {
             "role": "user", 
-            "content": f"""Please analyze this note and provide structured feedback:
-
-{note['content']}"""
+            "content": message_content
         }
         
         # Run the team with explicit error handling
