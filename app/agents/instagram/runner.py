@@ -126,10 +126,18 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
     try:
         # First fetch the Instagram token from Convex
         logger.info(f"Fetching Instagram token for user ID: {user_id}")
-        tokens = await get_instagram_tokens(user_id)
+        token_response = await get_instagram_tokens(user_id)
         
-        if not tokens or not isinstance(tokens, list) or len(tokens) == 0:
-            logger.error(f"No Instagram token found for user {user_id}")
+        if not token_response.get("success"):
+            logger.error(f"Failed to fetch Instagram tokens: {token_response.get('error')}")
+            return {
+                "error": f"Failed to fetch Instagram tokens: {token_response.get('error')}",
+                "user_id": user_id
+            }
+            
+        tokens = token_response.get("data", {}).get("tokens", [])
+        if not tokens:
+            logger.error(f"No Instagram tokens found for user {user_id}")
             return {
                 "error": "No Instagram access token available",
                 "user_id": user_id
