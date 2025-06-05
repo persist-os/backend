@@ -10,7 +10,7 @@ import logging
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 logger = logging.getLogger(__name__)
 
-def store_youtube_video_data(
+async def store_youtube_video_data(
     user_id: str,
     video_id: str,
     video_data: dict,
@@ -39,14 +39,14 @@ def store_youtube_video_data(
     }
 
     try:
-        path = f"/api/users/{user_id}/youtube/videos"
-        response = call_convex_api(path, method="POST", args=args)
+        path = f"api/users/{user_id}/youtube/videos"
+        response = await call_convex_api(path, method="POST", args=args)
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
         
-def store_youtube_all_data(
+async def store_youtube_all_data(
     user_id: str,
     channel_data: dict,
     videos_data: list,
@@ -72,15 +72,15 @@ def store_youtube_all_data(
         "videos": videos_data,
     }
     try:
-        path = f"/api/users/{user_id}/youtube/full_profile"
-        response = call_convex_api(path, method="POST", args=args)
+        path = f"api/users/{user_id}/youtube/full_profile"
+        response = await call_convex_api(path, method="POST", args=args)
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
 
 
-def store_youtube_channel_data(
+async def store_youtube_channel_data(
     user_id: str,
     channel_data: dict,
 ) -> Dict[str, Any]:
@@ -118,8 +118,8 @@ def store_youtube_channel_data(
     }
 
     try:
-        path = f"/api/users/{user_id}/youtube/channel"
-        response = call_convex_api(path, method="POST", args=args)
+        path = f"api/users/{user_id}/youtube/channel"
+        response = await call_convex_api(path, method="POST", args=args)
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
@@ -127,7 +127,7 @@ def store_youtube_channel_data(
 
 
 
-def store_youtube_token(
+async def store_youtube_token(
     user_id: str,
     access_token: str,
     refresh_token: str = None,
@@ -165,15 +165,15 @@ def store_youtube_token(
     }
 
     try:
-        path = f"/api/users/{user_id}/youtube/token"
-        response = call_convex_api(path, method="POST", args=args)
+        path = f"api/users/{user_id}/youtube/token"
+        response = await call_convex_api(path, method="POST", args=args)
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
 
     
-def get_youtube_token(
+async def get_youtube_token(
     user_id: str,
 ) -> Dict[str, Any]:
     """
@@ -189,18 +189,18 @@ def get_youtube_token(
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
     # Construct the correct HTTP path based on the Hono route
-    path = f"/api/users/{user_id}/youtube/tokens"
+    path = f"api/users/{user_id}/youtube/tokens"
 
     try:
         # Call the Convex API using the correct HTTP endpoint path
-        response = call_convex_api(path, method="GET", args=None)
+        response = await call_convex_api(path, method="GET", args=None)
         return response
 
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
 
-def store_video_analysis(
+async def store_video_analysis(
     user_id: str,
     video_id: str,
     analysis_data: Dict[str, Any]
@@ -249,7 +249,7 @@ def store_video_analysis(
     }
 
     # Construct the correct Hono endpoint path including userId and videoId
-    path = f"/api/users/{user_id}/youtube/videos/{video_id}/analysis"
+    path = f"api/users/{user_id}/youtube/videos/{video_id}/analysis"
 
     # Log payload size (using the body arguments)
     payload_size = len(json.dumps(args_body))
@@ -257,7 +257,7 @@ def store_video_analysis(
 
     try:
         # Call the Convex API using the correct Hono endpoint path and body arguments
-        response = call_convex_api(
+        response = await call_convex_api(
             path, # Use the constructed Hono path
             method="POST",
             args=args_body, # Send the expected body
@@ -285,7 +285,7 @@ async def get_video_analysis(user_id: str, video_id: str) -> Dict[str, Any]:
 
     try:
         # Construct the path for the query
-        path = f"/api/youtubeQueries/getVideoAnalysis"
+        path = f"api/youtubeQueries/getVideoAnalysis"
         
         # Prepare the arguments
         args = {

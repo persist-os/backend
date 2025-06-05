@@ -99,8 +99,13 @@ async def get_channel_insights(
         # Use the existing batch analysis logic
         result = await batch_analyze_youtube_videos(batch_request, request_obj)
         
-        # Add channel context to the result
-        if result.get("status") == "success":
+        # Handle the case where batch analysis returns a JSONResponse (error case)
+        if hasattr(result, 'status_code'):
+            # It's a JSONResponse object, return it directly 
+            return result
+        
+        # Add channel context to the result (only if it's a dict)
+        if isinstance(result, dict) and result.get("status") == "success":
             result["channel_id"] = request.channel_id
             logger.info(f"Successfully generated insights for channel {request.channel_id}")
         
