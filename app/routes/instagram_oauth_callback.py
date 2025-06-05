@@ -95,7 +95,7 @@ async def instagram_oauth_callback(
         
         token_store_result = await update_instagram_token(
             user_id=user_id,
-            instagram_id=user_instagram_id,
+            account_id=user_instagram_id,
             access_token=access_token,
             refresh_token=refresh_token,
             expires_at=expires_at or 0,
@@ -136,7 +136,7 @@ async def instagram_oauth_callback(
             logger.info(f"Successfully enqueued Instagram task: {task_name}")
         
         # 7. Redirect to frontend /settings on success
-        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
+        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=instagram_connected"
         return RedirectResponse(url=redirect_url, status_code=status.HTTP_302_FOUND)
 
     except Exception as e:

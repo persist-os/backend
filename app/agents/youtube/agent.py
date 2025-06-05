@@ -9,12 +9,41 @@ from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.models.youtube_models import YouTubeAnalysisResponse
 from app.agents.gemini_flash_utils import get_gemini_flash_client
 from app.utility.util_functions import load_prompts
+import json
+import logging
 
 # Load prompt templates for agent description and instructions
 prompts = load_prompts(type="youtube")
 
 # Initialize Gemini client for Vertex AI
 client = get_gemini_flash_client()
+
+# Add debug logging for schema generation
+logger = logging.getLogger(__name__)
+
+# Log the generated schema for debugging
+try:
+    schema = YouTubeAnalysisResponse.model_json_schema()
+    logger.info(f"[YouTubeAgent] Generated schema: {json.dumps(schema, indent=2)}")
+    
+    # Specifically check for any list fields with missing item types
+    def check_schema_for_empty_items_type(obj, path=""):
+        if isinstance(obj, dict):
+            for key, value in obj.items():
+                current_path = f"{path}.{key}" if path else key
+                if key == "items" and isinstance(value, dict) and value.get("type") == "":
+                    logger.error(f"[YouTubeAgent] Found empty items.type at path: {current_path}")
+                elif isinstance(value, (dict, list)):
+                    check_schema_for_empty_items_type(value, current_path)
+        elif isinstance(obj, list):
+            for i, item in enumerate(obj):
+                current_path = f"{path}[{i}]"
+                check_schema_for_empty_items_type(item, current_path)
+    
+    check_schema_for_empty_items_type(schema)
+    
+except Exception as e:
+    logger.error(f"[YouTubeAgent] Error generating or validating schema: {e}")
 
 # Create and configure the YouTube agent
 # - Uses Gemini model (Vertex AI)

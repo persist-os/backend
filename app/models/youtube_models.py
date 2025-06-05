@@ -1,56 +1,47 @@
 from typing import List
-from pydantic import BaseModel
-
-class CommentAnalysis(BaseModel):
-    """Analysis derived specifically from video comments."""
-    commentSectionScore: int
-    commentSectionScoreExplanation: str
-    overallSentiment: int
-    overallSentimentExplanation: str
-    keyTakeaways: List[str]
-    commonReactions: List[str]
-    frequentWords: List[str]
-    highPriority: List[str] # e.g., questions needing answers, urgent feedback
-    questions: List[str]
-
-class NarrativeAnalysis(BaseModel):
-    """Analysis of the video's storytelling and structure."""
-    narrativeScore: int
-    narrativeScoreExplanation: str
-    emotionalJourney: str
-    storytellingTechniques: List[str]
-    psychologicalHooks: List[str]
-    pacingAndFlow: str
-
-class OptimizationRecommendations(BaseModel):
-    """Actionable suggestions for improving the video or future content."""
-    narrativeImprovements: str
-    engagementEnhancements: str
-    cognitiveFlowOptimizations: str
-
-class CompetitiveEdge(BaseModel):
-    """Analysis of the video's unique positioning and potential."""
-    uniqueStrengths: List[str]
-    growthVectors: List[str] # Potential areas for expansion or related content
-    audienceConnection: str # How well the video resonates with its target audience
-
-class SuggestionsForNextVideos(BaseModel):
-    """Ideas for subsequent video content based on the analysis."""
-    recommendedTopics: List[str]
-    potentialTitles: List[str]
-    contentStyleEnhancements: str
-    audienceTargeting: str
-    innovationOpportunities: str
+from pydantic import BaseModel, Field
 
 class YouTubeAnalysisResponse(BaseModel):
-    """Defines the expected structure for the AI's analysis output."""
-    mainTopics: List[str]
-    contentType: str # e.g., Tutorial, Review, Vlog, Entertainment
-    engagementTriggers: List[str] # Specific elements designed to engage viewers
-    audienceReaction: CommentAnalysis
-    narrativeAnalysis: NarrativeAnalysis
-    optimizationRecommendations: OptimizationRecommendations
-    competitiveEdge: CompetitiveEdge
-    suggestionsForNextVideos: SuggestionsForNextVideos
-    performanceScore: int # Overall score based on the analysis (e.g., 1-10)
-    performanceScoreExplanation: str
+    """Flat response model for Gemini compatibility. All lists are primitive types, all nested objects are flattened."""
+    # Main topics and content type
+    mainTopics: List[str] = Field(default_factory=list, description="Main topics covered in the video")
+    contentType: str = Field(description="Type of content, e.g., Tutorial, Review, Vlog, Entertainment")
+    engagementTriggers: List[str] = Field(default_factory=list, description="Specific elements designed to engage viewers")
+    performanceScore: int = Field(description="Overall score based on the analysis (e.g., 1-10)")
+    performanceScoreExplanation: str = Field(description="Explanation of the performance score")
+
+    # CommentAnalysis fields (flattened)
+    commentSectionScore: int = Field(description="Score rating the comment section quality")
+    commentSectionScoreExplanation: str = Field(description="Explanation of the comment section score")
+    overallSentiment: int = Field(description="Overall sentiment score of comments")
+    overallSentimentExplanation: str = Field(description="Explanation of the overall sentiment")
+    comment_keyTakeaways: List[str] = Field(default_factory=list, description="Key takeaways from comments")
+    comment_commonReactions: List[str] = Field(default_factory=list, description="Common reactions in comments")
+    comment_frequentWords: List[str] = Field(default_factory=list, description="Frequently used words in comments")
+    comment_highPriority: List[str] = Field(default_factory=list, description="High priority items from comments, e.g., questions needing answers, urgent feedback")
+    comment_questions: List[str] = Field(default_factory=list, description="Questions found in comments")
+
+    # NarrativeAnalysis fields (flattened)
+    narrativeScore: int = Field(description="Score rating the narrative quality")
+    narrativeScoreExplanation: str = Field(description="Explanation of the narrative score")
+    emotionalJourney: str = Field(description="Description of the emotional journey in the video")
+    narrative_storytellingTechniques: List[str] = Field(default_factory=list, description="Storytelling techniques used")
+    narrative_psychologicalHooks: List[str] = Field(default_factory=list, description="Psychological hooks used to engage viewers")
+    pacingAndFlow: str = Field(description="Analysis of pacing and flow")
+
+    # OptimizationRecommendations fields (flattened)
+    narrativeImprovements: str = Field(description="Suggestions for narrative improvements")
+    engagementEnhancements: str = Field(description="Suggestions for engagement enhancements")
+    cognitiveFlowOptimizations: str = Field(description="Suggestions for cognitive flow optimizations")
+
+    # CompetitiveEdge fields (flattened)
+    uniqueStrengths: List[str] = Field(default_factory=list, description="Unique strengths of the video")
+    growthVectors: List[str] = Field(default_factory=list, description="Potential areas for expansion or related content")
+    audienceConnection: str = Field(description="How well the video resonates with its target audience")
+
+    # SuggestionsForNextVideos fields (flattened)
+    recommendedTopics: List[str] = Field(default_factory=list, description="Recommended topics for future videos")
+    potentialTitles: List[str] = Field(default_factory=list, description="Potential titles for future videos")
+    contentStyleEnhancements: str = Field(description="Suggestions for content style enhancements")
+    audienceTargeting: str = Field(description="Suggestions for audience targeting")
+    innovationOpportunities: str = Field(description="Innovation opportunities for content")
