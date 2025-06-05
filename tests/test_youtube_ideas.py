@@ -15,25 +15,32 @@ def mock_convex_and_agent(monkeypatch):
     async def mock_get_youtube_analyses_by_user(user_id, limit=5):
         if user_id == "no_analyses":
             return []
-        # Return fake analyses with the expected structure
+        # Return fake analyses with the expected flat structure
         return [
             {
                 "mainTopics": ["AI", "Productivity"],
                 "contentType": "Tutorial",
                 "engagementTriggers": ["Question", "Call to Action"],
-                "audienceReaction": {},
-                "narrativeAnalysis": {},
-                "optimizationRecommendations": {},
-                "competitiveEdge": {},
-                "suggestionsForNextVideos": {
-                    "recommendedTopics": ["Automation"],
-                    "potentialTitles": ["How to Automate Your Workflow"],
-                    "contentStyleEnhancements": "",
-                    "audienceTargeting": "",
-                    "innovationOpportunities": ""
-                },
                 "performanceScore": 8,
-                "performanceScoreExplanation": "Good engagement"
+                "performanceScoreExplanation": "Good engagement",
+                "potentialTitles": ["How to Automate Your Workflow"],
+                "recommendedTopics": ["Automation"],
+                "comment_keyTakeaways": ["Great tips!", "Very helpful."],
+                "narrativeScore": 9,
+                "narrativeScoreExplanation": "Strong narrative",
+                "emotionalJourney": "Inspiring",
+                "narrative_storytellingTechniques": ["Personal story"],
+                "narrative_psychologicalHooks": ["Curiosity"],
+                "pacingAndFlow": "Well-paced",
+                "narrativeImprovements": "Add more examples",
+                "engagementEnhancements": "Ask more questions",
+                "cognitiveFlowOptimizations": "Shorter intro",
+                "uniqueStrengths": ["Clear explanations"],
+                "growthVectors": ["Expand to new topics"],
+                "audienceConnection": "Relatable",
+                "contentStyleEnhancements": "Use more visuals",
+                "audienceTargeting": "Target beginners",
+                "innovationOpportunities": "Try live Q&A"
             }
         ]
     monkeypatch.setattr("app.convex_toolkit.api.youtube_analysis.get_youtube_analyses_by_user", mock_get_youtube_analyses_by_user)

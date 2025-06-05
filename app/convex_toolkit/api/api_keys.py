@@ -23,10 +23,10 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 # --- Constants ---
-CONVEX_API_KEY_INSERT_ENDPOINT = "/api/api-keys"
-CONVEX_API_KEY_VALIDATE_ENDPOINT = "/api/api-keys/validate"
-CONVEX_API_KEY_USER_KEYS_ENDPOINT = "/api/api-keys/user" 
-CONVEX_API_KEY_DELETE_ENDPOINT = "/api/api-keys/delete"
+CONVEX_API_KEY_INSERT_ENDPOINT = "/insertApiKey"
+CONVEX_API_KEY_VALIDATE_ENDPOINT = "/validateApiKey"
+CONVEX_API_KEY_USER_KEYS_ENDPOINT = "/getUserApiKeys"
+CONVEX_API_KEY_DELETE_ENDPOINT = "/deleteApiKey"
 DEFAULT_TIMEOUT = 10.0  # Default timeout for HTTP requests in seconds
 
 # Use longer timeout in Cloud Run environments to handle network conditions
@@ -223,14 +223,16 @@ async def get_user_api_keys(user_id: str) -> Optional[List[Dict[str, Any]]]:
         logger.error("Convex URL not configured for fetching user API keys.")
         return None
 
-    url = f"{CONVEX_HTTP_URL}{CONVEX_API_KEY_USER_KEYS_ENDPOINT}/{user_id}"
-    headers = {"Content-Type": "application/json"}
+    url = f"{CONVEX_HTTP_URL}{CONVEX_API_KEY_USER_KEYS_ENDPOINT}"
+    # Remove Content-Type header for GET requests
+    # headers = {"Content-Type": "application/json"}
 
     try:
         async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as client:
             response = await client.get(
                 url,
-                headers=headers
+                # headers=headers,  # Removed Content-Type for GET
+                params={"user_id": user_id}  # Use snake_case for consistency
             )
             response.raise_for_status()
 

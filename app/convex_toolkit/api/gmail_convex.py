@@ -2,8 +2,8 @@ import os
 from typing import Dict, Any
 from app.config import CONVEX_HTTP_URL
 from .base import format_api_response, call_convex_api
+import urllib.parse
 
-CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
 async def save_gmail_token(
     user_id: str,
@@ -14,34 +14,24 @@ async def save_gmail_token(
     token_type: str = "Bearer",
 ) -> Dict[str, Any]:
     """
-    Save Gmail OAuth tokens to Convex.
-    Args:
-        user_id (str): The user's ID in our system
-        access_token (str): The OAuth access token
-        refresh_token (str): The OAuth refresh token
-        expiry_date (str): The token expiry date
-        scope (str, optional): The OAuth scope. Defaults to "".
-        token_type (str, optional): The token type. Defaults to "Bearer".
-    Returns:
-        Dict[str, Any]: Response from Convex
+    Save Gmail OAuth tokens to Convex using the new HTTP Action endpoint.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
-    path = f"/api/users/{user_id}/gmail/token"
+    path = "/updateGmailToken"
     args = {
+        "userId": user_id,
         "accessToken": access_token,
         "refreshToken": refresh_token,
         "expiryDate": expiry_date,
         "scope": scope,
         "tokenType": token_type,
     }
-    
     try:
         response = await call_convex_api(path, method="POST", args=args)
         if not response or not isinstance(response, dict):
             return format_api_response(False, error="No response or invalid response from Convex API")
-        # Ensure error key is present if success is False
         if not response.get("success", True) and "error" not in response:
             response["error"] = "Unknown error from Convex API"
         return response
@@ -53,25 +43,18 @@ async def get_gmail_token(
     user_id: str,
 ) -> Dict[str, Any]:
     """
-    Get Gmail OAuth tokens from Convex.
-    Args:
-        user_id (str): The user's ID in our system
-    Returns:
-        Dict[str, Any]: Response containing the tokens
+    Get Gmail OAuth tokens from Convex using the new HTTP Action endpoint.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
-    
-    path = f"/api/users/{user_id}/gmail/tokens"
+    # Use urllib.parse.urlencode to safely encode the user_id parameter
+    query = urllib.parse.urlencode({'userId': user_id})
+    path = f"/getGmailTokens?{query}"
     try:
-        # Make the API call
         response = await call_convex_api(path, method="GET", args=None)
-        
-        # Log the complete raw response for debugging
         import logging
         logger = logging.getLogger(__name__)
         logger.info(f"FULL CONVEX RESPONSE for user_id={user_id}: {response}")
-        
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
@@ -89,48 +72,27 @@ async def store_gmail_profile(
     history_id: str = None,
 ) -> Dict[str, Any]:
     """
-    Store Gmail profile data for a user.
-    
-    Args:
-        user_id (str): The user's ID in our system
-        email (str): The user's Gmail email address
-        messages_total (int, optional): Total number of messages
-        threads_total (int, optional): Total number of threads
-        labels_total (int, optional): Total number of labels
-        history_id (str, optional): Gmail history ID
-        
-    Returns:
-        Dict[str, Any]: Response from Convex
+    Store Gmail profile data for a user using the new HTTP Action endpoint.
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
-    
     if not email:
         return format_api_response(False, error="Email is required")
-    
-    path = f"/api/users/{user_id}/gmail/account"
-    
-    # Build profile data object with only the provided values
-    profile_data = {}
-    if messages_total is not None:
-        profile_data["messagesTotal"] = messages_total
-    if threads_total is not None:
-        profile_data["threadsTotal"] = threads_total
-    if labels_total is not None:
-        profile_data["labelsTotal"] = labels_total
-    if history_id is not None:
-        profile_data["historyId"] = history_id
-    
+    path = "/saveGmailAccount"
     args = {
+        "userId": user_id,
         "email": email,
-        "profileData": profile_data
+        "messagesTotal": messages_total,
+        "threadsTotal": threads_total,
+        "labelsTotal": labels_total,
+        "historyId": history_id,
     }
-    
+    # Remove None values
+    args = {k: v for k, v in args.items() if v is not None}
     try:
         response = await call_convex_api(path, method="POST", args=args)
         if not response or not isinstance(response, dict):
             return format_api_response(False, error="No response or invalid response from Convex API")
-        # Ensure error key is present if success is False
         if not response.get("success", True) and "error" not in response:
             response["error"] = "Unknown error from Convex API"
         return response
@@ -145,29 +107,12 @@ async def store_all_gmail_data(
     threads: list
 ) -> Dict[str, Any]:
     """
-    Store full Gmail profile (account + messages + threads) for a user.
-    
-    Args:
-        user_id (str): The user's ID in our system
-        account (Dict[str, Any]): The user's Gmail account information
-        messages (list): List of Gmail messages
-        threads (list): List of Gmail threads
-        
-    Returns:
-        Dict[str, Any]: Response from Convex
+    Store full Gmail profile (account + messages + threads) for a user using the new HTTP Action endpoint.
     """
     import logging
     logger = logging.getLogger(__name__)
-    
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
-    
-    # ======= DIRECT FIX FOR SCHEMA VALIDATION ERROR =======
-    # Looking at the error, we're seeing resourceId inside the data field
-    # Instead, we'll create properly formatted objects with the required structure
-    # that matches exactly what the Convex mutation expects
-    
-    # Set up account
     email = None
     if isinstance(account, dict):
         email = account.get("email") or account.get("emailAddress")
@@ -175,154 +120,18 @@ async def store_all_gmail_data(
             return format_api_response(False, error="Account must have an email field")
     else:
         return format_api_response(False, error="Account must be a dictionary")
-    
-    # Build the outgoing account payload strictly following the guide
-    formatted_account = {"email": email}
-    # Only include allowed fields if present
-    for k in ("messagesTotal", "threadsTotal", "historyId", "labelsTotal"):
-        v = account.get(k)
-        if v is not None:
-            formatted_account[k] = v
-    # Add any additional fields from account, except forbidden/legacy keys
-    for k, v in account.items():
-        if k not in ("email", "messagesTotal", "threadsTotal", "historyId", "labelsTotal", "resourceType", "resourceId", "userId"):
-            formatted_account[k] = v
-
-    # Format threads array (robust, never skip)
-    import uuid
-    import re
-    def to_camel_case(s):
-        parts = s.split('_')
-        return parts[0] + ''.join(w.title() for w in parts[1:]) if len(parts) > 1 else s
-
-    formatted_threads = []
-    thread_id_set = set()
-    for i, thread in enumerate(threads):
-        if not isinstance(thread, dict):
-            continue
-        # Normalize all top-level keys to camelCase
-        norm_thread = {}
-        for k, v in thread.items():
-            ck = to_camel_case(k)
-            # Convert label_ids to labelIds, etc.
-            if ck == 'labelIds' and isinstance(v, list):
-                norm_thread['labelIds'] = v
-            elif ck == 'messages' and isinstance(v, list):
-                norm_thread['messages'] = v
-            elif ck not in ('resourceType', 'resourceId'):
-                norm_thread[ck] = v
-        # Always set id
-        thread_id = norm_thread.get('id') or norm_thread.get('threadId')
-        if not thread_id and 'thread_id' in thread:
-            thread_id = thread['thread_id']
-            norm_thread['id'] = thread_id
-            logger.info(f"Normalized thread_id to id for thread {i}")
-        if not thread_id and 'messages' in norm_thread and norm_thread['messages']:
-            first_msg = norm_thread['messages'][0]
-            thread_id = first_msg.get('threadId') or first_msg.get('thread_id') or first_msg.get('id')
-            if thread_id:
-                norm_thread['id'] = thread_id
-                logger.info(f"Synthesized thread id from first message: {thread_id}")
-        if not thread_id:
-            thread_id = f"thread_{i}_{uuid.uuid4().hex[:8]}"
-            norm_thread['id'] = thread_id
-            logger.warning(f"Synthesized fallback thread id: {thread_id}")
-        # Always set snippet
-        snippet = norm_thread.get('snippet')
-        if not snippet and 'messages' in norm_thread and norm_thread['messages']:
-            first_msg = norm_thread['messages'][0]
-            snippet = first_msg.get('snippet')
-            if snippet:
-                norm_thread['snippet'] = snippet
-                logger.info(f"Synthesized thread snippet from first message: {snippet}")
-        if not snippet:
-            norm_thread['snippet'] = ''
-            logger.warning(f"Synthesized empty snippet for thread id: {thread_id}")
-        # Ensure uniqueness
-        if thread_id in thread_id_set:
-            thread_id = f"thread_{i}_{uuid.uuid4().hex[:8]}"
-            norm_thread['id'] = thread_id
-            logger.warning(f"De-duplicated thread id: {thread_id}")
-        thread_id_set.add(thread_id)
-        formatted_threads.append(norm_thread)
-        logger.info(f"Normalized thread for Convex: {list(norm_thread.keys())}")
-
-    # Format messages array (never skip, always normalize threadId)
-    formatted_messages = []
-    for message in messages:
-        if not isinstance(message, dict):
-            continue
-        msg_id = message.get("id") or message.get("messageId")
-        # Normalize threadId: prefer 'threadId', else 'thread_id', else synthesize
-        thread_id = message.get("threadId")
-        if not thread_id and "thread_id" in message:
-            thread_id = message["thread_id"]
-            message["threadId"] = thread_id
-            logger.info(f"Normalized thread_id to threadId for message {msg_id}")
-        # Synthesize threadId if still missing
-        if not thread_id and formatted_threads:
-            for thread in formatted_threads:
-                if "messages" in thread and isinstance(thread["messages"], list):
-                    for tmsg in thread["messages"]:
-                        if tmsg is message or tmsg.get("id") == msg_id:
-                            thread_id = thread.get("id")
-                            break
-                if thread_id:
-                    break
-            if not thread_id and formatted_threads:
-                thread_id = formatted_threads[0].get("id")
-                logger.warning(f"Assigned message {msg_id} to first thread {thread_id}")
-            if thread_id:
-                message["threadId"] = thread_id
-        if not thread_id:
-            thread_id = "unknown"
-            message["threadId"] = thread_id
-            logger.warning(f"Synthesized fallback threadId for message {msg_id}")
-        # Remove any top-level 'thread_id' field
-        if "thread_id" in message:
-            del message["thread_id"]
-            logger.info(f"Removed top-level thread_id from message {msg_id}")
-        snippet = message.get("snippet")
-        payload = message.get("payload")
-        if not msg_id:
-            msg_id = str(uuid.uuid4())
-            message["id"] = msg_id
-            logger.warning(f"Synthesized fallback message id: {msg_id}")
-        if not snippet:
-            snippet = ""
-            message["snippet"] = snippet
-            logger.warning(f"Synthesized empty snippet for message {msg_id}")
-        if not payload:
-            payload = {"headers": []}
-            message["payload"] = payload
-            logger.warning(f"Synthesized empty payload for message {msg_id}")
-        headers = payload.get("headers", []) if isinstance(payload, dict) else []
-        header_names = {h["name"] for h in headers if "name" in h}
-        if not ("From" in header_names and "Subject" in header_names):
-            if "From" not in header_names:
-                headers.append({"name": "From", "value": "unknown"})
-                logger.warning(f"Synthesized From header for message {msg_id}")
-            if "Subject" not in header_names:
-                headers.append({"name": "Subject", "value": ""})
-                logger.warning(f"Synthesized Subject header for message {msg_id}")
-            payload["headers"] = headers
-        formatted_messages.append(message)
-
-    logger.info(f"Outgoing Gmail full profile payload: account: {formatted_account}, messages: {len(formatted_messages)}, threads: {len(formatted_threads)}")
-
-    path = f"/api/users/{user_id}/gmail/full_profile"
+    path = "/storeGmailFullProfile"
     args = {
-        "account": formatted_account,
-        "messages": formatted_messages,
-        "threads": formatted_threads
+        "userId": user_id,
+        "account": account,
+        "messages": messages,
+        "threads": threads
     }
-
     try:
         logger.info(f"Sending full Gmail profile to Convex for user_id={user_id}, email={email}")
         response = await call_convex_api(path, method="POST", args=args)
         if not response or not isinstance(response, dict):
             return format_api_response(False, error="No response or invalid response from Convex API")
-        # Ensure error key is present if success is False
         if not response.get("success", True) and "error" not in response:
             response["error"] = "Unknown error from Convex API"
         return response
