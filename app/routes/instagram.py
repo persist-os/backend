@@ -125,4 +125,3 @@ async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e)
         )
-

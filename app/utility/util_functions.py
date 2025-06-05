@@ -35,7 +35,7 @@ def load_prompt(filename: str) -> str:
     app_dir = os.path.dirname(current_dir)  # Go up one level to app directory
     prompt_path = os.path.join(app_dir, "prompts", f"{filename}.txt")
     try:
-        with open(prompt_path, "r") as f:
+        with open(prompt_path, "r", encoding="utf-8") as f:
             return f.read().strip()
     except FileNotFoundError:
         print(f"Error: Prompt file not found: {prompt_path}")

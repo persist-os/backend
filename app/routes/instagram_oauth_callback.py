@@ -120,8 +120,8 @@ async def instagram_oauth_callback(
         )
         if not profile_store_result.get("success", False):
             logger.error(f"Failed to store Instagram profile: {profile_store_result.get('error')}")
-        else:
-            logger.info(f"Successfully stored Instagram profile for user_id={user_id}")
+            return {"success": False, "error": f"Failed to store profile: {profile_store_result.get('error')}"}
+        logger.info(f"Successfully stored Instagram profile for user_id={user_id}")
         
         # 6. Enqueue background task for full data collection
         logger.info(f"Enqueuing Instagram background task for user_id={user_id}")
@@ -136,8 +136,8 @@ async def instagram_oauth_callback(
             logger.info(f"Successfully enqueued Instagram task: {task_name}")
         
         # 7. Redirect to frontend /settings on success
-        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=instagram_connected"
-        return RedirectResponse(url=redirect_url, status_code=status.HTTP_302_FOUND)
+        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
+        return RedirectResponse(url=redirect_url, status_code=302)
 
     except Exception as e:
         logger.exception(f"Error in Instagram OAuth callback for user_id={user_id}: {e}")
