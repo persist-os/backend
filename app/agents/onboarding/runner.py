@@ -146,10 +146,12 @@ class OnboardingManager:
             if msg.role in [MessageRole.USER, MessageRole.ASSISTANT]
         )
         
-        persona_dict = await PersonaHelper.generate_persona(conversation)
-
+        persona_result = await PersonaHelper.generate_persona(conversation, session.user_id)
+        persona_dict = persona_result["persona"]
+        convex_response = persona_result.get("convex_response")
         response_data = PersonaHelper.format_persona_response(persona_dict)
         response_data["session_id"] = session.session_id
+        response_data["convex_response"] = convex_response
         return response_data
     
     async def _handle_regular_response(self, session: OnboardingSession) -> Dict[str, Any]:

@@ -52,10 +52,8 @@ async def update_user(user_id: str, name: Optional[str] = None, email: Optional[
     path = f"api/users/{user_id}"
     return await call_convex_api(path, method="PATCH", args=args)
 
-async def get_persona(user_id: str) -> Dict[str, Any]:
-    """
-    Get a user's persona from the Convex backend.
-    """
-    path = f"api/users/{user_id}/personas"
-    print(f"Fetching persona data from Convex for user_id: {user_id}")
-    return await call_convex_api(path, method="GET")
+
+
+
+
+
