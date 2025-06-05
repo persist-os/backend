@@ -55,6 +55,7 @@ smart_note_team = Team(
     instructions=TEAM_INSTRUCTIONS,
     model=team_gemini_model,
     enable_agentic_context=True,
+    share_member_interactions=True,
 )
 
 # The note parameter must be a dict with at least 'content' key.
