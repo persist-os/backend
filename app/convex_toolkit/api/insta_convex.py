@@ -153,6 +153,7 @@ async def store_instagram_profile_data(
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
     args = {
+        "userId": user_id,
         "accountId": instagram_id,
         "username": username or profile_data.get("username"),
         "profileData": profile_data,
