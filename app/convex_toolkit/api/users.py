@@ -53,3 +53,11 @@ async def get_persona(user_id: str) -> Dict[str, Any]:
     Get a user's persona from the Convex backend.
     """
     return await call_convex_api("getUserPersona", method="GET", args={"userId": user_id})
+
+async def save_persona(user_id: str, persona: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Save a user's persona in the Convex backend.
+    """
+    args = {"userId": user_id, "persona": persona}
+    return await call_convex_api("createPersona", method="POST", args=args)
+    

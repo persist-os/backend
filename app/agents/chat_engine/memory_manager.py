@@ -30,6 +30,19 @@ class MemoryManager:
         Returns a unique key for a conversation based on session or user ID.
         """
         return session_id or user_id
+        
+    async def clear(self, key: str) -> None:
+        """
+        Clears the conversation history for the given key.
+        
+        Args:
+            key (str): The conversation key to clear
+        """
+        logger.info(f"Clearing conversation history for key: {key}")
+        if key in self.memory:
+            del self.memory[key]
+        if key in self.convex_conversation_ids:
+            del self.convex_conversation_ids[key]
 
     async def append(self, key: str, speaker: str, message: str) -> Optional[str]:
         """
