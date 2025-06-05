@@ -68,90 +68,108 @@ async def instagram_oauth_callback(
     
     try:
         # 1. Exchange code for tokens
-        token_result = await exchange_code_for_token(
-            code=code,
-            client_id=INSTAGRAM_CLIENT_ID,
-            client_secret=INSTAGRAM_CLIENT_SECRET,
-            redirect_uri=INSTAGRAM_REDIRECT_URI
-        )
-        
-        # Extract token info
-        access_token = token_result["access_token"]
-        user_instagram_id = token_result["user_id"]
-        expires_in = token_result.get("expires_in")
-        
-        # Calculate expires_at from expires_in (if available)
-        expires_at = None
-        if expires_in:
-            import time
-            expires_at = int(time.time()) + int(expires_in)
-        
-        logger.info(f"Successfully exchanged code for token for user_id={user_id}")
-        
-        # 2. Store token in Convex
-        # Extract scope from token_result or use empty array
-        scope = token_result.get("scope", "").split(" ") if isinstance(token_result.get("scope"), str) else []
-        refresh_token = token_result.get("refresh_token", "")
-        
-        token_store_result = await update_instagram_token(
-            user_id=user_id,
-            account_id=user_instagram_id,
-            access_token=access_token,
-            refresh_token=refresh_token,
-            expires_at=expires_at or 0,
-            scope=scope
-        )
-        
-        if not token_store_result.get("success", False):
-            logger.error(f"Failed to store Instagram token: {token_store_result.get('error')}")
-            return {"success": False, "error": f"Failed to store token: {token_store_result.get('error')}"}
-        
-        logger.info(f"Successfully stored Instagram token for user_id={user_id}")
-        
-        # 3. Fetch basic profile data
-        profile_data = await fetch_user_data(access_token)
-        logger.info(f"Fetched profile data for user_id={user_id}: {profile_data}")
+        try:
+            token_result = await exchange_code_for_token(
+                code=code,
+                client_id=INSTAGRAM_CLIENT_ID,
+                client_secret=INSTAGRAM_CLIENT_SECRET,
+                redirect_uri=INSTAGRAM_REDIRECT_URI
+            )
+            
+            logger.info(f"Token exchange result for user_id={user_id}: {token_result}")
+            
+            # Validate token result
+            if not token_result or isinstance(token_result, dict) and token_result.get("error"):
+                error_msg = token_result.get("error") if isinstance(token_result, dict) else "Invalid token response"
+                logger.error(f"Token exchange failed for user_id={user_id}: {error_msg}")
+                return {"success": False, "error": f"Token exchange failed: {error_msg}"}
+            
+            # Extract token info
+            access_token = token_result.get("access_token")
+            user_instagram_id = token_result.get("user_id")
+            
+            if not access_token or not user_instagram_id:
+                logger.error(f"Missing required token data for user_id={user_id}. Access token: {bool(access_token)}, Instagram ID: {bool(user_instagram_id)}")
+                return {"success": False, "error": "Missing required token data"}
+            
+            expires_in = token_result.get("expires_in")
+            
+            # Calculate expires_at from expires_in (if available)
+            expires_at = None
+            if expires_in:
+                import time
+                expires_at = int(time.time()) + int(expires_in)
+            
+            logger.info(f"Successfully exchanged code for token for user_id={user_id}")
+            
+            # 2. Store token in Convex
+            # Extract scope from token_result or use empty array
+            scope = token_result.get("scope", "").split(" ") if isinstance(token_result.get("scope"), str) else []
+            refresh_token = token_result.get("refresh_token", "")
+            
+            token_store_result = await update_instagram_token(
+                user_id=user_id,
+                account_id=user_instagram_id,
+                access_token=access_token,
+                refresh_token=refresh_token,
+                expires_at=expires_at or 0,
+                scope=scope
+            )
+            
+            if not token_store_result.get("success", False):
+                logger.error(f"Failed to store Instagram token: {token_store_result.get('error')}")
+                return {"success": False, "error": f"Failed to store token: {token_store_result.get('error')}"}
+            
+            logger.info(f"Successfully stored Instagram token for user_id={user_id}")
+            
+            # 3. Fetch basic profile data
+            profile_data = await fetch_user_data(access_token)
+            logger.info(f"Fetched profile data for user_id={user_id}: {profile_data}")
 
-        # Validate profile data before storing
-        if not profile_data or not isinstance(profile_data, dict):
-            logger.error(f"Invalid profile data format for user_id={user_id}: {profile_data}")
-            return {"success": False, "error": "Invalid profile data format"}
+            # Validate profile data before storing
+            if not profile_data or not isinstance(profile_data, dict):
+                logger.error(f"Invalid profile data format for user_id={user_id}: {profile_data}")
+                return {"success": False, "error": "Invalid profile data format"}
 
-        if not profile_data.get("id"):
-            logger.error(f"Missing profile ID in data for user_id={user_id}: {profile_data}")
-            return {"success": False, "error": "Missing profile ID in data"}
+            if not profile_data.get("id"):
+                logger.error(f"Missing profile ID in data for user_id={user_id}: {profile_data}")
+                return {"success": False, "error": "Missing profile ID in data"}
 
-        if not profile_data.get("username"):
-            logger.error(f"Missing username in profile data for user_id={user_id}: {profile_data}")
-            return {"success": False, "error": "Missing username in profile data"}
+            if not profile_data.get("username"):
+                logger.error(f"Missing username in profile data for user_id={user_id}: {profile_data}")
+                return {"success": False, "error": "Missing username in profile data"}
 
-        # Store profile data in Convex for quick reference (new contract)
-        profile_store_result = await store_instagram_profile_data(
-            user_id=user_id,
-            instagram_id=user_instagram_id,
-            profile_data=profile_data,
-            username=profile_data.get("username")
-        )
-        if not profile_store_result.get("success", False):
-            logger.error(f"Failed to store Instagram profile: {profile_store_result.get('error')}")
-            return {"success": False, "error": f"Failed to store profile: {profile_store_result.get('error')}"}
-        logger.info(f"Successfully stored Instagram profile for user_id={user_id}")
-        
-        # 6. Enqueue background task for full data collection
-        logger.info(f"Enqueuing Instagram background task for user_id={user_id}")
+            # Store profile data in Convex for quick reference (new contract)
+            profile_store_result = await store_instagram_profile_data(
+                user_id=user_id,
+                instagram_id=user_instagram_id,
+                profile_data=profile_data,
+                username=profile_data.get("username")
+            )
+            if not profile_store_result.get("success", False):
+                logger.error(f"Failed to store Instagram profile: {profile_store_result.get('error')}")
+                return {"success": False, "error": f"Failed to store profile: {profile_store_result.get('error')}"}
+            logger.info(f"Successfully stored Instagram profile for user_id={user_id}")
+            
+            # 6. Enqueue background task for full data collection
+            logger.info(f"Enqueuing Instagram background task for user_id={user_id}")
 
-        enqueue_result = enqueue_task(
-            user_id=user_id,
-            platform="instagram"
-        )
-        
-        task_name = getattr(enqueue_result, "name", None)
-        if task_name:
-            logger.info(f"Successfully enqueued Instagram task: {task_name}")
-        
-        # 7. Redirect to frontend /settings on success
-        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
-        return RedirectResponse(url=redirect_url, status_code=302)
+            enqueue_result = enqueue_task(
+                user_id=user_id,
+                platform="instagram"
+            )
+            
+            task_name = getattr(enqueue_result, "name", None)
+            if task_name:
+                logger.info(f"Successfully enqueued Instagram task: {task_name}")
+            
+            # 7. Redirect to frontend /settings on success
+            redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
+            return RedirectResponse(url=redirect_url, status_code=302)
+
+        except Exception as e:
+            logger.exception(f"Error in Instagram OAuth callback for user_id={user_id}: {e}")
+            return {"success": False, "error": str(e)}
 
     except Exception as e:
         logger.exception(f"Error in Instagram OAuth callback for user_id={user_id}: {e}")
