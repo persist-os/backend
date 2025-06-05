@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from app.agents.onboarding.persona_agent import persona_agent
 from app.models.persona_models import PersonaModel
+from app.convex_toolkit.api.persona_convex import create_persona_convex
 
 logger = logging.getLogger(__name__)
 
@@ -14,16 +15,15 @@ class PersonaHelper:
     """Handles persona generation, validation, and persistence."""
     
     @staticmethod
-    async def generate_persona(conversation: str) -> Dict[str, Any]:
+    async def generate_persona(conversation: str, user_id: str) -> Dict[str, Any]:
         """
-        Generate a persona based on the conversation history.
+        Generate a persona based on the conversation history and save it to Convex.
         
         Args:
             conversation: Formatted conversation history
-            
+            user_id: The user ID to associate the persona with
         Returns:
-            Dictionary containing the generated persona data
-            
+            Dictionary containing the generated persona data and Convex API response
         Raises:
             ValueError: If persona generation fails
         """
@@ -42,7 +42,14 @@ class PersonaHelper:
                 persona_data = str(response)
             
             # Clean and parse the persona data
-            return PersonaHelper._parse_persona_data(persona_data)
+            parsed_persona = PersonaHelper._parse_persona_data(persona_data)
+            # Save to Convex
+            convex_response = await PersonaHelper.save_persona_to_convex(user_id, parsed_persona)
+            # Return both persona and convex response
+            return {
+                "persona": parsed_persona,
+                "convex_response": convex_response
+            }
             
         except Exception as e:
             logger.error(f"Error generating persona: {str(e)}", exc_info=True)
@@ -109,3 +116,48 @@ class PersonaHelper:
                 "is_persona_complete": True
             }
         }
+
+    @staticmethod
+    async def save_persona_to_convex(user_id: str, persona: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Save a persona to Convex, filling in any missing fields with placeholders or defaults.
+        Args:
+            user_id (str): The user ID
+            persona (Dict[str, Any]): Persona data (may be incomplete)
+        Returns:
+            Dict[str, Any]: API response from Convex
+        """
+        def get_str(key):
+            return str(persona.get(key, "N/A"))
+        def get_list(key):
+            val = persona.get(key)
+            return val if isinstance(val, list) else []
+
+        payload = {
+            "user_id": user_id,
+            "current_name": get_str("current_name"),
+            "current_description": get_str("current_description"),
+            "experience_level": get_str("experience_level"),
+            "content_formats": get_list("content_formats"),
+            "content_tone": get_str("content_tone"),
+            "content_voice": get_str("content_voice"),
+            "content_pillars": get_list("content_pillars"),
+            "unique_value": get_str("unique_value"),
+            "future_name": get_str("future_name"),
+            "future_description": get_str("future_description"),
+            "goals": get_list("goals"),
+            "desired_impact": get_str("desired_impact"),
+            "primary_topics": get_list("primary_topics"),
+            "secondary_topics": get_list("secondary_topics"),
+            "tone_descriptors": get_list("tone_descriptors"),
+            "style_descriptors": get_list("style_descriptors"),
+            "audience_type": get_str("audience_type"),
+            "engagement_style": get_list("engagement_style"),
+        }
+        try:
+            response = await create_persona_convex(**payload)
+            logger.info(f"Saved persona to Convex for user {user_id}: {response}")
+            return response
+        except Exception as e:
+            logger.error(f"Failed to save persona to Convex: {str(e)}", exc_info=True)
+            return {"success": False, "error": str(e)}
