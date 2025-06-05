@@ -35,7 +35,7 @@ async def collect_instagram_data(payload: TaskPayload):
         token_response = await get_instagram_tokens(user_id)
         logger.info(f"Convex token response: {token_response}")
         if not token_response.get('success'):
-            return {"status": "error", "error": f"Failed to get Instagram credentials: {token_response.get('error')}"}
+            return {"status": "error", "error": f"Failed to get Instagram credentials: {token_response.get('error', {}).get('message')}"}
 
         tokens = token_response.get('data', {}).get('tokens', [])
         if not tokens:
@@ -56,10 +56,12 @@ async def collect_instagram_data(payload: TaskPayload):
             profile_data=profile_data,
             username=profile_data.get("username")
         )
+        if not store_result.get('success'):
+            logger.error(f"Failed to store Instagram profile: {store_result.get('error', {}).get('message')}")
+            return {"status": "error", "error": f"Failed to store profile: {store_result.get('error', {}).get('message')}"}
         logger.info(f"Successfully stored Instagram profile for user_id={user_id}")
 
         # Perform full data collection
-
         media_data = await fetch_media_data(token.get('accessToken'))
         logger.info(f"Successfully fetched Instagram media for user_id={user_id}")
 
@@ -69,15 +71,14 @@ async def collect_instagram_data(payload: TaskPayload):
             user_id=user_id,
             posts=posts
         )
-        logger.info(f"Successfully stored Instagram media for user_id={user_id}")
-        
-        if not store_result.get("success", False):
-            logger.error(f"Failed to store Instagram data: {store_result.get('error')} | Full response: {store_result}")
+        if not store_result.get('success'):
+            logger.error(f"Failed to store Instagram data: {store_result.get('error', {}).get('message')}")
             return {
                 "status": "error",
-                "error": f"Failed to store data: {store_result.get('error')}",
+                "error": f"Failed to store data: {store_result.get('error', {}).get('message')}",
                 "convex_response": store_result
             }
+        logger.info(f"Successfully stored Instagram media for user_id={user_id}")
 
         # Return success response
         logger.info(f"Successfully completed Instagram profile collection for user_id={user_id}")
@@ -125,4 +126,3 @@ async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e)
         )
-

@@ -2,6 +2,7 @@ import json
 from typing import Optional, Dict, Any, List, Union
 from app.convex_toolkit import ConvexToolkit
 import logging
+from app.convex_toolkit.api.persona_convex import get_persona_convex
 
 logger = logging.getLogger(__name__)
 convex_toolkit = ConvexToolkit()
@@ -31,17 +32,13 @@ async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
         user_info = None
         
     try:
-        persona_resp = await convex_toolkit.get_persona(user_id)
-        logger.debug(f"Persona API response: {persona_resp!r}")
-        
-        # Try to parse the persona using our enhanced parser
-        persona_info = parse_convex_response(persona_resp, label="persona")
-        
+        persona_info = await get_persona_convex(user_id)
+        logger.debug(f"Persona API response: {persona_info!r}")
         if persona_info:
-            logger.info(f"Successfully parsed persona info with structure: {type(persona_info)}")
-            logger.debug(f"Parsed persona details: {persona_info!r}")
+            logger.info(f"Successfully fetched persona info with structure: {type(persona_info)}")
+            logger.debug(f"Fetched persona details: {persona_info!r}")
         else:
-            logger.warning(f"Failed to parse persona response, got None. Original response: {type(persona_resp)}")
+            logger.warning(f"Failed to fetch persona, got None.")
     except Exception as e:
         logger.error(f"Error fetching persona: {e}")
         persona_info = None

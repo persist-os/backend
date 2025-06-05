@@ -28,6 +28,7 @@ from .api.gmail_convex import (
     store_all_gmail_data as store_all_gmail_data_api,
     store_gmail_profile as store_gmail_profile_api
 )
+from .api.insta_convex import store_instagram_profile
 
 @dataclass
 class ConvexResponse:
@@ -160,6 +161,7 @@ class ConvexToolkit(Toolkit):
         self.register(self.store_all_gmail_data)
         self.register(self.store_gmail_profile)
         self.register(self.get_persona)
+        self.register(self.store_instagram_profile)
 
     # Add the async method for routes to use
     async def get_gmail_tokens(self, user_id: str) -> Dict[str, str]:
@@ -446,3 +448,24 @@ class ConvexToolkit(Toolkit):
         """
         response = await convex_users.get_persona(user_id=user_id)
         return self.process_response(response)
+
+    async def store_instagram_profile(
+        self,
+        user_id: str,
+        account_id: str,
+        username: str,
+        profile_data: dict,
+        created_at: int = None,
+        updated_at: int = None,
+    ) -> dict:
+        """
+        Store Instagram profile data via Convex HTTP action.
+        """
+        return await store_instagram_profile(
+            user_id=user_id,
+            account_id=account_id,
+            username=username,
+            profile_data=profile_data,
+            created_at=created_at,
+            updated_at=updated_at,
+        )

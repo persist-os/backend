@@ -6,16 +6,17 @@ It processes post data and metrics to generate insights about the post's perform
 """
 
 import json
+import string
 from typing import Dict, Any, Optional
 from agno.agent import Agent
 from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
-from app.models.instagram import MediaDataAnalysis
+from app.models.instagram_models import MediaDataAnalysis
 from app.agents.gemini_flash_utils import get_gemini_flash_client
 from app.agents.instagram.utils import load_instagram_prompts
 
 # Load prompt templates for agent description and instructions
-_, _, media_prompts = load_instagram_prompts()
+comments_prompts, user_prompts, media_prompts, post_prompts, activity_prompts = load_instagram_prompts()
 
 # Initialize Gemini client for Vertex AI
 client = get_gemini_flash_client()
@@ -30,11 +31,12 @@ instagram_post_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client
     ),
-    description=media_prompts["description"],
-    instructions=media_prompts["instructions"],
+    response_model=MediaDataAnalysis,
+    description=post_prompts["description"],
+    instructions=post_prompts["instructions"],
     add_datetime_to_instructions=True,
     debug_mode=False,
-    parse_response=False  # Disable response parsing to handle raw text
+    parse_response=True
 )
 
 async def analyze_instagram_post(post_data: Dict[str, Any], metrics: Dict[str, Any]) -> MediaDataAnalysis:
@@ -65,33 +67,18 @@ Format the response as a clean JSON object without markdown formatting."""
     # Run the agent with the formatted input (synchronous call)
     response = instagram_post_agent.run(agent_input, stream=False)
     
-    # Get the text content from the response
-    analysis_text = response.content if hasattr(response, 'content') else str(response)
-    
-    try:
-        # Try to parse the JSON response
-        if "```json" in analysis_text:
-            # Extract JSON from markdown code block
-            json_str = analysis_text.split("```json")[1].split("```")[0].strip()
-        else:
-            json_str = analysis_text.strip()
-            
-        analysis_data = json.loads(json_str)
-        
-        # Create the analysis object with parsed data
-        analysis = MediaDataAnalysis(
-            content_themes=analysis_data.get("content_themes", []),
-            engagement_patterns=analysis_data.get("engagement_patterns", {}),
-            key_phrases=analysis_data.get("key_phrases", []),
-            summary=analysis_data.get("summary", "No analysis summary available.")
+    # Extract just the data we need from the response
+    if hasattr(response, 'data'):
+        return response.data
+    elif hasattr(response, 'content'):
+        return response.content
+    else:
+        # If we can't find the data in the expected places, return the response as is
+        # but first convert it to a dict to remove any non-serializable objects
+        return MediaDataAnalysis(
+            content_type="unknown",
+            engagement_metrics={},
+            performance_insights=[],
+            recommendations=[],
+            summary=str(response)
         )
-    except (json.JSONDecodeError, IndexError):
-        # If parsing fails, use the raw text as summary
-        analysis = MediaDataAnalysis(
-            content_themes=["Content themes extracted from analysis"],
-            engagement_patterns={"Engagement": "Patterns extracted from analysis"},
-            key_phrases=["Key messages and hashtags from analysis"],
-            summary=analysis_text
-        )
-    
-    return analysis

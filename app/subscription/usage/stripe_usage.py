@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 import logging
 from app.convex_toolkit.api.stripe_convex import (
-    get_subscription_item_id, get_subscription_from_db
+    get_subscription_item_id, get_subscription_from_db, get_async_client
 )
 from app.subscription.utility.stripe_utils import log_and_raise
 from app.convex_toolkit.api.stripe_convex_usage import (
@@ -68,12 +68,13 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
         except Exception:
             included_requests = 0
     # 1. Get total usage for the current period from Convex
-    usage_summary = await convex_get_usage_summary(user_id)
+    client = get_async_client()
+    usage_summary = await convex_get_usage_summary(user_id, client)
     current_period_usage = usage_summary.get("total", 0)
     # 2. Calculate overage
     overage = max(0, current_period_usage - included_requests)
     # 3. Track last reported overage to avoid double-reporting
-    last_reported = await get_last_reported_overage(user_id, meter_name)
+    last_reported = await get_last_reported_overage(user_id, meter_name, client)
     delta = overage - (last_reported or 0)
     # 4. Only report to Stripe if usage-based billing is enabled and there is new overage
     if not usage_based_billing_enabled or delta <= 0:
@@ -126,7 +127,7 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
         meter_event = response.json()
         logger.info(f"Reported overage for user {user_id}: {delta} units of {event_name} (customer {stripe_customer_id})")
         # Update last reported overage
-        await set_last_reported_overage(user_id, meter_name, overage)
+        await set_last_reported_overage(user_id, meter_name, overage, client)
         return {
             "success": True,
             "usage_record_id": meter_event.get("id"),
@@ -211,8 +212,9 @@ async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
             included_requests = plan_info["included_requests"]
         except Exception:
             included_requests = 0
+    client = get_async_client()
     # Fetch usage summary from Convex
-    usage_summary = await convex_get_usage_summary(user_id)
+    usage_summary = await convex_get_usage_summary(user_id, client)
     usage = usage_summary.get("total", 0)
     overage = max(0, usage - included_requests)
     return {

@@ -7,10 +7,10 @@ async def fetch_media_data(access_token: str) -> Dict[str, Any]:
     Args:
         access_token: The user's Instagram access token
     Returns:
-        Dictionary containing media data
+        Dictionary containing media data including timestamps
     """
     endpoint = "me/media"
     params = {
-        "fields": "id,caption,media_type,media_url,permalink,thumbnail_url,username",
+        "fields": "id,caption,media_type,media_url,permalink,thumbnail_url,username,timestamp",
     }
     return await fetch_ig_data(endpoint, params, access_token)

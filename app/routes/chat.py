@@ -2,10 +2,12 @@ from fastapi import APIRouter, Request, HTTPException, status
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
 from app.agents.chat_engine import chat_agent
+from app.agents.onboarding.runner import handle_onboarding_message
 from app.convex_toolkit import ConvexToolkit
 from app.utility import validate_required_fields
 from app.auth.auth_service import auth_service
 import json
+import time
 
 # Apply authentication to all routes in this router
 router = APIRouter()
@@ -60,14 +62,108 @@ async def chat_with_agent(
         except ValueError as e:
             return {"response": str(e), "status": "error"}
 
-        # Process the message using the chat agent
-        # Note: Not passing user_info parameter, letting the chat_agent fetch it for first messages
-        result = await chat_agent.process_message(
-            input_text=request.query,
-            user_id=request.user_id,
-            is_first_message=request.is_first_message,
-            session_id=request.session_id
-        )
+        # Check if this is a persona flow session or a new persona trigger
+        is_persona_trigger = request.query.strip().lower() == "hey content persona"
+        is_persona_session = request.session_id and (request.session_id.startswith("persona_") or request.session_id.startswith("onboarding_"))
+        
+        if is_persona_trigger or is_persona_session:
+            if is_persona_trigger:
+                print(f"[chat_with_agent] Detected persona flow trigger, routing to persona agent")
+            else:
+                print(f"[chat_with_agent] Continuing persona flow session: {request.session_id}")
+            
+            # Store the original session ID before processing
+            original_session_id = request.session_id
+            
+            try:
+                # Log the current state before processing
+                print(f"[chat_with_agent] Processing message for user {request.user_id}, session: {original_session_id}")
+                
+                # Use onboarding agent for persona setup
+                result = await handle_onboarding_message(
+                    user_id=request.user_id,
+                    message=request.query,
+                    session_id=original_session_id
+                )
+                
+                # Ensure result is a dictionary
+                if hasattr(result, 'dict'):
+                    result = result.dict()
+                
+                # Log the result from handle_onboarding_message
+                print(f"[chat_with_agent] Result from handle_onboarding_message: {result}")
+                
+                # Ensure we have a valid session ID
+                session_id = original_session_id or result.get('session_id')
+                if not session_id:
+                    session_id = f"onboarding_{request.user_id}_{int(time.time())}"
+                
+                # Get metadata and clean it
+                metadata = result.get("metadata", {})
+                if not isinstance(metadata, dict):
+                    metadata = {}
+                
+                # Ensure suggestions are only at root level
+                suggestions = result.get('suggestions', [])
+                if not isinstance(suggestions, list):
+                    suggestions = []
+                
+                # Build clean response
+                response = {
+                    "response": result.get("agent_response", ""),
+                    "status": result.get("status", "success"),
+                    "session_id": session_id,
+                    "suggestions": suggestions,
+                    "metadata": {
+                        **{k: v for k, v in metadata.items() if k != 'suggestions'},
+                        "is_persona_flow": True
+                    }
+                }
+                
+                # Debug logging
+                print(f"[chat_with_agent] Returning persona flow response with session_id: {session_id}")
+                print(f"[chat_with_agent] Response structure: {json.dumps(response, indent=2)}")
+                print(f"[chat_with_agent] Suggestions in response: {suggestions}")
+                print(f"[chat_with_agent] Metadata in response: {metadata}")
+                
+                result = response
+                
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                print(f"[chat_with_agent] Error in persona flow: {str(e)}")
+                
+                session_id = original_session_id or f"error_{int(time.time())}"
+                result = {
+                    "response": "Sorry, I encountered an error. Please try again.",
+                    "status": "error",
+                    "session_id": session_id,
+                    "metadata": {
+                        "is_persona_flow": True, 
+                        "error": str(e)
+                    }
+                }
+        else:
+            # Process the message using the chat agent
+            # Note: Not passing user_info parameter, letting the chat_agent fetch it for first messages
+            result = await chat_agent.process_message(
+                input_text=request.query,
+                user_id=request.user_id,
+                is_first_message=request.is_first_message,
+                session_id=request.session_id
+            )
+            
+            # Ensure metadata exists and is a dictionary
+            if 'metadata' not in result or not isinstance(result['metadata'], dict):
+                result['metadata'] = {}
+                
+            # Move suggestions to root level if they exist in metadata
+            if 'suggestions' in result.get('metadata', {}):
+                result['suggestions'] = result['metadata']['suggestions']
+                
+            # Ensure we don't have a leftover onboarding flag
+            if result["metadata"].get("is_onboarding"):
+                result["metadata"]["is_onboarding"] = False
         
         # Log the session ID we're returning (especially important for first messages)
         if result.get("session_id") != request.session_id:

@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any, List
 
 from app.auth.auth_service import auth_service
-from app.auth.api_keys.jwt_utils import validate_firebase_jwt, FIREBASE_INITIALIZED
+from app.auth.api_keys.jwt_utils import validate_firebase_jwt
 
 logger = logging.getLogger(__name__)
 
