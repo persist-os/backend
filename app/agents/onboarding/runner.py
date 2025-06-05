@@ -7,15 +7,20 @@ tracks conversation state, and coordinates with the persona agent when ready.
 
 import logging
 import json
-from typing import Dict, List, Optional, Tuple, Any
+import time
+from typing import Dict, List, Optional, Any
 from datetime import datetime, timezone
 from enum import Enum
-
+import asyncio
 from fastapi import HTTPException, status
 from pydantic import BaseModel, Field
 
+# Import agents
 from app.agents.onboarding.onboarding_agent import onboarding_agent
 from app.agents.onboarding.persona_agent import persona_agent
+from app.agents.chat_engine.memory_manager import MemoryManager
+from app.agents.chat_engine.suggestion_manager import SuggestionManager
+
 from app.convex_toolkit import ConvexToolkit
 
 # Initialize Convex client
@@ -58,6 +63,7 @@ class OnboardingManager:
     
     def __init__(self):
         self.sessions: Dict[str, OnboardingSession] = {}
+        # These are the default required fields that need to be covered during onboarding
         self.required_fields = {
             'experience': False,
             'formats': False,
@@ -66,18 +72,35 @@ class OnboardingManager:
             'goals': False,
             'audience': False
         }
+        # Initialize suggestion manager
+        self.suggestion_manager = SuggestionManager(MemoryManager())
     
     async def get_or_create_session(self, user_id: str, session_id: Optional[str] = None) -> OnboardingSession:
         """Get existing session or create a new one."""
-        if session_id and session_id in self.sessions:
-            return self.sessions[session_id]
-            
+        # If we have a session_id, try to find the existing session
+        if session_id:
+            # Check both the exact session_id and any session for this user
+            for session in self.sessions.values():
+                if session.session_id == session_id or (session.user_id == user_id and session.status == OnboardingStatus.IN_PROGRESS):
+                    print(f"[get_or_create_session] Found existing session: {session.session_id}")
+                    return session
+        
+        # If we get here, we need to create a new session
         new_session_id = session_id or f"onboarding_{user_id}_{int(datetime.now(timezone.utc).timestamp())}"
+        print(f"[get_or_create_session] Creating new session: {new_session_id}")
+        
+        # Create new session with initial metadata
         session = OnboardingSession(
             user_id=user_id,
             session_id=new_session_id,
-            status=OnboardingStatus.IN_PROGRESS
+            metadata={
+                "covered_fields": {k: False for k in self.required_fields},
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "user_id": user_id
+            }
         )
+        
+        # Store the session
         self.sessions[new_session_id] = session
         return session
     
@@ -115,7 +138,7 @@ class OnboardingManager:
         )
         
         completion_keywords = [
-            "hey content persona"
+            "hey content write my persona"
         ]
         
         if last_user_message and any(keyword in last_user_message.content.lower() for keyword in completion_keywords):
@@ -199,8 +222,18 @@ class OnboardingManager:
     ) -> OnboardingResponse:
         """Process a user message through the onboarding flow."""
         try:
+            print(f"[process_message] Processing message for user {user_id}, session {session_id}")
+            
             # Get or create session
             session = await self.get_or_create_session(user_id, session_id)
+            print(f"[process_message] Using session: {session.session_id}")
+            
+            # Log current session state
+            print(f"[process_message] Current session state: {session}")
+            print(f"[process_message] Current messages in session: {len(session.messages)}")
+            
+            # Log the incoming message
+            print(f"[process_message] Incoming message: {message}")
             
             # Add user message to session
             session.messages.append(
@@ -219,19 +252,90 @@ class OnboardingManager:
                 session.status = OnboardingStatus.COMPLETED
                 session.metadata['persona'] = persona
                 
-                return OnboardingResponse(
-                    agent_response=(
-                        "Thanks for sharing all that information! I've created a persona for you. "
-                        "You can now start using all the features of our platform."
-                    ),
-                    status="complete",
+                # Format the persona details for display
+                persona_response = [
+                    "🎭 *Your Persona Has Been Created!* 🎭\n",
+                    f"✨ *Name*: {persona.get('current_name', 'N/A')}",
+                    f"📝 *Description*: {persona.get('current_description', 'N/A')}",
+                    "",
+                    "🌟 *Content Style*:",
+                    f"- *Tone*: {persona.get('content_tone', 'N/A')}",
+                    f"- *Voice*: {persona.get('content_voice', 'N/A')}",
+                    f"- *Formats*: {', '.join(persona.get('content_formats', []))}",
+                    "",
+                    "🎯 *Content Focus*:",
+                    "*Primary Topics*:",
+                    "\n".join(f"  • {topic}" for topic in persona.get('primary_topics', [])),
+                    "",
+                    "*Secondary Topics*:",
+                    "\n".join(f"  • {topic}" for topic in persona.get('secondary_topics', [])),
+                    "",
+                    "🚀 *Future Goals*:",
+                    "\n".join(f"  • {goal}" for goal in persona.get('goals', [])),
+                    "",
+                    "💡 *Unique Value*:",
+                    persona.get('unique_value', 'N/A'),
+                    "",
+                    "🎯 *Target Audience*:",
+                    persona.get('audience_type', 'N/A'),
+                    "",
+                    "You can now use this persona to guide your content creation. "
+                    "Let me know if you'd like to adjust anything!"
+                ]
+                
+                # Get conversation key for suggestions - use session ID if available, otherwise user ID
+                conversation_key = session.session_id or user_id
+                
+                # Ensure conversation history is stored in memory for suggestion generation
+                memory = self.suggestion_manager.memory
+                memory_key = memory.get_key(session.user_id, session.session_id)
+                
+                # Add all messages to memory
+                for msg in session.messages:
+                    role = "USER" if msg.role == MessageRole.USER else "AI"
+                    await memory.append(memory_key, role, msg.content)
+                
+                # Generate conversation suggestions using SuggestionManager
+                suggestions = await self.suggestion_manager.get_conversation_suggestions(
+                    key=memory_key,
+                    user_id=session.user_id,
                     session_id=session.session_id,
-                    metadata={"persona": persona}
+                    n=4
                 )
+                
+                print(f"[process_message] Generated {len(suggestions)} suggestions for key {memory_key}")
+                
+                # Format suggestions for the frontend
+                formatted_suggestions = [
+                    {
+                        "type": ["explore", "action", "strategic", "clarify"][i % 4],
+                        "description": suggestion
+                    }
+                    for i, suggestion in enumerate(suggestions)
+                ]
+                
+                print(f"[process_message] Formatted {len(formatted_suggestions)} suggestions for completed persona")
+                
+                # For completed persona, include suggestions at the top level only
+                response_data = {
+                    "agent_response": "\n".join(persona_response),
+                    "status": "complete",
+                    "session_id": session.session_id,
+                    "suggestions": formatted_suggestions,  # Top level suggestions only
+                    "metadata": {
+                        "persona": persona,
+                        "is_persona_complete": True
+                    }
+                }
+                return response_data
             
             # If not complete, continue conversation with onboarding agent
-            response = onboarding_agent.run(
-                "\n".join(f"{msg.role.upper()}: {msg.content}" for msg in session.messages)
+            # Run the agent asynchronously
+            response = await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: onboarding_agent.run(
+                    "\n".join(f"{msg.role.upper()}: {msg.content}" for msg in session.messages)
+                )
             )
             
             # Handle different response types from the agent
@@ -244,19 +348,65 @@ class OnboardingManager:
             else:
                 agent_message = str(response)
                 
+            # Add the agent's response to the session
             session.messages.append(
                 Message(role=MessageRole.ASSISTANT, content=agent_message)
             )
             
+            # Generate dynamic suggestions based on conversation
+            # Use the same memory instance as suggestion_manager for consistency
+            memory = self.suggestion_manager.memory
+            memory_key = memory.get_key(session.user_id, session.session_id)
+            
+            try:
+                # Clear any existing messages for this key to avoid duplicates
+                memory.memory[memory_key] = ""
+                
+                # Add all messages to memory
+                for msg in session.messages:
+                    role = "USER" if msg.role == MessageRole.USER else "AI"
+                    await memory.append(memory_key, role, msg.content)
+                
+                # Get suggestions - ensure we wait for this to complete
+                suggestions = await self.suggestion_manager.get_conversation_suggestions(
+                    key=memory_key,
+                    user_id=session.user_id,
+                    session_id=session.session_id,
+                    n=4  # Get 4 suggestions
+                )
+                
+                # Format suggestions for the frontend
+                formatted_suggestions = [
+                    {
+                        "type": "explore" if i % 2 == 0 else "action",
+                        "description": suggestion
+                    }
+                    for i, suggestion in enumerate(suggestions)
+                ]
+                
+                print(f"[process_message] Generated {len(formatted_suggestions)} suggestions for ongoing conversation")
+                
+            except Exception as e:
+                print(f"[process_message] Error generating suggestions: {str(e)}")
+                formatted_suggestions = []
+            
             # Update session timestamp
             session.updated_at = datetime.now(timezone.utc)
             
-            return OnboardingResponse(
-                agent_response=agent_message,
-                status="ongoing",
-                session_id=session.session_id,
-                metadata={"covered_fields": session.metadata.get('covered_fields', {})}
-            )
+            # Create response with suggestions at the top level only
+            response_data = {
+                "agent_response": agent_message,
+                "status": "ongoing",
+                "session_id": session.session_id,
+                "suggestions": formatted_suggestions,  # Top level suggestions only
+                "metadata": {
+                    "covered_fields": session.metadata.get('covered_fields', {}),
+                    "is_persona_flow": True
+                }
+            }          
+            
+            print(f"[process_message] Returning response with {len(formatted_suggestions)} suggestions")
+            return response_data
             
         except Exception as e:
             logger.error(f"Error processing onboarding message: {str(e)}", exc_info=True)
@@ -273,6 +423,67 @@ async def handle_onboarding_message(
     user_id: str,
     message: str,
     session_id: Optional[str] = None
-) -> OnboardingResponse:
-    """Handle an onboarding message from the API endpoint."""
-    return await onboarding_manager.process_message(user_id, message, session_id)
+) -> Dict[str, Any]:
+    """Handle an onboarding message from the API endpoint.
+    
+    Args:
+        user_id: The ID of the user
+        message: The message content
+        session_id: The existing session ID to maintain
+        
+    Returns:
+        Dictionary with the agent's response, session_id, and suggestions
+    """
+    try:
+        print(f"[handle_onboarding_message] Received message from user {user_id}, session: {session_id}")
+        
+        # Process the message through the onboarding manager
+        response = await onboarding_manager.process_message(
+            user_id=user_id,
+            message=message,
+            session_id=session_id
+        )
+        
+        # Ensure the response includes the session ID
+        if not response.get('session_id') and session_id:
+            response['session_id'] = session_id
+            
+        print(f"[handle_onboarding_message] Final response - session_id: {response.get('session_id')}, status: {response.get('status')}")
+        
+        # Ensure response is a dictionary
+        if hasattr(response, 'dict'):
+            response = response.dict()
+            
+        # Ensure metadata is a dict and clean it
+        if 'metadata' not in response or response['metadata'] is None:
+            response['metadata'] = {}
+        
+        # Clean metadata - remove any suggestions
+        if 'suggestions' in response['metadata']:
+            del response['metadata']['suggestions']
+            
+        # Ensure suggestions is a list at the root level
+        if 'suggestions' not in response:
+            response['suggestions'] = []
+        
+        # Log the final response structure
+        print(f"[handle_onboarding_message] Final response structure: {json.dumps(response, indent=2, default=str)}")
+        print(f"[handle_onboarding_message] Suggestions in response: {response.get('suggestions', [])}")
+        
+        return response
+        
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        print(f"[handle_onboarding_message] Error: {str(e)}")
+        error_response = {
+            "agent_response": "Sorry, I encountered an error. Please try again.",
+            "status": "error",
+            "session_id": session_id or f"error_{int(time.time())}",
+            "metadata": {
+                "is_persona_flow": True,
+                "error": str(e)
+            }
+        }
+        print(f"[handle_onboarding_message] Error response: {error_response}")
+        return error_response
