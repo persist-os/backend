@@ -110,6 +110,20 @@ async def instagram_oauth_callback(
         
         # 3. Fetch basic profile data
         profile_data = await fetch_user_data(access_token)
+        logger.info(f"Fetched profile data for user_id={user_id}: {profile_data}")
+
+        # Validate profile data before storing
+        if not profile_data or not isinstance(profile_data, dict):
+            logger.error(f"Invalid profile data format for user_id={user_id}: {profile_data}")
+            return {"success": False, "error": "Invalid profile data format"}
+
+        if not profile_data.get("id"):
+            logger.error(f"Missing profile ID in data for user_id={user_id}: {profile_data}")
+            return {"success": False, "error": "Missing profile ID in data"}
+
+        if not profile_data.get("username"):
+            logger.error(f"Missing username in profile data for user_id={user_id}: {profile_data}")
+            return {"success": False, "error": "Missing username in profile data"}
 
         # Store profile data in Convex for quick reference (new contract)
         profile_store_result = await store_instagram_profile_data(
