@@ -1,6 +1,7 @@
 from typing import List
 from app.agents.chat_engine.agent_factory import create_agent
 from app.agents.chat_engine.memory_manager import MemoryManager
+from app.utility.util_functions import load_prompt
 import logging
 from typing import Dict
 
@@ -34,7 +35,11 @@ class SuggestionManager:
                 role = "USER" if msg.get("role") == "user" else "AI"
                 content = msg.get("content", "").strip()
                 if content:  # Only add non-empty messages
-                    await self.memory.append(key, role, content)
+                    # Don't call memory.append here as it tries to create/update Convex conversations
+                    # Just add to in-memory transcript
+                    transcript = self.memory.memory.get(key, "")
+                    new_entry = f"{role}: {content}\n"
+                    self.memory.memory[key] = transcript + new_entry
                     logger.debug(f"[SuggestionManager] Added message {i+1}/{len(conversation_history)}: {role}: {content[:50]}...")
         
         # Get the transcript from memory
@@ -49,18 +54,9 @@ class SuggestionManager:
         summarized = self.memory.summarize_if_needed(transcript)
         logger.info(f"[SuggestionManager] Generated conversation summary (length: {len(summarized)} chars)")
         
-        prompt = f"""Based on this conversation summary:
-                {summarized}
-
-                Generate {n} questions that a USER could ask the AI chatbot to continue this conversation in a meaningful way.
-                Format the response as a simple list of questions, one per line. No fluff, no extra text.
-                Focus on questions that:
-                1. The user would naturally ask to learn more about the discussed topics
-                2. Help clarify or expand on important points from the conversation
-                3. Guide the conversation in a productive direction
-
-                Remember: These should be questions that a human user would ask the AI, not questions the AI would ask the user.
-                """
+        # Load prompt template and format with actual values
+        prompt_template = load_prompt("chat/conversation_suggestions")
+        prompt = prompt_template.format(conversation_summary=summarized, n=n)
 
         try:
             agent = create_agent(user_id=user_id, session_id=session_id)
@@ -111,7 +107,11 @@ class SuggestionManager:
                 role = "USER" if msg.get("role") == "user" else "AI"
                 content = msg.get("content", "").strip()
                 if content:  # Only add non-empty messages
-                    await self.memory.append(key, role, content)
+                    # Don't call memory.append here as it tries to create/update Convex conversations
+                    # Just add to in-memory transcript
+                    transcript = self.memory.memory.get(key, "")
+                    new_entry = f"{role}: {content}\n"
+                    self.memory.memory[key] = transcript + new_entry
                     logger.debug(f"[SuggestionManager] Added message {i+1}/{len(conversation_history)}: {role}: {content[:50]}...")
         
         # Get the transcript from memory
@@ -126,24 +126,9 @@ class SuggestionManager:
         summarized = self.memory.summarize_if_needed(transcript)
         logger.info(f"[SuggestionManager] Generated conversation summary for answers (length: {len(summarized)} chars)")
         
-        prompt = f"""Based on this conversation summary:
-                {summarized}
-
-                Generate {n} possible responses that a USER might give to the AI's last message.
-                Format the response as a simple list of responses, one per line. No fluff, no extra text.
-                Do not include any markdown formatting, just plain text responses.
-                Focus on responses that:
-                1. A user might naturally say in response to the AI's last message
-                2. Show different perspectives or reactions (agreement, disagreement, asking for clarification, etc.)
-                3. Keep the conversation flowing naturally
-
-                Remember: These should be natural user responses, not questions or AI responses.
-                
-                Example format:
-                I'm just getting started with content creation
-                I've been doing this for about a year now
-                I'm not sure how to answer that
-                """
+        # Load prompt template and format with actual values
+        prompt_template = load_prompt("chat/answer_suggestions")
+        prompt = prompt_template.format(conversation_summary=summarized, n=n)
                 
         try:
             agent = create_agent(user_id=user_id, session_id=session_id)
