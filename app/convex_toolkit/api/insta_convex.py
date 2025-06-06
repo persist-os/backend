@@ -261,12 +261,11 @@ async def store_instagram_profile(
         logger.error(f"Error storing Instagram profile for user {user_id}: {str(e)}")
         return {"error": {"message": str(e), "user_id": user_id}}
 
-async def get_instagram_post(user_id: str, post_id: str) -> Dict[str, Any]:
+async def get_instagram_post(post_id: str) -> Dict[str, Any]:
     """
     Fetch a specific Instagram post from Convex database.
     
     Args:
-        user_id: The user ID to fetch the post for
         post_id: The ID of the Instagram post to fetch
         
     Returns:
@@ -274,7 +273,7 @@ async def get_instagram_post(user_id: str, post_id: str) -> Dict[str, Any]:
     """
     try:
         # Call Convex API to fetch the Instagram post
-        api_path = f"api/users/{user_id}/instagram/post/{post_id}"
+        api_path = f"api/instagram/post/{post_id}"
         response = await call_convex_api(path=api_path, method="GET")
 
         if response["success"]:
@@ -296,12 +295,11 @@ async def get_instagram_post(user_id: str, post_id: str) -> Dict[str, Any]:
             "error": str(e)
         }
 
-async def get_post_insights(user_id: str, post_id: str) -> Dict[str, Any]:
+async def get_post_insights(post_id: str) -> Dict[str, Any]:
     """
     Fetch insights for a specific Instagram post from Convex database.
     
     Args:
-        user_id: The user ID to fetch the insights for
         post_id: The ID of the Instagram post to fetch insights for
         
     Returns:
@@ -309,7 +307,7 @@ async def get_post_insights(user_id: str, post_id: str) -> Dict[str, Any]:
     """
     try:
         # Call Convex API to fetch the post insights
-        api_path = f"api/users/{user_id}/instagram/post/{post_id}/insights"
+        api_path = f"api/instagram/post/{post_id}/insights"
         response = await call_convex_api(path=api_path, method="GET")
 
         if response["success"]:
@@ -331,12 +329,11 @@ async def get_post_insights(user_id: str, post_id: str) -> Dict[str, Any]:
             "error": str(e)
         }
 
-async def get_post_comments(user_id: str, post_id: str) -> Dict[str, Any]:
+async def get_post_comments(post_id: str) -> Dict[str, Any]:
     """
     Fetch comments for a specific Instagram post from Convex database.
     
     Args:
-        user_id: The user ID to fetch the comments for
         post_id: The ID of the Instagram post to fetch comments for
         
     Returns:
@@ -344,7 +341,7 @@ async def get_post_comments(user_id: str, post_id: str) -> Dict[str, Any]:
     """
     try:
         # Call Convex API to fetch the post comments
-        api_path = f"api/users/{user_id}/instagram/post/{post_id}/comments"
+        api_path = f"api/instagram/post/{post_id}/comments"
         response = await call_convex_api(path=api_path, method="GET")
 
         if response["success"]:
@@ -528,5 +525,107 @@ async def store_instagram_post_comments(
             return {"error": {"message": response["message"], "post_id": post_id}}
     except Exception as e:
         logger.error(f"Error storing Instagram post comments for post {post_id}: {str(e)}")
-        return {"error": {"message": str(e), "post_id": post_id}}  
+        return {"error": {"message": str(e), "post_id": post_id}}
+
+async def get_all_instagram_posts(account_id: str) -> Dict[str, Any]:
+    """
+    Fetch all Instagram posts for an account from Convex database.
+    
+    Args:
+        account_id: The Instagram account ID to fetch posts for
+        
+    Returns:
+        Dict containing the posts data or error information
+    """
+    try:
+        # Call Convex API to fetch all posts
+        api_path = f"api/instagram/account/{account_id}/posts"
+        response = await call_convex_api(path=api_path, method="GET")
+
+        if response["success"]:
+            return {
+                "success": True,
+                "data": response["data"]["posts"] if response["data"] and response["data"]["posts"] else []
+            }
+        else:
+            logger.error(f"Error from Convex: {response['message']}")
+            return {
+                "success": False,
+                "error": response["message"]
+            }
+
+    except Exception as e:
+        logger.error(f"Error fetching Instagram posts for account {account_id}: {str(e)}")
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+async def get_profile_insights(account_id: str) -> Dict[str, Any]:
+    """
+    Fetch profile insights for an Instagram account from Convex database.
+    
+    Args:
+        account_id: The Instagram account ID to fetch insights for
+        
+    Returns:
+        Dict containing the profile insights data or error information
+    """
+    try:
+        # Call Convex API to fetch profile insights
+        api_path = f"api/instagram/account/{account_id}/insights"
+        response = await call_convex_api(path=api_path, method="GET")
+
+        if response["success"]:
+            return {
+                "success": True,
+                "data": response["data"]["insights"] if response["data"] and response["data"]["insights"] else {}
+            }
+        else:
+            logger.error(f"Error from Convex: {response['message']}")
+            return {
+                "success": False,
+                "error": response["message"]
+            }
+
+    except Exception as e:
+        logger.error(f"Error fetching Instagram profile insights for account {account_id}: {str(e)}")
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+async def get_stories(account_id: str) -> Dict[str, Any]:
+    """
+    Fetch stories for an Instagram account from Convex database.
+    
+    Args:
+        account_id: The Instagram account ID to fetch stories for
+        
+    Returns:
+        Dict containing the stories data or error information
+    """
+    try:
+        # Call Convex API to fetch stories
+        api_path = f"api/instagram/account/{account_id}/stories"
+        response = await call_convex_api(path=api_path, method="GET")
+
+        if response["success"]:
+            return {
+                "success": True,
+                "data": response["data"]["stories"] if response["data"] and response["data"]["stories"] else []
+            }
+        else:
+            logger.error(f"Error from Convex: {response['message']}")
+            return {
+                "success": False,
+                "error": response["message"]
+            }
+
+    except Exception as e:
+        logger.error(f"Error fetching Instagram stories for account {account_id}: {str(e)}")
+        return {
+            "success": False,
+            "error": str(e)
+        }  
     
