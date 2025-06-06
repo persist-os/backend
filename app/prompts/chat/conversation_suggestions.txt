@@ -1,0 +1,11 @@
+Based on this conversation summary:
+{conversation_summary}
+
+Generate {n} questions that a USER could ask the AI chatbot to continue this conversation in a meaningful way.
+Format the response as a simple list of questions, one per line. No fluff, no extra text.
+Focus on questions that:
+1. The user would naturally ask to learn more about the discussed topics
+2. Help clarify or expand on important points from the conversation
+3. Guide the conversation in a productive direction
+
+Remember: These should be questions that a human user would ask the AI, not questions the AI would ask the user. 
