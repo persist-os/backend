@@ -7,16 +7,16 @@ tracks conversation state, and coordinates with the persona agent when ready.
 
 import asyncio
 import logging
-from typing import Dict, List, Optional, Any, Union
+import uuid
 from datetime import datetime, timezone
 from enum import Enum
+from typing import Dict, List, Any, Optional, Union
+from pydantic import BaseModel
 
-from fastapi import HTTPException, status
-from pydantic import BaseModel, Field
-
+from app.agents.onboarding.persona_helpers import PersonaHelper
+from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
 from app.agents.onboarding.onboarding_agent import onboarding_agent
 from app.agents.onboarding.suggestion_helpers import SuggestionHelper
-from app.agents.onboarding.persona_helpers import PersonaHelper
 
 logger = logging.getLogger(__name__)
 
@@ -32,28 +32,30 @@ class MessageRole(str, Enum):
     ASSISTANT = "assistant"
     SYSTEM = "system"
 
-class Message(BaseModel):
+class Message:
     """A message in the conversation."""
-    role: MessageRole
-    content: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    def __init__(self, role: 'MessageRole', content: str):
+        self.role = role
+        self.content = content
+        self.timestamp = datetime.now(timezone.utc)
 
-class OnboardingSession(BaseModel):
+class OnboardingSession:
     """Represents an onboarding session for a user."""
-    user_id: str
-    session_id: str
-    status: OnboardingStatus = OnboardingStatus.IN_PROGRESS
-    messages: List[Message] = []
-    metadata: Dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    def __init__(self, user_id: str, session_id: str):
+        self.user_id = user_id
+        self.session_id = session_id
+        self.status = OnboardingStatus.IN_PROGRESS
+        self.messages = []
+        self.metadata = {}
+        self.created_at = datetime.now(timezone.utc)
+        self.updated_at = datetime.now(timezone.utc)
 
 class OnboardingResponse(BaseModel):
     """Response model for onboarding messages."""
     agent_response: str
     status: str
     session_id: str
-    suggestions: Optional[Dict[str, Any]] = None
+    suggestions: Optional[List[str]] = None
     metadata: Optional[Dict[str, Any]] = None
 
 class OnboardingManager:
@@ -74,18 +76,24 @@ class OnboardingManager:
     async def get_or_create_session(self, user_id: str, session_id: Optional[str] = None) -> OnboardingSession:
         """Get existing session or create a new one."""
         if session_id and session_id in self.sessions:
+            # Return existing session
+            logger.info(f"Using existing session {session_id}")
             return self.sessions[session_id]
             
+        # Create new session
         new_session_id = session_id or f"onboarding_{user_id}_{int(datetime.now(timezone.utc).timestamp())}"
-        session = OnboardingSession(
-            user_id=user_id,
-            session_id=new_session_id,
-            metadata={
-                "covered_fields": {k: False for k in self.required_fields},
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                "user_id": user_id
-            }
-        )
+        logger.info(f"Creating new session {new_session_id} for user {user_id}")
+        
+        # Check if this is a continuation of an update session
+        is_update_session = session_id and session_id.startswith("update_")
+        
+        session = OnboardingSession(user_id, new_session_id)
+        session.metadata = {
+            "covered_fields": {k: False for k in self.required_fields},
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "user_id": user_id,
+            "is_update_mode": is_update_session
+        }
         self.sessions[new_session_id] = session
         return session
     
@@ -123,11 +131,25 @@ class OnboardingManager:
     
     async def _generate_agent_response(self, session: OnboardingSession) -> str:
         """Generate response from the onboarding agent."""
+        # Format messages with proper role markers
+        formatted_messages = []
+        for msg in session.messages:
+            # Format system messages differently to ensure they're properly interpreted
+            if msg.role == MessageRole.SYSTEM:
+                formatted_messages.append(f"SYSTEM: {msg.content}")
+            else:
+                formatted_messages.append(f"{msg.role.upper()}: {msg.content}")
+        
+        # Join all messages with newlines
+        conversation_text = "\n".join(formatted_messages)
+        
+        logger.info(f"Generating agent response with {len(session.messages)} messages")
+        if session.metadata.get("is_update_mode"):
+            logger.info("This is an update session with existing persona context")
+        
         response = await asyncio.get_event_loop().run_in_executor(
             None,
-            lambda: onboarding_agent.run(
-                "\n".join(f"{msg.role.upper()}: {msg.content}" for msg in session.messages)
-            )
+            lambda: onboarding_agent.run(conversation_text)
         )
         
         if hasattr(response, 'get_content_as_string'):
@@ -138,7 +160,7 @@ class OnboardingManager:
             return str(response.output)
         return str(response)
     
-    async def _handle_persona_generation(self, session: OnboardingSession) -> Dict[str, Any]:
+    async def _handle_persona_generation(self, session: OnboardingSession, is_update: bool = False) -> Dict[str, Any]:
         """Handle persona generation and saving."""
         conversation = "\n".join(
             f"{msg.role.upper()}: {msg.content}" 
@@ -146,7 +168,7 @@ class OnboardingManager:
             if msg.role in [MessageRole.USER, MessageRole.ASSISTANT]
         )
         
-        persona_result = await PersonaHelper.generate_persona(conversation, session.user_id)
+        persona_result = await PersonaHelper.generate_persona(conversation, session.user_id, is_update=is_update)
         persona_dict = persona_result["persona"]
         convex_response = persona_result.get("convex_response")
         response_data = PersonaHelper.format_persona_response(persona_dict)
@@ -198,19 +220,49 @@ class OnboardingManager:
         self, 
         user_id: str, 
         message: str, 
-        session_id: Optional[str] = None
+        session_id: Optional[str] = None,
+        is_update: bool = False
     ) -> Dict[str, Any]:
         """Process a user message through the onboarding flow."""
         try:
-            logger.info(f"Processing message for user {user_id}, session {session_id}")
+            logger.info(f"Processing message for user {user_id}, session {session_id}, is_update: {is_update}")
             
+            # Store is_update flag in session metadata for debugging
             session = await self.get_or_create_session(user_id, session_id)
+            session.metadata["is_update_mode"] = is_update
             session.messages.append(Message(role=MessageRole.USER, content=message))
             self._update_session_metadata(session, message)
             
+            # Check for direct update trigger in the message
+            is_direct_update_trigger = message.strip().lower() == "hey content update persona"
+            if is_direct_update_trigger:
+                logger.info(f"Direct update trigger detected in message: '{message}'")
+                is_update = True
+                session.metadata["is_update_mode"] = True
+
+                # Fetch user and persona info using the shared fetcher
+                user_info = await get_user_info(user_id)
+                if user_info and (user_info.get("user") or user_info.get("persona")):
+                    # Format the context using the shared formatter
+                    system_message = format_user_info(
+                        "The user is updating their content persona. Use their existing persona information as context for the conversation:",
+                        user_info
+                    )
+                    session.messages.append(Message(role=MessageRole.SYSTEM, content=system_message))
+                    logger.info(f"Added existing persona context as system message for user {user_id}")
+                else:
+                    logger.warning(f"No existing personas found for user {user_id} despite update request")
+                    # Add a fallback system message
+                    session.messages.append(Message(
+                        role=MessageRole.SYSTEM,
+                        content="The user wants to update their content persona, but no existing persona was found. Treat this as a new persona creation, but don't mention that it's a new persona creation."
+                    ))
+                # Return regular response to start the conversation flow
+                return await self._handle_regular_response(session)
+            
             if self._is_onboarding_complete(session):
-                logger.info("Onboarding complete, generating persona...")
-                return await self._handle_persona_generation(session)
+                logger.info(f"Onboarding complete, generating persona... (update mode: {is_update})")
+                return await self._handle_persona_generation(session, is_update=is_update)
                 
             return await self._handle_regular_response(session)
             
@@ -230,7 +282,8 @@ onboarding_manager = OnboardingManager()
 async def handle_onboarding_message(
     user_id: str,
     message: str,
-    session_id: Optional[str] = None
+    session_id: Optional[str] = None,
+    is_update: bool = False
 ) -> Dict[str, Any]:
     """
     Handle an onboarding message from the API endpoint.
@@ -239,12 +292,13 @@ async def handle_onboarding_message(
         user_id: The ID of the user
         message: The message content
         session_id: The existing session ID to maintain
+        is_update: Whether this is an update flow (inject existing persona context)
         
     Returns:
         Dictionary with the agent's response and session info
     """
     try:
-        return await onboarding_manager.process_message(user_id, message, session_id)
+        return await onboarding_manager.process_message(user_id, message, session_id, is_update=is_update)
     except HTTPException as he:
         raise he
     except Exception as e:
