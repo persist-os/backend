@@ -48,12 +48,12 @@ async def collect_instagram_data(payload: TaskPayload):
         if not token_response.get('success'):
             return {"status": "error", "error": f"Failed to get Instagram credentials: {token_response.get('error', {}).get('message')}"}
 
-        tokens = token_response.get('data', {}).get('tokens', [])
+        tokens = token_response.get('data', {}).get('tokens', {})
         if not tokens:
             return {"status": "error", "error": "No tokens found in response"}
 
-        instagram_id = tokens[0].get('accountId')
-        token = tokens[0]
+        instagram_id = tokens.get('accountId')
+        token = tokens
         logger.info(f"Using token: {token}")
 
         # Fetch Instagram profile data (user info and media)
