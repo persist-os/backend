@@ -13,7 +13,6 @@ def transform_insights_data(insights_data: Dict[str, Any]) -> Dict[str, Any]:
         "impressions": 0,
         "reach": 0,
         "profile_views": 0,
-        "website_clicks": 0,
         "follower_count": 0,
         "follows_count": 0,
         "media_count": 0,
@@ -30,9 +29,6 @@ def transform_insights_data(insights_data: Dict[str, Any]) -> Dict[str, Any]:
                     transformed["reach"] = value
                 elif name == "profile_views":
                     transformed["profile_views"] = value
-                elif name == "website_clicks":
-                    transformed["website_clicks"] = value
-                # Add other metrics as needed
 
     return transformed
 
@@ -52,7 +48,7 @@ async def fetch_profile_insights(access_token: str) -> Dict[str, Any]:
         # Fetch profile insights from Instagram Graph API
         endpoint = "me/insights"
         params = {
-            "metric": "reach,profile_views,website_clicks",
+            "metric": "reach,profile_views",
             "period": "week"
         }
         

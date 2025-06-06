@@ -131,51 +131,60 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
         Dictionary containing the post activity analysis results
     """
     try:
+        logger.info(f"[DEBUG] Starting user_analytics for user_id: {user_id}")
+        
         # First fetch the Instagram token from Convex
-        logger.info(f"Fetching Instagram token for user ID: {user_id}")
+        logger.info(f"[DEBUG] Fetching Instagram token for user ID: {user_id}")
         token_response = await get_instagram_tokens(user_id)
+        logger.debug(f"[DEBUG] Token response: {token_response}")
         
         if not token_response.get("success"):
-            logger.error(f"Failed to fetch Instagram tokens: {token_response.get('error')}")
+            logger.error(f"[DEBUG] Failed to fetch Instagram tokens: {token_response.get('error')}")
             return {
                 "error": f"Failed to fetch Instagram tokens: {token_response.get('error')}",
                 "user_id": user_id
             }
             
-        tokens = token_response.get("data", {}).get("tokens", [])
-        if not tokens:
-            logger.error(f"No Instagram tokens found for user {user_id}")
+        # The tokens are nested in data.tokens
+        token_data = token_response.get("data", {}).get("tokens", {})
+        logger.debug(f"[DEBUG] Retrieved token data: {token_data}")
+        
+        if not token_data:
+            logger.error(f"[DEBUG] No Instagram tokens found for user {user_id}")
             return {
                 "error": "No Instagram access token available",
                 "user_id": user_id
             }
             
-        # Get the first token from the list
-        token = tokens[0]
-        if not token or 'accessToken' not in token:
-            logger.error(f"Invalid token format for user {user_id}")
+        # Get the access token from the token data
+        access_token = token_data.get('accessToken')
+        if not access_token:
+            logger.error(f"[DEBUG] No access token found in token data for user {user_id}")
             return {
-                "error": "Invalid token format",
+                "error": "No access token found in token data",
                 "user_id": user_id
             }
             
-        access_token = token['accessToken']
+        logger.info(f"[DEBUG] Successfully retrieved access token for user {user_id}")
         
         # Fetch media data for content activity analysis
-        logger.info(f"Fetching media data for user ID: {user_id}")
+        logger.info(f"[DEBUG] Fetching media data for user ID: {user_id}")
         media_data = await fetch_media_data(access_token)
+        logger.debug(f"[DEBUG] Media data response: {media_data}")
         
         # Fetch stories data
-        logger.info(f"Fetching stories data for user ID: {user_id}")
+        logger.info(f"[DEBUG] Fetching stories data for user ID: {user_id}")
         stories_data = await fetch_stories(access_token)
+        logger.debug(f"[DEBUG] Stories data response: {stories_data}")
         
         if 'error' in stories_data:
-            logger.error(f"Error fetching stories data for {user_id}: {stories_data.get('error')}")
+            logger.error(f"[DEBUG] Error fetching stories data for {user_id}: {stories_data.get('error')}")
             stories_data = {}
         
         if 'error' in media_data:
             error_msg = media_data.get('error', 'Unknown error')
-            logger.error(f"Error fetching Instagram media data for {user_id}: {error_msg}")
+            logger.error(f"[DEBUG] Error fetching Instagram media data for {user_id}: {error_msg}")
+            logger.error(f"[DEBUG] Full media_data response: {media_data}")
             return {
                 "error": f"Error from Instagram API: {error_msg}",
                 "user_id": user_id,
@@ -199,6 +208,7 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
         
         # Process media data for last post dates and posting frequency
         if media_data and 'data' in media_data:
+            logger.debug(f"[DEBUG] Processing {len(media_data['data'])} media items")
             # Get current date and 7 days ago
             current_date = datetime.now(timezone.utc)
             seven_days_ago = current_date - timedelta(days=7)
@@ -206,7 +216,16 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
             # Track posts within last 7 days
             recent_posts = []
             
+            # Initialize post type counters
+            post_type_counts = {
+                "regular_post": 0,
+                "carousel": 0,
+                "reel": 0,
+                "story": 0
+            }
+            
             for media in media_data['data']:
+                logger.debug(f"[DEBUG] Processing media item: {media}")
                 # Fix timezone format by adding colon if missing
                 timestamp_str = media['timestamp']
                 if timestamp_str.endswith('+0000'):
@@ -221,22 +240,31 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
                 if timestamp.tzinfo is None:
                     timestamp = timestamp.replace(tzinfo=timezone.utc)
                 
-                # Track last post dates by type
+                # Track last post dates by type and count posts
                 media_type = media['media_type']
+                logger.debug(f"[DEBUG] Processing media type: {media_type} with timestamp: {timestamp}")
+                
+                # Count all posts regardless of date
                 if media_type == 'IMAGE':
+                    post_type_counts['regular_post'] += 1
                     if not content_activity['last_post_dates']['regular_post'] or timestamp > content_activity['last_post_dates']['regular_post']:
                         content_activity['last_post_dates']['regular_post'] = timestamp
                 elif media_type == 'CAROUSEL_ALBUM':
+                    post_type_counts['carousel'] += 1
                     if not content_activity['last_post_dates']['carousel'] or timestamp > content_activity['last_post_dates']['carousel']:
                         content_activity['last_post_dates']['carousel'] = timestamp
                 elif media_type == 'VIDEO':
-                    # Check if it's a reel (you might need to add additional checks based on your API response)
+                    post_type_counts['reel'] += 1
                     if not content_activity['last_post_dates']['reel'] or timestamp > content_activity['last_post_dates']['reel']:
                         content_activity['last_post_dates']['reel'] = timestamp
                 
-                # Track posts within last 7 days
+                # Only track recent posts for posting frequency analysis
                 if timestamp >= seven_days_ago:
                     recent_posts.append(timestamp)
+            
+            logger.debug(f"[DEBUG] Content activity after processing: {content_activity}")
+            logger.debug(f"[DEBUG] Post type counts: {post_type_counts}")
+            logger.debug(f"[DEBUG] Recent posts count: {len(recent_posts)}")
             
             # Calculate posting frequency for last 7 days
             if recent_posts:
@@ -254,6 +282,7 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
         
         # Process stories data
         if stories_data and 'stories' in stories_data:
+            logger.debug(f"[DEBUG] Processing {len(stories_data['stories'])} stories")
             for story in stories_data['stories']:
                 timestamp_str = story.get('timestamp')
                 if timestamp_str:
@@ -272,9 +301,13 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
                     # Update last story date if this is more recent
                     if not content_activity['last_post_dates']['story'] or timestamp > content_activity['last_post_dates']['story']:
                         content_activity['last_post_dates']['story'] = timestamp
+                    post_type_counts['story'] += 1
         
-        # Calculate media distribution
-        total_posts = sum(1 for date in content_activity['last_post_dates'].values() if date is not None)
+        logger.debug(f"[DEBUG] Final content activity: {content_activity}")
+        logger.debug(f"[DEBUG] Final post type counts: {post_type_counts}")
+        
+        # Calculate media distribution based on all posts
+        total_posts = sum(post_type_counts.values())
         media_distribution = {
             "regular_post": None,
             "carousel": None,
@@ -283,11 +316,15 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
         }
         
         if total_posts > 0:
-            for post_type, date in content_activity['last_post_dates'].items():
-                if date is not None:
+            for post_type, count in post_type_counts.items():
+                if count > 0:
                     # Calculate percentage and format as string with % symbol
-                    percentage = round((1 / total_posts) * 100, 1)
+                    percentage = round((count / total_posts) * 100, 1)
                     media_distribution[post_type] = f"{percentage}%"
+                else:
+                    media_distribution[post_type] = "No posts"
+        
+        logger.debug(f"[DEBUG] Media distribution: {media_distribution}")
         
         # Format the last post date
         last_post_str = None
@@ -326,9 +363,13 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
             }
         }
         
+        logger.debug(f"[DEBUG] Agent input: {agent_input}")
+        
         # Run the analysis using the new analyze_instagram_activity function
         from app.agents.instagram.instagram_activity import analyze_instagram_activity
+        logger.info("[DEBUG] Starting Instagram activity analysis")
         analysis = await analyze_instagram_activity(agent_input)
+        logger.debug(f"[DEBUG] Analysis result: {analysis}")
         
         return {
             "success": True,
@@ -337,7 +378,7 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
         }
         
     except Exception as e:
-        logger.error(f"Error analyzing user {user_id}: {str(e)}")
+        logger.error(f"[DEBUG] Error analyzing user {user_id}: {str(e)}", exc_info=True)
         return {
             "error": f"Error analyzing user: {str(e)}",
             "user_id": user_id
