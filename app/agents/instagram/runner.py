@@ -8,13 +8,16 @@ from datetime import datetime, timedelta, timezone
 from app.agents.instagram.instagram_user import instagram_user_agent
 from app.agents.instagram.instagram_comments import instagram_comments_agent
 from app.agents.instagram.instagram_media import instagram_media_agent
+from app.instagram_toolkit.fetch_stories import fetch_stories
 from app.instagram_toolkit.fetch_user_data import fetch_user_data
 from app.instagram_toolkit.fetch_media_data import fetch_media_data
-from app.instagram_toolkit.fetch_comments import fetch_comments_for_media
-from app.instagram_toolkit.fetch_media_by_id import fetch_media_by_id, fetch_media_insights, fetch_media_comments
-from app.convex_toolkit.api.insta_convex import get_instagram_tokens
-from app.agents.instagram.instagram_activity import instagram_activity_agent
-from app.agents.instagram.instagram_activity import InstagramActivity
+from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+from app.convex_toolkit.api.insta_convex import (
+    get_instagram_post,
+    get_post_insights,
+    get_post_comments,
+    get_instagram_tokens
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +43,7 @@ async def run_agent(agent_type: str, access_token: str, media_id: str = None) ->
                 comments = load_comments_from_file("app/agents/ig_comments.txt")
                 agent_input = f"""Analyze the Instagram comments based on the provided data.\nComments: {comments}\n\nPlease perform a comprehensive analysis following the JSON format specified in your instructions."""
             else:
-                comments = await fetch_comments_for_media(media_id, access_token)
+                comments = await fetch_post_comments(media_id, access_token)
                 agent_input = f"""Analyze the Instagram comments based on the provided data.\nComments: {comments}\n\nPlease perform a comprehensive analysis following the JSON format specified in your instructions."""
             analysis_result = instagram_comments_agent.run(agent_input, stream=False)
         elif agent_type == "media":
@@ -65,50 +68,54 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
         Dictionary containing the analysis results
     """
     try:
-        try:
-            # Fetch basic media info using the toolkit
-            logger.info(f"Fetching media data for post ID: {post_id}")
-            post_data = await fetch_media_by_id(post_id, user_id)
-            
-            # Check if there was an error fetching the media data
-            if 'error' in post_data:
-                error_msg = post_data.get('error', {}).get('message', 'Unknown error')
-                logger.error(f"Error fetching Instagram post {post_id}: {error_msg}")
-                return {
-                    "error": f"Error from Instagram API: {error_msg}",
-                    "post_id": post_id,
-                    "user_id": user_id,
-                    "api_response": post_data
-                }
-            
-            logger.info(f"Successfully fetched media data for post ID: {post_id}")
-            
-            # Get media insights
-            metrics = {}
-            
-            # Run the analysis through the instagram_post_agent
-            from app.agents.instagram.instagram_post import analyze_instagram_post
-            analysis = await analyze_instagram_post(post_data=post_data, metrics=metrics)
-            
-            # Return the analysis results
+        # Fetch post data from Convex
+        logger.info(f"Fetching post data for post ID: {post_id}")
+        post_response = await get_instagram_post(user_id, post_id)
+        
+        if not post_response.get("success"):
+            error_msg = post_response.get("error", "Unknown error")
+            logger.error(f"Error fetching Instagram post {post_id}: {error_msg}")
             return {
-                "success": True,
-                "post_id": post_id,
-                "user_id": user_id,
-                "analysis": analysis
-            }
-            
-        except Exception as e:
-            logger.error(f"Error analyzing post {post_id}: {str(e)}")
-            return {
-                "error": f"Error analyzing post: {str(e)}",
+                "error": f"Error from Convex API: {error_msg}",
                 "post_id": post_id,
                 "user_id": user_id
             }
+        
+        post_data = post_response.get("data", {})
+        logger.info(f"Successfully fetched post data for post ID: {post_id}")
+        
+        # Fetch post insights from Convex
+        logger.info(f"Fetching post insights for post ID: {post_id}")
+        insights_response = await get_post_insights(user_id, post_id)
+        insights_data = insights_response.get("data", {}) if insights_response.get("success") else {}
+        
+        # Fetch post comments from Convex
+        logger.info(f"Fetching post comments for post ID: {post_id}")
+        comments_response = await get_post_comments(user_id, post_id)
+        comments_data = comments_response.get("data", {}) if comments_response.get("success") else {}
+        
+        # Combine all data for analysis
+        metrics = {
+            "insights": insights_data,
+            "comments": comments_data
+        }
+        
+        # Run the analysis through the instagram_post_agent
+        from app.agents.instagram.instagram_post import analyze_instagram_post
+        analysis = await analyze_instagram_post(post_data=post_data, metrics=metrics)
+        
+        # Return the analysis results
+        return {
+            "success": True,
+            "post_id": post_id,
+            "user_id": user_id,
+            "analysis": analysis
+        }
             
     except Exception as e:
+        logger.error(f"Error analyzing post {post_id}: {str(e)}")
         return {
-            "error": f"Error initializing Instagram client: {str(e)}",
+            "error": f"Error analyzing post: {str(e)}",
             "post_id": post_id,
             "user_id": user_id
         }
@@ -157,6 +164,14 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
         # Fetch media data for content activity analysis
         logger.info(f"Fetching media data for user ID: {user_id}")
         media_data = await fetch_media_data(access_token)
+        
+        # Fetch stories data
+        logger.info(f"Fetching stories data for user ID: {user_id}")
+        stories_data = await fetch_stories(access_token)
+        
+        if 'error' in stories_data:
+            logger.error(f"Error fetching stories data for {user_id}: {stories_data.get('error')}")
+            stories_data = {}
         
         if 'error' in media_data:
             error_msg = media_data.get('error', 'Unknown error')
@@ -236,6 +251,27 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
                     if total_days > 0:
                         avg_days = total_days / (len(recent_posts) - 1)
                         content_activity['posting_frequency']['average_days_between_posts'] = round(avg_days, 2)
+        
+        # Process stories data
+        if stories_data and 'stories' in stories_data:
+            for story in stories_data['stories']:
+                timestamp_str = story.get('timestamp')
+                if timestamp_str:
+                    if timestamp_str.endswith('+0000'):
+                        timestamp_str = timestamp_str[:-5] + '+00:00'
+                    elif timestamp_str.endswith('-0000'):
+                        timestamp_str = timestamp_str[:-5] + '-00:00'
+                    elif timestamp_str.endswith('Z'):
+                        timestamp_str = timestamp_str[:-1] + '+00:00'
+                    timestamp = datetime.fromisoformat(timestamp_str)
+                    
+                    # Ensure timestamp is timezone-aware
+                    if timestamp.tzinfo is None:
+                        timestamp = timestamp.replace(tzinfo=timezone.utc)
+                    
+                    # Update last story date if this is more recent
+                    if not content_activity['last_post_dates']['story'] or timestamp > content_activity['last_post_dates']['story']:
+                        content_activity['last_post_dates']['story'] = timestamp
         
         # Calculate media distribution
         total_posts = sum(1 for date in content_activity['last_post_dates'].values() if date is not None)
