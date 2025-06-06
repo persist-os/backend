@@ -6,6 +6,8 @@ from app.agents.smart_notes.smart_notes_ideas.agent import idea_agent
 from app.agents.smart_notes.title_generator.agent import title_agent
 from app.models.smart_note import TitleGenerationRequest, TitleGenerationResponse
 from app.convex_toolkit.api.smart_note_convex import get_note_by_id, update_note
+from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
+
 
 class SmartNoteIdeasRequest(BaseModel):
     platform: str
@@ -101,12 +103,25 @@ async def generate_hybrid_ideas(
         
     analyses_for_platform = [a for a in analyses if a.get("platform") == platform]
     analyses_summary = summarize_smartnote_analyses(analyses_for_platform)
+    
     # Pass structured context to the new ideas agent
-    context_string = (
+    base_context_string = (
         f"Platform: {platform}\n"
         f"User's raw notes:\n{notes_summary}\n\n"
         f"Previous analyses:\n{analyses_summary}\n\n"
     )
+    
+    # Add persona context if available
+    context_string = base_context_string
+    try:
+        user_info = await get_user_info(user_id)
+        if user_info:
+            context_string = format_user_info(base_context_string, user_info)
+            print(f"[SMART-NOTE-IDEAS] Added persona context for user {user_id}")
+    except Exception as e:
+        print(f"[SMART-NOTE-IDEAS] Failed to fetch persona context for user {user_id}: {str(e)}")
+        # Continue without persona context
+    
     result = await idea_agent.arun(context_string)
     
     # Handle Agno RunResponse objects, which wrap the actual structured response
@@ -191,13 +206,25 @@ async def execute_smartnote_idea(request: Request) -> Dict[str, Any]:
     if context:
         agent_input += f"Context: {context}\n"
     # For execution, you can use the same agent or another if needed
-    context_string = (
+    base_context_string = (
         f"Platform: {body.get('platform', 'general')}\n"
         f"Idea: {idea}\n"
         f"Note: {note or ''}\n"
         f"Context: {context or ''}\n"
         f"User: {user_id}\n"
     )
+    
+    # Add persona context if available
+    context_string = base_context_string
+    try:
+        user_info = await get_user_info(user_id)
+        if user_info:
+            context_string = format_user_info(base_context_string, user_info)
+            print(f"[SMART-NOTE-IDEAS-EXECUTE] Added persona context for user {user_id}")
+    except Exception as e:
+        print(f"[SMART-NOTE-IDEAS-EXECUTE] Failed to fetch persona context for user {user_id}: {str(e)}")
+        # Continue without persona context
+    
     result = await idea_agent.arun(context_string)
     return {"result": result}
 

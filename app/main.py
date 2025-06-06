@@ -9,7 +9,7 @@ import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
 
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete, markdown, platform_metadata, prompt_playground
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete, markdown, platform_metadata, prompt_playground
 from app.routes import smart_note_ideas, onboarding
 
 from app.subscription import endpoints as subscription_endpoints
@@ -173,6 +173,8 @@ app.include_router(instagram_delete.router)
 
 app.include_router(youtube.router)
 app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["Youtube"])
+app.include_router(youtube_batch_analysis.router, prefix="/api/v1", tags=["Youtube"])
+app.include_router(youtube_channel_insights.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_oauth_callback.router)
 
 app.include_router(gmail.router)

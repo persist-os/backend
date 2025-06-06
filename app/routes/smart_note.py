@@ -55,7 +55,7 @@ async def analyze_content(request: Request, body: SmartNoteAnalyzeInput) -> Dict
     if not user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
     note = {"content": body.content}
-    agent_result = await run_smart_note_agent(note)
+    agent_result = await run_smart_note_agent(note, user_id)
     return agent_result
 
 @router.post("/generate-title")
