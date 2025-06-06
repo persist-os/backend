@@ -11,6 +11,6 @@ async def fetch_media_data(access_token: str) -> Dict[str, Any]:
     """
     endpoint = "me/media"
     params = {
-        "fields": "id,caption,media_type,media_url,permalink,thumbnail_url,username,timestamp",
+        "fields": "id,caption,media_type,media_url,permalink,thumbnail_url,timestamp,username,like_count,comments_count,children{media_type,media_url,thumbnail_url}",
     }
     return await fetch_ig_data(endpoint, params, access_token)
