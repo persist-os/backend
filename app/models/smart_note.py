@@ -5,7 +5,7 @@ This module contains all the Pydantic models used for structured data handling i
 All models are designed to be compatible with OpenAI's strict schema validation.
 """
 
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 import json
 
@@ -23,7 +23,10 @@ __all__ = [
     'MonetizationGrowthOutput',
     'ReferencesOutput',
     'FinalReport',
-    'SmartNotesResponse'
+    'SmartNotesResponse',
+    'SmartNoteRequest',
+    'TitleGenerationRequest',
+    'TitleGenerationResponse'
 ]
 
 class JSONDataMixin:
@@ -702,4 +705,31 @@ class SmartNotesResponse(BaseModel, JSONDataMixin):
                 metrics = json.loads(metrics)
             except json.JSONDecodeError:
                 metrics = {}
-        print(json.dumps(metrics, indent=2)) 
+        print(json.dumps(metrics, indent=2))
+
+class SmartNoteRequest(BaseModel):
+    # ...existing fields...
+    title_generated: Optional[bool] = Field(False, alias="titleGenerated")
+
+    model_config = {
+        "json_schema_extra": {
+            "required": [
+                "status", "originalNote", "categorizationAnalysis",
+                "platformOptimization", "productionPlanning",
+                "monetizationGrowth", "references", "finalReport",
+                "titleGenerated"
+            ],
+            
+        }
+    }
+
+class TitleGenerationRequest(BaseModel):
+    content: str = Field(..., description="Note content to analyze")
+    platform: Optional[str] = Field("general", description="Platform context")
+    noteId: Optional[str] = Field(None, description="Note ID to update")
+
+class TitleGenerationResponse(BaseModel):
+    success: bool
+    title: str
+    message: str
+    titleGenerated: Optional[bool] = Field(False, description="Whether title was AI-generated") 

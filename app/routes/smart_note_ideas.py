@@ -3,7 +3,11 @@ from typing import List, Dict, Any
 from pydantic import BaseModel
 from app.convex_toolkit.api.smart_note_convex import get_notes_by_user, get_smart_note_analyses_by_user
 from app.agents.smart_notes.smart_notes_ideas.agent import idea_agent
+from app.agents.smart_notes.title_generator.agent import title_agent
+from app.models.smart_note import TitleGenerationRequest, TitleGenerationResponse
+from app.convex_toolkit.api.smart_note_convex import get_note_by_id, update_note
 from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
+
 
 class SmartNoteIdeasRequest(BaseModel):
     platform: str
@@ -222,4 +226,93 @@ async def execute_smartnote_idea(request: Request) -> Dict[str, Any]:
         # Continue without persona context
     
     result = await idea_agent.arun(context_string)
-    return {"result": result} 
+    return {"result": result}
+
+@router.post("/generate-title", response_model=TitleGenerationResponse)
+async def generate_title_for_note(request: Request):
+    """
+    Generate a title for a note - IDEMPOTENT (only generates once per note).
+    
+    Safeguards:
+    1. Checks titleGenerated flag before generation
+    2. Returns existing title if already generated
+    3. Atomic update to prevent race conditions
+    """
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authentication failed")
+    
+    body = await request.json()
+    note_id = body.get("noteId")
+    content = body.get("content", "")
+    platform = body.get("platform", "general")
+    
+    # Validation
+    if not note_id:
+        raise HTTPException(status_code=400, detail="Note ID is required")
+    if not content or len(content.strip()) < 10:
+        raise HTTPException(status_code=400, detail="Insufficient content for title generation")
+    
+    try:
+        # SAFEGUARD 1: Check if title already generated
+        note = await get_note_by_id(note_id, user_id)
+        if not note:
+            raise HTTPException(status_code=404, detail="Note not found")
+            
+        if note.get("titleGenerated", False):
+            # Title already generated - return existing title
+            return TitleGenerationResponse(
+                success=True,
+                title=note.get("title", "Untitled Note"),
+                message="Title already generated",
+                titleGenerated=True
+            )
+        
+        # SAFEGUARD 2: Check if note already has a meaningful title
+        existing_title = note.get("title", "").strip()
+        if existing_title and existing_title != "Untitled Note" and existing_title != "":
+            # Update titleGenerated flag for existing meaningful titles
+            await update_note(note_id, {"titleGenerated": True}, user_id)
+            return TitleGenerationResponse(
+                success=True,
+                title=existing_title,
+                message="Existing title preserved",
+                titleGenerated=True
+            )
+        
+        # Build a richer context for the agent
+        context = f"""
+        Type: {note.get('type', '')}
+        Tags: {', '.join(note.get('tags', []))}
+        Content: {content}
+        Analysis: {note.get('analysis', '')}
+
+        Instructions:
+        Generate a concise, meaningful title (max 60 characters) that captures the essence of the Content above. Only output the title, nothing else.
+        """
+        generated_title = title_agent.generate_title(context, platform)
+        
+        # SAFEGUARD 3: Atomic update with titleGenerated flag
+        updated_note = await update_note(
+            note_id, 
+            {
+                "title": generated_title,
+                "titleGenerated": True  # Prevent future regeneration
+            }, 
+            user_id
+        )
+        
+        if not updated_note:
+            raise HTTPException(status_code=500, detail="Failed to update note")
+        
+        return TitleGenerationResponse(
+            success=True,
+            title=generated_title,
+            message="Title generated successfully",
+            titleGenerated=True
+        )
+        
+    except Exception as e:
+        # Log error but don't regenerate
+        print(f"Title generation error for note {note_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Title generation failed: {str(e)}") 

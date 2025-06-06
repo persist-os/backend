@@ -222,4 +222,39 @@ async def get_analyses_by_note(note_id: str) -> Dict[str, Any]:
         # Response: { success, analyses }
         return response
     except Exception as e:
-        return format_api_response(False, error=f"Error querying analyses: {str(e)}") 
+        return format_api_response(False, error=f"Error querying analyses: {str(e)}")
+
+async def update_note(note_id: str, updates: Dict[str, Any], user_id: str) -> Dict[str, Any]:
+    """
+    Update a note with new field values.
+    
+    Corresponds to: PATCH /api/notes/:noteId
+    
+    Args:
+        note_id: The note ID to update
+        updates: Dictionary of fields to update (e.g., {"title": "New Title", "titleGenerated": True})
+        user_id: User ID for authorization
+    
+    Response: { success, note }
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+    
+    if not is_valid_convex_id(note_id):
+        return format_api_response(False, error=f"Invalid note_id format: {note_id}")
+    
+    if not is_valid_convex_id(user_id, expected_length=20):
+        return format_api_response(False, error=f"Invalid user_id format: {user_id}")
+    
+    path = f"api/notes/{note_id}"
+    # Include userId in the request body along with the updates
+    request_body = {
+        "userId": user_id,
+        "updates": updates  # Put updates under the 'updates' key
+    }
+    
+    try:
+        response = await call_convex_api(path, method="PATCH", args=request_body)
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error updating note: {str(e)}") 
