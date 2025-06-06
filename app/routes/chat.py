@@ -63,12 +63,18 @@ async def chat_with_agent(
             return {"response": str(e), "status": "error"}
 
         # Check if this is a persona flow session or a new persona trigger
-        is_persona_trigger = request.query.strip().lower() == "hey content persona"
+        query_lower = request.query.strip().lower()
+        is_persona_trigger = query_lower == "hey content persona" or query_lower == "hey content write my persona"
+        is_persona_update_trigger = query_lower == "hey content update persona" or "update my persona" in query_lower
         is_persona_session = request.session_id and (request.session_id.startswith("persona_") or request.session_id.startswith("onboarding_"))
         
-        if is_persona_trigger or is_persona_session:
+        print(f"[chat_with_agent] Query: '{request.query}', is_persona_trigger: {is_persona_trigger}, is_persona_update_trigger: {is_persona_update_trigger}")
+        
+        if is_persona_trigger or is_persona_update_trigger or is_persona_session:
             if is_persona_trigger:
-                print(f"[chat_with_agent] Detected persona flow trigger, routing to persona agent")
+                print(f"[chat_with_agent] Detected persona creation trigger, routing to persona agent")
+            elif is_persona_update_trigger:
+                print(f"[chat_with_agent] Detected persona update trigger, routing to persona agent with context")
             else:
                 print(f"[chat_with_agent] Continuing persona flow session: {request.session_id}")
             
@@ -80,10 +86,12 @@ async def chat_with_agent(
                 print(f"[chat_with_agent] Processing message for user {request.user_id}, session: {original_session_id}")
                 
                 # Use onboarding agent for persona setup
+                print(f"[chat_with_agent] Calling handle_onboarding_message with is_update={is_persona_update_trigger}")
                 result = await handle_onboarding_message(
                     user_id=request.user_id,
                     message=request.query,
-                    session_id=original_session_id
+                    session_id=original_session_id,
+                    is_update=is_persona_update_trigger
                 )
                 
                 # Ensure result is a dictionary
@@ -108,20 +116,25 @@ async def chat_with_agent(
                 if not isinstance(suggestions, list):
                     suggestions = []
                 
-                # Build clean response
+                # Build clean response - let frontend fetch persona from Convex
                 response = {
                     "response": result.get("agent_response", ""),
+                    "chat_response": result.get("agent_response", ""),  # Frontend expects this field
                     "status": result.get("status", "success"),
                     "session_id": session_id,
                     "suggestions": suggestions,
                     "metadata": {
-                        **{k: v for k, v in metadata.items() if k != 'suggestions'},
-                        "is_persona_flow": True
+                        "is_persona_flow": True,
+                        "is_persona_update": is_persona_update_trigger,  # Flag to indicate this is an update flow
+                        # Only send completion flag - frontend will fetch persona from Convex
+                        "is_persona_complete": metadata.get("is_persona_complete", False),
+                        "persona_created": metadata.get("is_persona_complete", False)  # Additional flag for clarity
                     }
                 }
                 
                 # Debug logging
                 print(f"[chat_with_agent] Returning persona flow response with session_id: {session_id}")
+                print(f"[chat_with_agent] Is update flow: {is_persona_update_trigger}")
                 print(f"[chat_with_agent] Response structure: {json.dumps(response, indent=2)}")
                 print(f"[chat_with_agent] Suggestions in response: {suggestions}")
                 print(f"[chat_with_agent] Metadata in response: {metadata}")
