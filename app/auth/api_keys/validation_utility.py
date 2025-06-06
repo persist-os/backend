@@ -49,18 +49,6 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
     api_key_hash = hash_api_key(api_key)
     short_hash = api_key_hash[:8]
 
-    # Check if this hashed key has had too many failures - with timeout
-    try:
-        auth_failure_task = track_auth_failure(f"api_key:{api_key_hash}")
-        has_failures = await asyncio.wait_for(auth_failure_task, timeout=REDIS_SHORT_TIMEOUT)
-        if has_failures:
-            logger.warning(f"🚫 Blocking API key validation due to excessive failures: {short_hash}")
-            return False, None
-    except asyncio.TimeoutError:
-        logger.warning(f"⏱️ Timeout checking auth failures for key {short_hash}, continuing with validation")
-    except Exception as e:
-        logger.warning(f"⚠️ Error checking auth failures, continuing: {str(e)}")
-
     redis_cache_checked = False
     redis_client = None
     
