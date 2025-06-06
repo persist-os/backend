@@ -1,8 +1,40 @@
 from typing import Dict, Any
 import logging
+from datetime import datetime
 from app.instagram_toolkit.fetch_ig_data import fetch_ig_data
 
 logger = logging.getLogger(__name__)
+
+def transform_insights_data(insights_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Transform Instagram insights data to match our schema."""
+    transformed = {
+        "period": "week",  # Default period
+        "timestamp": datetime.now().timestamp(),
+        "impressions": 0,
+        "reach": 0,
+        "profile_views": 0,
+        "website_clicks": 0,
+        "follower_count": 0,
+        "follows_count": 0,
+        "media_count": 0,
+        "saved_count": 0,
+        "engagement_rate": 0
+    }
+
+    if "data" in insights_data:
+        for metric in insights_data["data"]:
+            name = metric.get("name")
+            if name and "values" in metric and metric["values"]:
+                value = metric["values"][0].get("value", 0)
+                if name == "reach":
+                    transformed["reach"] = value
+                elif name == "profile_views":
+                    transformed["profile_views"] = value
+                elif name == "website_clicks":
+                    transformed["website_clicks"] = value
+                # Add other metrics as needed
+
+    return transformed
 
 async def fetch_profile_insights(access_token: str) -> Dict[str, Any]:
     """
@@ -25,8 +57,12 @@ async def fetch_profile_insights(access_token: str) -> Dict[str, Any]:
         }
         
         insights_data = await fetch_ig_data(endpoint, params, access_token)
-        logger.info(f"Successfully fetched profile insights from Instagram API: {insights_data}")
-        return insights_data
+        
+        # Transform the data to match our schema
+        transformed_data = transform_insights_data(insights_data)
+        
+        logger.info(f"Successfully fetched profile insights from Instagram API: {transformed_data}")
+        return transformed_data
             
     except Exception as e:
         logger.error(f"Error fetching profile insights: {str(e)}")
