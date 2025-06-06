@@ -1,7 +1,7 @@
 """Helper functions for handling persona generation and persistence."""
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 import json
 from datetime import datetime, timezone
 
@@ -15,21 +15,34 @@ class PersonaHelper:
     """Handles persona generation, validation, and persistence."""
     
     @staticmethod
-    async def generate_persona(conversation: str, user_id: str) -> Dict[str, Any]:
+    async def generate_persona(conversation: str, user_id: str, is_update: bool = False) -> Dict[str, Any]:
         """
         Generate a persona based on the conversation history and save it to Convex.
         
         Args:
             conversation: Formatted conversation history
             user_id: The user ID to associate the persona with
+            is_update: Whether this is updating an existing persona (injects context)
         Returns:
             Dictionary containing the generated persona data and Convex API response
         Raises:
             ValueError: If persona generation fails
         """
         try:
+            logger.info(f"Generating persona for user {user_id}, is_update={is_update}")
+            # If this is an update, fetch existing persona context
+            enhanced_conversation = conversation
+            if is_update:
+                logger.info(f"Update mode detected, fetching existing persona context for user {user_id}")
+                existing_context = await PersonaHelper._get_existing_persona_context(user_id)
+                if existing_context:
+                    enhanced_conversation = f"{existing_context}\n\n{conversation}"
+                    logger.info(f"Successfully injected existing persona context for user {user_id}")
+                else:
+                    logger.warning(f"No existing persona context found for user {user_id} despite update mode")
+            
             # Call persona agent (synchronously)
-            response = persona_agent.run(conversation)
+            response = persona_agent.run(enhanced_conversation)
             
             # Handle different response types from the agent
             if hasattr(response, 'get_content_as_string'):
@@ -54,6 +67,62 @@ class PersonaHelper:
         except Exception as e:
             logger.error(f"Error generating persona: {str(e)}", exc_info=True)
             raise ValueError(f"Failed to generate persona: {str(e)}")
+
+    @staticmethod
+    async def _get_existing_persona_context(user_id: str) -> Optional[str]:
+        """
+        Fetch existing personas for the user to provide context for updates.
+        
+        Args:
+            user_id: The user ID to fetch personas for
+        Returns:
+            Formatted string with existing persona context or None
+        """
+        try:
+            # Import here to avoid circular dependencies
+            from app.convex_toolkit import ConvexToolkit
+            
+            logger.info(f"Fetching existing personas for user {user_id} from Convex")
+            convex_toolkit = ConvexToolkit()
+            
+            # Fetch all existing personas for this user
+            existing_personas = await convex_toolkit.query("personas.getAllPersonas", {"userId": user_id})
+            logger.info(f"Found {len(existing_personas) if existing_personas else 0} existing personas for user {user_id}")
+            
+            if not existing_personas or len(existing_personas) == 0:
+                logger.info(f"No existing personas found for user {user_id}")
+                return None
+            
+            # Format the existing persona context
+            context_parts = ["=== EXISTING PERSONA CONTEXT ==="]
+            context_parts.append("The user has the following existing persona(s). Use this as context to understand their current brand and content direction when updating:")
+            context_parts.append("")
+            
+            for i, persona in enumerate(existing_personas, 1):
+                logger.info(f"Processing persona {i} with ID {persona.get('_id', 'unknown')}")
+                context_parts.append(f"--- Persona {i} (Active: {persona.get('isActive', False)}) ---")
+                context_parts.append(f"Name: {persona.get('current_name', 'N/A')}")
+                context_parts.append(f"Description: {persona.get('current_description', 'N/A')}")
+                context_parts.append(f"Experience Level: {persona.get('experience_level', 'N/A')}")
+                context_parts.append(f"Content Tone: {persona.get('content_tone', 'N/A')}")
+                context_parts.append(f"Content Voice: {persona.get('content_voice', 'N/A')}")
+                context_parts.append(f"Primary Topics: {', '.join(persona.get('primary_topics', []))}")
+                context_parts.append(f"Goals: {', '.join(persona.get('goals', []))}")
+                context_parts.append(f"Unique Value: {persona.get('unique_value', 'N/A')}")
+                context_parts.append("")
+            
+            context_parts.append("=== END EXISTING CONTEXT ===")
+            context_parts.append("")
+            context_parts.append("Now process the following conversation to update/refine this persona based on the user's new input:")
+            context_parts.append("")
+            
+            result = "\n".join(context_parts)
+            logger.info(f"Successfully created persona context with {len(context_parts)} lines")
+            return result
+            
+        except Exception as e:
+            logger.error(f"Error fetching existing persona context for user {user_id}: {str(e)}", exc_info=True)
+            return None
     
     @staticmethod
     def _parse_persona_data(persona_data: str) -> Dict[str, Any]:
