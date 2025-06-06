@@ -1,106 +1,95 @@
-import os
+from typing import Dict, Any
 import logging
-import aiohttp
-from typing import Dict, Any, Optional
-
-from app.convex_toolkit.api.base import call_convex_api
+from app.instagram_toolkit.fetch_ig_data import fetch_ig_data
 
 logger = logging.getLogger(__name__)
 
-CONVEX_HTTP_URL = os.environ.get("CONVEX_HTTP_URL")
-
-async def fetch_media_by_id(media_id: str, user_id: str) -> Dict[str, Any]:
+async def fetch_media_by_id(media_id: str, access_token: str) -> Dict[str, Any]:
     """
-    Fetch a specific Instagram media by ID from Convex database.
+    Fetch a specific Instagram media by ID using the Instagram Graph API.
     
     Args:
         media_id: The ID of the Instagram media to fetch
-        user_id: The user ID to fetch the media for
+        access_token: The Instagram access token to use for the API call
         
     Returns:
-        Dict containing the media data or error information
+        Dictionary containing the media data or error information
     """
     try:
-        # Call Convex API to fetch the Instagram post
-        api_path = f"api/users/{user_id}/instagram/post/{media_id}"
-        response = await call_convex_api(path=api_path, method="GET")
+        if not access_token:
+            logger.error("No access token provided to fetch_media_by_id")
+            return {"error": "No access token provided"}
 
-        if response["success"]:
-            return response["data"]["post"] if response["data"] and response["data"]["post"] else {}
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "media_id": media_id}}
-
+        # Fetch media data from Instagram Graph API
+        endpoint = media_id
+        params = {
+            "fields": "id,caption,media_type,media_url,permalink,username,timestamp,like_count,comments_count,thumbnail_url,children{id,media_url,media_type}"
+        }
+        
+        media_data = await fetch_ig_data(endpoint, params, access_token)
+        logger.info(f"Successfully fetched media data from Instagram API: {media_data}")
+        return media_data
+            
     except Exception as e:
-        logger.error(f"Error fetching Instagram media {media_id}: {str(e)}")
-        return {"error": {"message": str(e), "media_id": media_id}}
+        logger.error(f"Error fetching media data: {str(e)}")
+        return {"error": f"Error fetching media data: {str(e)}"}
 
-async def fetch_media_insights(media_id: str, user_id: str) -> Dict[str, Any]:
+async def fetch_media_insights(media_id: str, access_token: str) -> Dict[str, Any]:
     """
-    Fetch insights for a specific Instagram media by ID from Convex database.
+    Fetch insights for a specific Instagram media using the Instagram Graph API.
     
     Args:
         media_id: The ID of the Instagram media to fetch insights for
-        user_id: The user ID to fetch the insights for
+        access_token: The Instagram access token to use for the API call
         
     Returns:
-        Dict containing the media insights data or error information
+        Dictionary containing the media insights data or error information
     """
-    if not CONVEX_HTTP_URL:
-        logger.error("CONVEX_HTTP_URL environment variable not set")
-        return {"error": {"message": "CONVEX_HTTP_URL not configured", "media_id": media_id}}
-
     try:
-        # Make request to Convex HTTP endpoint
-        async with aiohttp.ClientSession() as session:
-            url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/instagram/post/{media_id}/insights"
-            async with session.get(url) as response:
-                if response.status == 200:
-                    data = await response.json()
-                    if data.get("success"):
-                        return data.get("insights", {})
-                    else:
-                        logger.error(f"Error from Convex: {data.get('error')}")
-                        return {"error": {"message": data.get("error"), "media_id": media_id}}
-                else:
-                    error_text = await response.text()
-                    logger.error(f"Error fetching Instagram insights for media {media_id}: {error_text}")
-                    return {"error": {"message": error_text, "media_id": media_id}}
-    except Exception as e:
-        logger.error(f"Error fetching Instagram insights for media {media_id}: {str(e)}")
-        return {"error": {"message": str(e), "media_id": media_id}}
+        if not access_token:
+            logger.error("No access token provided to fetch_media_insights")
+            return {"error": "No access token provided"}
 
-async def fetch_media_comments(media_id: str, user_id: str) -> Dict[str, Any]:
+        # Fetch media insights from Instagram Graph API
+        endpoint = f"{media_id}/insights"
+        params = {
+            "metric": "impressions,reach,saved,shares,comments,likes,total_interactions,follows,profile_visits,profile_activity,views"
+        }
+        
+        insights_data = await fetch_ig_data(endpoint, params, access_token)
+        logger.info(f"Successfully fetched media insights from Instagram API: {insights_data}")
+        return insights_data
+            
+    except Exception as e:
+        logger.error(f"Error fetching media insights: {str(e)}")
+        return {"error": f"Error fetching media insights: {str(e)}"}
+
+async def fetch_media_comments(media_id: str, access_token: str) -> Dict[str, Any]:
     """
-    Fetch comments for a specific Instagram media by ID from Convex database.
+    Fetch comments for a specific Instagram media using the Instagram Graph API.
     
     Args:
         media_id: The ID of the Instagram media to fetch comments for
-        user_id: The user ID to fetch the comments for
+        access_token: The Instagram access token to use for the API call
         
     Returns:
-        Dict containing the media comments data or error information
+        Dictionary containing the media comments data or error information
     """
-    if not CONVEX_HTTP_URL:
-        logger.error("CONVEX_HTTP_URL environment variable not set")
-        return {"error": {"message": "CONVEX_HTTP_URL not configured", "media_id": media_id}}
-
     try:
-        # Make request to Convex HTTP endpoint
-        async with aiohttp.ClientSession() as session:
-            url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/instagram/post/{media_id}/comments"
-            async with session.get(url) as response:
-                if response.status == 200:
-                    data = await response.json()
-                    if data.get("success"):
-                        return data.get("comments", {})
-                    else:
-                        logger.error(f"Error from Convex: {data.get('error')}")
-                        return {"error": {"message": data.get("error"), "media_id": media_id}}
-                else:
-                    error_text = await response.text()
-                    logger.error(f"Error fetching Instagram comments for media {media_id}: {error_text}")
-                    return {"error": {"message": error_text, "media_id": media_id}}
+        if not access_token:
+            logger.error("No access token provided to fetch_media_comments")
+            return {"error": "No access token provided"}
+
+        # Fetch media comments from Instagram Graph API
+        endpoint = f"{media_id}/comments"
+        params = {
+            "fields": "id,text,timestamp,username,replies{id,text,timestamp,username}"
+        }
+        
+        comments_data = await fetch_ig_data(endpoint, params, access_token)
+        logger.info(f"Successfully fetched media comments from Instagram API: {comments_data}")
+        return comments_data
+            
     except Exception as e:
-        logger.error(f"Error fetching Instagram comments for media {media_id}: {str(e)}")
-        return {"error": {"message": str(e), "media_id": media_id}}
+        logger.error(f"Error fetching media comments: {str(e)}")
+        return {"error": f"Error fetching media comments: {str(e)}"}

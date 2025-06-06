@@ -3,9 +3,20 @@ from typing import Dict, Any, Optional
 from pydantic import BaseModel, Field
 from app.instagram_toolkit.fetch_media_data import fetch_media_data
 from app.instagram_toolkit.fetch_user_data import fetch_user_data
-from app.convex_toolkit.api.insta_convex import store_instagram_posts_bulk
+from app.instagram_toolkit.fetch_profile_insights import fetch_profile_insights
+from app.instagram_toolkit.fetch_stories import fetch_stories
+from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
+from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+from app.convex_toolkit.api.insta_convex import (
+    store_instagram_posts_bulk,
+    store_instagram_profile_data,
+    store_instagram_profile_insights,
+    store_instagram_stories,
+    store_instagram_post_insights,
+    store_instagram_post_comments
+)
 from app.utility.instagram_auth import create_instagram_auth_url
-from app.convex_toolkit.api.insta_convex import get_instagram_tokens, store_instagram_profile_data
+from app.convex_toolkit.api.insta_convex import get_instagram_tokens
 import logging
 from fastapi.responses import JSONResponse
 
@@ -61,6 +72,32 @@ async def collect_instagram_data(payload: TaskPayload):
             return {"status": "error", "error": f"Failed to store profile: {store_result.get('error', {}).get('message')}"}
         logger.info(f"Successfully stored Instagram profile for user_id={user_id}")
 
+        # Fetch and store profile insights
+        logger.info(f"Fetching profile insights for user_id={user_id}")
+        profile_insights = await fetch_profile_insights(token.get('accessToken'))
+        if "error" not in profile_insights:
+            store_result = await store_instagram_profile_insights(
+                user_id=user_id,
+                instagram_id=instagram_id,
+                insights_data=profile_insights
+            )
+            if not store_result.get('success'):
+                logger.error(f"Failed to store profile insights: {store_result.get('error', {}).get('message')}")
+        logger.info(f"Successfully stored profile insights for user_id={user_id}")
+
+        # Fetch and store stories
+        logger.info(f"Fetching stories for user_id={user_id}")
+        stories = await fetch_stories(token.get('accessToken'))
+        if "error" not in stories and stories.get("data"):
+            store_result = await store_instagram_stories(
+                user_id=user_id,
+                instagram_id=instagram_id,
+                stories_data=stories.get("data", [])
+            )
+            if not store_result.get('success'):
+                logger.error(f"Failed to store stories: {store_result.get('error', {}).get('message')}")
+        logger.info(f"Successfully stored stories for user_id={user_id}")
+
         # Perform full data collection
         media_data = await fetch_media_data(token.get('accessToken'))
         logger.info(f"Successfully fetched Instagram media for user_id={user_id}")
@@ -79,6 +116,32 @@ async def collect_instagram_data(payload: TaskPayload):
                 "convex_response": store_result
             }
         logger.info(f"Successfully stored Instagram media for user_id={user_id}")
+
+        # For each post, fetch and store insights and comments
+        for post in posts:
+            post_id = post.get("id")
+            if post_id:
+                # Fetch and store post insights
+                post_insights = await fetch_post_insights(post_id, token.get('accessToken'))
+                if "error" not in post_insights:
+                    store_result = await store_instagram_post_insights(
+                        user_id=user_id,
+                        post_id=post_id,
+                        insights_data=post_insights
+                    )
+                    if not store_result.get('success'):
+                        logger.error(f"Failed to store post insights for post {post_id}: {store_result.get('error', {}).get('message')}")
+
+                # Fetch and store post comments
+                post_comments = await fetch_post_comments(post_id, token.get('accessToken'))
+                if "error" not in post_comments and post_comments.get("data"):
+                    store_result = await store_instagram_post_comments(
+                        user_id=user_id,
+                        post_id=post_id,
+                        comments_data=post_comments.get("data", [])
+                    )
+                    if not store_result.get('success'):
+                        logger.error(f"Failed to store post comments for post {post_id}: {store_result.get('error', {}).get('message')}")
 
         # Return success response
         logger.info(f"Successfully completed Instagram profile collection for user_id={user_id}")
