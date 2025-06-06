@@ -332,16 +332,26 @@ async def report_usage(
         subscription_data = await get_subscription_from_db(user_id)
         if not subscription_data:
             return {"success": False, "error": "No subscription found for this user"}
-        included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
-        usage_based_billing_enabled = subscription_data.get("usageBasedBillingEnabled", True)
-        if not included_requests:
-            plan_id = subscription_data.get("planId") or subscription_data.get("plan")
-            interval = subscription_data.get("interval") or "monthly"
-            try:
-                plan_info = get_price_info(plan_id.replace("monthly_", "").replace("yearly_", ""), interval.replace("ly", ""))
-                included_requests = plan_info["included_requests"]
-            except Exception:
-                included_requests = 0
+        # Always use price_config.py for included_requests
+        plan_id = subscription_data.get("planId") or subscription_data.get("plan")
+        interval = subscription_data.get("interval") or "monthly"
+        if plan_id and interval:
+            if plan_id.startswith("monthly_"):
+                plan_key = plan_id.replace("monthly_", "")
+                interval_key = "monthly"
+            elif plan_id.startswith("yearly_"):
+                plan_key = plan_id.replace("yearly_", "")
+                interval_key = "yearly"
+            else:
+                plan_key = plan_id
+                interval_key = interval
+            plan_info = get_price_info(plan_key, interval_key)
+            included_requests = plan_info["included_requests"]
+            db_included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
+            if db_included_requests is not None and db_included_requests != included_requests:
+                logger.warning(f"[report_usage] Overriding included_requests from DB ({db_included_requests}) with config value ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
+        else:
+            included_requests = 0
         client = get_async_client()
         # Fetch usage summary from Convex
         usage_summary = await convex_get_usage_summary(user_id, client)

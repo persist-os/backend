@@ -245,9 +245,7 @@ async def get_subscription_status(user_id: str):
                     logger.error(f"Error retrieving subscription from Stripe: {str(e)}")
                     raise
         
-        # Get quotas and price based on the determined tier
-        quotas = PRICE_CONFIG.get(tier, {}).get("quotas", {})
-        # Determine plan and interval for price lookup
+        # Always use price_config.py for quotas
         plan_key = None
         interval_key = None
         if '_' in tier:
@@ -255,12 +253,16 @@ async def get_subscription_status(user_id: str):
         else:
             plan_key = tier
             interval_key = 'monthly'
-        price = None
+        quotas = {}
         try:
             price_info = PRICE_CONFIG.get(plan_key, {}).get(interval_key, {})
-            price = price_info.get('flat_fee')
+            included_requests = price_info.get('included_requests', 0)
+            db_included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests") if subscription_data else None
+            if db_included_requests is not None and db_included_requests != included_requests:
+                logger.warning(f"[get_subscription_status] Overriding included_requests from DB ({db_included_requests}) with config value ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
+            quotas = {"included_requests": included_requests}
         except Exception:
-            price = None
+            quotas = {"included_requests": 0}
 
         return {
             "user_id": user_id,
@@ -271,7 +273,7 @@ async def get_subscription_status(user_id: str):
             "current_period_end": current_period_end,
             "cancel_at_period_end": cancel_at_period_end,
             "quotas": quotas,
-            "price": price
+            "price": None
         }
     except Exception as e:
         logger.error(f"Error getting subscription status: {str(e)}")
