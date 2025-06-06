@@ -1,8 +1,18 @@
 from typing import Dict, Any
 import logging
+from datetime import datetime
 from app.instagram_toolkit.fetch_ig_data import fetch_ig_data
 
 logger = logging.getLogger(__name__)
+
+def convert_iso_to_unix(iso_timestamp: str) -> float:
+    """Convert ISO timestamp to Unix timestamp (float)."""
+    try:
+        dt = datetime.strptime(iso_timestamp, "%Y-%m-%dT%H:%M:%S%z")
+        return dt.timestamp()
+    except Exception as e:
+        logger.error(f"Error converting timestamp {iso_timestamp}: {str(e)}")
+        return 0.0
 
 async def fetch_stories(access_token: str) -> Dict[str, Any]:
     """
@@ -24,6 +34,13 @@ async def fetch_stories(access_token: str) -> Dict[str, Any]:
         }
         
         stories_data = await fetch_ig_data(endpoint, params, access_token)
+        
+        # Convert timestamps to Unix format
+        if "data" in stories_data:
+            for story in stories_data["data"]:
+                if "timestamp" in story:
+                    story["timestamp"] = convert_iso_to_unix(story["timestamp"])
+        
         logger.info(f"Successfully fetched stories from Instagram API: {stories_data}")
         return stories_data
             
