@@ -24,12 +24,12 @@ async def get_instagram_token(
             if not token_data.get("success"):
                 return format_api_response(False, error="Failed to fetch Instagram tokens")
             
-            tokens = token_data.get("tokens", [])
-            if not tokens or len(tokens) == 0:
+            tokens = token_data.get("tokens", {})
+            if not tokens:
                 return format_api_response(False, error="No Instagram tokens found")
             
-            # Return the first token
-            return format_api_response(True, data=tokens[0])
+            # Return the token object
+            return format_api_response(True, data=tokens)
 
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
