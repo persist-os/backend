@@ -5,7 +5,8 @@ from pydantic import BaseModel, Field
 from app.youtube_toolkit.channel import fetch_all_channel_videos
 from app.agents.youtube.runner import run_youtube_agent
 from app.youtube_toolkit.credentials import get_youtube_credentials
-from app.convex_toolkit.api.youtube_convex import get_youtube_token, get_all_video_analyses, get_video_analysis, store_video_analysis, store_youtube_video_data
+from app.convex_toolkit.api.youtube_convex import get_youtube_token, store_youtube_video_data
+from app.convex_toolkit.api.youtube_analysis import get_video_analysis, get_all_video_analyses, store_video_analysis
 from app.youtube_toolkit.credentials import rebuild_google_credentials
 from app.agents.youtube.batch_analysis import analyze_video_batch
 from app.agents.youtube.utils import get_video_id_from_url

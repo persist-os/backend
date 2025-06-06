@@ -1,6 +1,9 @@
 from typing import Dict, Any, Optional
 import asyncio
+import logging
 from .base import call_convex_api
+
+logger = logging.getLogger(__name__)
 
 
 async def create_conversation(user_id: str, title: str, messages: list) -> Dict[str, Any]:
@@ -15,18 +18,37 @@ async def create_conversation(user_id: str, title: str, messages: list) -> Dict[
     Returns:
         Dict[str, Any]: The created conversation data
     """
-    # Call the Convex API asynchronously
-    result = await call_convex_api(
-        path=f"api/users/{user_id}/create_conversation",
-        method="POST",
-        args={
-            "userId": user_id,
-            "title": title,
-            "messages": messages
-        }
-    )
-    print(f"Convex create_conversation response: {result!r}")
-    return result
+    try:
+        logger.info(f"[create_conversation] Creating conversation for user {user_id} with title: {title}")
+        logger.info(f"[create_conversation] Messages to create: {len(messages)} messages")
+        
+        # Call the Convex API asynchronously
+        result = await call_convex_api(
+            path=f"api/users/{user_id}/create_conversation",
+            method="POST",
+            args={
+                "userId": user_id,
+                "title": title,
+                "messages": messages
+            }
+        )
+        
+        logger.info(f"[create_conversation] Convex response: {result!r}")
+        
+        if not result:
+            logger.error(f"[create_conversation] Empty response from Convex API")
+            return {"success": False, "error": "Empty response from Convex"}
+            
+        if isinstance(result, dict) and result.get("error"):
+            logger.error(f"[create_conversation] Convex API error: {result.get('error')}")
+            
+        return result
+        
+    except Exception as e:
+        logger.error(f"[create_conversation] Exception during conversation creation: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return {"success": False, "error": str(e)}
 
 
 async def add_message_to_conversation(
@@ -45,15 +67,34 @@ async def add_message_to_conversation(
     Returns:
         Dict[str, Any]: The updated conversation data
     """
-    # Call the Convex API asynchronously
-    result = await call_convex_api(
-        path=f"api/users/{user_id}/add_message_to_conversation",
-        method="POST",
-        args={
-            "userId": user_id,
-            "conversationId": conversation_id,
-            "message": message
-        }
-    )
-    print(f"Convex add_message_to_conversation response: {result!r}")
-    return result
+    try:
+        logger.info(f"[add_message_to_conversation] Adding message to conversation {conversation_id} for user {user_id}")
+        logger.info(f"[add_message_to_conversation] Message: {message}")
+        
+        # Call the Convex API asynchronously
+        result = await call_convex_api(
+            path=f"api/users/{user_id}/add_message_to_conversation",
+            method="POST",
+            args={
+                "userId": user_id,
+                "conversationId": conversation_id,
+                "message": message
+            }
+        )
+        
+        logger.info(f"[add_message_to_conversation] Convex response: {result!r}")
+        
+        if not result:
+            logger.error(f"[add_message_to_conversation] Empty response from Convex API")
+            return {"success": False, "error": "Empty response from Convex"}
+            
+        if isinstance(result, dict) and result.get("error"):
+            logger.error(f"[add_message_to_conversation] Convex API error: {result.get('error')}")
+            
+        return result
+        
+    except Exception as e:
+        logger.error(f"[add_message_to_conversation] Exception during message addition: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return {"success": False, "error": str(e)}
