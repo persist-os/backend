@@ -50,30 +50,35 @@ class SmartNoteTitleGenerator(Agent):
         try:
             response = self.run(context)
             title = self._extract_title(response)
+            # Guarantee non-empty, non-whitespace title
+            if not title or not title.strip():
+                title = self._fallback_title(context)
             return title
         except Exception as e:
             print(f"Error generating title: {e}")
             return self._fallback_title(context)
     
-    def _extract_title(self, response: str) -> str:
-        """Extract clean title from agent response."""
+    def _extract_title(self, response) -> str:
+        # If response is a string, use it directly; if it's an object, get the text/content
+        if hasattr(response, 'text'):
+            title = response.text.strip()
+        elif hasattr(response, 'content'):
+            title = response.content.strip()
+        elif isinstance(response, str):
+            title = response.strip()
+        else:
+            title = str(response).strip()
         # Remove common prefixes/suffixes
-        title = response.text.strip()
         prefixes = ["Title:", "Suggested Title:", "**", "*"]
         suffixes = ["**", "*", "."]
-        
         for prefix in prefixes:
             if title.startswith(prefix):
                 title = title[len(prefix):].strip()
-        
         for suffix in suffixes:
             if title.endswith(suffix):
                 title = title[:-len(suffix)].strip()
-        
-        # Limit length
         if len(title) > 60:
             title = title[:57] + "..."
-            
         return title or "Smart Note"
     
     def _fallback_title(self, content: str) -> str:

@@ -40,6 +40,13 @@ Analyze the provided note content and generate a single, concise title that:
 
 **Good Title**: "Product Launch Meeting - Timeline & Budget"
 
+## IMPORTANT: Forbidden Titles
+- Never return the title "Untitled Note".
+- If the content is too vague, use the most descriptive phrase or main topic as the title, even if it is somewhat generic.
+
+### Bad Title Examples (DO NOT USE)
+- Untitled Note
+
 ## Output Format
 
 Provide ONLY the title. No additional text, explanations, or formatting.

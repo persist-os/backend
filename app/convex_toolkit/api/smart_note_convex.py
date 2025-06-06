@@ -250,7 +250,7 @@ async def update_note(note_id: str, updates: Dict[str, Any], user_id: str) -> Di
     # Include userId in the request body along with the updates
     request_body = {
         "userId": user_id,
-        **updates  # Spread the updates into the request body
+        "updates": updates  # Put updates under the 'updates' key
     }
     
     try:
