@@ -76,7 +76,7 @@ async def get_instagram_tokens(user_id: str) -> Dict[str, Any]:
     try:
         response = await call_convex_api(f"api/users/{user_id}/instagram/tokens", method="GET", args=None)
         if response.get("success"):
-            tokens = response.get("data", {}).get("tokens", [])
+            tokens = response.get("data", {}).get("tokens", {})
             if not tokens:
                 logger.warning("No Instagram tokens found for user %s", user_id)
                 return {"success": False, "error": {"message": "No Instagram tokens found", "user_id": user_id}}
