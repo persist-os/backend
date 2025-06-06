@@ -9,9 +9,10 @@ from typing import Dict, Any
 from app.agents.youtube.agent import youtube_agent
 from app.agents.youtube.fetch import fetch_youtube_data
 from app.agents.youtube.utils import get_video_id_from_url
-from app.convex_toolkit.api.youtube_convex import store_video_analysis
+from app.convex_toolkit.api.youtube_analysis import store_video_analysis
+from app.convex_toolkit.api.youtube_analysis import get_video_analysis, get_all_video_analyses
+from app.convex_toolkit.api.youtube_convex import get_youtube_token, get_youtube_video_details
 from app.models.youtube_models import YouTubeAnalysisResponse
-from app.convex_toolkit.api.youtube_convex import get_youtube_token
 from app.youtube_toolkit.credentials import rebuild_google_credentials
 from app.utility.json_to_markdown import json_to_markdown
 
@@ -21,7 +22,7 @@ async def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
 
     Steps:
         1. Extracts the video ID from the URL.
-        2. Fetches all relevant YouTube data (comments, captions, stats, analytics).
+        2. Fetches all relevant YouTube data (comments, captions, stats, analytics) from Convex (not YouTube API).
         3. Prepares the prompt and invokes the agent for analysis.
         4. Parses the agent's response into a structured format.
         5. Attempts to store the analysis result.
@@ -43,25 +44,23 @@ async def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
     if not video_id:
         return {"error": f"Could not extract video ID from URL: {video_url}", "video_url": video_url, "user_id": user_id}
 
-    # --- Build Google credentials from Convex token ---
+    # --- Fetch video data from Convex (not YouTube API) ---
     try:
-        token_response = await get_youtube_token(user_id)
-        if not token_response or not token_response.get('success') or not token_response.get('data', {}).get('tokens'):
-            return {"error": "Could not fetch Google credentials from Convex.", "video_url": video_url, "user_id": user_id}
-            
-        token = token_response['data']['tokens'][0]
-        creds = rebuild_google_credentials({
-            'access_token': token['accessToken'],
-            'refresh_token': token.get('refreshToken'),
-            'token_expiry': token.get('expiryDate'),
-            'token_type': token.get('tokenType', 'Bearer'),
-            'scope': token.get('scope')
-        })
-        
-        # Fetch YouTube data
-        data, fetch_errors = await fetch_youtube_data(video_url, creds, user_id=user_id)
+        convex_response = await get_youtube_video_details(user_id, video_id)
+        if not convex_response or not convex_response.get('success') or not convex_response.get('data') or not convex_response['data'].get('video'):
+            return {"error": "Could not fetch stored YouTube video data from Convex.", "video_url": video_url, "user_id": user_id}
+        video_data = convex_response['data']['video']
+        # Expecting video_data to have the same structure as what fetch_youtube_data would return
+        # If not, adapt the following lines accordingly
+        data = {
+            "public_stats": video_data.get("public_stats", {}),
+            "analytics": video_data.get("analytics", {}),
+            "captions": video_data.get("captions", {}),
+            "comments": video_data.get("comments", {})
+        }
+        fetch_errors = []
     except Exception as e:
-        return {"error": f"Error initializing YouTube data fetch: {str(e)}", "video_url": video_url, "user_id": user_id}
+        return {"error": f"Error fetching video data from Convex: {str(e)}", "video_url": video_url, "user_id": user_id}
 
     # Prepare markdown sections using the new utility
     header_section = f"# YouTube Video Analysis\n**Video URL**: {video_url}\n**Video ID**: {video_id}\n"

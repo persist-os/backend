@@ -1,12 +1,14 @@
-from fastapi import APIRouter, HTTPException, status, Request, BackgroundTasks
+from fastapi import APIRouter, HTTPException, status, Request, BackgroundTasks, Depends
 from fastapi.responses import JSONResponse
 from typing import Dict, Any, Optional
 from pydantic import BaseModel, Field
 from app.agents.youtube.runner import run_youtube_agent
-from app.convex_toolkit.api.youtube_convex import store_youtube_channel_data
+from app.convex_toolkit.api.youtube_convex import store_youtube_channel_data, store_youtube_video_data, get_youtube_token
+from app.convex_toolkit.api.youtube_analysis import store_video_analysis, get_video_analysis, get_all_video_analyses
 from app.youtube_toolkit.credentials import rebuild_google_credentials
 from app.youtube_toolkit.channel import fetch_youtube_profile
 from app.utility.json_to_markdown import clean_analysis_insights
+from app.agents.youtube.fetch import fetch_youtube_data
 
 router = APIRouter(
     prefix="/youtube",
@@ -32,6 +34,10 @@ class YouTubeAnalysisRequest(BaseModel):
             ]
         }
     }
+
+class YouTubeRefreshRequest(BaseModel):
+    video_id: str = Field(..., description="The YouTube video ID to refresh.")
+    video_url: str = Field(..., description="The YouTube video URL to refresh.")
 
 @router.post("/analyze", response_model=Dict[str, Any])
 async def analyze_youtube_video(
@@ -113,3 +119,42 @@ async def analyze_youtube_video(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=error_msg
         )
+
+@router.post("/refresh", response_model=Dict[str, Any])
+async def refresh_youtube_video(
+    refresh_request: YouTubeRefreshRequest,
+    request: Request
+):
+    """
+    Refreshes (fetches and stores) the latest YouTube video data for a given user and video.
+    This is a metered endpoint and is rate-limited per user.
+    """
+    try:
+        # Get authenticated user_id from middleware
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
+        # Get YouTube credentials for the user
+        token_response = await get_youtube_token(user_id)
+        if not token_response or not token_response.get('success') or not token_response.get('data', {}).get('tokens'):
+            return JSONResponse(
+                status_code=400,
+                content={"status": "error", "error": "Could not fetch YouTube credentials"}
+            )
+        token = token_response['data']['tokens'][0]
+        creds = rebuild_google_credentials({
+            'access_token': token['accessToken'],
+            'refresh_token': token.get('refreshToken'),
+            'token_expiry': token.get('expiryDate'),
+            'token_type': token.get('tokenType', 'Bearer'),
+            'scope': token.get('scope')
+        })
+        # Fetch latest data from YouTube
+        data, fetch_errors = await fetch_youtube_data(refresh_request.video_url, creds, user_id=user_id)
+        # Store in Convex
+        store_result = await store_youtube_video_data(user_id, refresh_request.video_id, data)
+        if not store_result.get('success', True):
+            return JSONResponse(status_code=500, content={"status": "error", "error": store_result.get('error', 'Failed to store video data')})
+        return {"status": "success", "data": store_result, "fetch_errors": fetch_errors}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})

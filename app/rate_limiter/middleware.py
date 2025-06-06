@@ -48,6 +48,7 @@ METERED_ROUTE_PREFIXES = [
     "/api/v1/smart-note/ideas/generate",   # Idea generation (AI)
     "/api/v1/instagram/analyze",           # Instagram analysis (AI)
     "/api/v1/youtube/analyze",             # YouTube analysis (AI)
+    "/api/v1/youtube/refresh",             # YouTube refresh (AI, metered)
     "/api/v1/gmail/analyze-inbox"          # Gmail inbox analysis (AI)
 ]
 
