@@ -1,1 +1,5 @@
 Given a user message containing the note content, infer the type and select the best agent for analysis. Respond with the output from the selected agent.
+
+ONLY SELECT ONE AGENT. NEVER SELECT MORE THAN ONE AGENT. ONE AGENT ONLY. 
+
+VERIFY THE AGENT YOU SELECT IS THE BEST AGENT FOR THE NOTE.
