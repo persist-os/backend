@@ -40,13 +40,13 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
     # Get Stripe customer ID and plan info for the user
     subscription_data = await get_subscription_from_db(user_id)
     stripe_customer_id = None
-    included_requests = None
-    usage_based_billing_enabled = True  # Default to True
+    plan_id = None
+    interval = None
     if subscription_data:
         if isinstance(subscription_data, dict):
             stripe_customer_id = subscription_data.get("stripe_customer_id") or subscription_data.get("stripeCustomerId")
-            included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
-            usage_based_billing_enabled = subscription_data.get("usageBasedBillingEnabled", True)
+            plan_id = subscription_data.get("planId") or subscription_data.get("plan")
+            interval = subscription_data.get("interval") or "monthly"
         elif isinstance(subscription_data, str):
             stripe_customer_id = subscription_data
         else:
@@ -57,27 +57,45 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
             "success": False,
             "error": "No Stripe customer ID found for this user"
         }
-    if not included_requests:
-        # Fallback to config if not present in DB
-        plan_id = subscription_data.get("planId") or subscription_data.get("plan")
-        interval = subscription_data.get("interval") or "monthly"
-        try:
-            from app.subscription.utility.price_config import get_price_info
-            plan_info = get_price_info(plan_id.replace("monthly_", "").replace("yearly_", ""), interval.replace("ly", ""))
-            included_requests = plan_info["included_requests"]
-        except Exception:
-            included_requests = 0
+    # Always use price_config.py for included_requests
+    if plan_id and interval:
+        # Remove any prefix like 'monthly_' or 'yearly_' from plan_id if present
+        if plan_id.startswith("monthly_"):
+            plan_key = plan_id.replace("monthly_", "")
+            interval_key = "monthly"
+        elif plan_id.startswith("yearly_"):
+            plan_key = plan_id.replace("yearly_", "")
+            interval_key = "yearly"
+        else:
+            plan_key = plan_id
+            interval_key = interval
+        from app.subscription.utility.price_config import get_price_info
+        plan_info = get_price_info(plan_key, interval_key)
+        included_requests = plan_info["included_requests"]
+        # Log a warning if DB value mismatches config
+        db_included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
+        if db_included_requests is not None and db_included_requests != included_requests:
+            logger.warning(f"[report_usage] Overriding included_requests from DB ({db_included_requests}) with config value ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
+    else:
+        logger.error(f"Missing plan_id or interval for user {user_id}, cannot determine included_requests.")
+        return {
+            "success": False,
+            "error": "Missing plan_id or interval, cannot determine included_requests."
+        }
     # 1. Get total usage for the current period from Convex
     client = get_async_client()
     usage_summary = await convex_get_usage_summary(user_id, client)
     current_period_usage = usage_summary.get("total", 0)
+    logger.info(f"User {user_id} usage: {current_period_usage}, included_requests: {included_requests}")
     # 2. Calculate overage
     overage = max(0, current_period_usage - included_requests)
+    logger.info(f"User {user_id} overage calculation: usage={current_period_usage}, included={included_requests}, overage={overage}")
     # 3. Track last reported overage to avoid double-reporting
     last_reported = await get_last_reported_overage(user_id, meter_name, client)
     delta = overage - (last_reported or 0)
+    logger.info(f"User {user_id} last_reported={last_reported}, delta={delta}")
     # 4. Only report to Stripe if usage-based billing is enabled and there is new overage
-    if not usage_based_billing_enabled or delta <= 0:
+    if delta <= 0:
         return {
             "success": True,
             "message": "No overage to report to Stripe.",
@@ -189,7 +207,7 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
         }
 
 async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
-    """Get usage summary for a user's current billing period, including overage. Uses Convex as the source of truth."""
+    """Get usage summary for a user's current billing period, including overage. Uses Convex as the source of truth for usage, but always uses price_config.py for quota."""
     # Get subscription data
     subscription_data = await get_subscription_from_db(user_id)
     if not subscription_data:
@@ -202,16 +220,26 @@ async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
             "overage": 0,
             "usage_records": []
         }
-    included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
-    if not included_requests:
-        plan_id = subscription_data.get("planId") or subscription_data.get("plan")
-        interval = subscription_data.get("interval") or "monthly"
-        try:
-            from app.subscription.utility.price_config import get_price_info
-            plan_info = get_price_info(plan_id.replace("monthly_", "").replace("yearly_", ""), interval.replace("ly", ""))
-            included_requests = plan_info["included_requests"]
-        except Exception:
-            included_requests = 0
+    plan_id = subscription_data.get("planId") or subscription_data.get("plan")
+    interval = subscription_data.get("interval") or "monthly"
+    if plan_id and interval:
+        if plan_id.startswith("monthly_"):
+            plan_key = plan_id.replace("monthly_", "")
+            interval_key = "monthly"
+        elif plan_id.startswith("yearly_"):
+            plan_key = plan_id.replace("yearly_", "")
+            interval_key = "yearly"
+        else:
+            plan_key = plan_id
+            interval_key = interval
+        from app.subscription.utility.price_config import get_price_info
+        plan_info = get_price_info(plan_key, interval_key)
+        included_requests = plan_info["included_requests"]
+        db_included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
+        if db_included_requests is not None and db_included_requests != included_requests:
+            logger.warning(f"[get_usage_summary] Overriding included_requests from DB ({db_included_requests}) with config value ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
+    else:
+        included_requests = 0
     client = get_async_client()
     # Fetch usage summary from Convex
     usage_summary = await convex_get_usage_summary(user_id, client)
@@ -224,7 +252,7 @@ async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
         "overage": overage,
         "included_requests": included_requests,
         "usage_records": [],
-        "note": "Usage summary is based on Convex. Overage is usage minus included quota."
+        "note": "Usage summary is based on Convex. Overage is usage minus included quota from price_config.py."
     }
 
 async def check_rate_limit(user_id: str, rate_limiter, route: str = None):

@@ -75,23 +75,14 @@ async def prepare_subscription_data(
 ) -> Dict[str, Any]:
     """
     Prepare subscription data for database operations.
-    
-    Args:
-        subscription_data: The subscription data from Stripe
-        flat_price_id: Optional flat price ID
-        metered_price_id: Optional metered price ID
-        plan_id: Optional plan ID (will be resolved if not provided)
-        interval: Optional interval (will be resolved if not provided)
-        
-    Returns:
-        Dict with prepared subscription data
+    Always use the included_requests value from price_config.py for the resolved plan/interval.
     """
     sub_details = extract_subscription_details(subscription_data)
-    
+
     # Resolve plan details if not provided
     if not flat_price_id:
         flat_price_id = sub_details['price_id']
-    
+
     # metered_price_id may not be in sub_details, so only use if provided
     if not plan_id or not interval:
         try:
@@ -99,9 +90,17 @@ async def prepare_subscription_data(
         except Exception as e:
             logger.warning(f"[prepare_subscription_data] Failed to resolve plan details for price_id={flat_price_id}: {e}. Falling back to plan_id='basic', interval='monthly'.")
             plan_id, interval = 'basic', 'monthly'
-    
-    included_requests = get_included_requests(plan_id, interval)
-    
+
+    # Always get included_requests from price_config.py for the resolved plan/interval
+    config_included_requests = get_included_requests(plan_id, interval)
+    # If the incoming subscription data has a different included_requests, log and overwrite
+    incoming_included_requests = subscription_data.get('included_requests') or subscription_data.get('includedRequests')
+    if incoming_included_requests is not None and incoming_included_requests != config_included_requests:
+        logger.warning(f"[prepare_subscription_data] Overriding incoming included_requests ({incoming_included_requests}) with config value ({config_included_requests}) for plan_id={plan_id}, interval={interval}")
+    included_requests = config_included_requests
+    logger.info(f"[prepare_subscription_data] Using included_requests={included_requests} for plan_id={plan_id}, interval={interval} (from price_config.py)")
+    logger.debug(f"[SYNC DEBUG] Will sync included_requests={included_requests} for user_id={sub_details.get('customer_id') or 'unknown'} plan_id={plan_id} interval={interval}")
+
     # Prepare data for Convex
     update_data = prepare_convex_update_data(
         subscription_details=sub_details,
@@ -109,16 +108,16 @@ async def prepare_subscription_data(
         interval=interval,
         included_requests=included_requests
     )
-    
+
     # Validate the update data
     is_valid, error_message = validate_update_data(update_data)
     if not is_valid:
         logger.error(f"Invalid subscription data: {error_message}")
         raise HTTPException(status_code=400, detail=error_message)
-    
+
     # After resolving plan_id and interval
     normalized_plan_id = f"{interval}_{plan_id}" if plan_id and interval else None
-    
+
     logger.debug(f"[prepare_subscription_data] flat_price_id={flat_price_id}, plan_id={plan_id}, interval={interval}, normalized_plan_id={normalized_plan_id}, sub_details={sub_details}")
     return {
         **update_data,
@@ -126,7 +125,7 @@ async def prepare_subscription_data(
         'interval': interval,
         'flat_price_id': flat_price_id,
         'metered_price_id': metered_price_id,
-        'included_requests': included_requests,
+        'included_requests': included_requests,  # Always from price_config.py
         'subscription_item_id': sub_details.get('subscription_item_id')
     }
 

@@ -121,3 +121,6 @@ async def set_last_reported_overage(user_id: str, meter_name: str, overage: int,
     except Exception as e:
         logger.error(f"Error setting last reported overage: {e}")
         return False
+
+# NOTE: Do NOT perform any quota or overage calculations here. Only fetch raw usage counts from Convex.
+# All quota/overage logic must use price_config.py in the business logic layer.
