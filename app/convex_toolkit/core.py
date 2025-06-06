@@ -20,7 +20,7 @@ from .api import (
     create_conversation,
     add_message_to_conversation,
 )
-from .api.youtube_convex import store_video_analysis
+from .api.youtube_analysis import store_video_analysis
 from app.config import CONVEX_HTTP_URL
 from .api.gmail_convex import (
     save_gmail_token as save_gmail_token_api, 
