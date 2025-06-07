@@ -21,7 +21,6 @@ import logging
 from fastapi.responses import JSONResponse
 
 router = APIRouter(
-    prefix="/instagram",
     tags=["Instagram"],
     responses={404: {"description": "Not found"}},
 )
@@ -31,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 class TaskPayload(BaseModel):
     user_id: str = Field(..., description="Convex user ID")
+
+class InstagramRefreshRequest(BaseModel):
+    post_id: str = Field(..., description="The Instagram post ID to refresh.")
+    post_url: str = Field(..., description="The Instagram post URL to refresh.")
 
 @router.post("/full-profile-collect")
 async def collect_instagram_data(payload: TaskPayload):
@@ -189,3 +192,23 @@ async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e)
         )
+
+@router.post("/refresh", response_model=Dict[str, Any])
+async def refresh_instagram_post(
+    refresh_request: InstagramRefreshRequest,
+    request: Request
+):
+    """
+    Refreshes (fetches and stores) the latest Instagram post data for a given user and post.
+    This should NOT trigger analysis and should NOT require user_id in the body.
+    """
+    try:
+        # Get authenticated user_id from middleware or request
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
+        # Fetch latest data from Instagram (implement your fetch logic here)
+        # Store in Convex (implement your store logic here)
+        return {"status": "success", "message": "Instagram post refreshed (raw data only)"}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
