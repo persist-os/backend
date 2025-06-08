@@ -1,6 +1,7 @@
 """
-Stripe webhook event handling and Convex DB sync.
-This module handles all Stripe webhook events and syncs data to Convex DB.
+SINGLE SOURCE OF TRUTH for all Stripe webhook event handling and Convex DB sync.
+This is the ONLY webhook handler - all other webhook handlers should be removed.
+Uses price_config.py as the sole source of truth for all subscription parameters.
 """
 # Import stripe_init first to ensure API key is set
 from app.subscription.utility import stripe_init
@@ -8,7 +9,7 @@ import stripe
 import asyncio
 from fastapi import HTTPException
 
-from app.subscription.utility.stripe_utils import get_plan_interval_from_price_id, log_and_raise
+from app.subscription.utility.stripe_utils import log_and_raise
 from app.convex_toolkit.api.stripe_convex import (
     save_subscription_to_db, update_subscription_in_db, get_user_id_from_subscription,
     update_customer_in_db
@@ -30,32 +31,57 @@ async def handle_checkout_session_completed(event_data: Dict[str, Any]) -> Dict[
         logger.error("No user_id found in checkout session")
         return {"status": "error", "message": "No user_id found"}
         
+    if not subscription_id:
+        logger.error("No subscription_id found in checkout session")
+        return {"status": "error", "message": "No subscription_id found"}
+        
     # Run Stripe subscription retrieval in a separate thread to avoid blocking the event loop
     loop = asyncio.get_running_loop()
     subscription = await loop.run_in_executor(None, stripe.Subscription.retrieve, subscription_id)
-    price_id = subscription.items.data[0].price.id
-    plan_id, interval = get_plan_interval_from_price_id(price_id)
     
-    result = await save_subscription_to_db(
-        user_id=user_id,
-        stripe_subscription_id=subscription_id,
-        stripe_customer_id=customer_id,
-        status=subscription.status,
-        current_period_start=subscription.current_period_start,
-        current_period_end=subscription.current_period_end,
-        cancel_at_period_end=subscription.cancel_at_period_end,
-        plan_id=plan_id,
-        interval=interval,
-        price_id=price_id,
-        included_requests=100,
-        used_requests=0,
-        subscription_item_id=None
-    )
+    # Handle metered price component if provided in metadata
+    metered_price_id = event_data.get("metadata", {}).get("metered_price_id")
+    if metered_price_id and metered_price_id.startswith("price_"):
+        try:
+            logger.info(f"Adding metered price component {metered_price_id} to subscription {subscription_id}")
+            
+            # Check if metered component already exists
+            metered_item_exists = False
+            for item in subscription.items.data:
+                if item.price.id == metered_price_id:
+                    metered_item_exists = True
+                    break
+            
+            # Only add if it doesn't exist
+            if not metered_item_exists:
+                # Update the subscription to add the metered component
+                await loop.run_in_executor(
+                    None,
+                    lambda: stripe.Subscription.modify(
+                        subscription_id,
+                        items=[
+                            # Keep existing items
+                            *[{"id": item.id} for item in subscription.items.data],
+                            # Add metered component
+                            {"price": metered_price_id}
+                        ],
+                        proration_behavior="none"
+                    )
+                )
+                # Re-fetch subscription with updated items
+                subscription = await loop.run_in_executor(None, stripe.Subscription.retrieve, subscription_id)
+                logger.info(f"Successfully added metered component to subscription {subscription_id}")
+        except Exception as e:
+            logger.error(f"Error adding metered component to subscription: {str(e)}")
+            # Continue with sync even if adding metered component fails
+    
+    # Use save_or_update_subscription for consistent data handling using price_config.py
+    result = await save_or_update_subscription(user_id, subscription.to_dict())
     
     if not result.get("success"):
         logger.warning(f"Failed to save subscription to Convex: {result.get('error')}")
         
-    logger.info(f"Checkout completed for user {user_id}, subscription {subscription_id}, plan {plan_id}")
+    logger.info(f"Checkout completed for user {user_id}, subscription {subscription_id}")
     return {"status": "success"}
 
 
@@ -70,7 +96,7 @@ async def handle_subscription_updated(event_data: Dict[str, Any]) -> Dict[str, A
         logger.error(f"No user found for subscription {subscription_id}")
         return {"status": "error", "message": "No user found for subscription"}
 
-    # Always perform a full update to Convex with all relevant fields
+    # Always perform a full update to Convex with all relevant fields using price_config.py
     result = await save_or_update_subscription(user_id, event_data)
 
     if not result.get("success"):
@@ -89,13 +115,12 @@ async def handle_subscription_deleted(event_data: Dict[str, Any]) -> Dict[str, A
         logger.error(f"No user found for subscription {subscription_id}")
         return {"status": "error", "message": "No user found for subscription"}
     
-    result = await update_subscription_in_db(
-        subscription_id=subscription_id,
-        data={
-            "status": "canceled",
-            "cancel_at_period_end": False
-        }
-    )
+    # Mark subscription as canceled and perform full sync using price_config.py
+    canceled_event_data = dict(event_data)
+    canceled_event_data["status"] = "canceled"
+    canceled_event_data["cancel_at_period_end"] = False
+    
+    result = await save_or_update_subscription(user_id, canceled_event_data)
     
     if not result.get("success"):
         logger.warning(f"Failed to update subscription in Convex: {result.get('error')}")
@@ -105,7 +130,7 @@ async def handle_subscription_deleted(event_data: Dict[str, Any]) -> Dict[str, A
 
 
 async def handle_invoice_payment_succeeded(event_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Handle invoice.payment_succeeded event"""
+    """Handle invoice.payment_succeeded and invoice.paid events"""
     subscription_id = event_data.subscription
     if not subscription_id:
         logger.info("Invoice payment succeeded but no subscription ID found")
@@ -116,19 +141,28 @@ async def handle_invoice_payment_succeeded(event_data: Dict[str, Any]) -> Dict[s
         logger.error(f"No user found for subscription {subscription_id}")
         return {"status": "error", "message": "No user found for subscription"}
     
-    result = await update_subscription_in_db(
-        subscription_id=subscription_id,
-        data={
-            "status": "active",
-            "last_payment_date": int(time.time())
-        }
-    )
-    
-    if not result.get("success"):
-        logger.warning(f"Failed to update subscription in Convex: {result.get('error')}")
+    try:
+        # Get the full subscription details from Stripe to ensure we have complete data
+        loop = asyncio.get_running_loop()
+        subscription = await loop.run_in_executor(None, stripe.Subscription.retrieve, subscription_id)
         
-    logger.info(f"Payment succeeded for user {user_id}, subscription {subscription_id}")
-    return {"status": "success"}
+        # Ensure the subscription status is set to active and perform full sync using price_config.py
+        subscription_data = subscription.to_dict()
+        subscription_data["status"] = "active"
+        subscription_data["last_payment_date"] = int(time.time())
+        
+        # Use save_or_update_subscription for complete synchronization with price_config
+        result = await save_or_update_subscription(user_id, subscription_data)
+        
+        if not result.get("success"):
+            logger.warning(f"Failed to sync subscription after payment: {result.get('error')}")
+            
+        logger.info(f"Payment succeeded and subscription synced for user {user_id}, subscription {subscription_id}")
+        return {"status": "success"}
+        
+    except Exception as e:
+        logger.error(f"Error syncing subscription after payment succeeded: {str(e)}")
+        return {"status": "error", "message": f"Error syncing subscription: {str(e)}"}
 
 
 async def handle_invoice_payment_failed(event_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -143,40 +177,42 @@ async def handle_invoice_payment_failed(event_data: Dict[str, Any]) -> Dict[str,
         logger.error(f"No user found for subscription {subscription_id}")
         return {"status": "error", "message": "No user found for subscription"}
     
-    result = await update_subscription_in_db(
-        subscription_id=subscription_id,
-        data={
-            "status": "past_due"
-        }
-    )
-    
-    if not result.get("success"):
-        logger.warning(f"Failed to update subscription in Convex: {result.get('error')}")
+    try:
+        # Get the full subscription details from Stripe
+        loop = asyncio.get_running_loop()
+        subscription = await loop.run_in_executor(None, stripe.Subscription.retrieve, subscription_id)
         
-    logger.info(f"Payment failed for user {user_id}, subscription {subscription_id}")
-    return {"status": "success"}
+        # Update the subscription status and perform full sync using price_config.py
+        subscription_data = subscription.to_dict()
+        subscription_data["status"] = "past_due"
+        
+        result = await save_or_update_subscription(user_id, subscription_data)
+        
+        if not result.get("success"):
+            logger.warning(f"Failed to sync subscription after payment failed: {result.get('error')}")
+            
+        logger.info(f"Payment failed and subscription synced for user {user_id}, subscription {subscription_id}")
+        return {"status": "success"}
+        
+    except Exception as e:
+        logger.error(f"Error syncing subscription after payment failed: {str(e)}")
+        return {"status": "error", "message": f"Error syncing subscription: {str(e)}"}
 
 
 async def handle_payment_method_attached(event_data: Dict[str, Any]) -> Dict[str, Any]:
     """Handle payment_method.attached event"""
-    # This event occurs when a customer adds a payment method
-    # We don't need to do anything special here, as the payment method is already attached in Stripe
     logger.info(f"Payment method {event_data.id} attached to customer {event_data.customer}")
     return {"status": "success"}
 
 
 async def handle_payment_method_detached(event_data: Dict[str, Any]) -> Dict[str, Any]:
     """Handle payment_method.detached event"""
-    # This event occurs when a customer removes a payment method
-    # We don't need to do anything special here, as the payment method is already detached in Stripe
     logger.info(f"Payment method {event_data.id} detached from customer {event_data.customer}")
     return {"status": "success"}
 
 
 async def handle_customer_updated(event_data: Dict[str, Any]) -> Dict[str, Any]:
     """Handle customer.updated event"""
-    # This event occurs when a customer's details are updated
-    # We should update our database with the new customer information
     customer_id = event_data.id
     metadata = event_data.metadata
     
@@ -203,8 +239,12 @@ async def handle_customer_updated(event_data: Dict[str, Any]) -> Dict[str, Any]:
     return {"status": "success"}
 
 
+# UNIFIED WEBHOOK EVENT ROUTER - This is the ONLY webhook handler that should be used
 async def handle_webhook_event(payload: bytes, signature_header: str, webhook_secret: str) -> dict:
-    """Main webhook event handler that routes events to specific handlers"""
+    """
+    SINGLE SOURCE OF TRUTH webhook event handler that routes events to specific handlers.
+    This replaces all other webhook handling functions.
+    """
     try:
         # Verify the webhook signature
         event = stripe.Webhook.construct_event(
@@ -226,7 +266,7 @@ async def handle_webhook_event(payload: bytes, signature_header: str, webhook_se
         elif event_type == "customer.subscription.deleted":
             return await handle_subscription_deleted(event_data)
             
-        elif event_type == "invoice.payment_succeeded":
+        elif event_type in ["invoice.payment_succeeded", "invoice.paid"]:
             return await handle_invoice_payment_succeeded(event_data)
             
         elif event_type == "invoice.payment_failed":
@@ -241,13 +281,70 @@ async def handle_webhook_event(payload: bytes, signature_header: str, webhook_se
         elif event_type == "customer.updated":
             return await handle_customer_updated(event_data)
             
+        # Additional checkout events
+        elif event_type == "checkout.session.async_payment_succeeded":
+            return await handle_checkout_session_completed(event_data)
+            
+        elif event_type == "checkout.session.async_payment_failed":
+            user_id = event_data.get("client_reference_id")
+            logger.info(f"Async payment failed for user {user_id}")
+            return {"status": "success", "message": "Async payment failure handled"}
+            
+        elif event_type == "payment_intent.succeeded":
+            customer_id = event_data.get("customer")
+            logger.info(f"Payment intent succeeded for customer {customer_id}")
+            return {"status": "success", "message": "Payment intent succeeded"}
+            
         else:
             # Log unhandled event types
             logger.info(f"Unhandled event type: {event_type}")
-            return {"status": "success"}
+            return {"status": "success", "message": f"Event {event_type} received but not processed"}
             
     except stripe.error.SignatureVerificationError as e:
         log_and_raise("Invalid webhook signature", exc=e)
     except Exception as e:
         logger.error(f"Error processing webhook: {str(e)}")
         log_and_raise("Error processing webhook", exc=e)
+
+
+# LEGACY FUNCTION FOR DICT-BASED EVENTS (used by subscription_service.py)
+async def handle_webhook_event_dict(event: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Handle webhook events that come as dictionary objects (from subscription_service.py).
+    This delegates to the specific handlers based on event type.
+    """
+    event_type = event.get("type")
+    event_data = event.get("data", {}).get("object", {})
+    
+    logger.info(f"Processing webhook event (dict): {event_type}")
+    
+    # Route to appropriate handler
+    if event_type == "checkout.session.completed":
+        return await handle_checkout_session_completed(event_data)
+    elif event_type == "customer.subscription.updated":
+        return await handle_subscription_updated(event_data)
+    elif event_type == "customer.subscription.deleted":
+        return await handle_subscription_deleted(event_data)
+    elif event_type in ["invoice.payment_succeeded", "invoice.paid"]:
+        return await handle_invoice_payment_succeeded(event_data)
+    elif event_type == "invoice.payment_failed":
+        return await handle_invoice_payment_failed(event_data)
+    elif event_type == "payment_method.attached":
+        return await handle_payment_method_attached(event_data)
+    elif event_type == "payment_method.detached":
+        return await handle_payment_method_detached(event_data)
+    elif event_type == "customer.updated":
+        return await handle_customer_updated(event_data)
+    elif event_type == "checkout.session.async_payment_succeeded":
+        return await handle_checkout_session_completed(event_data)
+    elif event_type == "checkout.session.async_payment_failed":
+        user_id = event_data.get("client_reference_id")
+        logger.info(f"Async payment failed for user {user_id}")
+        return {"status": "success", "message": "Async payment failure handled"}
+    elif event_type == "payment_intent.succeeded":
+        customer_id = event_data.get("customer")
+        logger.info(f"Payment intent succeeded for customer {customer_id}")
+        return {"status": "success", "message": "Payment intent succeeded"}
+    else:
+        logger.info(f"Unhandled event type: {event_type}")
+        return {"status": "success", "message": f"Event {event_type} received but not processed"}

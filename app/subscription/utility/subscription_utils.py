@@ -1,17 +1,17 @@
 """
 Common subscription utilities for Stripe integration.
+ALWAYS uses price_config.py as the source of truth - NO HARDCODED VALUES.
 """
 from typing import Dict, Any, Optional, Tuple
 import logging
 import stripe
-import time
 from fastapi import HTTPException
-from datetime import datetime
 
 from app.subscription.utility.stripe_utils import (
     extract_subscription_details,
     resolve_plan_details,
     get_included_requests,
+    get_default_plan_config,
     prepare_convex_update_data,
     validate_update_data,
     log_and_raise
@@ -75,7 +75,7 @@ async def prepare_subscription_data(
 ) -> Dict[str, Any]:
     """
     Prepare subscription data for database operations.
-    Always use the included_requests value from price_config.py for the resolved plan/interval.
+    Uses price_config.py as the source of truth for included_requests.
     """
     sub_details = extract_subscription_details(subscription_data)
 
@@ -83,23 +83,41 @@ async def prepare_subscription_data(
     if not flat_price_id:
         flat_price_id = sub_details['price_id']
 
-    # metered_price_id may not be in sub_details, so only use if provided
+    # Resolve plan_id and interval from price_id
     if not plan_id or not interval:
-        try:
-            plan_id, interval = await resolve_plan_details(flat_price_id)
-        except Exception as e:
-            logger.warning(f"[prepare_subscription_data] Failed to resolve plan details for price_id={flat_price_id}: {e}. Falling back to plan_id='basic', interval='monthly'.")
-            plan_id, interval = 'basic', 'monthly'
+        if flat_price_id:
+            try:
+                plan_id, interval = await resolve_plan_details(flat_price_id)
+                logger.info(f"Resolved plan_id: {plan_id}, interval: {interval} from price_id: {flat_price_id}")
+            except Exception as e:
+                logger.warning(f"Failed to resolve plan details for price_id={flat_price_id}: {e}")
+                # Use default plan from price_config.py instead of hardcoded fallback
+                try:
+                    plan_id, interval, _ = get_default_plan_config()
+                    logger.info(f"Using default plan: {plan_id}/{interval} from price_config")
+                except Exception as default_error:
+                    logger.error(f"Could not get default plan config: {default_error}")
+                    raise HTTPException(status_code=500, detail="Could not determine subscription plan - price_config.py may be invalid")
+        else:
+            logger.warning("No price_id available to resolve plan details")
+            # Use default plan from price_config.py
+            try:
+                plan_id, interval, _ = get_default_plan_config()
+                logger.info(f"Using default plan: {plan_id}/{interval} from price_config (no price_id)")
+            except Exception as default_error:
+                logger.error(f"Could not get default plan config: {default_error}")
+                raise HTTPException(status_code=500, detail="Could not determine subscription plan - price_config.py may be invalid")
 
-    # Always get included_requests from price_config.py for the resolved plan/interval
-    config_included_requests = get_included_requests(plan_id, interval)
-    # If the incoming subscription data has a different included_requests, log and overwrite
-    incoming_included_requests = subscription_data.get('included_requests') or subscription_data.get('includedRequests')
-    if incoming_included_requests is not None and incoming_included_requests != config_included_requests:
-        logger.warning(f"[prepare_subscription_data] Overriding incoming included_requests ({incoming_included_requests}) with config value ({config_included_requests}) for plan_id={plan_id}, interval={interval}")
-    included_requests = config_included_requests
-    logger.info(f"[prepare_subscription_data] Using included_requests={included_requests} for plan_id={plan_id}, interval={interval} (from price_config.py)")
-    logger.debug(f"[SYNC DEBUG] Will sync included_requests={included_requests} for user_id={sub_details.get('customer_id') or 'unknown'} plan_id={plan_id} interval={interval}")
+    # Get included_requests from price_config.py (never hardcoded)
+    try:
+        included_requests = get_included_requests(plan_id, interval)
+        logger.info(f"Using included_requests={included_requests} for plan_id={plan_id}, interval={interval} (from price_config.py)")
+    except Exception as e:
+        logger.error(f"Could not get included_requests for {plan_id}/{interval}: {e}")
+        raise HTTPException(status_code=500, detail=f"Invalid plan configuration: {plan_id}/{interval}")
+
+    # Log for debugging
+    logger.debug(f"[SYNC DEBUG] Will sync included_requests={included_requests} for plan_id={plan_id} interval={interval}")
 
     # Prepare data for Convex
     update_data = prepare_convex_update_data(
@@ -118,7 +136,7 @@ async def prepare_subscription_data(
     # After resolving plan_id and interval
     normalized_plan_id = f"{interval}_{plan_id}" if plan_id and interval else None
 
-    logger.debug(f"[prepare_subscription_data] flat_price_id={flat_price_id}, plan_id={plan_id}, interval={interval}, normalized_plan_id={normalized_plan_id}, sub_details={sub_details}")
+    logger.debug(f"[prepare_subscription_data] flat_price_id={flat_price_id}, plan_id={plan_id}, interval={interval}, normalized_plan_id={normalized_plan_id}")
     return {
         **update_data,
         'planId': normalized_plan_id,
@@ -136,7 +154,7 @@ async def save_or_update_subscription(
     metered_price_id: Optional[str] = None
 ) -> Dict[str, Any]:
     """
-    Save or update a subscription in the database.
+    Save or update a subscription in the database using price_config.py as the source of truth.
     
     Args:
         user_id: The user ID
@@ -148,23 +166,29 @@ async def save_or_update_subscription(
         Dict with operation result
     """
     try:
-        # Prepare subscription data
-        subscription_data = await prepare_subscription_data(
+        # Prepare subscription data using price_config.py
+        prepared_data = await prepare_subscription_data(
             subscription_data=subscription_data,
             flat_price_id=flat_price_id,
             metered_price_id=metered_price_id
         )
         
-        # Get plan and interval to determine included requests
-        plan_id = subscription_data.get('plan_id')
-        interval = subscription_data.get('interval')
-        
-        if plan_id and interval:
-            # Get the correct included requests for this plan and interval
-            included_requests = get_included_requests(plan_id, interval)
-            # Update the subscription data with the correct included_requests
-            subscription_data['included_requests'] = included_requests
-            logger.info(f"Set included_requests={included_requests} for plan={plan_id}, interval={interval}")
+        # Extract the required parameters for save_subscription_to_db
+        subscription_params = {
+            'user_id': user_id,
+            'stripe_subscription_id': prepared_data.get('stripeSubscriptionId'),
+            'stripe_customer_id': prepared_data.get('stripeCustomerId'),
+            'status': prepared_data.get('status'),
+            'current_period_start': prepared_data.get('currentPeriodStart'),
+            'current_period_end': prepared_data.get('currentPeriodEnd'),
+            'cancel_at_period_end': prepared_data.get('cancelAtPeriodEnd', False),
+            'plan_id': prepared_data.get('planId'),
+            'interval': prepared_data.get('interval'),
+            'price_id': prepared_data.get('priceId'),
+            'included_requests': prepared_data.get('included_requests'),
+            'used_requests': 0,  # Default for new/updated subscriptions
+            'subscription_item_id': prepared_data.get('subscription_item_id')
+        }
         
         # Get the existing subscription to check if we need to update or create
         existing_sub = await get_subscription_from_db(user_id=user_id)
@@ -174,15 +198,12 @@ async def save_or_update_subscription(
             logger.info(f"Updating existing subscription for user {user_id}")
             result = await update_subscription_in_db(
                 subscription_id=existing_sub['stripeSubscriptionId'],
-                data=subscription_data
+                data=prepared_data
             )
         else:
             # Create new subscription
             logger.info(f"Creating new subscription for user {user_id}")
-            result = await save_subscription_to_db(
-                user_id=user_id,
-                **subscription_data
-            )
+            result = await save_subscription_to_db(**subscription_params)
             
         if not result.get("success"):
             error_msg = result.get("error", "Unknown error")
