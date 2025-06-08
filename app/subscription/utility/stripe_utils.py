@@ -1,10 +1,10 @@
 """
 Utility functions for Stripe integration: error handling, plan/price validation, logging, etc.
 Production-ready: all imports, no missing references, robust error handling.
+ALWAYS uses price_config.py as the source of truth - NO HARDCODED VALUES.
 """
 import logging
 import stripe
-from datetime import datetime
 from app.subscription.utility.price_config import PRICE_CONFIG, get_price_info
 from fastapi import HTTPException
 from typing import Dict, Any, Optional, Tuple
@@ -59,28 +59,51 @@ def build_product_to_plan_mapping() -> Dict[str, str]:
 
 def get_included_requests(plan_id: str, interval: str) -> int:
     """
-    Get the included requests for a plan and interval.
+    Get the included requests for a plan and interval from PRICE_CONFIG.
+    NEVER uses hardcoded fallbacks - raises ValueError if plan/interval not found.
     
     Args:
         plan_id: The plan ID
         interval: The billing interval (month or year)
         
     Returns:
-        The number of included requests
+        The number of included requests from price_config.py
+        
+    Raises:
+        ValueError: If plan/interval combination not found in PRICE_CONFIG
     """
-    if not plan_id or not interval:
-        return 400  # Default fallback
+    if not plan_id:
+        raise ValueError("plan_id is required")
+    if not interval:
+        raise ValueError("interval is required")
     
     try:
         plan_info = get_price_info(plan_id, interval)
         included_requests = plan_info.get('included_requests')
+        if included_requests is None:
+            raise ValueError(f"No included_requests defined for {plan_id}/{interval} in price_config")
         logger.info(f"Using included_requests={included_requests} from price_config for {plan_id}/{interval}")
         return included_requests
-    except ValueError:
-        # Fallback to defaults if plan/interval combination not found
-        included_requests = 400 if plan_id == "basic" else 1000
-        logger.warning(f"Plan {plan_id}/{interval} not found in price_config, using default: {included_requests}")
-        return included_requests
+    except ValueError as e:
+        logger.error(f"Plan {plan_id}/{interval} not found in price_config: {e}")
+        raise
+
+def get_default_plan_config() -> Tuple[str, str, int]:
+    """
+    Get the default plan configuration from PRICE_CONFIG.
+    Returns the first plan found in the config.
+    
+    Returns:
+        Tuple of (plan_id, interval, included_requests)
+    """
+    for plan_id, intervals in PRICE_CONFIG.items():
+        for interval, config in intervals.items():
+            included_requests = config.get('included_requests')
+            if included_requests is not None:
+                logger.info(f"Using default plan: {plan_id}/{interval} with {included_requests} included_requests")
+                return plan_id, interval, included_requests
+    
+    raise ValueError("No valid plan configuration found in PRICE_CONFIG")
 
 def extract_subscription_details(subscription: Dict[str, Any]) -> Dict[str, Any]:
     """
@@ -102,7 +125,7 @@ def extract_subscription_details(subscription: Dict[str, Any]) -> Dict[str, Any]
         'cancel_at_period_end': subscription.get('cancel_at_period_end', False),
         'price_id': None,
         'plan_id': None,
-        'interval': 'month',  # Default
+        'interval': None,
         'subscription_item_id': None,
         'metadata': subscription.get('metadata', {})
     }
@@ -119,12 +142,9 @@ def extract_subscription_details(subscription: Dict[str, Any]) -> Dict[str, Any]
             result['current_period_end'] = item.get('current_period_end')
             logger.info(f"Using current_period_end from subscription item: {result['current_period_end']}")
     
-    # If still no current_period_end, use a fallback (1 month from now)
+    # If still no current_period_end, raise an error - don't use hardcoded fallbacks
     if not result['current_period_end']:
-        import time
-        # Default to 30 days from now
-        result['current_period_end'] = int(time.time()) + (30 * 24 * 60 * 60)
-        logger.warning(f"No current_period_end found, using fallback: {result['current_period_end']}")
+        raise ValueError("No current_period_end found in subscription and no fallback available")
         
     return result
 
@@ -138,7 +158,6 @@ async def resolve_plan_details(price_id: str) -> Tuple[str, str]:
         Tuple of (plan_id, interval)
     """
     if not price_id:
-        log_and_raise(f"Critical: resolve_plan_details called with no price_id.")
         raise HTTPException(status_code=400, detail="price_id is required")
 
     try:
@@ -155,21 +174,21 @@ async def resolve_plan_details(price_id: str) -> Tuple[str, str]:
             logger.warning(f"Stripe lookup_key '{stripe_lookup_key}' (from Price ID {price_id}) not found in PRICE_CONFIG. Falling back to local price_id mapping.")
         else:
             logger.warning(f"Stripe Price object {price_id} is missing a lookup_key. Falling back to local price_id mapping.")
+        
         # Fallback: use local mapping
         for plan, intervals in PRICE_CONFIG.items():
             for interval, info in intervals.items():
                 if info.get("flat_price_id") == price_id or info.get("metered_price_id") == price_id:
                     logger.info(f"Fallback: resolved plan_id: {plan}, interval: {interval} using price_id: {price_id}")
                     return plan, interval
+        
         # If still not found, raise
-        log_and_raise(f"Critical: Could not resolve plan/interval for price_id {price_id} via lookup_key or local mapping.")
-        raise HTTPException(status_code=500, detail=f"Could not resolve plan/interval for price_id {price_id}")
+        raise HTTPException(status_code=500, detail=f"Could not resolve plan/interval for price_id {price_id} - not found in PRICE_CONFIG")
+        
     except stripe.error.StripeError as e:
         log_and_raise(f"Stripe API error while resolving plan details for price {price_id}: {str(e)}", exc=e, status_code=e.http_status or 500)
-        raise HTTPException(status_code=500, detail=f"Stripe error for {price_id}")
     except Exception as e:
         log_and_raise(f"Unexpected error resolving plan details for price {price_id}: {str(e)}", exc=e, status_code=500)
-        raise HTTPException(status_code=500, detail=f"Unexpected error for {price_id}")
 
 def prepare_convex_update_data(subscription_details: Dict[str, Any], 
                               plan_id: str, 
