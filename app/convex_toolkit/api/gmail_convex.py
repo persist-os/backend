@@ -330,3 +330,55 @@ async def store_all_gmail_data(
         error_msg = f"Error storing Gmail full profile: {str(e)}"
         logger.error(error_msg)
         return format_api_response(False, error=error_msg)
+
+async def store_gmail_thread(
+    user_id: str,
+    email: str,
+    thread_id: str,
+    snippet: str = None,
+    historyId: str = None,
+    labelIds: list = None,
+    message_count: int = None,
+    messages: list = None,
+    threadData: dict = None,
+) -> Dict[str, Any]:
+    """
+    Store or update a single Gmail thread in Convex.
+    Args:
+        user_id (str): The user's ID in our system
+        email (str): The user's Gmail email address
+        thread_id (str): The Gmail thread ID
+        snippet (str, optional): Thread snippet
+        historyId (str, optional): Gmail history ID
+        labelIds (list, optional): List of label IDs
+        message_count (int, optional): Number of messages in the thread
+        messages (list, optional): List of messages in the thread
+        threadData (dict, optional): Full thread data
+    Returns:
+        Dict[str, Any]: Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+    if not email:
+        return format_api_response(False, error="Email is required")
+    path = f"/api/users/{user_id}/gmail/thread"
+    args = {
+        "email": email,
+        "threadId": thread_id,
+        "snippet": snippet,
+        "historyId": historyId,
+        "labelIds": labelIds,
+        "message_count": message_count,
+        "messages": messages,
+        "threadData": threadData,
+    }
+    try:
+        response = await call_convex_api(path, method="POST", args=args)
+        if not response or not isinstance(response, dict):
+            return format_api_response(False, error="No response or invalid response from Convex API")
+        if not response.get("success", True) and "error" not in response:
+            response["error"] = "Unknown error from Convex API"
+        return response
+    except Exception as e:
+        error_msg = f"Error storing Gmail thread: {str(e)}"
+        return format_api_response(False, error=error_msg)
