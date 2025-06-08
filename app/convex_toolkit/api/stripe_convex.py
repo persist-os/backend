@@ -171,34 +171,33 @@ async def save_subscription_to_db(
         if status not in valid_statuses:
             logger.warning(f"Invalid status: {status}. This may cause issues in the frontend.")
         
-        # Set appropriate price_id and metered_price_id based on normalized plan_id if not provided
-        if not price_id:
-            try:
-                plan_parts = plan_id.split('_', 1)
-                if len(plan_parts) != 2:
-                    raise ValueError(f"Invalid normalized plan_id: {plan_id}")
-                interval, plan = plan_parts
-                price_info = get_price_info(plan, interval)
+        # Parse plan_id to get plan and interval
+        try:
+            plan_parts = plan_id.split('_', 1)
+            if len(plan_parts) != 2:
+                raise ValueError(f"Invalid normalized plan_id: {plan_id}")
+            interval, plan = plan_parts
+            
+            # Get price info from config
+            price_info = get_price_info(plan, interval)
+            
+            # Set price_id if not provided
+            if not price_id:
                 price_id = price_info["flat_price_id"]
-                metered_price_id = price_info.get("metered_price_id")
                 logger.info(f"Using flat fee price ID for {normalized_plan}: {price_id}")
-                logger.info(f"Using metered price ID for {normalized_plan}: {metered_price_id}")
-            except ValueError as e:
-                logger.error(f"Invalid plan configuration: {e}")
-                return {"success": False, "error": f"Invalid plan configuration: {e}"}
-        else:
-            metered_price_id = None
-            try:
-                plan_parts = plan_id.split('_', 1)
-                if len(plan_parts) != 2:
-                    raise ValueError(f"Invalid normalized plan_id: {plan_id}")
-                interval, plan = plan_parts
-                price_info = get_price_info(plan, interval)
-                metered_price_id = price_info.get("metered_price_id")
-                logger.info(f"Found metered price ID from config: {metered_price_id}")
-            except ValueError as e:
-                logger.error(f"Invalid plan configuration for metered price: {e}")
-                return {"success": False, "error": f"Invalid plan configuration for metered price: {e}"}
+            
+            # Always get metered_price_id from config
+            metered_price_id = price_info.get("metered_price_id")
+            logger.info(f"Using metered price ID for {normalized_plan}: {metered_price_id}")
+            
+            # Always use included_requests from price config
+            if included_requests == 100:  # Only override if using default value
+                included_requests = price_info.get("included_requests", 1000)
+                logger.info(f"Using included_requests from price config: {included_requests}")
+                
+        except ValueError as e:
+            logger.error(f"Invalid plan configuration: {e}")
+            return {"success": False, "error": f"Invalid plan configuration: {e}"}
 
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/subscription"
         

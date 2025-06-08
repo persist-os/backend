@@ -22,7 +22,7 @@ from app.convex_toolkit.api.smart_note_convex import get_notes_by_user
 from app.convex_toolkit.api.youtube_analysis import get_youtube_analyses_by_user
 from app.convex_toolkit.api.persona_convex import get_persona_convex
 from app.convex_toolkit.api.chat_convex import get_user_conversations
-from app.convex_toolkit.api.users import save_insights
+from app.convex_toolkit.api.users import save_insights, get_ambient_data_bundle
 
 logger = logging.getLogger(__name__)
 
@@ -64,57 +64,21 @@ def create_agent(prompts: Dict[str, str], context: Dict[str, Any]) -> Agent:
 
 
 async def _get_user_data(user_id: str) -> Dict[str, Any]:
-    user_data = {"user_id": user_id, "sources_used": []}
-
-    async def safe_call(coro, key, extract_key=None):
-        try:
-            result = await coro
-            logger.debug(f"Raw fetch result for {key}: {json.dumps(result, default=str)[:1000]}")  # Log first 1000 chars
-            if extract_key:
-                if isinstance(result, dict) and result.get("success"):
-                    data = result.get(extract_key, [])
-                    # Limit to last 3 items if list
-                    if isinstance(data, list):
-                        data = data[-3:]
-                    user_data[key] = data
-                    user_data["sources_used"].append(key)
-                    logger.info(f"Fetched {len(user_data[key])} items for {key}.")
-                elif isinstance(result, list):
-                    data = result
-                    if isinstance(data, list):
-                        data = data[-3:]
-                    user_data[key] = data
-                    user_data["sources_used"].append(key)
-                    logger.info(f"Fetched {len(user_data[key])} items for {key}.")
-                else:
-                    user_data[key] = []
-                    logger.warning(f"No data found for {key}.")
-            else:
-                if isinstance(result, dict) and result.get("success"):
-                    # For persona, get active persona only
-                    personas = result.get(key, {})
-                    if isinstance(personas, list):
-                        active_personas = [p for p in personas if p.get('isActive')]
-                        user_data[key] = active_personas[0] if active_personas else (personas[-1] if personas else {})
-                    else:
-                        user_data[key] = personas
-                    user_data["sources_used"].append(key)
-                    logger.info(f"Fetched data for {key}.")
-                else:
-                    user_data[key] = {}
-                    logger.warning(f"No data found for {key}.")
-        except Exception as e:
-            logger.error(f"Error fetching {key} for user {user_id}: {str(e)}")
-            user_data[key] = [] if extract_key else {}
-
-    await safe_call(get_user_conversations(user_id=user_id, limit=20), "conversations", "conversations")
-    await safe_call(get_notes_by_user(user_id=user_id), "notes", "notes")
-    await safe_call(get_youtube_analyses_by_user(user_id=user_id), "youtube_analytics", "analyses")
-    await safe_call(get_persona_convex(user_id=user_id), "persona")
-
-    logger.debug(f"Final user_data dict for user {user_id}: {json.dumps(user_data, default=str)[:2000]}")
-
-    return user_data
+    """
+    Fetch all user context for Ambient Insights agent in one call using the ambient-data-bundle endpoint.
+    """
+    try:
+        result = await get_ambient_data_bundle(user_id)
+        if result.get("success") and "data" in result:
+            user_data = result["data"]
+            user_data["user_id"] = user_id
+            user_data["sources_used"] = list(user_data.keys())
+            return user_data
+        else:
+            raise Exception(result.get("error", "Failed to get user data bundle"))
+    except Exception as e:
+        logger.error(f"Error fetching ambient data bundle for user {user_id}: {str(e)}")
+        return {"user_id": user_id, "sources_used": [], "error": str(e)}
 
 
 async def generate_insights(request: AmbientInsightRequest) -> AmbientInsightsResponse:

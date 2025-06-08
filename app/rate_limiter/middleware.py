@@ -49,7 +49,8 @@ METERED_ROUTE_PREFIXES = [
     "/api/v1/instagram/analyze",           # Instagram analysis (AI)
     "/api/v1/youtube/analyze",             # YouTube analysis (AI)
     "/api/v1/youtube/refresh",             # YouTube refresh (AI, metered)
-    "/api/v1/gmail/analyze-inbox"          # Gmail inbox analysis (AI)
+    "/api/v1/gmail/analyze-inbox",         # Gmail inbox analysis (AI)
+    "/api/v1/ambient_insights/generate",   # Ambient insights generation (AI)
 ]
 
 def is_metered_route(path: str) -> bool:
@@ -130,9 +131,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         today_date = datetime.utcnow().strftime("%Y%m%d")
         rate_limit_key = f"{user_id}:{today_date}"
 
-        is_allowed, retry_after, remaining = await self.track_and_log_usage(
-            current_rate_limiter, user_id, rate_limit_key, request, meter_name, should_meter=should_meter
-        )
+        # First check rate limiting without tracking usage
+        is_allowed, retry_after, remaining = await current_rate_limiter.check_rate_limit(rate_limit_key, path)
 
         if not is_allowed:
             request_counters["blocked"] += 1
@@ -149,49 +149,43 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 }
             )
 
-        # Request allowed
+        # Request allowed, process it first
         request_counters["allowed"] += 1
         logger.debug(f"Rate limit allowed for user {user_id}, path: {method} {path}. Remaining: {remaining}")
+        
+        # Process the request and get the response
         response = await call_next(request)
+        
+        # Now that we have the response, track the usage with the status code
+        try:
+            await self.track_usage_after_response(
+                rate_limiter=current_rate_limiter,
+                user_id=user_id,
+                rate_limit_key=rate_limit_key,
+                request=request,
+                response=response,
+                meter_name=meter_name,
+                should_meter=should_meter
+            )
+        except Exception as e:
+            logger.error(f"Error tracking usage after response: {e}")
+            
+        # Update rate limit headers with remaining count
+        remaining_after_request = remaining - 1 if remaining > 0 else 0
         response.headers.update({
             "X-RateLimit-Limit": str(current_rate_limiter.requests_per_window),
-            "X-RateLimit-Remaining": str(remaining),
+            "X-RateLimit-Remaining": str(remaining_after_request),
             "X-RateLimit-Reset": str(int(time.time() + current_rate_limiter.window_minutes * 60))
         })
+        
         return response
 
     async def track_and_log_usage(self, rate_limiter, user_id, rate_limit_key, request, meter_name, should_meter: bool = False):
         """
-        Centralized usage tracker. Increments rate limit, logs usage to Convex, returns (is_allowed, retry_after, remaining).
-        Only reports usage to Stripe if should_meter is True.
+        Centralized usage tracker. Checks rate limits and returns (is_allowed, retry_after, remaining).
+        Note: Convex logging is handled in track_usage_after_response.
         """
-        is_allowed, retry_after, remaining = await rate_limiter.check_rate_limit(rate_limit_key, request.url.path)
-        if is_allowed:
-            try:
-                import httpx
-                from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
-                request_id = str(uuid.uuid4())
-                now = int(datetime.utcnow().timestamp())
-                async with httpx.AsyncClient() as client:
-                    result = await log_usage_event(
-                        user_id=user_id,
-                        timestamp=now,
-                        model=meter_name,
-                        status="success",
-                        qty=1,
-                        client=client,
-                        request_id=request_id
-                    )
-                    if not result.get("success", True):
-                        logger.error(f"Convex usage log failed: {result}")
-                # Only trigger Stripe usage reporting for metered routes
-                if should_meter:
-                    from app.subscription.usage.stripe_usage import report_usage
-                    import asyncio
-                    asyncio.create_task(report_usage(user_id, meter_name, 1))
-            except Exception as e:
-                logger.error(f"Usage logging error: {e}")
-        return is_allowed, retry_after, remaining
+        return await rate_limiter.check_rate_limit(rate_limit_key, request.url.path)
 
     def _is_public_path(self, path: str) -> bool:
         """Checks if the path is considered public (no auth/rate limiting needed)."""
@@ -256,45 +250,92 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 # Optionally reset counters here if reporting interval totals
                 # for key in request_counters: request_counters[key] = 0
             except Exception as e:
-                logger.error(f"Telemetry reporting error: {e}")
-                # Avoid tight loop on error
-                await asyncio.sleep(60)
+                logger.error(f"Error in telemetry reporter: {e}")
+
+    async def track_usage_after_response(self, rate_limiter, user_id, rate_limit_key, request, response, meter_name, should_meter=False):
+        """
+        Track usage after the response is available, so we can include the status code.
+        """
+        try:
+            import httpx
+            from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
+            
+            request_id = str(uuid.uuid4())
+            now = int(datetime.utcnow().timestamp())
+            
+            # Get client IP and user agent from request headers
+            client_ip = request.client.host if request.client else "0.0.0.0"
+            user_agent = request.headers.get("user-agent", "unknown")
+            
+            # Get the full URL and path
+            url = str(request.url)
+            path = request.url.path
+            method = request.method
+            
+            # Get response status code
+            status_code = response.status_code
+            
+            # Determine status based on status code
+            status = "success" if status_code < 400 else "error"
+            
+            # Log the usage event with all available context
+            async with httpx.AsyncClient() as client:
+                result = await log_usage_event(
+                    user_id=user_id,
+                    timestamp=now,
+                    model=meter_name,
+                    status=status,
+                    qty=1,
+                    client=client,
+                    request_id=request_id,
+                    endpoint=request.url.hostname,
+                    method=method,
+                    path=path,
+                    status_code=status_code,
+                    user_agent=user_agent,
+                    ip_address=client_ip
+                )
+                
+                if not result.get("success", True):
+                    logger.error(f"Convex usage log failed: {result}")
+                
+                # Report to Stripe for successful metered requests
+                if should_meter and status == "success":
+                    try:
+                        await report_usage(user_id, meter_name, 1)
+                    except Exception as e:
+                        logger.error(f"Error reporting usage to Stripe: {e}")
+                        
+                # Update rate limiter after successful usage tracking
+                await rate_limiter.increment_usage(rate_limit_key, path)
+            
+        except Exception as e:
+            logger.error(f"Error in track_usage_after_response: {e}")
+            raise
 
     async def _log_violation_to_redis(self, user_id: str, path: str, retry_after: int):
         """Logs rate limit violation details to Redis if available."""
-        # Use the globally stored Redis client
         if not _redis_client:
             logger.debug("Redis client not available, skipping violation logging to Redis.")
             return
 
+        violation_key = f"rate_limit:violations:{user_id}"
         violation_data = {
-            "user_id": user_id,
             "path": path,
-            "timestamp_utc": datetime.utcnow().isoformat(),
-            "retry_after_seconds": retry_after
+            "timestamp": int(time.time()),
+            "retry_after": retry_after
         }
-        log_key = "rate_limit_violations"
-        max_log_entries = 1000 # Keep the last 1000 violations
-
-        async def _store(redis_client):
-            try:
-                # LPUSH adds to the head, LTRIM keeps the newest entries
-                await redis_client.lpush(log_key, json.dumps(violation_data))
-                await redis_client.ltrim(log_key, 0, max_log_entries - 1)
-                logger.debug(f"Logged rate limit violation to Redis list '{log_key}' for user {user_id}")
-                return True
-            except Exception as e:
-                logger.warning(f"Error in Redis violation logging operation: {str(e)}")
-                return False
-
+        
         try:
-            # Use the retry utility with timeout for potential transient Redis issues
-            store_task = execute_with_retry(_store, _redis_client, max_retries=1)
-            await asyncio.wait_for(store_task, timeout=REDIS_SHORT_TIMEOUT)
-        except asyncio.TimeoutError:
-            logger.warning(f"Timeout logging rate limit violation to Redis for user {user_id}")
+            async with _redis_client.pipeline(transaction=True) as pipe:
+                pipe.rpush(violation_key, json.dumps(violation_data))
+                # Keep only the last 100 violations
+                pipe.ltrim(violation_key, -100, -1)
+                # Set expiration (1 week)
+                pipe.expire(violation_key, 7 * 24 * 3600)
+                await pipe.execute()
         except Exception as e:
-            logger.error(f"Failed to log rate limit violation to Redis for user {user_id}: {e}")
+            logger.error(f"Failed to log violation to Redis: {e}")
 
 # --- Unified usage tracking function ---
 from app.subscription.usage.stripe_usage import report_usage
@@ -302,13 +343,13 @@ from app.rate_limiter.batch_sync import batch_sync_worker
 
 async def track_usage(rate_limiter, user_id: str, route: str, meter_name: str = "api_requests"):
     """
-    Unified rate limit + billing tracker. Increments Redis, triggers Stripe usage (non-blocking), returns (is_allowed, retry_after, remaining).
+    Check rate limits in Redis.
     
     Args:
         rate_limiter: The rate limiter instance to use
         user_id: The ID of the user to track usage for
         route: The API route being accessed
-        meter_name: The name of the meter to track usage against (default: "api_requests")
+        meter_name: The name of the meter (kept for backward compatibility)
         
     Returns:
         Tuple[bool, int, int]: (is_allowed, retry_after_seconds, remaining_requests)
@@ -316,14 +357,8 @@ async def track_usage(rate_limiter, user_id: str, route: str, meter_name: str = 
     # Use the current date for daily rate limiting
     today_date = datetime.utcnow().strftime("%Y%m%d")
     rate_limit_key = f"{user_id}:{today_date}"
-    # 1. Check/increment rate limit in Redis
+    # Check/increment rate limit in Redis
     is_allowed, retry_after, remaining = await rate_limiter.check_rate_limit(rate_limit_key, route)
-    # 2. Fire-and-forget Stripe usage reporting if allowed
-    if is_allowed:
-        try:
-            asyncio.create_task(report_usage(user_id, meter_name, 1))
-        except Exception as e:
-            logger.error(f"Stripe usage reporting error (non-blocking): {e}")
     return is_allowed, retry_after, remaining
 
 

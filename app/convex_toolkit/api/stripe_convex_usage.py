@@ -5,7 +5,40 @@ from datetime import datetime
 
 logger = logging.getLogger("stripe_convex_usage")
 
-async def log_usage_event(user_id: str, timestamp: int, model: str, status: str, qty: int, client: httpx.AsyncClient = None, request_id: str = None) -> dict:
+async def log_usage_event(
+    user_id: str, 
+    timestamp: int, 
+    model: str, 
+    status: str, 
+    qty: int, 
+    client: httpx.AsyncClient = None, 
+    request_id: str = None,
+    # New optional parameters for better tracking
+    endpoint: str = None,
+    method: str = None,
+    path: str = None,
+    status_code: int = None,
+    user_agent: str = None,
+    ip_address: str = None,
+) -> dict:
+    """
+    Log a usage event with detailed tracking information.
+    
+    Args:
+        user_id: The ID of the user performing the action
+        timestamp: Unix timestamp of the event
+        model: The model/endpoint being used
+        status: Status of the request (e.g., 'success', 'error')
+        qty: Quantity of usage (e.g., number of tokens, requests)
+        client: Optional HTTP client (will create one if not provided)
+        request_id: Optional unique ID for tracing the request
+        endpoint: The API endpoint being called (e.g., 'api.openai.com')
+        method: HTTP method (e.g., 'GET', 'POST')
+        path: The path part of the URL (e.g., '/v1/chat/completions')
+        status_code: HTTP status code of the response
+        user_agent: The User-Agent header from the request
+        ip_address: The IP address of the client
+    """
     url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/usage/log"
     payload = {
         "userId": user_id,
@@ -13,9 +46,15 @@ async def log_usage_event(user_id: str, timestamp: int, model: str, status: str,
         "model": model,
         "status": status,
         "qty": qty,
+        # Include all additional tracking fields if provided
+        **({"endpoint": endpoint} if endpoint else {}),
+        **({"method": method} if method else {}),
+        **({"path": path} if path else {}),
+        **({"statusCode": status_code} if status_code is not None else {}),
+        **({"userAgent": user_agent} if user_agent else {}),
+        **({"ip": ip_address} if ip_address else {}),
+        **({"requestId": request_id} if request_id else {}),
     }
-    if request_id:
-        payload["request_id"] = request_id
     logger.debug(f"[log_usage_event] Sending payload to {url}: {payload}")
     close_client = False
     if client is None:
@@ -62,18 +101,47 @@ async def reset_usage_for_period(user_id: str, period_start: int, period_end: in
         logger.error(f"Error resetting usage for period: {e}")
         raise
 
-async def update_user_usage(user_id: str, qty: int, client: httpx.AsyncClient) -> dict:
+async def update_user_usage(
+    user_id: str, 
+    qty: int, 
+    client: httpx.AsyncClient,
+    # New optional parameters for better tracking
+    endpoint: str = None,
+    method: str = None,
+    path: str = None,
+    status_code: int = None,
+    user_agent: str = None,
+    ip_address: str = None,
+) -> dict:
     """
-    Update user's usage field in Convex. This must include userId and qty, and for compatibility with the /usage/log endpoint, also provide a valid timestamp, model, and status.
+    Update user's usage field in Convex with detailed tracking information.
+    
+    Args:
+        user_id: The ID of the user
+        qty: Quantity of usage to add
+        client: HTTP client for making the request
+        endpoint: The API endpoint being called
+        method: HTTP method used
+        path: The path part of the URL
+        status_code: HTTP status code of the response
+        user_agent: The User-Agent header from the request
+        ip_address: The IP address of the client
     """
     url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/usage/log"
     now = int(datetime.now().timestamp())
     payload = {
         "userId": user_id,
         "timestamp": now,
-        "model": "update",
-        "status": "update",
+        "model": "api_request",  # More descriptive default
+        "status": "success" if status_code and status_code < 400 else "error",
         "qty": qty,
+        # Include all additional tracking fields if provided
+        **({"endpoint": endpoint} if endpoint else {}),
+        **({"method": method} if method else {}),
+        **({"path": path} if path else {}),
+        **({"statusCode": status_code} if status_code is not None else {}),
+        **({"userAgent": user_agent} if user_agent else {}),
+        **({"ip": ip_address} if ip_address else {}),
     }
     logger.debug(f"[update_user_usage] Sending payload to {url}: {payload}")
     try:

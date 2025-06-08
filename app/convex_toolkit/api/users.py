@@ -71,4 +71,12 @@ async def save_insights(user_id: str, insights: List[Dict[str, str]]) -> Dict[st
     path = f"api/users/{user_id}/save_insights"
     return await call_convex_api(path, method="POST", args={"insights": insights})
 
+async def get_ambient_data_bundle(user_id: str) -> Dict[str, Any]:
+    """
+    Fetch the ambient data bundle for a user from the Convex backend.
+    This includes conversations, notes, YouTube analyses, persona, and ambient insights.
+    """
+    path = f"api/users/{user_id}/ambient-data-bundle"
+    return await call_convex_api(path, method="GET")
+
 
