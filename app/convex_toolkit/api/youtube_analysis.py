@@ -11,17 +11,25 @@ logger = logging.getLogger(__name__)
 
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
-async def get_youtube_analyses_by_user(user_id: str, limit: int = 5) -> List[Dict[str, Any]]:
+async def get_youtube_analyses_by_user(user_id: str, limit: int = 5) -> list:
     """
     Fetch the last N YouTube video analyses for a user from Convex.
     """
-    args = {"userId": user_id, "limit": limit}
-    response = await call_convex_api("youtubeVideos:getByUser", method="GET", args=args)
-    if not response.get("success"):
+    if not user_id:
         return []
-    videos = response.get("data", [])
-    # Extract the 'analysis' field from each video
-    return [video.get("analysis") for video in videos if video.get("analysis")] 
+    try:
+        path = f"api/users/{user_id}/youtube/video-analyses"
+        args = None
+        response = await call_convex_api(path, method="GET", args=args)
+        if response.get("success"):
+            data = response.get("data", [])
+            if limit and isinstance(data, list) and len(data) > limit:
+                data = data[:limit]
+            return data
+        else:
+            return []
+    except Exception as e:
+        return []
 
 
 async def store_video_analysis(
