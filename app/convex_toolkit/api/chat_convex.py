@@ -1,4 +1,4 @@
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 import asyncio
 import logging
 from .base import call_convex_api
@@ -98,3 +98,48 @@ async def add_message_to_conversation(
         import traceback
         traceback.print_exc()
         return {"success": False, "error": str(e)}
+
+
+async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> Dict[str, Any]:
+    """
+    Fetch conversations for a specific user from Convex.
+    
+    Args:
+        user_id (str): The ID of the user to fetch conversations for
+        limit (Optional[int]): Maximum number of conversations to return. If None, returns all.
+        
+    Returns:
+        Dict[str, Any]: A dictionary containing the conversation history or an error message
+    """
+    try:
+        logger.info(f"[get_user_conversations] Fetching conversations for user {user_id} with limit={limit}")
+        
+        # Prepare query parameters
+        path = f"api/users/{user_id}/conversations"
+        if limit is not None:
+            path += f"?limit={limit}"
+        
+        # Call the Convex API asynchronously
+        result = await call_convex_api(
+            path=path,
+            method="GET"
+        )
+        
+        logger.info(f"[get_user_conversations] Successfully fetched {len(result) if isinstance(result, list) else 0} conversations")
+        
+        if not result:
+            logger.warning(f"[get_user_conversations] No conversations found for user {user_id}")
+            return {"success": True, "conversations": []}
+            
+        if isinstance(result, dict) and result.get("error"):
+            logger.error(f"[get_user_conversations] Convex API error: {result.get('error')}")
+            return result
+            
+        return {"success": True, "conversations": result}
+        
+    except Exception as e:
+        error_msg = f"[get_user_conversations] Exception while fetching conversations: {str(e)}"
+        logger.error(error_msg)
+        import traceback
+        traceback.print_exc()
+        return {"success": False, "error": error_msg}
