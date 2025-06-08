@@ -22,6 +22,7 @@ from app.convex_toolkit.api.smart_note_convex import get_notes_by_user
 from app.convex_toolkit.api.youtube_analysis import get_youtube_analyses_by_user
 from app.convex_toolkit.api.persona_convex import get_persona_convex
 from app.convex_toolkit.api.chat_convex import get_user_conversations
+from app.convex_toolkit.api.users import save_insights
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +143,34 @@ async def generate_insights(request: AmbientInsightRequest) -> AmbientInsightsRe
         else:
             response_text = str(response)
 
-        return AmbientInsightsResponse.parse_raw(response_text)
+        response = AmbientInsightsResponse.parse_raw(response_text)
+        
+        # Save the insights to Convex
+        if response.insights:
+            try:
+                logger.debug(f"Preparing to save {len(response.insights)} insights for user {request.user_id}")
+                insights_data = [{
+                    "title": insight.title,
+                    "content": insight.content,
+                    "category": getattr(insight, 'category', 'auto_generated'),
+                    "recommendation": getattr(insight, 'recommendation', '')
+                } for insight in response.insights]
+                
+                logger.debug(f"Calling save_insights with data: {json.dumps(insights_data, indent=2)}")
+                
+                save_result = await save_insights(
+                    user_id=request.user_id,
+                    insights=insights_data
+                )
+                
+                logger.info(f"Successfully saved {len(insights_data)} insights for user {request.user_id}")
+                logger.debug(f"Save result: {json.dumps(save_result, indent=2) if save_result else 'No result'}")
+                
+            except Exception as save_error:
+                logger.error(f"Error saving insights to Convex: {str(save_error)}", exc_info=True)
+                # Don't fail the request if saving fails, just log the error
+
+        return response
 
     except Exception as e:
         logger.error(f"Error generating ambient insights: {str(e)}")
