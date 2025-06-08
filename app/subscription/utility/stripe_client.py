@@ -246,6 +246,8 @@ async def get_subscription_status(user_id: str):
                     raise
         
         # Always use price_config.py for quotas
+        # Get quotas and price based on the determined tier
+        # Determine plan and interval for price lookup
         plan_key = None
         interval_key = None
         if '_' in tier:
@@ -254,6 +256,10 @@ async def get_subscription_status(user_id: str):
             plan_key = tier
             interval_key = 'monthly'
         quotas = {}
+        
+        # Build quotas structure properly - quotas should be Dict[str, Dict[str, Any]]
+        quotas = {}
+        price = None
         try:
             price_info = PRICE_CONFIG.get(plan_key, {}).get(interval_key, {})
             included_requests = price_info.get('included_requests', 0)
@@ -261,8 +267,29 @@ async def get_subscription_status(user_id: str):
             if db_included_requests is not None and db_included_requests != included_requests:
                 logger.warning(f"[get_subscription_status] Overriding included_requests from DB ({db_included_requests}) with config value ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
             quotas = {"included_requests": included_requests}
+            if price_info:
+                included_requests = price_info.get('included_requests', 0)
+                overage_rate = price_info.get('overage_rate', 0)
+                # Structure quotas as nested dictionaries as expected by the model
+                quotas = {
+                    "api_requests": {
+                        "included": included_requests,
+                        "overage_rate": overage_rate,
+                        "currency": price_info.get('currency', 'usd')
+                    }
+                }
+                price = price_info.get('flat_fee')
         except Exception:
             quotas = {"included_requests": 0}
+            # Fallback quotas structure
+            quotas = {
+                "api_requests": {
+                    "included": 100,
+                    "overage_rate": 0.025,
+                    "currency": "usd"
+                }
+            }
+            price = None
 
         return {
             "user_id": user_id,
@@ -277,6 +304,14 @@ async def get_subscription_status(user_id: str):
         }
     except Exception as e:
         logger.error(f"Error getting subscription status: {str(e)}")
+        # Build fallback quotas structure properly
+        fallback_quotas = {
+            "api_requests": {
+                "included": 100,
+                "overage_rate": 0.025,
+                "currency": "usd"
+            }
+        }
         return {
             "user_id": user_id,
             "status": "inactive",
@@ -285,7 +320,7 @@ async def get_subscription_status(user_id: str):
             "plan_name": "Basic Monthly",
             "current_period_end": None,
             "cancel_at_period_end": False,
-            "quotas": PRICE_CONFIG.get("monthly_basic", {}).get("quotas", {}),
+            "quotas": fallback_quotas,
             "price": None
         }
 

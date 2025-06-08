@@ -306,8 +306,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     except Exception as e:
                         logger.error(f"Error reporting usage to Stripe: {e}")
                         
-                # Update rate limiter after successful usage tracking
-                await rate_limiter.increment_usage(rate_limit_key, path)
+                # Note: Rate limiting usage is already tracked in check_rate_limit call above
+                # No need to increment again here as it would double-count the usage
             
         except Exception as e:
             logger.error(f"Error in track_usage_after_response: {e}")
