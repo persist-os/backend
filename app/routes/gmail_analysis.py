@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Body
 from pydantic import BaseModel, Field
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from app.agents.gmail_agent import create_gmail_agent, load_gmail_prompts, InboxAnalysis
 from app.gmail_toolkit.core import GmailToolkit
 from app.convex_toolkit.api.gmail_convex import store_gmail_thread
@@ -30,12 +30,12 @@ class InboxAnalysisRequest(BaseModel):
 class GmailAnalyzeRequest(BaseModel):
     user_id: str = Field(..., description="The ID of the user")
     thread_id: str = Field(..., description="The Gmail thread ID to analyze")
-    email_id: str = Field(None, description="The Gmail message ID to analyze (optional)")
+    email_id: Optional[str] = Field(None, description="The Gmail message ID to analyze (optional)")
 
 class GmailRefreshRequest(BaseModel):
     user_id: str = Field(..., description="The ID of the user")
     thread_id: str = Field(..., description="The Gmail thread ID to refresh")
-    email_id: str = Field(..., description="The Gmail message ID to refresh (optional)")
+    email_id: Optional[str] = Field(None, description="The Gmail message ID to refresh (optional)")
 
 @router.post("/analyze-inbox", response_model=InboxAnalysis)
 async def analyze_inbox(request: InboxAnalysisRequest = Body(...)):
