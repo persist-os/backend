@@ -1,6 +1,7 @@
 """
 Stripe service orchestrator for HeyContent backend.
 Delegates all logic to focused modules for customer, subscription, webhook, and utility logic.
+ALWAYS uses price_config.py as the source of truth - NO HARDCODED VALUES.
 """
 from datetime import datetime
 from typing import Optional
@@ -12,14 +13,13 @@ import asyncio
 from app.subscription.utility.price_config import PRICE_CONFIG
 from app.convex_toolkit.api.stripe_convex import (
     get_subscription_from_db,
-    update_subscription_in_db,
-    get_subscription_item_id,
+    save_subscription_to_db,
     get_customer_id_from_db,
-    save_subscription_to_db
+    update_subscription_in_db
 )
 
 # Import from stripe_customers
-from app.subscription.customers.stripe_customers import get_or_create_customer, attach_and_set_default_payment_method
+from app.subscription.customers.stripe_customers import get_or_create_customer
 
 # Import from stripe_subscriptions
 from app.subscription.stripe_subscriptions import (
@@ -36,22 +36,10 @@ from app.subscription.usage.stripe_usage import (
 )
 
 # Import from stripe_payments
-from app.subscription.payments.stripe_payments import (
-    create_checkout_session,
-    handle_payment_webhook as handle_webhook_event
-)
-
-# Import from stripe_webhooks
-from app.subscription.webhooks.stripe_webhooks import handle_webhook_event as handle_webhook_event_direct
-
-# Import from convex
-from app.convex_toolkit.api.stripe_convex import get_subscription_from_db, update_subscription_in_db
-
-# Import config
-from app.subscription.utility.price_config import PRICE_CONFIG
+from app.subscription.payments.stripe_payments import create_checkout_session
 
 # Import from stripe_utils
-from app.subscription.utility.stripe_utils import extract_subscription_details
+from app.subscription.utility.stripe_utils import extract_subscription_details, get_included_requests, get_default_plan_config
 
 logger = logging.getLogger("stripe_client")
 
@@ -69,19 +57,30 @@ async def create_customer(user_id: str, email: str):
 
 async def get_subscription_status(user_id: str):
     """
-    Get current subscription status and quotas for a user.
+    Get current subscription status and quotas for a user using price_config.py as the source of truth.
     Implements a robust retrieval strategy:
     1. Try to get subscription from Convex DB
     2. If the subscription ID is invalid, try to find active subscriptions for the customer directly
     3. Fall back to Stripe direct lookup if Convex fails
+    4. All quota/plan information comes from price_config.py
     """
     status = "inactive"
-    tier = "monthly_basic"
+    tier = None
     current_period_end = None
     cancel_at_period_end = False
     stripe_customer_id = None
-    plan_name = "Basic Monthly"
+    plan_name = None
     is_subscribed = False
+    
+    # Get default plan configuration from price_config.py
+    try:
+        default_plan_id, default_interval, default_included_requests = get_default_plan_config()
+        default_tier = f"{default_interval}_{default_plan_id}"
+        default_plan_name = f"{default_plan_id.capitalize()} {default_interval.capitalize()}"
+        logger.info(f"Using default plan configuration: {default_tier} with {default_included_requests} requests")
+    except Exception as e:
+        logger.error(f"Could not get default plan configuration: {e}")
+        raise Exception("Invalid price_config.py - no valid plans found")
     
     try:
         # First try to get subscription data from Convex
@@ -111,7 +110,7 @@ async def get_subscription_status(user_id: str):
                     current_period_end = datetime.fromtimestamp(details["current_period_end"]) if details["current_period_end"] else None
                     cancel_at_period_end = details["cancel_at_period_end"]
 
-                    # --- DETERMINISTIC PLAN MAPPING ---
+                    # --- DETERMINISTIC PLAN MAPPING using price_config.py ---
                     price_id = details["price_id"]
                     logger.info(f"[get_subscription_status] Stripe price_id: {price_id}")
                     from app.subscription.utility.stripe_utils import resolve_plan_details
@@ -124,6 +123,13 @@ async def get_subscription_status(user_id: str):
                     tier = f"{interval}_{plan_id}"
                     plan_name = f"{plan_id.capitalize()} {interval.capitalize()}"
 
+                    # Get the correct included_requests from price_config
+                    try:
+                        included_requests = get_included_requests(plan_id, interval)
+                    except Exception as e:
+                        logger.warning(f"Could not get included_requests for {plan_id}/{interval}, using default: {e}")
+                        included_requests = default_included_requests
+                    
                     # Update Convex with the latest subscription data
                     await save_subscription_to_db(
                         user_id=user_id,
@@ -136,7 +142,7 @@ async def get_subscription_status(user_id: str):
                         plan_id=tier,
                         interval=interval,
                         price_id=None,
-                        included_requests=100,
+                        included_requests=included_requests,
                         used_requests=0,
                         subscription_item_id=None
                     )
@@ -168,6 +174,14 @@ async def get_subscription_status(user_id: str):
                                     raise Exception("No subscription items found for fallback subscription.")
                                 current_period_end = datetime.fromtimestamp(subscription.current_period_end)
                                 cancel_at_period_end = subscription.cancel_at_period_end
+                                
+                                # Get the correct included_requests from price_config
+                                try:
+                                    included_requests = get_included_requests(plan_id, interval)
+                                except Exception as e:
+                                    logger.warning(f"Could not get included_requests for {plan_id}/{interval}, using default: {e}")
+                                    included_requests = default_included_requests
+                                
                                 await save_subscription_to_db(
                                     user_id=user_id,
                                     stripe_subscription_id=subscription.id,
@@ -179,7 +193,7 @@ async def get_subscription_status(user_id: str):
                                     plan_id=tier,
                                     interval=interval,
                                     price_id=None,
-                                    included_requests=100,
+                                    included_requests=included_requests,
                                     used_requests=0,
                                     subscription_item_id=None
                                 )
@@ -216,6 +230,14 @@ async def get_subscription_status(user_id: str):
                                         raise Exception("No subscription items found for fallback2 subscription.")
                                     current_period_end = datetime.fromtimestamp(subscription.current_period_end)
                                     cancel_at_period_end = subscription.cancel_at_period_end
+                                    
+                                    # Get the correct included_requests from price_config
+                                    try:
+                                        included_requests = get_included_requests(plan_id, interval)
+                                    except Exception as e:
+                                        logger.warning(f"Could not get included_requests for {plan_id}/{interval}, using default: {e}")
+                                        included_requests = default_included_requests
+                                    
                                     await save_subscription_to_db(
                                         user_id=user_id,
                                         stripe_subscription_id=subscription.id,
@@ -227,7 +249,7 @@ async def get_subscription_status(user_id: str):
                                         plan_id=tier,
                                         interval=interval,
                                         price_id=None,
-                                        included_requests=100,
+                                        included_requests=included_requests,
                                         used_requests=0,
                                         subscription_item_id=None
                                     )
@@ -245,60 +267,63 @@ async def get_subscription_status(user_id: str):
                     logger.error(f"Error retrieving subscription from Stripe: {str(e)}")
                     raise
         
-        # Get quotas and price based on the determined tier
-        # Determine plan and interval for price lookup
+        # Set final tier and plan_name if not already set
+        if not tier:
+            tier = default_tier
+            plan_name = default_plan_name
+        
+        # Get quotas and price based on the determined tier using price_config.py
         plan_key = None
         interval_key = None
         if '_' in tier:
             interval_key, plan_key = tier.split('_', 1)
         else:
             plan_key = tier
-            interval_key = 'monthly'
+            interval_key = default_interval
         
-        # Build quotas structure properly - quotas should be Dict[str, Dict[str, Any]]
+        # Build quotas structure from price_config.py - no hardcoded values
         quotas = {}
         price = None
         try:
             price_info = PRICE_CONFIG.get(plan_key, {}).get(interval_key, {})
             if price_info:
-                included_requests = price_info.get('included_requests', 0)
-                overage_rate = price_info.get('overage_rate', 0)
-                
-                # Check if DB has different included_requests value and log warning
-                if subscription_data:
-                    db_included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
-                    if db_included_requests is not None and db_included_requests != included_requests:
-                        logger.warning(f"[get_subscription_status] DB included_requests ({db_included_requests}) differs from config ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
+                included_requests = price_info.get('included_requests')
+                overage_rate = price_info.get('overage_rate')
+                currency = price_info.get('currency', 'usd')
                 
                 # Structure quotas as nested dictionaries as expected by the Pydantic model
                 quotas = {
                     "api_requests": {
                         "included": included_requests,
                         "overage_rate": overage_rate,
-                        "currency": price_info.get('currency', 'usd')
+                        "currency": currency
                     }
                 }
                 price = price_info.get('flat_fee')
             else:
-                # No price info found, use fallback
+                logger.warning(f"No price info found for plan_key={plan_key}, interval_key={interval_key}, using default")
+                # Use default plan config from price_config.py
+                default_price_info = PRICE_CONFIG.get(default_plan_id, {}).get(default_interval, {})
                 quotas = {
                     "api_requests": {
-                        "included": 100,
-                        "overage_rate": 0.025,
-                        "currency": "usd"
+                        "included": default_price_info.get('included_requests', default_included_requests),
+                        "overage_rate": default_price_info.get('overage_rate', 0.025),
+                        "currency": default_price_info.get('currency', 'usd')
                     }
                 }
+                price = default_price_info.get('flat_fee')
         except Exception as e:
             logger.error(f"Error building quotas structure: {str(e)}")
-            # Fallback quotas structure
+            # Use default plan config from price_config.py
+            default_price_info = PRICE_CONFIG.get(default_plan_id, {}).get(default_interval, {})
             quotas = {
                 "api_requests": {
-                    "included": 100,
-                    "overage_rate": 0.025,
-                    "currency": "usd"
+                    "included": default_price_info.get('included_requests', default_included_requests),
+                    "overage_rate": default_price_info.get('overage_rate', 0.025),
+                    "currency": default_price_info.get('currency', 'usd')
                 }
             }
-            price = None
+            price = default_price_info.get('flat_fee')
 
         return {
             "user_id": user_id,
@@ -313,20 +338,38 @@ async def get_subscription_status(user_id: str):
         }
     except Exception as e:
         logger.error(f"Error getting subscription status: {str(e)}")
-        # Build fallback quotas structure properly
-        fallback_quotas = {
-            "api_requests": {
-                "included": 100,
-                "overage_rate": 0.025,
-                "currency": "usd"
+        # Build fallback quotas using default plan from price_config.py
+        try:
+            default_plan_id, default_interval, default_included_requests = get_default_plan_config()
+            default_price_info = PRICE_CONFIG.get(default_plan_id, {}).get(default_interval, {})
+            fallback_quotas = {
+                "api_requests": {
+                    "included": default_price_info.get('included_requests', default_included_requests),
+                    "overage_rate": default_price_info.get('overage_rate', 0.025),
+                    "currency": default_price_info.get('currency', 'usd')
+                }
             }
-        }
+            fallback_tier = f"{default_interval}_{default_plan_id}"
+            fallback_plan_name = f"{default_plan_id.capitalize()} {default_interval.capitalize()}"
+        except Exception as config_error:
+            logger.error(f"Could not get fallback config: {config_error}")
+            # Absolute fallback if price_config.py is completely broken
+            fallback_quotas = {
+                "api_requests": {
+                    "included": 0,
+                    "overage_rate": 0,
+                    "currency": "usd"
+                }
+            }
+            fallback_tier = "unknown"
+            fallback_plan_name = "Unknown Plan"
+        
         return {
             "user_id": user_id,
             "status": "inactive",
             "is_subscribed": False,
-            "plan_type": "monthly_basic",
-            "plan_name": "Basic Monthly",
+            "plan_type": fallback_tier,
+            "plan_name": fallback_plan_name,
             "current_period_end": None,
             "cancel_at_period_end": False,
             "quotas": fallback_quotas,
@@ -392,47 +435,3 @@ async def _update_subscription_id_in_convex(user_id: str, subscription_id: str) 
         return False
 
 
-def _map_price_id_to_tier(price_id: str) -> tuple:
-    """
-    Map a Stripe price ID to a subscription tier and plan name using PRICE_CONFIG only.
-    Args:
-        price_id: The Stripe price ID
-    Returns:
-        Tuple of (subscription_tier, plan_name), or (None, None) if not found
-    """
-    for plan, intervals in PRICE_CONFIG.items():
-        for interval, info in intervals.items():
-            if info.get("flat_price_id") == price_id:
-                tier = f"{interval}_{plan}"
-                plan_name = f"{plan.capitalize()} {interval.capitalize()}"
-                return tier, plan_name
-            if info.get("metered_price_id") == price_id:
-                tier = f"{interval}_{plan}"
-                plan_name = f"{plan.capitalize()} {interval.capitalize()} (Metered)"
-                return tier, plan_name
-    logger.error(f"Unknown price_id: {price_id} (not found in PRICE_CONFIG)")
-    return None, None
-
-
-def get_normalized_plan_id_from_price_id(price_id: str) -> str:
-    """
-    Deterministically resolve normalized plan_id (e.g., 'monthly_pro') from a Stripe price_id using PRICE_CONFIG only.
-    Raises ValueError if not found.
-    """
-    for plan, intervals in PRICE_CONFIG.items():
-        for interval, info in intervals.items():
-            if info.get("flat_price_id") == price_id or info.get("metered_price_id") == price_id:
-                return f"{interval}_{plan}"
-    raise ValueError(f"Unknown price_id: {price_id} (not found in PRICE_CONFIG)")
-
-
-def get_normalized_plan_id_from_lookup_key(lookup_key: str) -> str:
-    """
-    Deterministically resolve normalized plan_id (e.g., 'monthly_pro') from a Stripe lookup_key using PRICE_CONFIG only.
-    Raises ValueError if not found.
-    """
-    for plan, intervals in PRICE_CONFIG.items():
-        for interval, info in intervals.items():
-            if info.get("lookup_key") == lookup_key:
-                return f"{interval}_{plan}"
-    raise ValueError(f"Unknown lookup_key: {lookup_key} (not found in PRICE_CONFIG)")

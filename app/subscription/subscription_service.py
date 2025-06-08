@@ -4,8 +4,7 @@ This module provides a clean interface for the endpoints to use.
 """
 import logging
 import stripe
-from datetime import datetime
-from typing import Dict, Any, Optional, List, Union
+from typing import Dict, Any, Optional
 from app.config import FRONTEND_URL
 
 # Import utility functions
@@ -15,17 +14,13 @@ from app.subscription.utility.stripe_utils import log_and_raise, validate_plan_a
 from app.subscription.customers.stripe_customers import get_or_create_customer as create_stripe_customer
 
 # Payment operations
-from starlette.concurrency import run_in_threadpool
-from app.subscription.payments.stripe_payments import create_checkout_session
+from app.subscription.payments.stripe_payments import create_checkout_session as stripe_create_checkout_session
 
 # Import from stripe_subscriptions
 from app.subscription.stripe_subscriptions import (
     create_subscription as create_stripe_subscription,
     cancel_subscription as cancel_stripe_subscription,
-    update_payment_method as update_stripe_payment_method,
-    handle_subscription_updated,
-    handle_subscription_deleted,
-    sync_subscription_to_convex
+    update_payment_method as update_stripe_payment_method
 )
 
 # Import from stripe_usage
@@ -35,11 +30,18 @@ from app.subscription.usage.stripe_usage import (
     check_rate_limit as check_stripe_rate_limit
 )
 
-# Import from stripe_payments
-from app.subscription.payments.stripe_payments import (
-    handle_payment_webhook as handle_stripe_payment_webhook
+# Import from stripe_webhooks - unified webhook handler
+from app.subscription.webhooks.stripe_webhooks import handle_webhook_event_dict
+
+# Import Convex utilities
+from app.convex_toolkit.api.stripe_convex import get_async_client, get_subscription_from_db
+from app.convex_toolkit.api.stripe_convex_usage import (
+    get_last_reported_overage, 
+    set_last_reported_overage, 
+    get_usage_summary as convex_get_usage_summary
 )
-from app.convex_toolkit.api.stripe_convex import get_customer_id_from_db, get_async_client
+from app.subscription.utility.price_config import get_price_info
+import time
 
 # Import from stripe_client
 from app.subscription.utility.stripe_client import get_subscription_status as get_stripe_subscription_status
@@ -229,14 +231,14 @@ async def create_checkout_session(
     Service wrapper to create a checkout session for a user using the Stripe payments module.
     """
     try:
-        from app.subscription.payments.stripe_payments import create_checkout_session as stripe_create_checkout_session
         return await stripe_create_checkout_session(user_id, email, name, plan_id, return_url=return_url)
     except Exception as e:
         log_and_raise(f"Failed to create checkout session for user {user_id}", exc=e)
 
 async def handle_webhook_event(event: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Handle a Stripe webhook event.
+    UNIFIED webhook event handler that delegates to the streamlined stripe_webhooks.py handlers.
+    This is the SINGLE ENTRY POINT for all webhook events - uses price_config.py as source of truth.
     
     Args:
         event: The Stripe webhook event
@@ -246,63 +248,15 @@ async def handle_webhook_event(event: Dict[str, Any]) -> Dict[str, Any]:
     """
     try:
         event_type = event.get("type")
-        event_data = event.get("data", {}).get("object", {})
-        
-        logger.info(f"Received webhook event: {event_type}")
+        logger.info(f"[subscription_service] Received webhook event: {event_type}")
         logger.debug(f"Event ID: {event.get('id')}, API Version: {event.get('api_version')}")
         
-        # Log specific subscription data for debugging
-        if event_type.startswith("customer.subscription."):
-            subscription_id = event_data.get("id")
-            customer_id = event_data.get("customer")
-            status = event_data.get("status")
-            logger.info(f"Subscription event details - ID: {subscription_id}, Customer: {customer_id}, Status: {status}")
+        # Delegate to the unified webhook handler which uses price_config.py as source of truth
+        result = await handle_webhook_event_dict(event)
         
-        # Handle payment-related events
-        if event_type.startswith(("checkout.", "invoice.", "payment_intent.")):
-            logger.info(f"Handling payment event: {event_type}")
-            return await handle_stripe_payment_webhook(event)
+        logger.info(f"[subscription_service] Webhook event {event_type} processed with result: {result}")
+        return result
         
-        # Handle subscription-related events
-        elif event_type.startswith("customer.subscription."):
-            subscription_id = event_data.get("id")
-            if not subscription_id:
-                logger.error("No subscription ID found in event data")
-                return {"success": False, "error": "No subscription ID in event"}
-            
-            logger.info(f"Processing subscription event {event_type} for subscription {subscription_id}")
-            
-            # Handle specific subscription events
-            if event_type == "customer.subscription.created" or event_type == "customer.subscription.updated":
-                # Sync subscription data to Convex
-                logger.info(f"Syncing subscription {subscription_id} to Convex")
-                result = await handle_subscription_updated(subscription_id, event["data"]["object"])
-                logger.info(f"Sync result: {result}")
-                return {"success": True, "message": f"Subscription {event_type} processed", "data": result}
-                
-            elif event_type == "customer.subscription.deleted":
-                # Update subscription status to canceled in Convex
-                logger.info(f"Handling deleted subscription {subscription_id}")
-                result = await handle_subscription_deleted(subscription_id)
-                logger.info(f"Delete result: {result}")
-                return {"success": True, "message": "Subscription deleted processed", "data": result}
-        
-        # Handle successful payment events that should update subscription status
-        elif event_type == "invoice.payment_succeeded":
-            # Get subscription ID from the invoice
-            subscription_id = event_data.get("subscription")
-            if subscription_id:
-                logger.info(f"Payment succeeded for subscription {subscription_id}, syncing to Convex")
-                # Sync subscription data to Convex to ensure it's up to date
-                result = await sync_subscription_to_convex(subscription_id)
-                logger.info(f"Sync result after payment: {result}")
-                return {"success": True, "message": "Payment succeeded, subscription synced", "data": result}
-            else:
-                logger.info("Payment succeeded but no subscription ID found in the invoice")
-        
-        # Handle other events
-        logger.info(f"Event {event_type} received but not processed")
-        return {"success": True, "message": f"Event {event_type} received but not processed"}
     except Exception as e:
         logger.error(f"Failed to handle webhook event {event.get('type')}: {str(e)}")
         log_and_raise(f"Failed to handle webhook event: {event.get('type')}", exc=e)
@@ -318,23 +272,21 @@ async def report_usage(
 ) -> Dict[str, Any]:
     """
     Report usage for a user's subscription.
-    - Only calls report_stripe_usage if overage, flag, and delta conditions are met.
+    - Only calls report_stripe_usage if overage delta > 0.
     """
     try:
-        from app.convex_toolkit.api.stripe_convex_usage import get_last_reported_overage, set_last_reported_overage, get_usage_summary as convex_get_usage_summary
-        from app.convex_toolkit.api.stripe_convex import get_subscription_from_db
-        from app.subscription.utility.price_config import get_price_info
-        from fastapi import HTTPException
-        import time
         # Usage logging is now handled by middleware; do not log usage here
         now = timestamp or int(time.time())
+        
         # Get subscription data
         subscription_data = await get_subscription_from_db(user_id)
         if not subscription_data:
             return {"success": False, "error": "No subscription found for this user"}
+        
         # Always use price_config.py for included_requests
         plan_id = subscription_data.get("planId") or subscription_data.get("plan")
         interval = subscription_data.get("interval") or "monthly"
+        
         if plan_id and interval:
             if plan_id.startswith("monthly_"):
                 plan_key = plan_id.replace("monthly_", "")
@@ -345,22 +297,27 @@ async def report_usage(
             else:
                 plan_key = plan_id
                 interval_key = interval
+            
             plan_info = get_price_info(plan_key, interval_key)
             included_requests = plan_info["included_requests"]
+            
             db_included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
             if db_included_requests is not None and db_included_requests != included_requests:
                 logger.warning(f"[report_usage] Overriding included_requests from DB ({db_included_requests}) with config value ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
         else:
             included_requests = 0
+        
         client = get_async_client()
+        
         # Fetch usage summary from Convex
         usage_summary = await convex_get_usage_summary(user_id, client)
         usage = usage_summary.get("total", 0)
         overage = max(0, usage - included_requests)
         last_reported = await get_last_reported_overage(user_id, meter_name, client)
         delta = overage - (last_reported or 0)
-        # Only call Stripe if all conditions are met
-        if usage_based_billing_enabled and delta > 0:
+        
+        # Only call Stripe if there's an overage delta
+        if delta > 0:
             result = await report_stripe_usage(user_id, meter_name, delta, timestamp)
             if result.get("success"):
                 await set_last_reported_overage(user_id, meter_name, overage, client)
@@ -371,6 +328,7 @@ async def report_usage(
                 "usage_record_id": result.get("usage_record_id"),
                 "overage": delta
             }
+        
         # Otherwise, just return success for logging usage
         return {
             "success": True,
@@ -378,8 +336,6 @@ async def report_usage(
             "quantity": quantity,
             "overage": 0
         }
-    except HTTPException as e:
-        raise e
     except Exception as e:
         log_and_raise(f"Failed to report usage for user {user_id}", exc=e)
 
@@ -430,8 +386,7 @@ async def create_customer_portal_session(user_id: str, email: str = None, return
     try:
         logger.info(f"Creating portal session for user {user_id}")
         # Always get or create a valid Stripe customer
-        from app.subscription.customers.stripe_customers import get_or_create_customer
-        customer_id = await get_or_create_customer(user_id, email)
+        customer_id = await create_stripe_customer(user_id, email)
         logger.info(f"Using Stripe customer {customer_id} for user {user_id}")
         # Set a default return URL if none is provided
         if not return_url:

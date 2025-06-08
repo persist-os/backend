@@ -38,9 +38,6 @@ import redis.asyncio as redis
 # Initialize logger
 logger = logging.getLogger(__name__)
 
-# Import utility functions for sync operation
-from app.subscription.stripe_subscriptions import sync_subscription_to_convex
-
 # Initialize router
 router = APIRouter(prefix="/subscription", tags=["Subscription"])
 
@@ -389,7 +386,6 @@ async def create_portal_session_route(req: CreatePortalSessionRequest, response:
             "success": False,
             "error": "Internal server error"
         }
-
 
 @router.post("/sync-subscription/{subscription_id}", response_model=Dict[str, Any], status_code=status.HTTP_200_OK)
 async def sync_subscription_route(subscription_id: str, response: Response, request: Request):

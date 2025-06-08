@@ -10,7 +10,6 @@ import logging
 import httpx
 from typing import Dict, Any, Optional, List, Union
 from fastapi import HTTPException
-from datetime import datetime
 
 from app.config import CONVEX_HTTP_URL
 from app.subscription.utility.price_config import PRICE_CONFIG, get_price_info
@@ -130,9 +129,9 @@ async def save_subscription_to_db(
     current_period_end: int, 
     cancel_at_period_end: bool, 
     plan_id: str,
+    included_requests: int,
     interval: str = "month",
     price_id: str = None,
-    included_requests: int = 100,
     used_requests: int = 0,
     subscription_item_id: str = None
 ) -> Dict[str, Any]:
@@ -190,10 +189,8 @@ async def save_subscription_to_db(
             metered_price_id = price_info.get("metered_price_id")
             logger.info(f"Using metered price ID for {normalized_plan}: {metered_price_id}")
             
-            # Always use included_requests from price config
-            if included_requests == 100:  # Only override if using default value
-                included_requests = price_info.get("included_requests", 1000)
-                logger.info(f"Using included_requests from price config: {included_requests}")
+            # included_requests should already be determined by the caller from price_config.py
+            logger.info(f"Using included_requests from caller: {included_requests}")
                 
         except ValueError as e:
             logger.error(f"Invalid plan configuration: {e}")
@@ -205,9 +202,9 @@ async def save_subscription_to_db(
         if not user_id or not isinstance(user_id, str):
             logger.error(f"user_id is missing or not a string: {user_id}")
             return {"success": False, "error": "userId must be a non-empty string"}
-        if included_requests is None or not isinstance(included_requests, int):
-            logger.warning(f"includedRequests was invalid ({included_requests}), defaulting to 100")
-            included_requests = 100
+        if included_requests is None or not isinstance(included_requests, int) or included_requests < 0:
+            logger.error(f"includedRequests was invalid ({included_requests}), caller must provide valid value from price_config")
+            return {"success": False, "error": f"Invalid included_requests value: {included_requests}"}
         if not price_id:
             logger.error("priceId is missing or empty!")
             return {"success": False, "error": "priceId is required and must be non-empty"}
