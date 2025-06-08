@@ -7,7 +7,7 @@ from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-def enqueue_task(user_id: str, platform: str):
+def enqueue_task(user_id: str, platform: str, token_data: dict = None):
     logger.info(f"[enqueue_task] Called with user_id={user_id}, platform={platform}")
     try:
         client = tasks_v2.CloudTasksClient()
@@ -27,6 +27,7 @@ def enqueue_task(user_id: str, platform: str):
 
         payload = json.dumps({
             "user_id": user_id,
+            "token_data": token_data
         })
         logger.info(f"[enqueue_task] Payload to send: {payload}")
 
