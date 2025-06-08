@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 def convert_iso_to_unix(iso_timestamp: str) -> float:
     """Convert ISO timestamp string to Unix timestamp (float)."""
     try:
-        dt = datetime.fromisoformat(iso_timestamp.replace('Z', '+00:00'))
+        dt = datetime.strptime(iso_timestamp, "%Y-%m-%dT%H:%M:%S%z")
         return dt.timestamp()
     except Exception as e:
         logger.error(f"Error converting timestamp {iso_timestamp}: {str(e)}")

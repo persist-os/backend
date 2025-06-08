@@ -24,12 +24,35 @@ def transform_post_insights(insights_data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
     if "data" in insights_data:
+        logger.info("Raw insights data received:")
         for metric in insights_data["data"]:
             name = metric.get("name")
             if name and "values" in metric and metric["values"]:
                 value = metric["values"][0].get("value", 0)
-                if name in transformed:
-                    transformed[name] = value
+                logger.info(f"  - {name}: {value}")
+                
+                # Map API metric names to our schema
+                metric_mapping = {
+                    "shares": "shares",
+                    "comments": "comments",
+                    "likes": "likes",
+                    "saved": "saved",
+                    "total_interactions": "total_interactions",
+                    "reach": "reach",
+                    "views": "views",
+                    "plays": "views",  # For videos
+                    "impressions": "impressions",
+                }
+                
+                if name in metric_mapping:
+                    transformed[metric_mapping[name]] = value
+                    logger.info(f"    Mapped {name} to {metric_mapping[name]} with value {value}")
+                else:
+                    logger.warning(f"    No mapping found for metric: {name}")
+
+    logger.info("Transformed insights data:")
+    for key, value in transformed.items():
+        logger.info(f"  - {key}: {value}")
 
     return transformed
 
@@ -51,27 +74,62 @@ async def fetch_post_insights(media_id: str, access_token: str) -> Dict[str, Any
             logger.error("No media ID provided to fetch_post_insights")
             return {"error": "No media ID provided"}
 
-        # Fetch post insights from Instagram Graph API
-        endpoint = f"{media_id}/insights"
-        params = {
-            "metric": "impressions,shares,comments,likes,saved,total_interactions,follows,profile_visits,profile_activity,reach,views"
-        }
+        logger.info(f"Fetching insights for post {media_id}")
         
-        insights_data = await fetch_ig_data(endpoint, params, access_token)
+        # First, get the media type to determine which metrics to request
+        media_endpoint = f"{media_id}"
+        media_params = {"fields": "media_type"}
+        media_data = await fetch_ig_data(media_endpoint, media_params, access_token)
         
-        # Check if we got an error response
-        if "error" in insights_data:
-            logger.warning(f"No insights available for post {media_id}: {insights_data['error']}")
-            # Return default transformed data with all metrics set to 0
+        if "error" in media_data:
+            logger.warning(f"Could not determine media type for post {media_id}: {media_data['error']}")
             return transform_post_insights({"data": []})
+
+        media_type = media_data.get("media_type", "")
+        logger.info(f"Post {media_id} is of type: {media_type}")
         
-        # Transform the data to match our schema
-        transformed_data = transform_post_insights(insights_data)
+        # Define metrics based on media type
+        metrics = []
+        if media_type == "VIDEO":
+            metrics = ["likes"]
+        elif media_type == "CAROUSEL_ALBUM":
+            metrics = ["likes"]
+        else:  # PHOTO or other types
+            metrics = ["likes"]
+
+        logger.info(f"Requesting metrics for {media_type}: {metrics}")
+
+        # Fetch insights for each metric group
+        all_insights = {"data": []}
+        for metric_group in metrics:
+            try:
+                endpoint = f"{media_id}/insights"
+                params = {"metric": metric_group}
+                logger.info(f"Fetching metrics: {metric_group}")
+                insights_data = await fetch_ig_data(endpoint, params, access_token)
+                
+                if "data" in insights_data:
+                    logger.info(f"Received {len(insights_data['data'])} metrics for group {metric_group}")
+                    all_insights["data"].extend(insights_data["data"])
+                else:
+                    logger.warning(f"No data received for metric group {metric_group}")
+            except Exception as e:
+                logger.warning(f"Error fetching metrics {metric_group} for post {media_id}: {str(e)}")
+                continue
+
+        # Log the raw insights data
+        logger.info(f"Raw insights data: {all_insights}")
+
+        # Transform the combined insights data
+        transformed_data = transform_post_insights(all_insights)
         
-        logger.info(f"Successfully fetched post insights from Instagram API: {transformed_data}")
+        logger.info(f"Final transformed insights for post {media_id}:")
+        for key, value in transformed_data.items():
+            logger.info(f"  - {key}: {value}")
+            
         return transformed_data
             
     except Exception as e:
-        logger.error(f"Error fetching post insights: {str(e)}")
+        logger.error(f"Error fetching post insights for post {media_id}: {str(e)}")
         # Return default transformed data with all metrics set to 0
         return transform_post_insights({"data": []}) 
