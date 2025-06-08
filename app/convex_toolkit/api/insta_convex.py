@@ -37,13 +37,26 @@ async def save_instagram_token(
     access_token: str,
     refresh_token: str,
 ) -> Dict[str, Any]:
+    """
+    Save Instagram token to Convex.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_id: Instagram account ID
+        username: Instagram username
+        access_token: Instagram access token
+        refresh_token: Instagram refresh token
+        
+    Returns:
+        Response from Convex
+    """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
     # Prepare the arguments for the mutation
     args = {
         "userId": user_id,
-        "instagramId": instagram_id,
+        "instagramAccountId": instagram_id,
         "username": username,
         "accessToken": access_token,
         "refreshToken": refresh_token,
@@ -55,11 +68,10 @@ async def save_instagram_token(
 
         # Return the response
         return response
-
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
-    
+
 async def get_instagram_tokens(user_id: str) -> Dict[str, Any]:
     """
     Get Instagram tokens for a user.
@@ -89,7 +101,7 @@ async def get_instagram_tokens(user_id: str) -> Dict[str, Any]:
 
 async def update_instagram_token(
     user_id: str,
-    account_id: str,
+    instagram_account_id: str,
     access_token: str,
     refresh_token: str,
     expires_at: int,
@@ -100,7 +112,7 @@ async def update_instagram_token(
     
     Args:
         user_id: Convex user ID
-        account_id: Instagram account ID
+        instagram_account_id: Instagram account ID
         access_token: New Instagram access token
         refresh_token: New Instagram refresh token
         expires_at: Token expiration timestamp
@@ -113,7 +125,8 @@ async def update_instagram_token(
         return {"error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     args = {
-        "accountId": account_id,
+        "userId": user_id,
+        "instagramAccountId": instagram_account_id,
         "accessToken": access_token,
         "refreshToken": refresh_token,
         "expiresAt": expires_at,
@@ -143,12 +156,13 @@ async def store_instagram_profile_data(
 
     Args:
         user_id: Convex user ID
+        instagram_id: Instagram account ID
         profile_data: Instagram profile data as returned by fetch_user_data
         username: Instagram username (optional, but recommended)
         created_at: Timestamp when profile was created (ms since epoch)
         updated_at: Timestamp when profile was updated (ms since epoch)
     Returns:
-        Response from Convex
+        Response from Convex with structure: { success: true, status: "created/updated", instagramAccountId: "..." }
     """
     if not CONVEX_HTTP_URL:
         return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
@@ -161,7 +175,7 @@ async def store_instagram_profile_data(
         return {"success": False, "error": {"message": "profileData.id is required"}}
     
     if not instagram_id:
-        return {"success": False, "error": {"message": "accountId is required"}}
+        return {"success": False, "error": {"message": "instagramAccountId is required"}}
     
     username = username or profile_data.get("username")
     if not username:
@@ -169,7 +183,7 @@ async def store_instagram_profile_data(
 
     args = {
         "userId": user_id,
-        "accountId": instagram_id,
+        "instagramAccountId": instagram_id,
         "username": username,
         "profileData": profile_data,
         "createdAt": created_at or int(time.time() * 1000),
@@ -178,18 +192,28 @@ async def store_instagram_profile_data(
     try:
         response = await call_convex_api(f"api/users/{user_id}/instagram/profile", method="POST", args=args)
         if response.get("success"):
-            return {"success": True, "data": response.get("data", {})}
+            # Return the response with the correct structure
+            return {
+                "success": True,
+                "status": response.get("status", "created"),
+                "instagramAccountId": instagram_id
+            }
         return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return {"success": False, "error": {"message": error_msg, "user_id": user_id}}
 
-async def store_instagram_posts_bulk(user_id: str, posts: List[Dict[str, Any]]) -> Dict[str, Any]:
+async def store_instagram_posts_bulk(
+    user_id: str,
+    instagram_account_id: str,
+    posts: List[Dict[str, Any]]
+) -> Dict[str, Any]:
     """
     Store Instagram posts in bulk for a user.
     
     Args:
         user_id: Convex user ID
+        instagram_account_id: Instagram account ID
         posts: List of post dictionaries
         
     Returns:
@@ -205,7 +229,10 @@ async def store_instagram_posts_bulk(user_id: str, posts: List[Dict[str, Any]]) 
         response = await call_convex_api(
             f"api/users/{user_id}/instagram/posts/bulk",
             method="POST",
-            args={"posts": posts}
+            args={
+                "instagramAccountId": instagram_account_id,
+                "posts": posts
+            }
         )
         if response.get("success"):
             return {"success": True, "data": response.get("data", {})}
@@ -216,7 +243,7 @@ async def store_instagram_posts_bulk(user_id: str, posts: List[Dict[str, Any]]) 
 
 async def store_instagram_profile(
     user_id: str,
-    account_id: str,
+    instagram_account_id: str,
     username: str,
     profile_data: Dict[str, Any],
     created_at: Optional[int] = None,
@@ -227,7 +254,7 @@ async def store_instagram_profile(
     
     Args:
         user_id: Convex user ID
-        account_id: Instagram account ID
+        instagram_account_id: Instagram account ID
         username: Instagram username
         profile_data: Profile data dictionary
         created_at: Optional creation timestamp
@@ -243,7 +270,7 @@ async def store_instagram_profile(
         return {"error": {"message": "Invalid profile data", "user_id": user_id}}
 
     args = {
-        "accountId": account_id,
+        "instagramAccountId": instagram_account_id,
         "username": username,
         "profileData": profile_data,
         "createdAt": created_at or int(time.time() * 1000),
@@ -390,7 +417,8 @@ async def store_instagram_profile_insights(
         return {"error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     args = {
-        "accountId": instagram_id,
+        "userId": user_id,
+        "instagramAccountId": instagram_id,
         "insightsData": insights_data,
         "createdAt": created_at or int(time.time() * 1000),
         "updatedAt": updated_at or int(time.time() * 1000),
@@ -431,7 +459,8 @@ async def store_instagram_stories(
         return {"error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     args = {
-        "accountId": instagram_id,
+        "userId": user_id,
+        "instagramAccountId": instagram_id,
         "storiesData": stories_data,
         "createdAt": created_at or int(time.time() * 1000),
         "updatedAt": updated_at or int(time.time() * 1000),

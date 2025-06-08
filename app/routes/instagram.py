@@ -13,7 +13,8 @@ from app.convex_toolkit.api.insta_convex import (
     store_instagram_profile_insights,
     store_instagram_stories,
     store_instagram_post_insights,
-    store_instagram_post_comments
+    store_instagram_post_comments,
+    update_instagram_token
 )
 from app.utility.instagram_auth import create_instagram_auth_url
 from app.convex_toolkit.api.insta_convex import get_instagram_tokens
@@ -30,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 class TaskPayload(BaseModel):
     user_id: str = Field(..., description="Convex user ID")
+    token_data: Dict[str, Any] = Field(..., description="Token data from OAuth callback")
 
 class InstagramRefreshRequest(BaseModel):
     post_id: str = Field(..., description="The Instagram post ID to refresh.")
@@ -39,29 +41,24 @@ class InstagramRefreshRequest(BaseModel):
 async def collect_instagram_data(payload: TaskPayload):
     """
     Uses the Instagram Toolkit to fetch the Instagram profile and all posts for the user,
-    and stores all data in Convex. Credentials are fetched from Convex.
+    and stores all data in Convex. Uses token data from the task payload.
     """
     try:
         user_id = payload.user_id
+        token_data = payload.token_data
         logger.info(f"Starting full Instagram profile collection for user_id={user_id}")
 
-        # Fetch credentials from Convex
-        token_response = await get_instagram_tokens(user_id)
-        logger.info(f"Convex token response: {token_response}")
-        if not token_response.get('success'):
-            return {"status": "error", "error": f"Failed to get Instagram credentials: {token_response.get('error', {}).get('message')}"}
+        # Extract token info from payload
+        access_token = token_data.get("access_token")
+        instagram_id = token_data.get("instagram_id")
+        token_result = token_data.get("token_result", {})
 
-        tokens = token_response.get('data', {}).get('tokens', {})
-        if not tokens:
-            return {"status": "error", "error": "No tokens found in response"}
-
-        instagram_id = tokens.get('accountId')
-        token = tokens
-        logger.info(f"Using token: {token}")
+        if not access_token or not instagram_id:
+            return {"status": "error", "error": "Missing required token data in payload"}
 
         # Fetch Instagram profile data (user info and media)
         logger.info(f"Fetching Instagram profile data for user_id={user_id}")
-        profile_data = await fetch_user_data(token.get('accessToken'))
+        profile_data = await fetch_user_data(access_token)
 
         # Store profile data in Convex
         store_result = await store_instagram_profile_data(
@@ -75,9 +72,32 @@ async def collect_instagram_data(payload: TaskPayload):
             return {"status": "error", "error": f"Failed to store profile: {store_result.get('error', {}).get('message')}"}
         logger.info(f"Successfully stored Instagram profile for user_id={user_id}")
 
+        # Store token in Convex
+        expires_in = token_result.get("expires_in")
+        expires_at = None
+        if expires_in:
+            import time
+            expires_at = int(time.time()) + int(expires_in)
+
+        scope = token_result.get("scope", "").split(" ") if isinstance(token_result.get("scope"), str) else []
+        refresh_token = token_result.get("refresh_token", "")
+
+        token_store_result = await update_instagram_token(
+            user_id=user_id,
+            account_id=instagram_id,
+            access_token=access_token,
+            refresh_token=refresh_token,
+            expires_at=expires_at or 0,
+            scope=scope
+        )
+
+        if not token_store_result.get("success", False):
+            logger.error(f"Failed to store Instagram token: {token_store_result.get('error')}")
+            return {"status": "error", "error": f"Failed to store token: {token_store_result.get('error')}"}
+
         # Fetch and store profile insights
         logger.info(f"Fetching profile insights for user_id={user_id}")
-        profile_insights = await fetch_profile_insights(token.get('accessToken'))
+        profile_insights = await fetch_profile_insights(access_token)
         if "error" not in profile_insights:
             store_result = await store_instagram_profile_insights(
                 user_id=user_id,
@@ -90,7 +110,7 @@ async def collect_instagram_data(payload: TaskPayload):
 
         # Fetch and store stories
         logger.info(f"Fetching stories for user_id={user_id}")
-        stories = await fetch_stories(token.get('accessToken'))
+        stories = await fetch_stories(access_token)
         if "error" not in stories and stories.get("data"):
             store_result = await store_instagram_stories(
                 user_id=user_id,
@@ -102,7 +122,7 @@ async def collect_instagram_data(payload: TaskPayload):
         logger.info(f"Successfully stored stories for user_id={user_id}")
 
         # Perform full data collection
-        media_data = await fetch_media_data(token.get('accessToken'))
+        media_data = await fetch_media_data(access_token)
         logger.info(f"Successfully fetched Instagram media for user_id={user_id}")
 
         # Store media data in Convex using the bulk posts endpoint
@@ -125,7 +145,7 @@ async def collect_instagram_data(payload: TaskPayload):
             post_id = post.get("id")
             if post_id:
                 # Fetch and store post insights
-                post_insights = await fetch_post_insights(post_id, token.get('accessToken'))
+                post_insights = await fetch_post_insights(post_id, access_token)
                 if "error" not in post_insights:
                     store_result = await store_instagram_post_insights(
                         user_id=user_id,
@@ -136,7 +156,7 @@ async def collect_instagram_data(payload: TaskPayload):
                         logger.error(f"Failed to store post insights for post {post_id}: {store_result.get('error', {}).get('message')}")
 
                 # Fetch and store post comments
-                post_comments = await fetch_post_comments(post_id, token.get('accessToken'))
+                post_comments = await fetch_post_comments(post_id, access_token)
                 if "error" not in post_comments and post_comments.get("data"):
                     store_result = await store_instagram_post_comments(
                         user_id=user_id,
