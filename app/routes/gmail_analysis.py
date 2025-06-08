@@ -6,7 +6,7 @@ from app.gmail_toolkit.core import GmailToolkit
 from app.convex_toolkit.api.gmail_convex import store_gmail_thread
 import logging
 
-router = APIRouter(prefix="/api/v1/gmail", tags=["Gmail"])
+router = APIRouter(prefix="/gmail", tags=["Gmail"])
 logger = logging.getLogger(__name__)
 
 gmail_toolkit = GmailToolkit()
