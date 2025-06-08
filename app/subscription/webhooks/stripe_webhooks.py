@@ -24,7 +24,7 @@ logger = logging.getLogger("stripe_webhooks")
 async def handle_checkout_session_completed(event_data: Dict[str, Any]) -> Dict[str, Any]:
     """Handle checkout.session.completed event"""
     customer_id = event_data.customer
-    subscription_id = event_data.subscription
+    subscription_id = event_data.get('subscription')
     user_id = event_data.client_reference_id or event_data.metadata.get("user_id")
     
     if not user_id:
@@ -129,37 +129,52 @@ async def handle_subscription_deleted(event_data: Dict[str, Any]) -> Dict[str, A
     return {"status": "success"}
 
 
+def extract_subscription_id_from_invoice(event_data: Dict[str, Any]) -> str:
+    """Robustly extract the subscription ID from a Stripe invoice event."""
+    # Try the standard field first
+    subscription_id = event_data.get('subscription')
+    if subscription_id:
+        return subscription_id
+    # Try parent.subscription_details.subscription
+    parent = event_data.get('parent', {})
+    if 'subscription_details' in parent:
+        subscription_id = parent['subscription_details'].get('subscription')
+        if subscription_id:
+            return subscription_id
+    # Try lines.data[0].parent.subscription_item_details.subscription
+    lines = event_data.get('lines', {}).get('data', [])
+    if lines and 'parent' in lines[0]:
+        sub_item_details = lines[0]['parent'].get('subscription_item_details', {})
+        subscription_id = sub_item_details.get('subscription')
+        if subscription_id:
+            return subscription_id
+    return None
+
+
 async def handle_invoice_payment_succeeded(event_data: Dict[str, Any]) -> Dict[str, Any]:
     """Handle invoice.payment_succeeded and invoice.paid events"""
-    subscription_id = event_data.subscription
+    subscription_id = extract_subscription_id_from_invoice(event_data)
     if not subscription_id:
-        logger.info("Invoice payment succeeded but no subscription ID found")
-        return {"status": "success"}
-    
+        logger.info(f"Invoice payment succeeded but no subscription ID found. Event data: {event_data}")
+        return {"status": "success", "message": "No subscription ID on invoice; likely a one-off invoice."}
     user_id = await get_user_id_from_subscription(subscription_id)
     if not user_id:
         logger.error(f"No user found for subscription {subscription_id}")
         return {"status": "error", "message": "No user found for subscription"}
-    
     try:
         # Get the full subscription details from Stripe to ensure we have complete data
         loop = asyncio.get_running_loop()
         subscription = await loop.run_in_executor(None, stripe.Subscription.retrieve, subscription_id)
-        
         # Ensure the subscription status is set to active and perform full sync using price_config.py
         subscription_data = subscription.to_dict()
         subscription_data["status"] = "active"
         subscription_data["last_payment_date"] = int(time.time())
-        
         # Use save_or_update_subscription for complete synchronization with price_config
         result = await save_or_update_subscription(user_id, subscription_data)
-        
         if not result.get("success"):
             logger.warning(f"Failed to sync subscription after payment: {result.get('error')}")
-            
         logger.info(f"Payment succeeded and subscription synced for user {user_id}, subscription {subscription_id}")
         return {"status": "success"}
-        
     except Exception as e:
         logger.error(f"Error syncing subscription after payment succeeded: {str(e)}")
         return {"status": "error", "message": f"Error syncing subscription: {str(e)}"}
@@ -167,33 +182,26 @@ async def handle_invoice_payment_succeeded(event_data: Dict[str, Any]) -> Dict[s
 
 async def handle_invoice_payment_failed(event_data: Dict[str, Any]) -> Dict[str, Any]:
     """Handle invoice.payment_failed event"""
-    subscription_id = event_data.subscription
+    subscription_id = extract_subscription_id_from_invoice(event_data)
     if not subscription_id:
-        logger.info("Invoice payment failed but no subscription ID found")
-        return {"status": "success"}
-    
+        logger.info(f"Invoice payment failed but no subscription ID found. Event data: {event_data}")
+        return {"status": "success", "message": "No subscription ID on invoice; likely a one-off invoice."}
     user_id = await get_user_id_from_subscription(subscription_id)
     if not user_id:
         logger.error(f"No user found for subscription {subscription_id}")
         return {"status": "error", "message": "No user found for subscription"}
-    
     try:
         # Get the full subscription details from Stripe
         loop = asyncio.get_running_loop()
         subscription = await loop.run_in_executor(None, stripe.Subscription.retrieve, subscription_id)
-        
         # Update the subscription status and perform full sync using price_config.py
         subscription_data = subscription.to_dict()
         subscription_data["status"] = "past_due"
-        
         result = await save_or_update_subscription(user_id, subscription_data)
-        
         if not result.get("success"):
             logger.warning(f"Failed to sync subscription after payment failed: {result.get('error')}")
-            
         logger.info(f"Payment failed and subscription synced for user {user_id}, subscription {subscription_id}")
         return {"status": "success"}
-        
     except Exception as e:
         logger.error(f"Error syncing subscription after payment failed: {str(e)}")
         return {"status": "error", "message": f"Error syncing subscription: {str(e)}"}
