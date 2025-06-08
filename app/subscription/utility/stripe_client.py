@@ -245,7 +245,6 @@ async def get_subscription_status(user_id: str):
                     logger.error(f"Error retrieving subscription from Stripe: {str(e)}")
                     raise
         
-        # Always use price_config.py for quotas
         # Get quotas and price based on the determined tier
         # Determine plan and interval for price lookup
         plan_key = None
@@ -255,22 +254,23 @@ async def get_subscription_status(user_id: str):
         else:
             plan_key = tier
             interval_key = 'monthly'
-        quotas = {}
         
         # Build quotas structure properly - quotas should be Dict[str, Dict[str, Any]]
         quotas = {}
         price = None
         try:
             price_info = PRICE_CONFIG.get(plan_key, {}).get(interval_key, {})
-            included_requests = price_info.get('included_requests', 0)
-            db_included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests") if subscription_data else None
-            if db_included_requests is not None and db_included_requests != included_requests:
-                logger.warning(f"[get_subscription_status] Overriding included_requests from DB ({db_included_requests}) with config value ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
-            quotas = {"included_requests": included_requests}
             if price_info:
                 included_requests = price_info.get('included_requests', 0)
                 overage_rate = price_info.get('overage_rate', 0)
-                # Structure quotas as nested dictionaries as expected by the model
+                
+                # Check if DB has different included_requests value and log warning
+                if subscription_data:
+                    db_included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
+                    if db_included_requests is not None and db_included_requests != included_requests:
+                        logger.warning(f"[get_subscription_status] DB included_requests ({db_included_requests}) differs from config ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
+                
+                # Structure quotas as nested dictionaries as expected by the Pydantic model
                 quotas = {
                     "api_requests": {
                         "included": included_requests,
@@ -279,8 +279,17 @@ async def get_subscription_status(user_id: str):
                     }
                 }
                 price = price_info.get('flat_fee')
-        except Exception:
-            quotas = {"included_requests": 0}
+            else:
+                # No price info found, use fallback
+                quotas = {
+                    "api_requests": {
+                        "included": 100,
+                        "overage_rate": 0.025,
+                        "currency": "usd"
+                    }
+                }
+        except Exception as e:
+            logger.error(f"Error building quotas structure: {str(e)}")
             # Fallback quotas structure
             quotas = {
                 "api_requests": {
@@ -300,7 +309,7 @@ async def get_subscription_status(user_id: str):
             "current_period_end": current_period_end,
             "cancel_at_period_end": cancel_at_period_end,
             "quotas": quotas,
-            "price": None
+            "price": price
         }
     except Exception as e:
         logger.error(f"Error getting subscription status: {str(e)}")
