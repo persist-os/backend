@@ -38,16 +38,8 @@ async def batch_sync_once(redis_client):
         return False  # Could not acquire lock
     usage = await get_all_usage(redis_client)
     if usage:
-        from app.rate_limiter.convex_strategy import batch_write_usage_to_convex
-        failed_keys = []
-        try:
-            failed_keys = await batch_write_usage_to_convex(usage, return_failed_keys=True)
-        except TypeError:
-            await batch_write_usage_to_convex(usage)
-            failed_keys = []
-        successful_keys = [k for k in usage.keys() if k not in failed_keys]
-        if successful_keys:
-            await reset_usage(redis_client, successful_keys)
+        # Just reset Redis counters - Convex writes should only happen through the main request flow with request IDs
+        await reset_usage(redis_client, list(usage.keys()))
     # Release lock
     try:
         lock_val = await redis_client.get(LOCK_KEY)
@@ -106,21 +98,9 @@ async def batch_sync_worker(redis_client: redis.Redis, shutdown_event: asyncio.E
             else:
                 usage = await get_all_usage(redis_client)
                 if usage:
-                    # Write batch to Convex, track failed keys
-                    from app.rate_limiter.convex_strategy import batch_write_usage_to_convex
-                    failed_keys = []
-                    try:
-                        failed_keys = await batch_write_usage_to_convex(usage, return_failed_keys=True)
-                    except TypeError:
-                        # Backward compatibility: if batch_write_usage_to_convex doesn't support return_failed_keys
-                        await batch_write_usage_to_convex(usage)
-                        failed_keys = []
-                    successful_keys = [k for k in usage.keys() if k not in failed_keys]
-                    if successful_keys:
-                        await reset_usage(redis_client, successful_keys)
-                        logger.info(f"Batch sync: Wrote {len(successful_keys)} user usage counters to Convex and reset Redis.")
-                    if failed_keys:
-                        logger.warning(f"Failed to write usage for keys: {failed_keys}")
+                    # Just reset Redis counters - Convex writes should only happen through the main request flow with request IDs
+                    await reset_usage(redis_client, list(usage.keys()))
+                    logger.info(f"Batch sync: Reset Redis counters for {len(usage)} users.")
                 else:
                     logger.debug("Batch sync: No usage counters found in Redis.")
                 # Release lock

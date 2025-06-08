@@ -1,6 +1,7 @@
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from .base import call_convex_api
 import asyncio
+
 
 async def list_users() -> Dict[str, Any]:
     """
@@ -52,8 +53,30 @@ async def update_user(user_id: str, name: Optional[str] = None, email: Optional[
     path = f"api/users/{user_id}"
     return await call_convex_api(path, method="PATCH", args=args)
 
+async def save_insights(user_id: str, insights: List[Dict[str, str]]) -> Dict[str, Any]:
+    """
+    Save ambient insights for a user in the Convex backend.
+    
+    Args:
+        user_id: The ID of the user
+        insights: List of insight objects containing:
+            - title: str
+            - content: str
+            - category: str
+            - recommendation: str
+    
+    Returns:
+        Dictionary containing the result of the operation
+    """
+    path = f"api/users/{user_id}/save_insights"
+    return await call_convex_api(path, method="POST", args={"insights": insights})
 
-
-
+async def get_ambient_data_bundle(user_id: str) -> Dict[str, Any]:
+    """
+    Fetch the ambient data bundle for a user from the Convex backend.
+    This includes conversations, notes, YouTube analyses, persona, and ambient insights.
+    """
+    path = f"api/users/{user_id}/ambient-data-bundle"
+    return await call_convex_api(path, method="GET")
 
 

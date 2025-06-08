@@ -149,29 +149,41 @@ async def save_or_update_subscription(
     """
     try:
         # Prepare subscription data
-        sub_data = await prepare_subscription_data(
+        subscription_data = await prepare_subscription_data(
             subscription_data=subscription_data,
             flat_price_id=flat_price_id,
             metered_price_id=metered_price_id
         )
-        subscription_id = subscription_data.get('id')
-        # Always do a full overwrite (POST) to Convex for all updates
-        logger.info(f"[Convex] FULL OVERWRITE: Saving subscription for user {user_id} with data: {sub_data}")
-        result = await save_subscription_to_db(
-            user_id=user_id,
-            stripe_subscription_id=subscription_id,
-            stripe_customer_id=subscription_data.get('customer'),
-            status=sub_data['status'],
-            current_period_start=sub_data.get('currentPeriodStart', int(time.time())),
-            current_period_end=sub_data['currentPeriodEnd'],
-            cancel_at_period_end=sub_data.get('cancelAtPeriodEnd', False),
-            plan_id=sub_data['planId'],
-            interval=sub_data['interval'],
-            price_id=sub_data.get('flat_price_id'),
-            included_requests=sub_data['included_requests'],
-            used_requests=0,
-            subscription_item_id=sub_data.get('subscription_item_id')
-        )
+        
+        # Get plan and interval to determine included requests
+        plan_id = subscription_data.get('plan_id')
+        interval = subscription_data.get('interval')
+        
+        if plan_id and interval:
+            # Get the correct included requests for this plan and interval
+            included_requests = get_included_requests(plan_id, interval)
+            # Update the subscription data with the correct included_requests
+            subscription_data['included_requests'] = included_requests
+            logger.info(f"Set included_requests={included_requests} for plan={plan_id}, interval={interval}")
+        
+        # Get the existing subscription to check if we need to update or create
+        existing_sub = await get_subscription_from_db(user_id=user_id)
+        
+        if existing_sub:
+            # Update existing subscription
+            logger.info(f"Updating existing subscription for user {user_id}")
+            result = await update_subscription_in_db(
+                subscription_id=existing_sub['stripeSubscriptionId'],
+                data=subscription_data
+            )
+        else:
+            # Create new subscription
+            logger.info(f"Creating new subscription for user {user_id}")
+            result = await save_subscription_to_db(
+                user_id=user_id,
+                **subscription_data
+            )
+            
         if not result.get("success"):
             error_msg = result.get("error", "Unknown error")
             logger.error(f"Failed to save/update subscription: {error_msg}")

@@ -15,7 +15,7 @@ from app.convex_toolkit.api.stripe_convex import (
 )
 from app.subscription.utility.stripe_utils import log_and_raise
 from app.convex_toolkit.api.stripe_convex_usage import (
-    log_usage_event, get_usage_summary as convex_get_usage_summary, reset_usage_for_period as convex_reset_usage_for_period, get_last_reported_overage, set_last_reported_overage
+    get_usage_summary as convex_get_usage_summary, reset_usage_for_period as convex_reset_usage_for_period, get_last_reported_overage, set_last_reported_overage
 )
 
 logger = logging.getLogger("stripe_usage")
