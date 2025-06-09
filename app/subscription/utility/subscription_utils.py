@@ -137,6 +137,8 @@ async def prepare_subscription_data(
     normalized_plan_id = f"{interval}_{plan_id}" if plan_id and interval else None
 
     logger.debug(f"[prepare_subscription_data] flat_price_id={flat_price_id}, plan_id={plan_id}, interval={interval}, normalized_plan_id={normalized_plan_id}")
+    # Always include both snake_case and camelCase for subscription ID
+    subscription_id = sub_details.get('subscription_id')
     return {
         **update_data,
         'planId': normalized_plan_id,
@@ -144,7 +146,9 @@ async def prepare_subscription_data(
         'flat_price_id': flat_price_id,
         'metered_price_id': metered_price_id,
         'included_requests': included_requests,  # Always from price_config.py
-        'subscription_item_id': sub_details.get('subscription_item_id')
+        'subscription_item_id': sub_details.get('subscription_item_id'),
+        'subscription_id': subscription_id,
+        'stripeSubscriptionId': subscription_id,
     }
 
 async def save_or_update_subscription(
@@ -172,7 +176,8 @@ async def save_or_update_subscription(
             flat_price_id=flat_price_id,
             metered_price_id=metered_price_id
         )
-        
+        # Log the subscription ID for debugging
+        logger.info(f"Saving subscription for user {user_id} with Stripe subscription ID: {prepared_data.get('stripeSubscriptionId')}")
         # Extract the required parameters for save_subscription_to_db
         subscription_params = {
             'user_id': user_id,
