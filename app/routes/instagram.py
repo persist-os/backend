@@ -123,10 +123,11 @@ async def collect_instagram_data(payload: TaskPayload):
 
         # Perform full data collection
         media_data = await fetch_media_data(access_token)
-        logger.info(f"Successfully fetched Instagram media for user_id={user_id}")
+        logger.info(f"[collect_instagram_data] Fetched Instagram media. Total posts from API: {len(media_data.get("data", []))} for user_id={user_id}")
 
         # Store media data in Convex using the bulk posts endpoint
-        posts = media_data if isinstance(media_data, list) else media_data.get("data") or []
+        posts = media_data.get("data", []) if isinstance(media_data, dict) and "data" in media_data else []
+        logger.info(f"[collect_instagram_data] Preparing to store {len(posts)} posts in Convex for user_id={user_id}")
         store_result = await store_instagram_posts_bulk(
             user_id=user_id,
             posts=posts
@@ -138,7 +139,7 @@ async def collect_instagram_data(payload: TaskPayload):
                 "error": f"Failed to store data: {store_result.get('error', {}).get('message')}",
                 "convex_response": store_result
             }
-        logger.info(f"Successfully stored Instagram media for user_id={user_id}")
+        logger.info(f"[collect_instagram_data] Successfully stored {len(posts)} Instagram media posts for user_id={user_id}")
 
         # For each post, fetch and store insights and comments
         for post in posts:
