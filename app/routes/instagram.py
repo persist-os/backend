@@ -50,7 +50,7 @@ async def collect_instagram_data(payload: TaskPayload):
 
         # Extract token info from payload
         access_token = token_data.get("access_token")
-        instagram_id = token_data.get("instagram_id")
+        instagram_id = str(token_data.get("instagram_id"))  # Convert to string
         token_result = token_data.get("token_result", {})
 
         if not access_token or not instagram_id:
