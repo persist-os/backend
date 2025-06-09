@@ -123,7 +123,7 @@ async def collect_instagram_data(payload: TaskPayload):
 
         # Perform full data collection
         media_data = await fetch_media_data(access_token)
-        logger.info(f"[collect_instagram_data] Fetched Instagram media. Total posts from API: {len(media_data.get("data", []))} for user_id={user_id}")
+        logger.info(f"[collect_instagram_data] Fetched Instagram media. Total posts from API: {len(media_data.get('data', []))} for user_id={user_id}")
 
         # Store media data in Convex using the bulk posts endpoint
         posts = media_data.get("data", []) if isinstance(media_data, dict) and "data" in media_data else []
