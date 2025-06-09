@@ -181,6 +181,9 @@ async def store_instagram_profile_data(
     if not username:
         return {"success": False, "error": {"message": "username is required"}}
 
+    # Convert instagram_id to string if it's a number
+    instagram_id = str(instagram_id)
+
     args = {
         "userId": user_id,
         "instagramAccountId": instagram_id,

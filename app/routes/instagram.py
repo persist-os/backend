@@ -50,7 +50,7 @@ async def collect_instagram_data(payload: TaskPayload):
 
         # Extract token info from payload
         access_token = token_data.get("access_token")
-        instagram_id = token_data.get("instagram_id")
+        instagram_id = str(token_data.get("instagram_id"))  # Convert to string
         token_result = token_data.get("token_result", {})
 
         if not access_token or not instagram_id:
@@ -84,7 +84,7 @@ async def collect_instagram_data(payload: TaskPayload):
 
         token_store_result = await update_instagram_token(
             user_id=user_id,
-            account_id=instagram_id,
+            instagram_account_id=instagram_id,
             access_token=access_token,
             refresh_token=refresh_token,
             expires_at=expires_at or 0,
@@ -130,6 +130,7 @@ async def collect_instagram_data(payload: TaskPayload):
         logger.info(f"[collect_instagram_data] Preparing to store {len(posts)} posts in Convex for user_id={user_id}")
         store_result = await store_instagram_posts_bulk(
             user_id=user_id,
+            instagram_account_id=instagram_id,
             posts=posts
         )
         if not store_result.get('success'):
