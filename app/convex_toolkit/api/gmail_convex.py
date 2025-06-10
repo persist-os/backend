@@ -382,3 +382,38 @@ async def store_gmail_thread(
     except Exception as e:
         error_msg = f"Error storing Gmail thread: {str(e)}"
         return format_api_response(False, error=error_msg)
+
+async def get_unreviewed_gmail_threads(user_id: str, limit: int = 25):
+    """
+    Fetch a batch of unreviewed Gmail threads for spam review from Convex.
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+    path = f"/api/query/getUnreviewedGmailThreads"
+    args = {"userId": user_id, "limit": limit}
+    try:
+        response = await call_convex_api(path, method="POST", args=args)
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error fetching unreviewed threads: {str(e)}")
+
+async def update_gmail_thread_spam_status(user_id: str, thread_id: str, spam_status: str, spam_score: float = None, reviewed_by_user: bool = False, reviewed_at: int = None):
+    """
+    Update the spam status of a Gmail thread in Convex.
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+    path = f"/api/mutation/updateGmailThreadSpamStatus"
+    args = {
+        "userId": user_id,
+        "threadId": thread_id,
+        "spamStatus": spam_status,
+        "spamScore": spam_score,
+        "reviewedByUser": reviewed_by_user,
+        "reviewedAt": reviewed_at,
+    }
+    try:
+        response = await call_convex_api(path, method="POST", args=args)
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error updating spam status: {str(e)}")

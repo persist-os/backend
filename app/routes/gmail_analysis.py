@@ -1,15 +1,34 @@
 from fastapi import APIRouter, HTTPException, Body
 from pydantic import BaseModel, Field
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from app.agents.gmail_agent import create_gmail_agent, load_gmail_prompts, InboxAnalysis
 from app.gmail_toolkit.core import GmailToolkit
 from app.convex_toolkit.api.gmail_convex import store_gmail_thread
+from app.convex_toolkit.core import ConvexToolkit
 import logging
+import os
+import httpx
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
 logger = logging.getLogger(__name__)
 
 gmail_toolkit = GmailToolkit()
+
+CONVEX_API_URL = os.getenv("CONVEX_API_URL")
+
+async def convex_query(function_name, args):
+    url = f"{CONVEX_API_URL}/api/query/{function_name}"
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(url, json=args)
+        resp.raise_for_status()
+        return resp.json()
+
+async def convex_mutation(function_name, args):
+    url = f"{CONVEX_API_URL}/api/mutation/{function_name}"
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(url, json=args)
+        resp.raise_for_status()
+        return resp.json()
 
 class InboxAnalysisRequest(BaseModel):
     """Request model for Gmail inbox analysis."""
@@ -36,6 +55,17 @@ class GmailRefreshRequest(BaseModel):
     user_id: str = Field(..., description="The ID of the user")
     thread_id: str = Field(..., description="The Gmail thread ID to refresh")
     email_id: Optional[str] = Field(None, description="The Gmail message ID to refresh (optional)")
+
+class BatchSpamFlagRequest(BaseModel):
+    user_id: str = Field(..., description="The ID of the user")
+    batch_size: int = Field(25, description="Number of threads to process")
+    mode: str = Field("thread", description="Mode: 'thread' or 'message'")
+
+class BatchSpamFlagResponse(BaseModel):
+    status: str
+    flagged: List[Dict[str, Any]]
+    totalFlagged: int
+    nextBatchAvailable: bool
 
 @router.post("/analyze-inbox", response_model=InboxAnalysis)
 async def analyze_inbox(request: InboxAnalysisRequest = Body(...)):
@@ -129,4 +159,61 @@ async def refresh_gmail_thread(request: GmailRefreshRequest):
         return {"status": "success", "convex": result, "thread": thread}
     except Exception as e:
         logger.exception("Error refreshing Gmail thread")
-        raise HTTPException(status_code=500, detail=f"Gmail refresh failed: {str(e)}") 
+        raise HTTPException(status_code=500, detail=f"Gmail refresh failed: {str(e)}")
+
+@router.post("/batch-spam-flag", response_model=BatchSpamFlagResponse)
+async def batch_spam_flag(request: BatchSpamFlagRequest):
+    """
+    Batch flag Gmail threads as spam using Gemini. Only flags, does not confirm as spam.
+    """
+    try:
+        toolkit = ConvexToolkit()
+        # Fetch up to batch_size unreviewed threads from Convex
+        threads_response = await toolkit.get_unreviewed_gmail_threads(request.user_id, request.batch_size)
+        threads = threads_response if isinstance(threads_response, list) else threads_response.get("data") or threads_response.get("result") or []
+        if not threads:
+            return BatchSpamFlagResponse(status="success", flagged=[], totalFlagged=0, nextBatchAvailable=False)
+
+        # Prepare Gemini prompt and agent
+        prompts = load_gmail_prompts()
+        agent = create_gmail_agent(prompts)
+        flagged = []
+        for thread in threads:
+            # Compose a prompt for Gemini
+            subject = thread.get("subject", "")
+            sender = thread.get("from", "")
+            snippet = thread.get("snippet", "")
+            prompt = f"Classify this email thread as spam or not spam.\nSubject: {subject}\nFrom: {sender}\nSnippet: {snippet}\nRespond with 'spam' or 'not spam' and a confidence score between 0 and 1."
+            result = agent.model.generate_content(prompt)
+            # Parse Gemini response
+            import re
+            match = re.search(r"(spam|not spam)[^\d]*(\d*\.?\d+)", result.text, re.IGNORECASE)
+            if match:
+                label = match.group(1).lower()
+                score = float(match.group(2))
+            else:
+                label = "not spam"
+                score = 0.0
+            if label == "spam" and score >= 0.7:
+                # Update Convex with spamStatus='flagged'
+                await toolkit.update_gmail_thread_spam_status(
+                    user_id=request.user_id,
+                    thread_id=thread.get("threadId"),
+                    spam_status="flagged",
+                    spam_score=score,
+                    reviewed_by_user=False,
+                    reviewed_at=None
+                )
+                thread["spamStatus"] = "flagged"
+                thread["spamScore"] = score
+                flagged.append(thread)
+        nextBatchAvailable = len(threads) == request.batch_size
+        return BatchSpamFlagResponse(
+            status="success",
+            flagged=flagged,
+            totalFlagged=len(flagged),
+            nextBatchAvailable=nextBatchAvailable
+        )
+    except Exception as e:
+        logger.exception("Error in batch spam flag")
+        raise HTTPException(status_code=500, detail=f"Batch spam flag failed: {str(e)}") 
