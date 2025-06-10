@@ -560,5 +560,72 @@ async def store_instagram_post_comments(
             return {"error": {"message": response["message"], "post_id": post_id}}
     except Exception as e:
         logger.error(f"Error storing Instagram post comments for post {post_id}: {str(e)}")
-        return {"error": {"message": str(e), "post_id": post_id}}  
+        return {"error": {"message": str(e), "post_id": post_id}}
+
+async def store_instagram_tracker_analysis(
+    user_id: str,
+    instagram_account_id: str,
+    analysis: Dict[str, Any]
+) -> Dict[str, Any]:
+    """
+    Store Instagram tracker analysis in Convex.
     
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        analysis: Analysis data from the agent
+        
+    Returns:
+        Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    args = {
+        "userId": user_id,
+        "instagramAccountId": instagram_account_id,
+        "analysis": analysis,
+    }
+
+    try:
+        response = await call_convex_api("api/instagram/tracker_analysis", method="POST", args=args)
+        if response.get("success"):
+            return {"success": True, "data": response.get("data", {})}
+        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
+    except Exception as e:
+        logger.error(f"Error storing Instagram tracker analysis for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
+
+async def get_instagram_tracker_analysis(
+    user_id: str,
+    instagram_account_id: str
+) -> Dict[str, Any]:
+    """
+    Get Instagram tracker analysis from Convex.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        
+    Returns:
+        Response containing the analysis data if successful
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    try:
+        response = await call_convex_api(
+            f"api/instagram/tracker_analysis",
+            method="GET",
+            args={
+                "userId": user_id,
+                "instagramAccountId": instagram_account_id
+            }
+        )
+        if response.get("success"):
+            return {"success": True, "data": response.get("data", {})}
+        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
+    except Exception as e:
+        logger.error(f"Error fetching Instagram tracker analysis for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
