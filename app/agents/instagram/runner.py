@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from app.agents.instagram.instagram_user import instagram_user_agent
 from app.agents.instagram.instagram_comments import instagram_comments_agent
 from app.agents.instagram.instagram_media import instagram_media_agent
+from app.agents.instagram.instagram_activity import analyze_instagram_activity
 from app.instagram_toolkit.fetch_stories import fetch_stories
 from app.instagram_toolkit.fetch_user_data import fetch_user_data
 from app.instagram_toolkit.fetch_media_data import fetch_media_data
@@ -16,10 +17,34 @@ from app.convex_toolkit.api.insta_convex import (
     get_instagram_post,
     get_post_insights,
     get_post_comments,
-    get_instagram_tokens
+    get_instagram_tokens,
+    store_instagram_tracker_analysis,
 )
 
 logger = logging.getLogger(__name__)
+
+def fix_timezone_format(date_str: str) -> str:
+    """Fix timezone format from +0000 to +00:00 for proper ISO parsing."""
+    if not date_str:
+        return date_str
+    # Replace +0000 with +00:00 and -0000 with -00:00
+    return date_str.replace('+0000', '+00:00').replace('-0000', '-00:00')
+
+def format_time_ago(timedelta: timedelta) -> str:
+    """Format timedelta into a human-readable string."""
+    days = timedelta.days
+    if days > 365:
+        return f"{days // 365} years ago"
+    elif days > 30:
+        return f"{days // 30} months ago"
+    elif days > 0:
+        return f"{days} days ago"
+    else:
+        hours = timedelta.seconds // 3600
+        if hours > 0:
+            return f"{hours} hours ago"
+        minutes = timedelta.seconds // 60
+        return f"{minutes} minutes ago" if minutes > 0 else "just now"
 
 async def run_agent(agent_type: str, access_token: str, media_id: str = None) -> Dict[str, Any]:
     """
@@ -119,24 +144,17 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
             "post_id": post_id,
             "user_id": user_id
         }
-
+    
 async def user_analytics(user_id: str) -> Dict[str, Any]:
     """
     Analyze an Instagram user's post activity using the provided user ID.
-    
-    Args:
-        user_id: The user ID to fetch and analyze post data for
-        
-    Returns:
-        Dictionary containing the post activity analysis results
     """
     try:
         logger.info(f"[DEBUG] Starting user_analytics for user_id: {user_id}")
         
-        # First fetch the Instagram token from Convex
-        logger.info(f"[DEBUG] Fetching Instagram token for user ID: {user_id}")
+        # Get Instagram tokens
         token_response = await get_instagram_tokens(user_id)
-        logger.debug(f"[DEBUG] Token response: {token_response}")
+        logger.debug(f"[DEBUG] Token response: {json.dumps(token_response, indent=2)}")
         
         if not token_response.get("success"):
             logger.error(f"[DEBUG] Failed to fetch Instagram tokens: {token_response.get('error')}")
@@ -145,17 +163,18 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
                 "user_id": user_id
             }
             
-        # The tokens are nested in data.tokens
+        # Get instagramAccountId from token data
         token_data = token_response.get("data", {}).get("tokens", {})
-        logger.debug(f"[DEBUG] Retrieved token data: {token_data}")
+        instagram_account_id = token_data.get('instagramAccountId')
+        logger.debug(f"[DEBUG] Instagram account ID: {instagram_account_id}")
         
-        if not token_data:
-            logger.error(f"[DEBUG] No Instagram tokens found for user {user_id}")
+        if not instagram_account_id:
+            logger.error(f"[DEBUG] No instagramAccountId found in token data for user {user_id}")
             return {
-                "error": "No Instagram access token available",
+                "error": "No instagramAccountId found in token data",
                 "user_id": user_id
             }
-            
+        
         # Get the access token from the token data
         access_token = token_data.get('accessToken')
         if not access_token:
@@ -170,7 +189,7 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
         # Fetch media data for content activity analysis
         logger.info(f"[DEBUG] Fetching media data for user ID: {user_id}")
         media_data = await fetch_media_data(access_token)
-        logger.debug(f"[DEBUG] Media data response: {media_data}")
+        logger.debug(f"[DEBUG] Media data response: {json.dumps(media_data, indent=2)}")
         
         # Fetch stories data
         logger.info(f"[DEBUG] Fetching stories data for user ID: {user_id}")
@@ -191,21 +210,6 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
                 "api_response": media_data
             }
         
-        # Initialize content activity tracking
-        content_activity = {
-            "last_post_dates": {
-                "regular_post": None,
-                "carousel": None,
-                "reel": None,
-                "story": None
-            },
-            "posting_frequency": {
-                "has_recent_posts": False,
-                "average_days_between_posts": None,
-                "total_posts_last_7_days": 0
-            }
-        }
-        
         # Process media data for last post dates and posting frequency
         if media_data and 'data' in media_data:
             logger.debug(f"[DEBUG] Processing {len(media_data['data'])} media items")
@@ -216,7 +220,28 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
             # Track posts within last 7 days
             recent_posts = []
             
-            # Initialize post type counters
+            # Initialize activity data structure
+            activity_data = {
+                "last_post": {
+                    "date": None,
+                    "type": None,
+                    "time_ago": None
+                },
+                "posting_frequency": {
+                    "has_recent_posts": False,
+                    "average_days_between_posts": None,
+                    "total_posts_last_7_days": "0"
+                },
+                "media_distribution": {
+                    "regular_post": "0%",
+                    "carousel": "0%",
+                    "reel": "0%",
+                    "story": "0%"
+                }
+            }
+            logger.debug(f"[DEBUG] Initialized activity_data: {json.dumps(activity_data, indent=2)}")
+            
+            # Track post type counts
             post_type_counts = {
                 "regular_post": 0,
                 "carousel": 0,
@@ -226,14 +251,8 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
             
             for media in media_data['data']:
                 logger.debug(f"[DEBUG] Processing media item: {media}")
-                # Fix timezone format by adding colon if missing
-                timestamp_str = media['timestamp']
-                if timestamp_str.endswith('+0000'):
-                    timestamp_str = timestamp_str[:-5] + '+00:00'
-                elif timestamp_str.endswith('-0000'):
-                    timestamp_str = timestamp_str[:-5] + '-00:00'
-                elif timestamp_str.endswith('Z'):
-                    timestamp_str = timestamp_str[:-1] + '+00:00'
+                # Fix timezone format using our helper function
+                timestamp_str = fix_timezone_format(media['timestamp'])
                 timestamp = datetime.fromisoformat(timestamp_str)
                 
                 # Ensure timestamp is timezone-aware
@@ -247,139 +266,92 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
                 # Count all posts regardless of date
                 if media_type == 'IMAGE':
                     post_type_counts['regular_post'] += 1
-                    if not content_activity['last_post_dates']['regular_post'] or timestamp > content_activity['last_post_dates']['regular_post']:
-                        content_activity['last_post_dates']['regular_post'] = timestamp
+                    if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
+                        activity_data['last_post'].update({
+                            "date": timestamp.isoformat(),
+                            "type": "regular_post",
+                            "time_ago": format_time_ago(current_date - timestamp)
+                        })
                 elif media_type == 'CAROUSEL_ALBUM':
                     post_type_counts['carousel'] += 1
-                    if not content_activity['last_post_dates']['carousel'] or timestamp > content_activity['last_post_dates']['carousel']:
-                        content_activity['last_post_dates']['carousel'] = timestamp
+                    if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
+                        activity_data['last_post'].update({
+                            "date": timestamp.isoformat(),
+                            "type": "carousel",
+                            "time_ago": format_time_ago(current_date - timestamp)
+                        })
                 elif media_type == 'VIDEO':
                     post_type_counts['reel'] += 1
-                    if not content_activity['last_post_dates']['reel'] or timestamp > content_activity['last_post_dates']['reel']:
-                        content_activity['last_post_dates']['reel'] = timestamp
+                    if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
+                        activity_data['last_post'].update({
+                            "date": timestamp.isoformat(),
+                            "type": "reel",
+                            "time_ago": format_time_ago(current_date - timestamp)
+                        })
                 
-                # Only track recent posts for posting frequency analysis
+                # Check if post is within last 7 days
                 if timestamp >= seven_days_ago:
-                    recent_posts.append(timestamp)
+                    recent_posts.append(media)
+                    activity_data['posting_frequency']['total_posts_last_7_days'] = str(len(recent_posts))
             
-            logger.debug(f"[DEBUG] Content activity after processing: {content_activity}")
-            logger.debug(f"[DEBUG] Post type counts: {post_type_counts}")
-            logger.debug(f"[DEBUG] Recent posts count: {len(recent_posts)}")
+            # Calculate average days between posts
+            if len(media_data['data']) > 1:
+                timestamps = [datetime.fromisoformat(fix_timezone_format(m['timestamp'])) for m in media_data['data']]
+                timestamps.sort()
+                total_days = (timestamps[-1] - timestamps[0]).days
+                if total_days > 0:
+                    activity_data['posting_frequency']['average_days_between_posts'] = str(round(total_days / (len(timestamps) - 1), 1))
             
-            # Calculate posting frequency for last 7 days
-            if recent_posts:
-                content_activity['posting_frequency']['has_recent_posts'] = True
-                content_activity['posting_frequency']['total_posts_last_7_days'] = len(recent_posts)
-                
-                if len(recent_posts) > 1:
-                    # Sort posts by date
-                    recent_posts.sort()
-                    # Calculate average days between posts
-                    total_days = (recent_posts[-1] - recent_posts[0]).days
-                    if total_days > 0:
-                        avg_days = total_days / (len(recent_posts) - 1)
-                        content_activity['posting_frequency']['average_days_between_posts'] = round(avg_days, 2)
+            activity_data['posting_frequency']['has_recent_posts'] = len(recent_posts) > 0
+            
+            # Calculate media distribution percentages
+            total_posts = sum(post_type_counts.values())
+            if total_posts > 0:
+                activity_data['media_distribution'] = {
+                    k: f"{(v/total_posts)*100:.0f}%" 
+                    for k, v in post_type_counts.items()
+                }
+            
+            # Log final activity data before analysis
+            logger.debug(f"[DEBUG] Final activity_data before analysis: {json.dumps(activity_data, indent=2)}")
         
-        # Process stories data
-        if stories_data and 'stories' in stories_data:
-            logger.debug(f"[DEBUG] Processing {len(stories_data['stories'])} stories")
-            for story in stories_data['stories']:
-                timestamp_str = story.get('timestamp')
-                if timestamp_str:
-                    if timestamp_str.endswith('+0000'):
-                        timestamp_str = timestamp_str[:-5] + '+00:00'
-                    elif timestamp_str.endswith('-0000'):
-                        timestamp_str = timestamp_str[:-5] + '-00:00'
-                    elif timestamp_str.endswith('Z'):
-                        timestamp_str = timestamp_str[:-1] + '+00:00'
-                    timestamp = datetime.fromisoformat(timestamp_str)
-                    
-                    # Ensure timestamp is timezone-aware
-                    if timestamp.tzinfo is None:
-                        timestamp = timestamp.replace(tzinfo=timezone.utc)
-                    
-                    # Update last story date if this is more recent
-                    if not content_activity['last_post_dates']['story'] or timestamp > content_activity['last_post_dates']['story']:
-                        content_activity['last_post_dates']['story'] = timestamp
-                    post_type_counts['story'] += 1
+        # Run the analysis through the instagram_activity_agent
+        logger.info("[DEBUG] Running analysis through instagram_activity_agent")
+        analysis = await analyze_instagram_activity(activity_data)
+        logger.debug(f"[DEBUG] Analysis result: {json.dumps(analysis, indent=2)}")
         
-        logger.debug(f"[DEBUG] Final content activity: {content_activity}")
-        logger.debug(f"[DEBUG] Final post type counts: {post_type_counts}")
+        # Store the analysis in Convex
+        logger.info(f"[DEBUG] Storing analysis in Convex for user ID: {user_id}")
+        store_response = await store_instagram_tracker_analysis(
+            user_id=user_id,
+            instagram_account_id=instagram_account_id,
+            analysis=analysis
+        )
+        logger.debug(f"[DEBUG] Store response: {json.dumps(store_response, indent=2)}")
         
-        # Calculate media distribution based on all posts
-        total_posts = sum(post_type_counts.values())
-        media_distribution = {
-            "regular_post": None,
-            "carousel": None,
-            "reel": None,
-            "story": None
-        }
+        if not store_response.get("success"):
+            logger.error(f"[DEBUG] Error storing analysis in Convex: {store_response.get('error')}")
         
-        if total_posts > 0:
-            for post_type, count in post_type_counts.items():
-                if count > 0:
-                    # Calculate percentage and format as string with % symbol
-                    percentage = round((count / total_posts) * 100, 1)
-                    media_distribution[post_type] = f"{percentage}%"
-                else:
-                    media_distribution[post_type] = "No posts"
-        
-        logger.debug(f"[DEBUG] Media distribution: {media_distribution}")
-        
-        # Format the last post date
-        last_post_str = None
-        most_recent_post = max((date for date in content_activity['last_post_dates'].values() if date is not None), default=None)
-        most_recent_type = None
-        if most_recent_post:
-            for post_type, date in content_activity['last_post_dates'].items():
-                if date == most_recent_post:
-                    most_recent_type = post_type.replace('_', ' ').title()
-                    break
-            days_ago = (datetime.now(timezone.utc) - most_recent_post).days
-            if days_ago == 0:
-                last_post_str = "today"
-            elif days_ago == 1:
-                last_post_str = "yesterday"
-            else:
-                last_post_str = f"{days_ago} days ago"
-        
-        # Prepare the input for the agent
-        agent_input = {
-            "last_post": {
-                "date": most_recent_post.isoformat() if most_recent_post else None,
-                "type": most_recent_type,
-                "time_ago": last_post_str
-            },
-            "posting_frequency": {
-                "average_days_between_posts": str(content_activity['posting_frequency']['average_days_between_posts']) if content_activity['posting_frequency']['average_days_between_posts'] is not None else None,
-                "has_recent_posts": content_activity['posting_frequency']['has_recent_posts'],
-                "total_posts_last_7_days": str(content_activity['posting_frequency']['total_posts_last_7_days'])
-            },
-            "media_distribution": {
-                "regular_post": media_distribution["regular_post"],
-                "carousel": media_distribution["carousel"],
-                "reel": media_distribution["reel"],
-                "story": media_distribution["story"]
-            }
-        }
-        
-        logger.debug(f"[DEBUG] Agent input: {agent_input}")
-        
-        # Run the analysis using the new analyze_instagram_activity function
-        from app.agents.instagram.instagram_activity import analyze_instagram_activity
-        logger.info("[DEBUG] Starting Instagram activity analysis")
-        analysis = await analyze_instagram_activity(agent_input)
-        logger.debug(f"[DEBUG] Analysis result: {analysis}")
-        
-        return {
+        # Prepare final response
+        final_response = {
             "success": True,
             "user_id": user_id,
-            "analysis": analysis
+            "analysis": {
+                "content": {
+                    "last_post": activity_data["last_post"],
+                    "posting_frequency": activity_data["posting_frequency"],
+                    "media_distribution": activity_data["media_distribution"]
+                }
+            },
+            "source": "new_analysis"
         }
+        logger.debug(f"[DEBUG] Final response: {json.dumps(final_response, indent=2)}")
         
+        return final_response
+            
     except Exception as e:
-        logger.error(f"[DEBUG] Error analyzing user {user_id}: {str(e)}", exc_info=True)
+        logger.error(f"[DEBUG] Error in user_analytics for user {user_id}: {str(e)}")
         return {
-            "error": f"Error analyzing user: {str(e)}",
+            "error": f"Error in user analytics: {str(e)}",
             "user_id": user_id
         }
