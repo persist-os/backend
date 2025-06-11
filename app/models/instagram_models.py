@@ -10,6 +10,10 @@ class CommentAnalysis(BaseModel):
     key_phrases: List[str]
     summary: str
 
+    model_config = {
+        "extra": "allow",  # Allow extra fields to prevent validation errors
+    }
+
 class UserDataAnalysis(BaseModel):
     """Model for Instagram user data analysis results"""
     profile_summary: str
@@ -24,6 +28,13 @@ class MediaDataAnalysis(BaseModel):
     performance_insights: List[str]
     recommendations: List[str]
     summary: str
+    content_themes: List[str] = Field(default_factory=list)
+    engagement_patterns: Dict[str, Any] = Field(default_factory=dict)
+    key_phrases: List[str] = Field(default_factory=list)
+
+    model_config = {
+        "extra": "allow",  # Allow extra fields to prevent validation errors
+    }
 
     def format_for_display(self) -> str:
         """Format the analysis for easy reading."""
@@ -115,6 +126,10 @@ class InstagramActivity(BaseModel):
         description="Percentage distribution of different media types as strings with % symbol",
         default_factory=MediaDistribution
     )
+
+    model_config = {
+        "extra": "allow",  # Allow extra fields to prevent validation errors
+    }
 
     def format_for_display(self) -> str:
         """Format the activity analysis for easy reading."""

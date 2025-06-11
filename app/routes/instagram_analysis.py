@@ -1,7 +1,9 @@
 from fastapi import APIRouter, HTTPException, status, Body
 import logging
+from typing import Optional
 from pydantic import BaseModel, Field
 from app.agents.instagram.runner import analyze_post, user_analytics
+from app.utility.json_to_markdown import clean_instagram_post_insights, clean_instagram_activity_insights
 
 router = APIRouter(
     prefix="/instagram",
@@ -14,6 +16,13 @@ logger = logging.getLogger(__name__)
 class AnalyticsRequest(BaseModel):
     """Request model for Instagram analytics"""
     user_id: str = Field(..., description="The user ID for authentication")
+    format: Optional[str] = Field(default="json", description="Response format: 'json', 'markdown', or 'both'")
+
+class PostAnalysisRequest(BaseModel):
+    """Request model for Instagram post analysis"""
+    post_id: str = Field(..., description="The Instagram post ID to analyze")
+    user_id: str = Field(..., description="The user ID for authentication")
+    format: Optional[str] = Field(default="json", description="Response format: 'json', 'markdown', or 'both'")
 
 @router.post("/analytics")
 async def get_instagram_analytics(request: AnalyticsRequest = Body(...)):
@@ -22,10 +31,10 @@ async def get_instagram_analytics(request: AnalyticsRequest = Body(...)):
     The function retrieves access token from Convex, fetches Instagram data, then runs analysis.
     
     Args:
-        request: Contains user ID for authentication
+        request: Contains user ID for authentication and optional format parameter
         
     Returns:
-        Analysis results from Instagram agent
+        Analysis results from Instagram agent in requested format
     """
     try:
         # Use the runner's user_analytics function to handle the analysis
@@ -39,72 +48,41 @@ async def get_instagram_analytics(request: AnalyticsRequest = Body(...)):
                 detail=analysis['error']
             )
         
-        # Extract a concise summary from the analysis
-        summary = None
-        if isinstance(analysis.get('analysis'), dict):
-            analysis_data = analysis['analysis']
-            
-            # Try to get the most relevant insights
-            if "content" in analysis_data:
-                content = analysis_data["content"]
-                if isinstance(content, str):
-                    # Take the first 2-3 sentences that contain key insights
-                    sentences = content.split('.')
-                    key_sentences = []
-                    for sentence in sentences:
-                        if any(keyword in sentence.lower() for keyword in ['engagement', 'followers', 'growth', 'content', 'performance', 'trend']):
-                            key_sentences.append(sentence.strip())
-                            if len(key_sentences) >= 2:
-                                break
-                    if key_sentences:
-                        summary = '. '.join(key_sentences) + '.'
-                elif isinstance(content, dict):
-                    # Try to extract key metrics and insights
-                    insights = []
-                    if "engagement_rate" in content:
-                        insights.append(f"Engagement rate: {content['engagement_rate']}")
-                    if "top_performing_content" in content:
-                        insights.append(f"Top content: {content['top_performing_content']}")
-                    if "growth_trend" in content:
-                        insights.append(f"Growth trend: {content['growth_trend']}")
-                    if insights:
-                        summary = ' | '.join(insights)
-            
-            # If we still don't have a summary, try to extract from other fields
-            if not summary:
-                for key in ['summary', 'insights', 'recommendations']:
-                    if key in analysis_data:
-                        value = analysis_data[key]
-                        if isinstance(value, str):
-                            summary = value.split('.')[0]  # Take first sentence
-                            break
-                        elif isinstance(value, list) and value:
-                            summary = value[0]  # Take first item
-                            break
-
-        # If we still don't have a summary, use the full analysis content
-        if not summary:
-            if isinstance(analysis.get('analysis'), dict):
-                analysis_data = analysis['analysis']
-                if "content" in analysis_data:
-                    content = analysis_data["content"]
-                    if isinstance(content, str):
-                        summary = content
-                    elif isinstance(content, dict):
-                        summary = str(content)
-                else:
-                    summary = str(analysis_data)
-            else:
-                summary = str(analysis.get('analysis', {}))
-
-        return {
-            "status": "success",
-            "user_id": request.user_id,
-            "analysis": {
-                "summary": summary,
-                "full_analysis": analysis.get('analysis', {})
-            }
-        }
+        # Extract the analysis data (should already be a dict from user_analytics)
+        analysis_data = analysis.get('analysis', {})
+        logger.debug(f"Activity analysis data: {analysis_data}")
+        
+        # Prepare response based on requested format (following YouTube pattern)
+        response_data = {"status": "success", "data": analysis_data}
+        
+        # Add markdown version if requested
+        if request.format in ["markdown", "both"]:
+            try:
+                # Pass the analysis data to markdown conversion
+                markdown_content = clean_instagram_activity_insights(
+                    analysis_data=analysis_data
+                )
+                
+                logger.debug(f"Generated Instagram activity markdown: {markdown_content[:200]}...")
+                
+                if request.format == "markdown":
+                    return {"status": "success", "markdown": markdown_content}
+                else:  # both
+                    response_data["markdown"] = markdown_content
+            except Exception as e:
+                logger.error(f"Markdown conversion failed for Instagram activity: {str(e)}")
+                
+                # For markdown-only requests, return the error instead of falling back to JSON
+                if request.format == "markdown":
+                    return {
+                        "status": "error", 
+                        "error": f"Markdown conversion failed: {str(e)}",
+                        "fallback_data": analysis_data
+                    }
+                # For "both" requests, continue with just JSON
+        
+        return response_data
+        
     except HTTPException as he:
         # Re-raise HTTP exceptions
         raise he
@@ -115,11 +93,6 @@ async def get_instagram_analytics(request: AnalyticsRequest = Body(...)):
             detail=str(e)
         )
 
-class PostAnalysisRequest(BaseModel):
-    """Request model for Instagram post analysis"""
-    post_id: str = Field(..., description="The Instagram post ID to analyze")
-    user_id: str = Field(..., description="The user ID for authentication")
-
 @router.post("/analyze")
 async def analyze_instagram_post_endpoint(
     request: PostAnalysisRequest = Body(...)
@@ -128,12 +101,19 @@ async def analyze_instagram_post_endpoint(
     Analyze an Instagram post and return insights.
     
     Args:
-        request: Contains post ID and user ID
+        request: Contains post ID, user ID, and optional format parameter
         
     Returns:
-        Analysis of the Instagram post
+        Analysis of the Instagram post in requested format
     """
     try:
+        # Debug logging to see what we're receiving
+        logger.info(f"🔍 RAW REQUEST DATA:")
+        logger.info(f"   - post_id: {request.post_id}")
+        logger.info(f"   - user_id: {request.user_id}")
+        logger.info(f"   - format: {request.format}")
+        logger.info(f"   - format type: {type(request.format)}")
+        
         # Use the runner's analyze_post function to handle the analysis
         analysis = await analyze_post(
             post_id=request.post_id,
@@ -148,10 +128,60 @@ async def analyze_instagram_post_endpoint(
                 detail=analysis['error']
             )
         
-        return {
-            "status": "success",
-            "analysis": analysis
-        }
+        # Extract and convert the MediaDataAnalysis model to dictionary
+        analysis_model = analysis.get('analysis')
+        if hasattr(analysis_model, 'model_dump'):
+            # Convert Pydantic model to dictionary
+            analysis_data = analysis_model.model_dump()
+        elif hasattr(analysis_model, 'dict'):
+            # Fallback for older Pydantic versions
+            analysis_data = analysis_model.dict()
+        else:
+            # If it's already a dict or other type
+            analysis_data = analysis_model if isinstance(analysis_model, dict) else {}
+        
+        logger.info(f"DEBUG: Request format: {request.format}")
+        logger.info(f"DEBUG: Converted analysis data keys: {list(analysis_data.keys()) if analysis_data else 'No data'}")
+        
+        # Prepare response based on requested format (following YouTube pattern)
+        response_data = {"status": "success", "data": analysis_data}
+        
+        # Add markdown version if requested
+        if request.format in ["markdown", "both"]:
+            logger.info(f"DEBUG: Attempting markdown conversion for format: {request.format}")
+            try:
+                # Use the converted dictionary for markdown conversion
+                markdown_content = clean_instagram_post_insights(analysis_data)
+                
+                logger.info(f"DEBUG: Markdown generated successfully, length: {len(markdown_content)}")
+                logger.debug(f"Generated Instagram post markdown: {markdown_content[:200]}...")
+                
+                if request.format == "markdown":
+                    return {"status": "success", "markdown": markdown_content}
+                else:  # both
+                    response_data["markdown"] = markdown_content
+                    logger.info(f"DEBUG: Added markdown to response_data. Keys now: {list(response_data.keys())}")
+            except Exception as e:
+                logger.error(f"ERROR: Markdown conversion failed for Instagram post: {str(e)}")
+                logger.error(f"ERROR: Exception type: {type(e)}")
+                import traceback
+                logger.error(f"ERROR: Full traceback: {traceback.format_exc()}")
+                logger.error(f"ERROR: Analysis data that failed: {analysis_data}")
+                
+                # For markdown-only requests, return the error instead of falling back to JSON
+                if request.format == "markdown":
+                    return {
+                        "status": "error", 
+                        "error": f"Markdown conversion failed: {str(e)}",
+                        "fallback_data": analysis_data
+                    }
+                # For "both" requests, continue with just JSON but add error info
+                response_data["markdown_error"] = f"Markdown conversion failed: {str(e)}"
+        else:
+            logger.info(f"🚫 NOT generating markdown because format is '{request.format}', not in ['markdown', 'both']")
+        
+        logger.info(f"DEBUG: Final response keys: {list(response_data.keys())}")
+        return response_data
         
     except HTTPException as he:
         raise he
