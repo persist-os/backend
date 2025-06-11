@@ -543,4 +543,226 @@ def user_context_to_markdown(user_data: Dict, **kwargs) -> str:
         include_timestamps=False,
         **kwargs
     )
-    return converter.convert(user_data, title="User Context") 
+    return converter.convert(user_data, title="User Context")
+
+def clean_instagram_post_insights(analysis_data: Dict) -> str:
+    """
+    Convert Instagram post analysis insights to clean, user-friendly markdown format.
+    Removes technical metadata and formats for optimal readability.
+    Uses ~~~ as line break delimiter for frontend processing.
+    
+    Args:
+        analysis_data: Instagram MediaDataAnalysis data dictionary
+        
+    Returns:
+        Clean, user-friendly markdown string with ~~~ delimiters
+    """
+    parts = []
+    
+    # Helper function to check if a value is meaningful
+    def has_meaningful_value(value):
+        if value is None or value == "" or value == [] or value == {}:
+            return False
+        if isinstance(value, str) and value.lower() in ['n/a', 'no data', 'not available', '0', 'unknown']:
+            return False
+        if isinstance(value, (int, float)) and value == 0:
+            return False
+        return True
+    
+    # Content Overview
+    parts.append("## 📸 Content Overview~~~")
+    
+    if 'content_type' in analysis_data and has_meaningful_value(analysis_data['content_type']):
+        content_type = analysis_data['content_type'].title()
+        parts.append(f"**Content Type:** {content_type}~~~")
+    
+    if 'content_themes' in analysis_data and has_meaningful_value(analysis_data['content_themes']):
+        themes = analysis_data['content_themes']
+        if isinstance(themes, list):
+            themes_text = ", ".join(themes[:5])  # Limit to top 5
+            parts.append(f"**Main Themes:** {themes_text}~~~")
+        else:
+            parts.append(f"**Main Themes:** {themes}~~~")
+    
+    if 'key_phrases' in analysis_data and has_meaningful_value(analysis_data['key_phrases']):
+        phrases = analysis_data['key_phrases']
+        if isinstance(phrases, list):
+            # Separate hashtags from regular phrases
+            hashtags = [p for p in phrases if p.startswith('#')]
+            regular_phrases = [p for p in phrases if not p.startswith('#') and not p.startswith('@')]
+            
+            if hashtags:
+                parts.append(f"**Key Hashtags:** {', '.join(hashtags[:5])}~~~")
+            if regular_phrases:
+                parts.append(f"**Key Phrases:** {', '.join(regular_phrases[:3])}~~~")
+        else:
+            parts.append(f"**Key Elements:** {phrases}~~~")
+    
+    # Engagement Analysis
+    engagement_section = []
+    if 'engagement_metrics' in analysis_data and has_meaningful_value(analysis_data['engagement_metrics']):
+        metrics = analysis_data['engagement_metrics']
+        if isinstance(metrics, dict):
+            for key, value in metrics.items():
+                if has_meaningful_value(value):
+                    formatted_key = key.replace('_', ' ').title()
+                    engagement_section.append(f"**{formatted_key}:** {value}~~~")
+    
+    if 'engagement_patterns' in analysis_data and has_meaningful_value(analysis_data['engagement_patterns']):
+        patterns = analysis_data['engagement_patterns']
+        if isinstance(patterns, dict):
+            for key, value in patterns.items():
+                if has_meaningful_value(value):
+                    formatted_key = key.replace('_', ' ').title()
+                    if isinstance(value, str) and len(value) > 100:
+                        # Truncate long descriptions
+                        value = value[:100] + "..."
+                    engagement_section.append(f"**{formatted_key}:** {value}~~~")
+    
+    if engagement_section:
+        parts.append("~~~## 📊 Engagement Analysis~~~")
+        parts.extend(engagement_section)
+    
+    # Performance Insights
+    if 'performance_insights' in analysis_data and has_meaningful_value(analysis_data['performance_insights']):
+        parts.append("~~~## 💡 Performance Insights~~~")
+        insights = analysis_data['performance_insights']
+        if isinstance(insights, list):
+            for insight in insights[:4]:  # Limit to top 4
+                parts.append(f"- {insight}~~~")
+        else:
+            parts.append(f"{insights}~~~")
+    
+    # Recommendations
+    if 'recommendations' in analysis_data and has_meaningful_value(analysis_data['recommendations']):
+        parts.append("~~~## 🚀 Recommendations~~~")
+        recommendations = analysis_data['recommendations']
+        if isinstance(recommendations, list):
+            for rec in recommendations[:4]:  # Limit to top 4
+                parts.append(f"- {rec}~~~")
+        else:
+            parts.append(f"{recommendations}~~~")
+    
+    # Summary
+    if 'summary' in analysis_data and has_meaningful_value(analysis_data['summary']):
+        parts.append("~~~## 📝 Summary~~~")
+        summary = analysis_data['summary']
+        # Break long summaries into paragraphs
+        if len(summary) > 200:
+            sentences = summary.split('. ')
+            paragraphs = []
+            current_paragraph = []
+            
+            for sentence in sentences:
+                current_paragraph.append(sentence.strip())
+                if len(' '.join(current_paragraph)) > 150:
+                    paragraphs.append('. '.join(current_paragraph) + '.')
+                    current_paragraph = []
+            
+            if current_paragraph:
+                paragraphs.append('. '.join(current_paragraph) + '.')
+            
+            for paragraph in paragraphs:
+                parts.append(f"{paragraph}~~~")
+        else:
+            parts.append(f"{summary}~~~")
+    
+    # If no meaningful content was found, provide a basic analysis
+    if len(parts) <= 1:  # Only title
+        parts.append("Analysis completed, but limited data available for detailed insights.~~~")
+        parts.append("~~~Try analyzing content with more engagement data for richer insights.~~~")
+    
+    # Join with empty strings since we're adding ~~~ explicitly
+    result = "".join(parts)
+    
+    # Clean up any double delimiters and ensure proper spacing
+    result = result.replace("~~~~~~~~~", "~~~~~~")
+    result = result.strip()
+    
+    return result
+
+def clean_instagram_activity_insights(analysis_data: Dict) -> str:
+    """
+    Convert Instagram activity analysis to clean, user-friendly markdown format.
+    Uses ~~~ as line break delimiter for frontend processing.
+    
+    Args:
+        analysis_data: Instagram activity analysis data dictionary
+        
+    Returns:
+        Clean, user-friendly markdown string with ~~~ delimiters
+    """
+    parts = []
+    
+    # Helper function to check if a value is meaningful
+    def has_meaningful_value(value):
+        if value is None or value == "" or value == [] or value == {}:
+            return False
+        if isinstance(value, str) and value.lower() in ['n/a', 'no data', 'not available', '0', 'no recent activity']:
+            return False
+        return True
+    
+    # Recent Activity Overview
+    parts.append("## 📱 Recent Activity~~~")
+    
+    # Handle nested content structure
+    content_data = analysis_data.get('content', analysis_data)
+    
+    if 'last_post' in content_data and has_meaningful_value(content_data['last_post']):
+        last_post = content_data['last_post']
+        if isinstance(last_post, dict):
+            if last_post.get('time_ago') and has_meaningful_value(last_post['time_ago']):
+                parts.append(f"**Last Post:** {last_post['time_ago']}~~~")
+            if last_post.get('type') and has_meaningful_value(last_post['type']):
+                parts.append(f"**Content Type:** {last_post['type']}~~~")
+    
+    # Posting Frequency
+    if 'posting_frequency' in content_data and has_meaningful_value(content_data['posting_frequency']):
+        freq_data = content_data['posting_frequency']
+        if isinstance(freq_data, dict):
+            parts.append("~~~## 📅 Posting Pattern~~~")
+            
+            if freq_data.get('average_days_between_posts') and has_meaningful_value(freq_data['average_days_between_posts']):
+                avg_days = freq_data['average_days_between_posts']
+                parts.append(f"**Average Frequency:** Every {avg_days} days~~~")
+            
+            if 'total_posts_last_7_days' in freq_data:
+                recent_posts = freq_data['total_posts_last_7_days']
+                parts.append(f"**Recent Activity:** {recent_posts} posts in last 7 days~~~")
+            
+            if 'has_recent_posts' in freq_data:
+                is_active = freq_data['has_recent_posts']
+                status = "✅ Active" if is_active else "⚠️ Low Activity"
+                parts.append(f"**Status:** {status}~~~")
+    
+    # Content Distribution
+    if 'media_distribution' in content_data and has_meaningful_value(content_data['media_distribution']):
+        media_dist = content_data['media_distribution']
+        if isinstance(media_dist, dict):
+            parts.append("~~~## 🎨 Content Mix~~~")
+            
+            content_types = []
+            for content_type, percentage in media_dist.items():
+                if has_meaningful_value(percentage) and percentage != "No posts":
+                    formatted_type = content_type.replace('_', ' ').title()
+                    content_types.append(f"**{formatted_type}:** {percentage}")
+            
+            if content_types:
+                for content_type in content_types:
+                    parts.append(f"{content_type}~~~")
+            else:
+                parts.append("No content distribution data available~~~")
+    
+    # If no meaningful content was found, provide a basic message
+    if len(parts) <= 1:  # Only title
+        parts.append("Limited activity data available for analysis.~~~")
+        parts.append("~~~Connect your Instagram account for more detailed insights.~~~")
+    
+    # Join with empty strings since we're adding ~~~ explicitly
+    result = "".join(parts)
+    
+    # Clean up any double delimiters and ensure proper spacing
+    result = result.replace("~~~~~~~~~", "~~~~~~")
+    result = result.strip()
+    
+    return result 
