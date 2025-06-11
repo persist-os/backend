@@ -102,3 +102,26 @@ class GmailToolkit(Toolkit):
         if not credentials:
             return f"Error: No credentials found for user {user_id}"
         return await fetch_attachments(credentials, user_id, message_id)
+
+    async def get_thread(self, user_id: str, thread_id: str) -> dict:
+        """
+        Fetch a single Gmail thread for a user by thread_id.
+        Returns the full thread data as a dict, or an error dict on failure.
+        """
+        from googleapiclient.discovery import build
+        try:
+            credentials = await self._get_cached_credentials(user_id)
+            if not credentials:
+                return {"error": f"No credentials found for user {user_id}"}
+            service = build('gmail', 'v1', credentials=credentials)
+            thread = service.users().threads().get(
+                userId='me',
+                id=thread_id,
+                format='full'
+            ).execute()
+            return thread
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Error in get_thread for user {user_id}, thread {thread_id}: {e}")
+            return {"error": str(e)}

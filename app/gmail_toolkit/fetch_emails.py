@@ -34,17 +34,7 @@ async def fetch_emails(
                 id=message['id'],
                 format='full'
             ).execute()
-            headers = msg['payload']['headers']
-            subject = next((h['value'] for h in headers if h['name'].lower() == 'subject'), '')
-            from_email = next((h['value'] for h in headers if h['name'].lower() == 'from'), '')
-            messages.append({
-                'id': msg['id'],
-                'thread_id': msg['threadId'],
-                'subject': subject,
-                'from': from_email,
-                'snippet': msg.get('snippet', ''),
-                'label_ids': msg.get('labelIds', [])
-            })
+            messages.append(msg)
         return messages
     except HttpError as e:
         import json

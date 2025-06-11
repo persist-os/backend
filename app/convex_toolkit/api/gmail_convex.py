@@ -2,6 +2,7 @@ import os
 from typing import Dict, Any
 from app.config import CONVEX_HTTP_URL
 from .base import format_api_response, call_convex_api
+import json
 
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
@@ -188,65 +189,6 @@ async def store_all_gmail_data(
         if k not in ("email", "messagesTotal", "threadsTotal", "historyId", "labelsTotal", "resourceType", "resourceId", "userId"):
             formatted_account[k] = v
 
-    # Format threads array (robust, never skip)
-    import uuid
-    import re
-    def to_camel_case(s):
-        parts = s.split('_')
-        return parts[0] + ''.join(w.title() for w in parts[1:]) if len(parts) > 1 else s
-
-    formatted_threads = []
-    thread_id_set = set()
-    for i, thread in enumerate(threads):
-        if not isinstance(thread, dict):
-            continue
-        # Normalize all top-level keys to camelCase
-        norm_thread = {}
-        for k, v in thread.items():
-            ck = to_camel_case(k)
-            # Convert label_ids to labelIds, etc.
-            if ck == 'labelIds' and isinstance(v, list):
-                norm_thread['labelIds'] = v
-            elif ck == 'messages' and isinstance(v, list):
-                norm_thread['messages'] = v
-            elif ck not in ('resourceType', 'resourceId'):
-                norm_thread[ck] = v
-        # Always set id
-        thread_id = norm_thread.get('id') or norm_thread.get('threadId')
-        if not thread_id and 'thread_id' in thread:
-            thread_id = thread['thread_id']
-            norm_thread['id'] = thread_id
-            logger.info(f"Normalized thread_id to id for thread {i}")
-        if not thread_id and 'messages' in norm_thread and norm_thread['messages']:
-            first_msg = norm_thread['messages'][0]
-            thread_id = first_msg.get('threadId') or first_msg.get('thread_id') or first_msg.get('id')
-            if thread_id:
-                norm_thread['id'] = thread_id
-                logger.info(f"Synthesized thread id from first message: {thread_id}")
-        if not thread_id:
-            thread_id = f"thread_{i}_{uuid.uuid4().hex[:8]}"
-            norm_thread['id'] = thread_id
-            logger.warning(f"Synthesized fallback thread id: {thread_id}")
-        # Always set snippet
-        snippet = norm_thread.get('snippet')
-        if not snippet and 'messages' in norm_thread and norm_thread['messages']:
-            first_msg = norm_thread['messages'][0]
-            snippet = first_msg.get('snippet')
-            if snippet:
-                norm_thread['snippet'] = snippet
-                logger.info(f"Synthesized thread snippet from first message: {snippet}")
-        if not snippet:
-            norm_thread['snippet'] = ''
-            logger.warning(f"Synthesized empty snippet for thread id: {thread_id}")
-        # Ensure uniqueness
-        if thread_id in thread_id_set:
-            thread_id = f"thread_{i}_{uuid.uuid4().hex[:8]}"
-            norm_thread['id'] = thread_id
-            logger.warning(f"De-duplicated thread id: {thread_id}")
-        thread_id_set.add(thread_id)
-        formatted_threads.append(norm_thread)
-        logger.info(f"Normalized thread for Convex: {list(norm_thread.keys())}")
-
     # Format messages array (never skip, always normalize threadId)
     formatted_messages = []
     for message in messages:
@@ -306,9 +248,83 @@ async def store_all_gmail_data(
                 headers.append({"name": "Subject", "value": ""})
                 logger.warning(f"Synthesized Subject header for message {msg_id}")
             payload["headers"] = headers
+        print("RAW GMAIL MESSAGE:", json.dumps(message, indent=2))
         formatted_messages.append(message)
 
+    # --- Normalize all messages: set 'from' and 'subject' ---
+    for msg in formatted_messages:
+        msg['from'] = extract_sender(msg)
+        msg['subject'] = extract_subject(msg)
+
+    # Format threads array (robust, never skip)
+    formatted_threads = []
+    thread_id_set = set()
+    for i, thread in enumerate(threads):
+        if not isinstance(thread, dict):
+            continue
+        # Normalize all top-level keys to camelCase
+        norm_thread = {}
+        for k, v in thread.items():
+            ck = to_camel_case(k)
+            # Convert label_ids to labelIds, etc.
+            if ck == 'labelIds' and isinstance(v, list):
+                norm_thread['labelIds'] = v
+            elif ck == 'messages' and isinstance(v, list):
+                norm_thread['messages'] = v
+            elif ck not in ('resourceType', 'resourceId'):
+                norm_thread[ck] = v
+        # Always set id
+        thread_id = norm_thread.get('id') or norm_thread.get('threadId')
+        if not thread_id and 'thread_id' in thread:
+            thread_id = thread['thread_id']
+            norm_thread['id'] = thread_id
+            logger.info(f"Normalized thread_id to id for thread {i}")
+        if not thread_id and 'messages' in norm_thread and norm_thread['messages']:
+            first_msg = norm_thread['messages'][0]
+            thread_id = first_msg.get('threadId') or first_msg.get('thread_id') or first_msg.get('id')
+            if thread_id:
+                norm_thread['id'] = thread_id
+                logger.info(f"Synthesized thread id from first message: {thread_id}")
+        if not thread_id:
+            thread_id = f"thread_{i}_{uuid.uuid4().hex[:8]}"
+            norm_thread['id'] = thread_id
+            logger.warning(f"Synthesized fallback thread id: {thread_id}")
+        # Always set snippet
+        snippet = norm_thread.get('snippet')
+        if not snippet and 'messages' in norm_thread and norm_thread['messages']:
+            first_msg = norm_thread['messages'][0]
+            snippet = first_msg.get('snippet')
+            if snippet:
+                norm_thread['snippet'] = snippet
+                logger.info(f"Synthesized thread snippet from first message: {snippet}")
+        if not snippet:
+            norm_thread['snippet'] = ''
+            logger.warning(f"Synthesized empty snippet for thread id: {thread_id}")
+        # Ensure uniqueness
+        if thread_id in thread_id_set:
+            thread_id = f"thread_{i}_{uuid.uuid4().hex[:8]}"
+            norm_thread['id'] = thread_id
+            logger.warning(f"De-duplicated thread id: {thread_id}")
+        thread_id_set.add(thread_id)
+        formatted_threads.append(norm_thread)
+        logger.info(f"Normalized thread for Convex: {list(norm_thread.keys())}")
+
+    # --- Normalize all threads: set 'from', 'subject', 'snippet' from first message ---
+    for thread in formatted_threads:
+        thread_messages = thread.get('messages', [])
+        first_msg = thread_messages[0] if thread_messages else None
+        if first_msg:
+            thread['from'] = first_msg.get('from', 'Unknown Sender')
+            thread['subject'] = first_msg.get('subject', 'No Subject')
+            thread['snippet'] = first_msg.get('snippet', '')
+        else:
+            thread['from'] = 'Unknown Sender'
+            thread['subject'] = 'No Subject'
+            thread['snippet'] = ''
+
     logger.info(f"Outgoing Gmail full profile payload: account: {formatted_account}, messages: {len(formatted_messages)}, threads: {len(formatted_threads)}")
+    print("Sample normalized message:", json.dumps(formatted_messages[0], indent=2) if formatted_messages else 'None')
+    print("Sample normalized thread:", json.dumps(formatted_threads[0], indent=2) if formatted_threads else 'None')
 
     path = f"/api/users/{user_id}/gmail/full_profile"
     args = {
@@ -417,3 +433,35 @@ async def update_gmail_thread_spam_status(user_id: str, thread_id: str, spam_sta
         return response
     except Exception as e:
         return format_api_response(False, error=f"Error updating spam status: {str(e)}")
+
+def extract_sender(message):
+    payload = message.get('payload', {})
+    # 1. payload.headers
+    headers = payload.get('headers', [])
+    if isinstance(headers, list):
+        for h in headers:
+            if h.get('name', '').lower() == 'from' and h.get('value'):
+                return h['value']
+    # 2. payload.from
+    if 'from' in payload and payload['from']:
+        return payload['from']
+    # 3. top-level from
+    if 'from' in message and message['from']:
+        return message['from']
+    return 'Unknown Sender'
+
+def extract_subject(message):
+    payload = message.get('payload', {})
+    # 1. payload.headers
+    headers = payload.get('headers', [])
+    if isinstance(headers, list):
+        for h in headers:
+            if h.get('name', '').lower() == 'subject' and h.get('value'):
+                return h['value']
+    # 2. payload.subject
+    if 'subject' in payload and payload['subject']:
+        return payload['subject']
+    # 3. top-level subject
+    if 'subject' in message and message['subject']:
+        return message['subject']
+    return 'No Subject'
