@@ -185,7 +185,8 @@ async def get_or_create_video_analysis(video: Dict[str, Any], user_id: str, exis
                     "narrativeAnalysis": {},
                     "optimizationRecommendations": {},
                     "suggestionsForNextVideos": {},
-                    "markdownAnalysis": analysis_data  # Include the full markdown
+                    "markdownAnalysis": analysis_data,  # Include the full markdown
+                    "videoTitle": video.get('snippet', {}).get('title', 'Unknown')  # Include video title
                 },
                 "statistics": video.get('statistics', {})
             }
@@ -207,7 +208,8 @@ async def get_or_create_video_analysis(video: Dict[str, Any], user_id: str, exis
                         "competitiveEdge": ai_analysis.get("competitiveEdge", {}),
                         "narrativeAnalysis": ai_analysis.get("narrativeAnalysis", {}),
                         "optimizationRecommendations": ai_analysis.get("optimizationRecommendations", {}),
-                        "suggestionsForNextVideos": ai_analysis.get("suggestionsForNextVideos", {})
+                        "suggestionsForNextVideos": ai_analysis.get("suggestionsForNextVideos", {}),
+                        "videoTitle": video.get('snippet', {}).get('title', 'Unknown')  # Include video title
                     },
                     "statistics": video.get('statistics', {})
                 }
@@ -288,7 +290,10 @@ async def get_or_create_video_analysis(video: Dict[str, Any], user_id: str, exis
         
         # Format the response for batch analysis
         video_analysis = {
-            "analysis": analysis,
+            "analysis": {
+                **analysis,
+                "videoTitle": video.get('snippet', {}).get('title', 'Unknown')  # Include video title
+            },
             "statistics": video.get('statistics', {})
         }
         return video_analysis
