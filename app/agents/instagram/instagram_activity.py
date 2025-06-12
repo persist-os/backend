@@ -73,138 +73,49 @@ def replace_nulls(data: Any) -> Any:
         return "No recent activity"
     return data
 
-async def analyze_instagram_activity(activity_data: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Analyze Instagram activity data using the Gemini model.
+def validate_activity_data(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate and ensure all required fields are present in the activity data."""
+    validated_data = {
+        "last_post": data.get("last_post", {
+            "date": "No recent posts",
+            "type": "N/A",
+            "time_ago": "N/A"
+        }),
+        "posting_frequency": data.get("posting_frequency", {
+            "has_recent_posts": False,
+            "average_days_between_posts": "0",
+            "total_posts_last_7_days": "0"
+        }),
+        # Preserve the original media distribution data
+        "media_distribution": data.get("media_distribution", {
+            "regular_post": "0%",
+            "carousel": "0%",
+            "reel": "0%",
+            "story": "0%"
+        })
+    }
     
-    Args:
-        activity_data: Dictionary containing activity information (last_post, posting_frequency, media_distribution)
-        
-    Returns:
-        Dictionary containing the analysis results with content field
-    """
-    try:
-        logger.debug("Received activity data: %s", json.dumps(activity_data, indent=2))
-        
-        # Format the date in last_post
-        if activity_data.get("last_post", {}).get("date"):
-            activity_data["last_post"]["date"] = format_date(activity_data["last_post"]["date"])
-        
-        # Format media distribution percentages
-        if activity_data.get("media_distribution"):
-            for key in activity_data["media_distribution"]:
-                activity_data["media_distribution"][key] = format_percentage(activity_data["media_distribution"][key])
-        
-        # Prepare the input for the agent
-        agent_input = f"""CRITICAL: Return the EXACT input data without any modifications.
+    # Format the date in last_post if it exists
+    if validated_data["last_post"].get("date"):
+        validated_data["last_post"]["date"] = format_date(validated_data["last_post"]["date"])
+    
+    # Only validate and update media_distribution if it's not already in percentage format
+    if validated_data["media_distribution"]:
+        for key in validated_data["media_distribution"]:
+            if validated_data["media_distribution"][key] == "No recent activity":
+                validated_data["media_distribution"][key] = "0%"
+    
+    return validated_data
 
-Input data to preserve:
-{json.dumps(activity_data, indent=2)}
-
-Rules:
-1. Return the EXACT input data without any modifications
-2. Do not analyze or interpret the data
-3. Do not return empty objects
-4. Do not add or remove fields
-5. Return valid JSON only"""
-        
-        logger.debug("Sending to agent: %s", agent_input)
-        
-        # Run the agent with the formatted input
-        response = instagram_activity_agent.run(agent_input, stream=False)
-        
-        logger.debug("Raw agent response: %s", response)
-        
-        # Extract the data from the response
-        analysis_data = None
-        if hasattr(response, 'data'):
-            logger.debug("Found response.data: %s", response.data)
-            analysis_data = response.data
-        elif hasattr(response, 'content'):
-            logger.debug("Found response.content: %s", response.content)
-            try:
-                # Try to parse the content as JSON
-                if isinstance(response.content, str):
-                    analysis_data = json.loads(response.content)
-                else:
-                    # Convert InstagramActivity to dict
-                    analysis_data = {
-                        "last_post": {
-                            "date": response.content.last_post.date if hasattr(response.content.last_post, 'date') else None,
-                            "type": response.content.last_post.type if hasattr(response.content.last_post, 'type') else None,
-                            "time_ago": response.content.last_post.time_ago if hasattr(response.content.last_post, 'time_ago') else None
-                        } if response.content.last_post else None,
-                        "posting_frequency": {
-                            "average_days_between_posts": response.content.posting_frequency.average_days_between_posts if hasattr(response.content.posting_frequency, 'average_days_between_posts') else None,
-                            "has_recent_posts": response.content.posting_frequency.has_recent_posts if hasattr(response.content.posting_frequency, 'has_recent_posts') else None,
-                            "total_posts_last_7_days": response.content.posting_frequency.total_posts_last_7_days if hasattr(response.content.posting_frequency, 'total_posts_last_7_days') else None
-                        } if response.content.posting_frequency else None,
-                        "media_distribution": {
-                            "regular_post": response.content.media_distribution.regular_post if hasattr(response.content.media_distribution, 'regular_post') else None,
-                            "carousel": response.content.media_distribution.carousel if hasattr(response.content.media_distribution, 'carousel') else None,
-                            "reel": response.content.media_distribution.reel if hasattr(response.content.media_distribution, 'reel') else None,
-                            "story": response.content.media_distribution.story if hasattr(response.content.media_distribution, 'story') else None
-                        } if response.content.media_distribution else None
-                    }
-            except json.JSONDecodeError as e:
-                logger.error("JSON decode error: %s", str(e))
-                # If parsing fails, use the input data
-                analysis_data = activity_data
-        else:
-            logger.debug("No data or content found in response, using input data")
-            # If we can't find the data in the expected places, use the input data
-            analysis_data = activity_data
-        
-        logger.debug("Analysis data before validation: %s", json.dumps(analysis_data, indent=2))
-        
-        # Ensure all required fields are present and not empty
-        if not isinstance(analysis_data, dict):
-            logger.debug("Analysis data is not a dict, using input data")
-            analysis_data = activity_data
-        
-        # Ensure all required fields are present with correct names
-        required_fields = {
-            "last_post": activity_data["last_post"],
-            "posting_frequency": activity_data["posting_frequency"],
-            "media_distribution": activity_data["media_distribution"]
-        }
-        
-        for field, default_value in required_fields.items():
-            if field not in analysis_data or not analysis_data[field]:
-                logger.debug("Missing or empty field %s, using default value", field)
-                analysis_data[field] = default_value
-        
-        # Replace null values with "No recent activity"
-        analysis_data = replace_nulls(analysis_data)
-        
-        # Format the date and percentages in the final result
-        if analysis_data.get("last_post", {}).get("date"):
-            analysis_data["last_post"]["date"] = format_date(analysis_data["last_post"]["date"])
-        
-        if analysis_data.get("media_distribution"):
-            for key in analysis_data["media_distribution"]:
-                analysis_data["media_distribution"][key] = format_percentage(analysis_data["media_distribution"][key])
-        
-        logger.debug("Final analysis data: %s", json.dumps(analysis_data, indent=2))
-        
-        # Return the analysis with content field
-        result = {
-            "content": analysis_data,
-            "last_post": analysis_data["last_post"],
-            "posting_frequency": analysis_data["posting_frequency"],
-            "media_distribution": analysis_data["media_distribution"]
-        }
-        
-        logger.debug("Returning result: %s", json.dumps(result, indent=2))
-        return result
-        
-    except Exception as e:
-        logger.error("Error in analyze_instagram_activity: %s", str(e))
-        # On any error, return the input data with content field and replace nulls
-        error_data = {
-            "content": activity_data,
-            "last_post": activity_data["last_post"],
-            "posting_frequency": activity_data["posting_frequency"],
-            "media_distribution": activity_data["media_distribution"]
-        }
-        return replace_nulls(error_data) 
+async def analyze_instagram_activity(activity_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Analyze Instagram activity data and return insights."""
+    logger.debug(f"Received activity data: {json.dumps(activity_data, indent=2)}")
+    
+    # Validate the data while preserving media distribution
+    validated_data = validate_activity_data(activity_data)
+    logger.debug(f"Validated activity data: {json.dumps(validated_data, indent=2)}")
+    
+    # Return the analysis with data only under content key
+    return {
+        "content": validated_data
+    } 

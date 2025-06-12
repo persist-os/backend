@@ -306,11 +306,17 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
             
             # Calculate media distribution percentages
             total_posts = sum(post_type_counts.values())
+            logger.debug(f"[DEBUG] Media distribution calculation - Total posts: {total_posts}")
+            logger.debug(f"[DEBUG] Post type counts: {json.dumps(post_type_counts, indent=2)}")
+            
             if total_posts > 0:
                 activity_data['media_distribution'] = {
                     k: f"{(v/total_posts)*100:.0f}%" 
                     for k, v in post_type_counts.items()
                 }
+                logger.debug(f"[DEBUG] Calculated media distribution: {json.dumps(activity_data['media_distribution'], indent=2)}")
+            else:
+                logger.debug("[DEBUG] No posts found for media distribution calculation")
             
             # Log final activity data before analysis
             logger.debug(f"[DEBUG] Final activity_data before analysis: {json.dumps(activity_data, indent=2)}")
@@ -322,6 +328,7 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
         
         # Store the analysis in Convex
         logger.info(f"[DEBUG] Storing analysis in Convex for user ID: {user_id}")
+        logger.debug(f"[DEBUG] Data being sent to Convex: {json.dumps(analysis, indent=2)}")
         store_response = await store_instagram_tracker_analysis(
             user_id=user_id,
             instagram_account_id=instagram_account_id,
@@ -345,7 +352,7 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
             },
             "source": "new_analysis"
         }
-        logger.debug(f"[DEBUG] Final response: {json.dumps(final_response, indent=2)}")
+        logger.debug(f"[DEBUG] Final response being sent to frontend: {json.dumps(final_response, indent=2)}")
         
         return final_response
             
