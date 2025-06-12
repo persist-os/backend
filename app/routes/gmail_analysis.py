@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Body
+from fastapi import APIRouter, HTTPException, Body, Request
 from pydantic import BaseModel, Field
 from typing import Dict, Any, Optional, List
 from app.agents.gmail_agent import create_gmail_agent, load_gmail_prompts, InboxAnalysis
@@ -52,7 +52,6 @@ class GmailAnalyzeRequest(BaseModel):
     email_id: Optional[str] = Field(None, description="The Gmail message ID to analyze (optional)")
 
 class GmailRefreshRequest(BaseModel):
-    user_id: str = Field(..., description="The ID of the user")
     thread_id: str = Field(..., description="The Gmail thread ID to refresh")
     email_id: Optional[str] = Field(None, description="The Gmail message ID to refresh (optional)")
 
@@ -116,16 +115,23 @@ async def analyze_gmail_thread(request: GmailAnalyzeRequest):
         raise HTTPException(status_code=500, detail=f"Gmail agent analysis failed: {str(e)}")
 
 @router.post("/refresh", response_model=Dict[str, Any])
-async def refresh_gmail_thread(request: GmailRefreshRequest):
+async def refresh_gmail_thread(
+    refresh_request: GmailRefreshRequest,
+    request: Request
+):
     """
     Refreshes (fetches and stores) the latest Gmail thread/message data for a given user.
     """
     try:
-        thread = await gmail_toolkit.get_thread(user_id=request.user_id, thread_id=request.thread_id)
+        # Get authenticated user_id from middleware
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        thread = await gmail_toolkit.get_thread(user_id=user_id, thread_id=refresh_request.thread_id)
         if not thread:
             raise HTTPException(status_code=404, detail="Thread not found")
-        if request.email_id:
-            messages = [msg for msg in thread.get("messages", []) if msg.get("id") == request.email_id]
+        if refresh_request.email_id:
+            messages = [msg for msg in thread.get("messages", []) if msg.get("id") == refresh_request.email_id]
             if not messages:
                 raise HTTPException(status_code=404, detail="Message not found in thread")
         else:
@@ -146,9 +152,9 @@ async def refresh_gmail_thread(request: GmailRefreshRequest):
             email = "unknown@example.com"
 
         result = await store_gmail_thread(
-            user_id=request.user_id,
+            user_id=user_id,
             email=email,
-            thread_id=request.thread_id,
+            thread_id=refresh_request.thread_id,
             snippet=thread.get("snippet"),
             historyId=thread.get("historyId"),
             labelIds=thread.get("labelIds"),
