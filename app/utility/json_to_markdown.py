@@ -614,9 +614,6 @@ def clean_instagram_post_insights(analysis_data: Dict) -> str:
             for key, value in patterns.items():
                 if has_meaningful_value(value):
                     formatted_key = key.replace('_', ' ').title()
-                    if isinstance(value, str) and len(value) > 100:
-                        # Truncate long descriptions
-                        value = value[:100] + "..."
                     engagement_section.append(f"**{formatted_key}:** {value}~~~")
     
     if engagement_section:
