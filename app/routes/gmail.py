@@ -150,50 +150,13 @@ async def collect_gmail_data(payload: TaskPayload, request: Request):
             return {"status": "error", "error": threads}
         logger.info(f"Successfully retrieved {len(threads)} threads")
         
-        # Fix format for threads and messages before sending to Convex
-        # Ensure each thread has resourceId at the top level, not inside data
-        formatted_threads = []
-        for thread in threads:
-            if isinstance(thread, dict):
-                thread_data = thread.copy()
-                # Extract resourceId from thread structure
-                if 'thread_id' in thread_data:
-                    thread_data['resourceId'] = thread_data['thread_id']
-                elif 'id' in thread_data:
-                    thread_data['resourceId'] = thread_data['id']
-                # Add top-level resourceType
-                thread_data['resourceType'] = 'thread'
-                formatted_threads.append(thread_data)
-            else:
-                logger.warning(f"Skipping invalid thread item: {thread}")
-                
-        # Do the same for messages
-        formatted_messages = []
-        for msg in messages:
-            if isinstance(msg, dict):
-                msg_data = msg.copy()
-                # Extract resourceId from message structure
-                if 'id' in msg_data:
-                    msg_data['resourceId'] = msg_data['id']
-                # Add top-level resourceType
-                msg_data['resourceType'] = 'message'
-                formatted_messages.append(msg_data)
-            else:
-                logger.warning(f"Skipping invalid message item: {msg}")
-                
-        # Log the structure of the first thread and message
-        if formatted_threads:
-            logger.info(f"First formatted thread keys: {list(formatted_threads[0].keys())}")
-        if formatted_messages:
-            logger.info(f"First formatted message keys: {list(formatted_messages[0].keys())}")
-                
         # Store all data in Convex via a single endpoint
         logger.info(f"Storing Gmail data in Convex for user_id={payload.user_id}")
         store_result = await store_all_gmail_data(
             user_id=payload.user_id,
             account=account,
-            messages=formatted_messages,
-            threads=formatted_threads
+            messages=messages,
+            threads=threads
         )
         if not store_result.get('success', True):
             logger.error(f"Failed to store Gmail data: {store_result.get('error')}")

@@ -26,7 +26,9 @@ from .api.gmail_convex import (
     save_gmail_token as save_gmail_token_api, 
     get_gmail_token as get_gmail_token_api,
     store_all_gmail_data as store_all_gmail_data_api,
-    store_gmail_profile as store_gmail_profile_api
+    store_gmail_profile as store_gmail_profile_api,
+    get_unreviewed_gmail_threads,
+    update_gmail_thread_spam_status,
 )
 from .api.insta_convex import store_instagram_profile
 
@@ -469,3 +471,9 @@ class ConvexToolkit(Toolkit):
             created_at=created_at,
             updated_at=updated_at,
         )
+
+    async def get_unreviewed_gmail_threads(self, user_id: str, limit: int = 25):
+        return await get_unreviewed_gmail_threads(user_id, limit)
+
+    async def update_gmail_thread_spam_status(self, user_id: str, thread_id: str, spam_status: str, spam_score: float = None, reviewed_by_user: bool = False, reviewed_at: int = None):
+        return await update_gmail_thread_spam_status(user_id, thread_id, spam_status, spam_score, reviewed_by_user, reviewed_at)

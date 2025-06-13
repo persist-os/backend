@@ -18,6 +18,8 @@ class ChatRequest(BaseModel):
     query: str
     is_first_message: bool = False
     session_id: Optional[str] = None
+    content_context: Optional[Dict[str, Any]] = None
+    has_context_injection: Optional[bool] = False
 
     def validate(self):
         if self.is_first_message and self.session_id is not None:
@@ -157,14 +159,117 @@ async def chat_with_agent(
                     }
                 }
         else:
-            # Process the message using the chat agent
-            # Note: Not passing user_info parameter, letting the chat_agent fetch it for first messages
-            result = await chat_agent.process_message(
-                input_text=request.query,
-                user_id=request.user_id,
-                is_first_message=request.is_first_message,
-                session_id=request.session_id
-            )
+            # Check if this is a Gmail-specific context
+            is_gmail_context = (request.content_context and 
+                              request.content_context.get('platform') == 'gmail')
+            
+            if is_gmail_context:
+                print(f"[chat_with_agent] Detected Gmail context, routing to Gmail discussion agent")
+                
+                # Import Gmail agents here to avoid circular imports
+                from app.agents.email_discussion_agent import load_email_discussion_prompts
+                from agno.agent import Agent
+                from agno.models.google import Gemini
+                from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
+                from app.agents.gemini_flash_utils import get_gemini_flash_client
+                
+                try:
+                    # Extract Gmail context data
+                    gmail_data = request.content_context.get('content', {})
+                    
+                    # Format Gmail data for the agent
+                    gmail_context = {
+                        'subject': request.content_context.get('title', 'No Subject'),
+                        'platform': 'gmail',
+                        'content_id': request.content_context.get('contentId', ''),
+                        'analysis': request.content_context.get('analysis', ''),
+                        'data': gmail_data
+                    }
+                    
+                    # Create a conversational Gmail agent (without structured response model for chat)
+                    prompts = load_email_discussion_prompts()
+                    client = get_gemini_flash_client()
+                    
+                    gmail_agent = Agent(
+                        name="Email Discussion Agent",
+                        model=Gemini(
+                            id="gemini-2.0-flash-exp",
+                            vertexai=True,
+                            project_id=GOOGLE_PROJECT_ID,
+                            location=GOOGLE_LOCATION,
+                            client=client
+                        ),
+                        instructions=prompts['instructions'],
+                        description=prompts['description'],
+                        debug_mode=True,
+                        markdown=True  # Enable markdown for better formatting
+                    )
+                    
+                    # Format the message with Gmail context
+                    email_content = json.dumps(gmail_data, indent=2) if gmail_data else "No email content available"
+                    
+                    context_message = f"""
+I'm discussing this Gmail email with the user:
+
+**Subject:** {gmail_context['subject']}
+**Email Data:** {email_content}
+
+**User's Question:** {request.query}
+
+Please help them understand and work with this email content.
+"""
+                    
+                    # Run the Gmail agent
+                    gmail_result = gmail_agent.run(
+                        message=context_message,
+                        stream=False
+                    )
+                    
+                    # Extract response from Gmail agent
+                    if hasattr(gmail_result, 'content'):
+                        gmail_response = gmail_result.content
+                    elif hasattr(gmail_result, 'get_content_as_string'):
+                        gmail_response = gmail_result.get_content_as_string()
+                    else:
+                        gmail_response = str(gmail_result)
+                    
+                    # Create session ID for Gmail conversations if it's first message
+                    if request.is_first_message:
+                        session_id = f"gmail_{request.user_id}_{int(time.time())}"
+                    else:
+                        session_id = request.session_id
+                    
+                    result = {
+                        "response": gmail_response,
+                        "chat_response": gmail_response,
+                        "status": "success",
+                        "session_id": session_id,
+                        "metadata": {
+                            "platform_context": "gmail",
+                            "content_id": gmail_context['content_id'],
+                            "subject": gmail_context['subject']
+                        }
+                    }
+                    
+                except Exception as e:
+                    print(f"[chat_with_agent] Error in Gmail agent processing: {str(e)}")
+                    import traceback
+                    traceback.print_exc()
+                    result = {
+                        "response": "I encountered an error processing this Gmail content. Please try again.",
+                        "status": "error",
+                        "session_id": request.session_id,
+                        "metadata": {"error": str(e)}
+                    }
+            else:
+                # Process the message using the chat agent
+                # Note: Not passing user_info parameter, letting the chat_agent fetch it for first messages
+                result = await chat_agent.process_message(
+                    input_text=request.query,
+                    user_id=request.user_id,
+                    is_first_message=request.is_first_message,
+                    session_id=request.session_id
+                )
             
             # Ensure metadata exists and is a dictionary
             if 'metadata' not in result or not isinstance(result['metadata'], dict):

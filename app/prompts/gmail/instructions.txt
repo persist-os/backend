@@ -1,18 +1,13 @@
-Analyze the following list of emails from a user's Gmail inbox. For each email, extract the subject, sender, snippet, and date. Categorize emails into:
-- Urgent emails (require immediate attention)
-- Newsletters
-- Other emails
+Analyze the following list of emails from a user's Gmail inbox. For each email, extract the subject, sender, snippet, and date. Only include emails that are important to the user—such as those related to partnerships, brand deals, event invitations, messages from colleagues or team members, and other high-value opportunities. Ignore or deprioritize newsletters, routine updates, and non-essential messages.
 
-Identify the most important senders and summarize the overall state of the inbox. Suggest possible responses or actions for urgent emails. Your output must be a JSON object matching this schema:
+Identify the most important senders and summarize the overall state of the inbox. Suggest possible responses or actions for important emails. Your output must be a JSON object matching this schema:
 
 {
   "total_messages": int,
   "important_senders": [str],
-  "urgent_emails": [EmailSummary],
-  "newsletters": [EmailSummary],
-  "other_emails": [EmailSummary],
+  "important_emails": [EmailSummary],
   "suggested_responses": [str],
   "summary": str
 }
 
-Be concise, actionable, and prioritize clarity. If no urgent emails are found, explain why. If you are unsure about a category, make your best guess and note it in the summary. 
+Be concise, actionable, and prioritize clarity. If no important emails are found, explain why. If you are unsure about a category, make your best guess and note it in the summary. 

@@ -1,25 +1,26 @@
 from .base import call_convex_api
+from typing import Union, List, Optional
 
 async def create_persona_convex(
     user_id: str,
     current_name: str,
     current_description: str,
     experience_level: str,
-    content_formats: list[str],
+    content_formats: List[str],
     content_tone: str,
     content_voice: str,
-    content_pillars: list[str],
+    content_pillars: List[str],
     unique_value: str,
     future_name: str,
     future_description: str,
-    goals: list[str],
+    goals: List[str],
     desired_impact: str,
-    primary_topics: list[str],
-    secondary_topics: list[str],
-    tone_descriptors: list[str],
-    style_descriptors: list[str],
+    primary_topics: List[str],
+    secondary_topics: List[str],
+    tone_descriptors: List[str],
+    style_descriptors: List[str],
     audience_type: str,
-    engagement_style: list[str],
+    engagement_style: List[str],
 ) -> dict:
     """
     Create a new persona for a user by calling the Convex HTTP API.
@@ -71,7 +72,7 @@ async def create_persona_convex(
     }
     return await call_convex_api(path, method="POST", args=payload)
 
-async def get_persona_convex(user_id: str) -> dict | None:
+async def get_persona_convex(user_id: str) -> Optional[dict]:
     """
     Fetch the active persona for a user from Convex via the HTTP API.
     Args:

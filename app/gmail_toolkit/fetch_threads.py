@@ -6,6 +6,26 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from agno.utils.log import logger
 from app.gmail_toolkit.credentials import get_gmail_credentials
+import base64
+
+def extract_body(payload):
+    # Try the main body
+    if payload.get("body", {}).get("data"):
+        data = payload["body"]["data"]
+        try:
+            return base64.urlsafe_b64decode(data + '==').decode("utf-8", errors="replace")
+        except Exception:
+            return data
+    # Try parts (for multipart emails)
+    if "parts" in payload:
+        for part in payload["parts"]:
+            if part.get("mimeType") == "text/plain" and part.get("body", {}).get("data"):
+                data = part["body"]["data"]
+                try:
+                    return base64.urlsafe_b64decode(data + '==').decode("utf-8", errors="replace")
+                except Exception:
+                    return data
+    return ""
 
 async def fetch_threads(
     user_id: str,
@@ -15,7 +35,7 @@ async def fetch_threads(
 ) -> List[Dict[str, Any]]:
     """
     Fetch threads for a user using the Gmail API.
-    Returns a list of threads with thread_id, message_count, and messages (id, subject, from, snippet, label_ids).
+    Returns a list of threads with thread_id, message_count, and messages (id, subject, from, snippet, label_ids, body, etc.).
     """
     try:
         credentials = await get_gmail_credentials(user_id)
@@ -35,23 +55,24 @@ async def fetch_threads(
                 id=thread_id,
                 format='full'
             ).execute()
-            messages = []
+            # Enrich each message in the thread
+            enriched_messages = []
             for msg in thread_data.get('messages', []):
-                headers = msg['payload']['headers']
-                subject = next((h['value'] for h in headers if h['name'].lower() == 'subject'), '')
-                from_email = next((h['value'] for h in headers if h['name'].lower() == 'from'), '')
-                messages.append({
-                    'id': msg['id'],
-                    'subject': subject,
-                    'from': from_email,
-                    'snippet': msg.get('snippet', ''),
-                    'label_ids': msg.get('labelIds', [])
+                payload = msg.get('payload', {})
+                headers = {h["name"].lower(): h["value"] for h in payload.get("headers", []) if "name" in h and "value" in h}
+                enriched_messages.append({
+                    "id": msg.get("id"),
+                    "threadId": msg.get("threadId"),
+                    "from": headers.get("from", ""),
+                    "to": headers.get("to", ""),
+                    "subject": headers.get("subject", ""),
+                    "date": headers.get("date", ""),
+                    "snippet": msg.get("snippet", ""),
+                    "body": extract_body(payload),
+                    "payload": payload,
                 })
-            threads.append({
-                'thread_id': thread_id,
-                'message_count': len(messages),
-                'messages': messages
-            })
+            thread_data["messages"] = enriched_messages
+            threads.append(thread_data)
         return threads
     except HttpError as e:
         import json

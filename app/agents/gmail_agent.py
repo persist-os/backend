@@ -31,9 +31,7 @@ class EmailSummary(BaseModel):
 class InboxAnalysis(BaseModel):
     total_messages: int
     important_senders: List[str]
-    urgent_emails: List[EmailSummary]
-    newsletters: List[EmailSummary]
-    other_emails: List[EmailSummary]
+    important_emails: List[EmailSummary]
     suggested_responses: List[str]
     summary: str
 

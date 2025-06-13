@@ -1,0 +1,177 @@
+import os
+import json
+import logging
+import uuid
+from datetime import datetime
+from typing import Dict, Any, List, Optional, Tuple
+
+from app.config import CONVEX_HTTP_URL
+from .base import format_api_response, call_convex_api
+from .gmail_utils import (
+    extract_sender,
+    extract_subject,
+    normalize_gmail_message,
+    validate_message,
+    link_messages_to_threads
+)
+
+logger = logging.getLogger(__name__)
+CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
+
+async def store_gmail_profile(
+    user_id: str,
+    email: str,
+    messages_total: int = None,
+    threads_total: int = None,
+    labels_total: int = None,
+    history_id: str = None,
+) -> Dict[str, Any]:
+    """
+    Store Gmail profile data for a user.
+    Args:
+        user_id (str): The user's ID in our system
+        email (str): The user's Gmail email address
+        messages_total (int, optional): Total number of messages
+        threads_total (int, optional): Total number of threads
+        labels_total (int, optional): Total number of labels
+        history_id (str, optional): Gmail history ID
+    Returns:
+        Dict[str, Any]: Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+    if not email:
+        return format_api_response(False, error="Email is required")
+    path = f"/api/users/{user_id}/gmail/account"
+    profile_data = {}
+    if messages_total is not None:
+        profile_data["messagesTotal"] = messages_total
+    if threads_total is not None:
+        profile_data["threadsTotal"] = threads_total
+    if labels_total is not None:
+        profile_data["labelsTotal"] = labels_total
+    if history_id is not None:
+        profile_data["historyId"] = history_id
+    args = {
+        "email": email,
+        "profileData": profile_data
+    }
+    try:
+        response = await call_convex_api(path, method="POST", args=args)
+        if not response or not isinstance(response, dict):
+            return format_api_response(False, error="No response or invalid response from Convex API")
+        if not response.get("success", True) and "error" not in response:
+            response["error"] = "Unknown error from Convex API"
+        return response
+    except Exception as e:
+        error_msg = f"Error storing Gmail profile data: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
+async def store_all_gmail_data(
+    user_id: str,
+    account: Dict[str, Any],
+    messages: List[Dict[str, Any]],
+    threads: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """
+    Store full Gmail profile (account + messages + threads) for a user.
+    
+    Args:
+        user_id (str): The user's ID in our system
+        account (Dict[str, Any]): The user's Gmail account information
+        messages (List[Dict]): List of Gmail messages
+        threads (List[Dict]): List of Gmail threads
+        
+    Returns:
+        Dict[str, Any]: Response from Convex with success/error information
+    """
+    start_time = datetime.utcnow()
+    metrics = {
+        "total_messages": len(messages),
+        "valid_messages": 0,
+        "invalid_messages": 0,
+        "total_threads": len(threads),
+        "start_time": start_time.isoformat(),
+    }
+    
+    try:
+        # Validate inputs
+        if not user_id:
+            raise ValueError("user_id is required")
+        if not account or not isinstance(account, dict):
+            raise ValueError("account must be a non-empty dictionary")
+        if not isinstance(messages, list) or not isinstance(threads, list):
+            raise ValueError("messages and threads must be lists")
+            
+        # Get user email from account
+        user_email = account.get("email")
+        if not user_email:
+            return format_api_response(False, error="No email found in account data")
+        
+        # Normalize and validate messages
+        normalized_messages = []
+        for msg in messages:
+            try:
+                normalized = normalize_gmail_message(msg)
+                normalized["userId"] = user_id
+                normalized["email"] = user_email
+                # Validate required fields (now inside normalized['data'])
+                is_valid, error_msg = validate_message({
+                    **normalized['data'],
+                    'id': normalized['id'],
+                    'threadId': normalized['threadId']
+                })
+                if not is_valid:
+                    logger.warning(f"Skipping invalid message {msg.get('id')}: {error_msg}")
+                    metrics["invalid_messages"] += 1
+                    continue
+                normalized_messages.append(normalized)
+                metrics["valid_messages"] += 1
+            except Exception as e:
+                logger.error(f"Error processing message {msg.get('id')}: {str(e)}", exc_info=True)
+                metrics["invalid_messages"] += 1
+                continue
+        
+        # Link messages to threads (threads themselves should only have user-visible info in 'data')
+        updated_threads = link_messages_to_threads(normalized_messages, threads)
+        
+        # Prepare data for Convex
+        data = {
+            "account": account,
+            "messages": normalized_messages,
+            "threads": updated_threads
+        }
+        
+        # Call Convex API
+        path = f"/api/users/{user_id}/gmail/full-sync"
+        response = await call_convex_api(path, method="POST", args={"data": data})
+        
+        # Update metrics
+        metrics.update({
+            "processing_time_seconds": (datetime.utcnow() - start_time).total_seconds(),
+            "success": response.get("success", False)
+        })
+        
+        logger.info("Gmail data ingestion completed", extra={"metrics": metrics})
+        
+        if not response or not isinstance(response, dict):
+            return format_api_response(False, error="No response or invalid response from Convex API")
+            
+        if not response.get("success") and "error" not in response:
+            response["error"] = "Unknown error from Convex API"
+            
+        return response
+        
+    except Exception as e:
+        error_msg = f"Error in store_all_gmail_data: {str(e)}"
+        logger.error(error_msg, exc_info=True)
+        
+        # Update metrics with error
+        metrics.update({
+            "error": str(e),
+            "processing_time_seconds": (datetime.utcnow() - start_time).total_seconds(),
+            "success": False
+        })
+        
+        logger.error("Gmail data ingestion failed", extra={"metrics": metrics})
+        return format_api_response(False, error=error_msg)
