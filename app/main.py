@@ -11,6 +11,8 @@ from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete, markdown, platform_metadata, prompt_playground, ambient_insights
 from app.routes import smart_note_ideas, onboarding
+from app.routes.instagram_account_insights import router as instagram_account_insights_router
+from app.routes.instagram_batch_analysis import router as instagram_batch_analysis_router
 
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
@@ -195,3 +197,7 @@ app.include_router(prompt_playground.router, prefix="/api/v1")
 
 # Ambient Insights
 app.include_router(ambient_insights.router, prefix="/api/v1")
+
+# Include Instagram routes
+app.include_router(instagram_account_insights_router, prefix="/api/v1", tags=["Instagram"])
+app.include_router(instagram_batch_analysis_router, prefix="/api/v1", tags=["Instagram"])

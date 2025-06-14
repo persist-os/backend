@@ -629,3 +629,126 @@ async def get_instagram_tracker_analysis(
     except Exception as e:
         logger.error(f"Error fetching Instagram tracker analysis for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
+async def get_all_instagram_posts(user_id: str) -> Dict[str, Any]:
+    """
+    Get all Instagram posts for a user.
+    
+    Args:
+        user_id: The user ID to fetch posts for
+        
+    Returns:
+        Response containing all posts for the user
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    try:
+        response = await call_convex_api(f"api/users/{user_id}/instagram/posts/all", method="GET", args=None)
+        if response.get("success"):
+            return {"success": True, "data": response.get("data", [])}
+        logger.error("Error from Convex: %s", response.get("message"))
+        return {"success": False, "error": {"message": response.get("message"), "user_id": user_id}}
+    except Exception as e:
+        logger.error(f"Error fetching all Instagram posts for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
+
+async def store_instagram_post_analysis(
+    user_id: str,
+    post_id: str,
+    analysis_data: Dict[str, Any]
+) -> Dict[str, Any]:
+    """
+    Store Instagram post analysis data directly in instagramPosts table.
+    
+    Args:
+        user_id: User ID (for compatibility/auditing)
+        post_id: Instagram post ID
+        analysis_data: Analysis data from the agent
+        
+    Returns:
+        Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    try:
+        response = await call_convex_api(
+            f"api/users/{user_id}/instagram/posts/{post_id}/analysis", 
+            method="POST", 
+            args={"analysisData": analysis_data}
+        )
+        if response.get("success"):
+            return {"success": True, "data": response.get("data", {})}
+        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
+    except Exception as e:
+        logger.error(f"Error storing Instagram post analysis for post {post_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "post_id": post_id}}
+
+async def store_instagram_batch_analysis(
+    user_id: str,
+    instagram_account_id: str,
+    insights: Dict[str, Any]
+) -> Dict[str, Any]:
+    """
+    Store Instagram batch analysis insights in Convex.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        insights: Batch analysis insights data from the agent
+        
+    Returns:
+        Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    args = {
+        "userId": user_id,
+        "instagramAccountId": instagram_account_id,
+        "insights": insights,
+    }
+
+    try:
+        response = await call_convex_api("api/instagram/batch_analysis", method="POST", args=args)
+        if response.get("success"):
+            return {"success": True, "data": response.get("data", {})}
+        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
+    except Exception as e:
+        logger.error(f"Error storing Instagram batch analysis for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
+async def get_instagram_batch_analysis(
+    user_id: str,
+    instagram_account_id: str
+) -> Dict[str, Any]:
+    """
+    Get Instagram batch analysis insights from Convex.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        
+    Returns:
+        Response containing the batch analysis insights if successful
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    try:
+        response = await call_convex_api(
+            f"api/instagram/batch_analysis",
+            method="GET",
+            args={
+                "userId": user_id,
+                "instagramAccountId": instagram_account_id
+            }
+        )
+        if response.get("success"):
+            return {"success": True, "data": response.get("data", {})}
+        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
+    except Exception as e:
+        logger.error(f"Error fetching Instagram batch analysis for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
