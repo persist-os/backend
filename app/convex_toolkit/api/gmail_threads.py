@@ -64,10 +64,18 @@ async def store_gmail_thread(
         
         # Normalize messages if provided
         normalized_messages = []
+        filtered_count = 0
         if messages and isinstance(messages, list):
             for msg in messages:
                 try:
                     normalized = normalize_gmail_message(msg)
+                    
+                    # Check if message was filtered out
+                    if normalized is None:
+                        filtered_count += 1
+                        logger.debug(f"Message filtered out in thread {thread_id}: {msg.get('id', 'unknown')}")
+                        continue
+                    
                     normalized["userId"] = user_id
                     normalized["email"] = email
                     
@@ -81,6 +89,16 @@ async def store_gmail_thread(
                 except Exception as e:
                     logger.error(f"Error normalizing message in thread {thread_id}: {str(e)}", exc_info=True)
                     continue
+        
+        # Log filtering statistics for this thread
+        if messages and len(messages) > 0:
+            logger.info(f"Thread {thread_id} filtering completed", extra={
+                "thread_id": thread_id,
+                "total_messages": len(messages),
+                "messages_stored": len(normalized_messages),
+                "messages_filtered": filtered_count,
+                "filter_rate": f"{(filtered_count / len(messages)) * 100:.1f}%" if len(messages) > 0 else "0%"
+            })
         
         # Prepare thread data for Convex
         first_msg = normalized_messages[0] if normalized_messages else {}

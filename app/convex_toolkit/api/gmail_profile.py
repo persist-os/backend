@@ -90,50 +90,62 @@ async def store_all_gmail_data(
         "total_messages": len(messages),
         "valid_messages": 0,
         "invalid_messages": 0,
+        "filtered_messages": 0,  # New metric for filtered emails
         "total_threads": len(threads),
         "start_time": start_time.isoformat(),
     }
     
     try:
-        # Validate inputs
-        if not user_id:
-            raise ValueError("user_id is required")
-        if not account or not isinstance(account, dict):
-            raise ValueError("account must be a non-empty dictionary")
-        if not isinstance(messages, list) or not isinstance(threads, list):
-            raise ValueError("messages and threads must be lists")
+        if not CONVEX_HTTP_URL:
+            return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
             
-        # Get user email from account
-        user_email = account.get("email")
-        if not user_email:
-            return format_api_response(False, error="No email found in account data")
+        if not account or not account.get("email"):
+            return format_api_response(False, error="Account and email are required")
         
-        # Normalize and validate messages
+        # Normalize and filter messages
         normalized_messages = []
         for msg in messages:
             try:
                 normalized = normalize_gmail_message(msg)
-                normalized["userId"] = user_id
-                normalized["email"] = user_email
-                # Validate required fields (now inside normalized['data'])
-                is_valid, error_msg = validate_message({
-                    **normalized['data'],
-                    'id': normalized['id'],
-                    'threadId': normalized['threadId']
-                })
-                if not is_valid:
-                    logger.warning(f"Skipping invalid message {msg.get('id')}: {error_msg}")
-                    metrics["invalid_messages"] += 1
+                
+                # Check if message was filtered out
+                if normalized is None:
+                    metrics["filtered_messages"] += 1
+                    logger.debug(f"Message filtered out during normalization: {msg.get('id', 'unknown')}")
                     continue
+                
+                # Set user and email info
+                normalized["userId"] = user_id
+                normalized["email"] = account["email"]
+                
+                # Validate required fields
+                is_valid, error_msg = validate_message(normalized)
+                if not is_valid:
+                    metrics["invalid_messages"] += 1
+                    logger.warning(f"Skipping invalid message {msg.get('id', 'unknown')}: {error_msg}")
+                    continue
+                    
                 normalized_messages.append(normalized)
                 metrics["valid_messages"] += 1
+                
             except Exception as e:
-                logger.error(f"Error processing message {msg.get('id')}: {str(e)}", exc_info=True)
                 metrics["invalid_messages"] += 1
+                logger.error(f"Error processing message {msg.get('id', 'unknown')}: {str(e)}", exc_info=True)
                 continue
         
-        # Link messages to threads (threads themselves should only have user-visible info in 'data')
+        # Link messages to threads and update thread data
         updated_threads = link_messages_to_threads(normalized_messages, threads)
+        
+        # Log filtering statistics
+        logger.info(f"Gmail data filtering completed for user {user_id}", extra={
+            "total_messages_received": metrics["total_messages"],
+            "messages_stored": metrics["valid_messages"],
+            "messages_filtered": metrics["filtered_messages"],
+            "messages_invalid": metrics["invalid_messages"],
+            "filter_rate": f"{(metrics['filtered_messages'] / max(metrics['total_messages'], 1)) * 100:.1f}%",
+            "user_id": user_id,
+            "email": account.get("email", "unknown")
+        })
         
         # Prepare data for Convex
         data = {
