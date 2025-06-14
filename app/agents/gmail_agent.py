@@ -21,18 +21,22 @@ gmail_toolkit = GmailToolkit()
 
 # --- Response Model ---
 class EmailSummary(BaseModel):
-    subject: str
     sender: str
+    subject: str
     snippet: str
-    date: Optional[str]
-    importance: Optional[str]
-    suggested_action: Optional[str]
+    date: str
+    urgency: Optional[str] = None  # "high", "medium", "low", or null
+    category: str  # e.g., "brand_deal", "collaboration", "media_opportunity"
+    priority: str  # "high", "medium", "low"
+    sender_credibility: str  # "verified", "established", "unknown"
 
 class InboxAnalysis(BaseModel):
     total_messages: int
     important_senders: List[str]
     important_emails: List[EmailSummary]
+    urgent_actions: List[str]  # Time-sensitive items requiring immediate attention
     suggested_responses: List[str]
+    persona_matches: List[str]  # Opportunities that align with creator's specific niches
     summary: str
 
 # --- Prompt Loader ---
