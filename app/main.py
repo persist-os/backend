@@ -168,7 +168,7 @@ app.include_router(smart_note_ideas.router, prefix="/api/v1")
 app.include_router(markdown.router, prefix="/api/v1", tags=["Markdown"])
 
 # Social media
-app.include_router(instagram.router, prefix="/instagram", tags=["instagram"])
+app.include_router(instagram.router, prefix="/api/v1/instagram", tags=["instagram"])
 app.include_router(instagram_analysis.router, prefix="/api/v1", tags=["Instagram"])
 app.include_router(instagram_oauth_callback.router)
 app.include_router(instagram_delete.router)
