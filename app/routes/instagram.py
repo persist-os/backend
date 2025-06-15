@@ -14,10 +14,11 @@ from app.convex_toolkit.api.insta_convex import (
     store_instagram_stories,
     store_instagram_post_insights,
     store_instagram_post_comments,
-    update_instagram_token
+    update_instagram_token,
+    get_instagram_tokens,
+    store_instagram_tracker_analysis
 )
 from app.utility.instagram_auth import create_instagram_auth_url
-from app.convex_toolkit.api.insta_convex import get_instagram_tokens
 import logging
 from fastapi.responses import JSONResponse
 
@@ -234,3 +235,269 @@ async def refresh_instagram_post(
         return {"status": "success", "message": "Instagram post refreshed (raw data only)"}
     except Exception as e:
         return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+
+@router.post("/refresh-posts-and-analysis")
+async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
+    """
+    Refresh Instagram posts data and generate fresh tracker analysis.
+    
+    This endpoint:
+    1. Fetches all posts from Instagram API using fetch_media_data
+    2. Stores posts in Convex database
+    3. Runs instagram_activity agent to generate tracker analysis
+    4. Stores tracker analysis in Convex
+    
+    Args:
+        payload: Contains user_id and token_data with instagram_account_id
+        
+    Returns:
+        Success response with tracker analysis data
+    """
+    user_id = payload.user_id
+    instagram_id = payload.token_data.get("instagram_account_id")
+    
+    if not instagram_id:
+        logger.error(f"No Instagram account ID provided for user {user_id}")
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"status": "error", "error": "Instagram account ID is required"}
+        )
+
+    try:
+        logger.info(f"Starting Instagram posts refresh and analysis for user {user_id}, account {instagram_id}")
+        
+        # Get Instagram tokens
+        tokens_response = await get_instagram_tokens(user_id)
+        if not tokens_response.get("success"):
+            logger.error(f"Failed to get Instagram tokens for user {user_id}: {tokens_response.get('error')}")
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"status": "error", "error": "Failed to get Instagram tokens"}
+            )
+        
+        access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
+        if not access_token:
+            logger.error(f"No access token found for user {user_id}")
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"status": "error", "error": "No Instagram access token found"}
+            )
+
+        # Step 1: Fetch fresh media data from Instagram API
+        logger.info(f"Fetching fresh Instagram media data for user {user_id}")
+        media_data = await fetch_media_data(access_token)
+        
+        if 'error' in media_data:
+            logger.error(f"Error fetching Instagram media: {media_data['error']}")
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={"status": "error", "error": f"Failed to fetch Instagram media: {media_data['error']}"}
+            )
+        
+        posts = media_data.get("data", [])
+        logger.info(f"Fetched {len(posts)} posts from Instagram API for user {user_id}")
+        
+        if not posts:
+            logger.warning(f"No posts found for Instagram account {instagram_id}")
+            return JSONResponse(
+                status_code=status.HTTP_404_NOT_FOUND,
+                content={"status": "error", "error": "No posts found for this Instagram account"}
+            )
+
+        # Step 2: Store posts in Convex database
+        logger.info(f"Storing {len(posts)} posts in Convex for user {user_id}")
+        store_result = await store_instagram_posts_bulk(
+            user_id=user_id,
+            instagram_account_id=instagram_id,
+            posts=posts
+        )
+        
+        if not store_result.get('success'):
+            logger.error(f"Failed to store Instagram posts: {store_result.get('error', {}).get('message')}")
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={"status": "error", "error": f"Failed to store posts: {store_result.get('error', {}).get('message')}"}
+            )
+        
+        logger.info(f"Successfully stored {len(posts)} posts in Convex for user {user_id}")
+
+        # Step 3: Process posts data into activity data for analysis
+        logger.info(f"Processing {len(posts)} posts into activity data for user {user_id}")
+        
+        from datetime import datetime, timezone, timedelta
+        
+        # Helper function to fix timezone format
+        def fix_timezone_format(date_str: str) -> str:
+            """Fix timezone format for datetime parsing."""
+            if date_str.endswith('Z'):
+                return date_str.replace('Z', '+00:00')
+            return date_str
+        
+        # Helper function to format time ago
+        def format_time_ago(td: timedelta) -> str:
+            """Format timedelta to human readable string."""
+            days = td.days
+            if days == 0:
+                hours = td.seconds // 3600
+                if hours == 0:
+                    minutes = td.seconds // 60
+                    return f"{minutes} minutes ago" if minutes > 1 else "1 minute ago"
+                return f"{hours} hours ago" if hours > 1 else "1 hour ago"
+            elif days == 1:
+                return "1 day ago"
+            elif days < 7:
+                return f"{days} days ago"
+            elif days < 30:
+                weeks = days // 7
+                return f"{weeks} weeks ago" if weeks > 1 else "1 week ago"
+            elif days < 365:
+                months = days // 30
+                return f"{months} months ago" if months > 1 else "1 month ago"
+            else:
+                years = days // 365
+                return f"{years} years ago" if years > 1 else "1 year ago"
+        
+        # Get current date and 7 days ago
+        current_date = datetime.now(timezone.utc)
+        seven_days_ago = current_date - timedelta(days=7)
+        
+        # Track posts within last 7 days
+        recent_posts = []
+        
+        # Initialize activity data structure
+        activity_data = {
+            "last_post": {
+                "date": None,
+                "type": None,
+                "time_ago": None
+            },
+            "posting_frequency": {
+                "has_recent_posts": False,
+                "average_days_between_posts": None,
+                "total_posts_last_7_days": "0"
+            },
+            "media_distribution": {
+                "regular_post": "0%",
+                "carousel": "0%",
+                "reel": "0%",
+                "story": "0%"
+            }
+        }
+        
+        # Track post type counts
+        post_type_counts = {
+            "regular_post": 0,
+            "carousel": 0,
+            "reel": 0,
+            "story": 0
+        }
+        
+        for media in posts:
+            # Fix timezone format using our helper function
+            timestamp_str = fix_timezone_format(media['timestamp'])
+            timestamp = datetime.fromisoformat(timestamp_str)
+            
+            # Ensure timestamp is timezone-aware
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            
+            # Track last post dates by type and count posts
+            media_type = media['media_type']
+            
+            # Count all posts regardless of date
+            if media_type == 'IMAGE':
+                post_type_counts['regular_post'] += 1
+                if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
+                    activity_data['last_post'].update({
+                        "date": timestamp.isoformat(),
+                        "type": "regular_post",
+                        "time_ago": format_time_ago(current_date - timestamp)
+                    })
+            elif media_type == 'CAROUSEL_ALBUM':
+                post_type_counts['carousel'] += 1
+                if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
+                    activity_data['last_post'].update({
+                        "date": timestamp.isoformat(),
+                        "type": "carousel",
+                        "time_ago": format_time_ago(current_date - timestamp)
+                    })
+            elif media_type == 'VIDEO':
+                post_type_counts['reel'] += 1
+                if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
+                    activity_data['last_post'].update({
+                        "date": timestamp.isoformat(),
+                        "type": "reel",
+                        "time_ago": format_time_ago(current_date - timestamp)
+                    })
+            
+            # Check if post is within last 7 days
+            if timestamp >= seven_days_ago:
+                recent_posts.append(media)
+                activity_data['posting_frequency']['total_posts_last_7_days'] = str(len(recent_posts))
+        
+        # Calculate average days between posts
+        if len(posts) > 1:
+            timestamps = [datetime.fromisoformat(fix_timezone_format(m['timestamp'])) for m in posts]
+            timestamps.sort()
+            total_days = (timestamps[-1] - timestamps[0]).days
+            if total_days > 0:
+                activity_data['posting_frequency']['average_days_between_posts'] = str(round(total_days / (len(timestamps) - 1), 1))
+        
+        activity_data['posting_frequency']['has_recent_posts'] = len(recent_posts) > 0
+        
+        # Calculate media distribution percentages
+        total_posts = sum(post_type_counts.values())
+        
+        if total_posts > 0:
+            activity_data['media_distribution'] = {
+                k: f"{(v/total_posts)*100:.0f}%" 
+                for k, v in post_type_counts.items()
+            }
+        
+        logger.info(f"Processed activity data for user {user_id}: {len(posts)} posts, {len(recent_posts)} recent posts")
+
+        # Step 4: Run instagram_activity agent to generate tracker analysis
+        logger.info(f"Running Instagram activity analysis for user {user_id}")
+        
+        # Import the instagram_activity agent
+        from app.agents.instagram.instagram_activity import analyze_instagram_activity
+        
+        # Run the activity analysis with processed data
+        analysis_result = await analyze_instagram_activity(activity_data)
+        
+        if not analysis_result:
+            logger.error(f"Instagram activity analysis failed for user {user_id}")
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={"status": "error", "error": "Failed to generate activity analysis"}
+            )
+        
+        logger.info(f"Successfully generated activity analysis for user {user_id}")
+
+        # Step 5: Store tracker analysis in Convex
+        tracker_store_result = await store_instagram_tracker_analysis(
+            user_id=user_id,
+            instagram_account_id=instagram_id,
+            analysis_data=analysis_result
+        )
+        
+        if not tracker_store_result.get('success'):
+            logger.warning(f"Failed to store tracker analysis: {tracker_store_result.get('error', {}).get('message')}")
+            # Don't fail the request if storage fails, just log it
+        else:
+            logger.info(f"Successfully stored tracker analysis for user {user_id}")
+
+        # Return success response with the analysis data
+        return {
+            "status": "success",
+            "data": analysis_result,
+            "posts_refreshed": len(posts),
+            "message": f"Successfully refreshed {len(posts)} posts and generated fresh analysis"
+        }
+
+    except Exception as e:
+        logger.exception(f"Error during Instagram posts refresh and analysis: {str(e)}")
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"status": "error", "error": str(e)}
+        )

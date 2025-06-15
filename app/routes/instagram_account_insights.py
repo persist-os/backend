@@ -27,7 +27,7 @@ class AccountInsightsRequest(BaseModel):
     """Request model for Instagram account insights."""
     user_id: str = Field(..., description="The ID of the user requesting the analysis.")
     instagram_account_id: str = Field(..., description="The Instagram account ID to analyze. Required for insights generation.")
-    max_posts: Optional[int] = Field(20, description="Maximum number of posts to analyze. Defaults to 20.")
+    max_posts: Optional[int] = Field(50, description="Maximum number of posts to analyze. Defaults to 50. Use a large number like 1000 for all posts.")
     include_stories: Optional[bool] = Field(True, description="Whether to include stories in the analysis.")
     include_comments: Optional[bool] = Field(True, description="Whether to include comments in the analysis.")
     force_refresh: Optional[bool] = Field(False, description="Force refresh all post analyses, even if they exist.")

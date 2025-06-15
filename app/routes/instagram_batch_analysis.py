@@ -37,7 +37,7 @@ class BatchAnalysisRequest(BaseModel):
     """Request model for Instagram batch analysis."""
     user_id: str = Field(..., description="The ID of the user requesting the analysis.")
     instagram_account_id: str = Field(..., description="The Instagram account ID to analyze.")
-    max_posts: Optional[int] = Field(20, description="Maximum number of posts to analyze. Defaults to 20.")
+    max_posts: Optional[int] = Field(50, description="Maximum number of posts to analyze. Defaults to 50. Use a large number like 1000 for all posts.")
     include_stories: Optional[bool] = Field(True, description="Whether to include stories in the analysis.")
     include_comments: Optional[bool] = Field(True, description="Whether to include comments in the analysis.")
     force_refresh: Optional[bool] = Field(False, description="Force refresh all post analyses, even if they exist.")
@@ -186,9 +186,14 @@ async def get_or_create_post_analysis(post: Dict[str, Any], user_id: str, access
             logger.warning(f"Analysis failed for Instagram post {post_id}")
             return None
         
-        # Store the analysis in Convex
+        # Store the analysis in Convex with both structured data and markdown
         try:
-            await store_instagram_post_analysis(user_id, post_id, analysis.__dict__)
+            # Create analysis data with both formats
+            analysis_data = {
+                "analysis": analysis.__dict__,  # Structured data for programmatic use
+                "markdown": analysis.format_for_display()  # Formatted markdown for display
+            }
+            await store_instagram_post_analysis(user_id, post_id, analysis_data)
         except Exception as e:
             logger.warning(f"Failed to store analysis for post {post_id}: {str(e)}")
         
@@ -372,7 +377,12 @@ async def batch_analyze_instagram_posts(
             if 'error' in media_data:
                 raise Exception(media_data['error'])
             
-            posts = media_data.get('data', [])[:request.max_posts]
+            posts = media_data.get('data', [])
+            
+            # Only limit posts if max_posts is reasonable, otherwise get all available posts
+            if request.max_posts and request.max_posts < 500:
+                posts = posts[:request.max_posts]
+            # For "unlimited" requests (max_posts >= 500), use all available posts
             
             if not posts:
                 raise Exception("No posts found for this Instagram account")
