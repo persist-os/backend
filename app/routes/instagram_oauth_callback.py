@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request, HTTPException, status
+from fastapi import APIRouter, Request, HTTPException, status, Body
 from fastapi.responses import RedirectResponse
 import logging
 import base64
@@ -6,6 +6,7 @@ import json
 from typing import Dict, Any, Optional
 from app.instagram_toolkit.instagram_api import exchange_code_for_token
 from app.utility.task_enqueue import enqueue_task
+from app.utility.instagram_auth import create_instagram_auth_url
 from app.config import (
     INSTAGRAM_CLIENT_ID,
     INSTAGRAM_CLIENT_SECRET,
@@ -116,3 +117,37 @@ async def instagram_oauth_callback(
     except Exception as e:
         logger.exception(f"Error in Instagram OAuth callback for user_id={user_id}: {e}")
         return {"success": False, "error": str(e)}
+
+@router.post("/instagram/auth-url")
+async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
+    """
+    Generate an Instagram OAuth URL for the user to authenticate with.
+    
+    Request body should include:
+    {
+        "userId": "convex-user-id"
+    }
+    """
+    logger.info(f"[/instagram/auth-url] Incoming request body: {request}")
+    try:
+        user_id = request.get("userId")
+        logger.info(f"[/instagram/auth-url] user_id: {user_id}")
+        if not user_id:
+            logger.error(f"[/instagram/auth-url] Missing userId in request: {request}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="userId is required"
+            )
+        # Generate Instagram auth URL
+        auth_url = create_instagram_auth_url(user_id)
+        logger.info(f"[/instagram/auth-url] Returning auth_url: {auth_url}")
+        return {
+            "status": "success",
+            "auth_url": auth_url
+        }
+    except Exception as e:
+        logger.exception(f"[/instagram/auth-url] Error generating Instagram auth URL. Request: {request} Exception: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
