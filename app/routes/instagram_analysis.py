@@ -6,7 +6,6 @@ from app.agents.instagram.runner import analyze_post, user_analytics
 from app.utility.json_to_markdown import clean_instagram_post_insights, clean_instagram_activity_insights
 
 router = APIRouter(
-    prefix="/instagram",
     tags=["Instagram"],
     responses={404: {"description": "Not found"}},
 )

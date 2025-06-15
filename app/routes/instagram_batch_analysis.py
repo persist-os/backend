@@ -24,7 +24,6 @@ from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
 from app.agents.instagram.batch_analysis import analyze_post_batch
 
 router = APIRouter(
-    prefix="/instagram",
     tags=["Instagram"],
     responses={404: {"description": "Not found"}},
 )

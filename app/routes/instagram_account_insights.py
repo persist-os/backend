@@ -14,7 +14,6 @@ from pydantic import BaseModel, Field
 import logging
 
 router = APIRouter(
-    prefix="/instagram",
     tags=["Instagram"],
     responses={404: {"description": "Not found"}},
 )
