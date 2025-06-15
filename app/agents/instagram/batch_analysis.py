@@ -58,7 +58,7 @@ def create_batch_analysis_agent() -> Agent:
             location=GOOGLE_LOCATION,
             client=client
         ),
-        description="You are an expert Instagram content analyst specializing in identifying patterns, trends, and optimization opportunities across multiple post analyses. Your goal is to provide actionable insights that help content creators improve their Instagram content strategy.",
+        description=prompts,
         instructions=prompts,
         response_model=BatchAnalysisResponse,
         parse_response=True,
