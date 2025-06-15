@@ -331,6 +331,11 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
             """Fix timezone format for datetime parsing."""
             if date_str.endswith('Z'):
                 return date_str.replace('Z', '+00:00')
+            # Handle Instagram's +0000 format and convert to +00:00
+            if date_str.endswith('+0000'):
+                return date_str.replace('+0000', '+00:00')
+            if date_str.endswith('-0000'):
+                return date_str.replace('-0000', '+00:00')
             return date_str
         
         # Helper function to format time ago
@@ -478,7 +483,7 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
         tracker_store_result = await store_instagram_tracker_analysis(
             user_id=user_id,
             instagram_account_id=instagram_id,
-            analysis_data=analysis_result
+            analysis=analysis_result
         )
         
         if not tracker_store_result.get('success'):
