@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse
 from app.agents.instagram.batch_analysis import analyze_post_batch
 from app.agents.instagram.runner import analyze_post, user_analytics
 from app.utility.json_to_markdown import clean_instagram_post_insights, clean_instagram_activity_insights
+from app.utility.instagram_auth import create_instagram_auth_url
 
 router = APIRouter(
     tags=["Instagram"],
@@ -71,6 +72,40 @@ class PostAnalysisRequest(BaseModel):
     post_id: str = Field(..., description="The Instagram post ID to analyze")
     user_id: str = Field(..., description="The user ID for authentication")
     format: Optional[str] = Field(default="json", description="Response format: 'json', 'markdown', or 'both'")
+
+@router.post("/auth-url")
+async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
+    """
+    Generate an Instagram OAuth URL for the user to authenticate with.
+    
+    Request body should include:
+    {
+        "userId": "convex-user-id"
+    }
+    """
+    logger.info(f"[/instagram/auth-url] Incoming request body: {request}")
+    try:
+        user_id = request.get("userId")
+        logger.info(f"[/instagram/auth-url] user_id: {user_id}")
+        if not user_id:
+            logger.error(f"[/instagram/auth-url] Missing userId in request: {request}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="userId is required"
+            )
+        # Generate Instagram auth URL
+        auth_url = create_instagram_auth_url(user_id)
+        logger.info(f"[/instagram/auth-url] Returning auth_url: {auth_url}")
+        return {
+            "status": "success",
+            "auth_url": auth_url
+        }
+    except Exception as e:
+        logger.exception(f"[/instagram/auth-url] Error generating Instagram auth URL. Request: {request} Exception: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
 
 @router.post("/full-profile-collect")
 async def collect_instagram_data(payload: TaskPayload):
