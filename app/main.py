@@ -9,7 +9,7 @@ import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
 
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_oauth_callback, instagram_analysis, instagram_delete, markdown, platform_metadata, prompt_playground, ambient_insights
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_analysis, instagram_oauth_callback, instagram_delete, markdown, platform_metadata, prompt_playground, ambient_insights
 from app.routes import smart_note_ideas, onboarding
 from app.routes.instagram_account_insights import router as instagram_account_insights_router
 from app.routes.instagram_batch_analysis import router as instagram_batch_analysis_router
@@ -167,18 +167,22 @@ app.include_router(smart_note_ideas.router, prefix="/api/v1")
 # Utilities
 app.include_router(markdown.router, prefix="/api/v1", tags=["Markdown"])
 
-# Social media
-app.include_router(instagram.router, prefix="/api/v1/instagram", tags=["instagram"])
-app.include_router(instagram_analysis.router, prefix="/api/v1", tags=["Instagram"])
-app.include_router(instagram_oauth_callback.router)
-app.include_router(instagram_delete.router)
+# Social media - Instagram (Consolidated)
+app.include_router(instagram.router, prefix="/api/v1/instagram", tags=["Instagram"])  # All API endpoints
+app.include_router(instagram_analysis.router, prefix="/api/v1", tags=["Instagram"])  # Analysis endpoints
+app.include_router(instagram_oauth_callback.router)  # Auth endpoints - no prefix (/instagram/auth-url, /instagram/oauth/callback)
+app.include_router(instagram_delete.router)  # Webhook endpoints - no prefix (/instagram/delete, /instagram/deauthorize)
+app.include_router(instagram_account_insights_router, prefix="/api/v1", tags=["Instagram"])
+app.include_router(instagram_batch_analysis_router, prefix="/api/v1", tags=["Instagram"])
 
+# Social media - YouTube
 app.include_router(youtube.router)
 app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_batch_analysis.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_channel_insights.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_oauth_callback.router)
 
+# Social media - Gmail
 app.include_router(gmail.router)
 app.include_router(gmail_analysis.router, prefix="/api/v1", tags=["Gmail"])
 app.include_router(gmail_oauth_callback.router)
@@ -197,7 +201,3 @@ app.include_router(prompt_playground.router, prefix="/api/v1")
 
 # Ambient Insights
 app.include_router(ambient_insights.router, prefix="/api/v1")
-
-# Include Instagram routes
-app.include_router(instagram_account_insights_router, prefix="/api/v1", tags=["Instagram"])
-app.include_router(instagram_batch_analysis_router, prefix="/api/v1", tags=["Instagram"])
