@@ -11,17 +11,12 @@ from fastapi import APIRouter, HTTPException, status, Request
 from fastapi.responses import JSONResponse
 from typing import Dict, Any, Optional
 from pydantic import BaseModel, Field
-import logging
 
 router = APIRouter(
     prefix="/youtube",
     tags=["Youtube"],
     responses={404: {"description": "Not found"}},
 )
-
-# Set up logger
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
 
 class ChannelInsightsRequest(BaseModel):
     """Request model for YouTube channel insights."""
@@ -83,8 +78,6 @@ async def get_channel_insights(
                 detail="channel_id is required for insights generation. Please connect your YouTube channel first."
             )
         
-        logger.info(f"Generating insights for channel {request.channel_id} (user: {request.user_id})")
-        
         # Import and use the batch analysis functionality directly
         from app.routes.youtube_batch_analysis import batch_analyze_youtube_videos, BatchAnalysisRequest
         
@@ -107,7 +100,6 @@ async def get_channel_insights(
         # Add channel context to the result (only if it's a dict)
         if isinstance(result, dict) and result.get("status") == "success":
             result["channel_id"] = request.channel_id
-            logger.info(f"Successfully generated insights for channel {request.channel_id}")
         
         # Return the result directly (it's already in the correct format)
         return result
@@ -117,7 +109,6 @@ async def get_channel_insights(
         raise
     except Exception as e:
         error_msg = f"An unexpected error occurred during channel analysis: {str(e)}"
-        logger.error(f"Error generating insights for channel {request.channel_id}: {error_msg}")
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"status": "error", "error": error_msg}

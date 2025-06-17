@@ -10,7 +10,6 @@ from app.convex_toolkit.api.youtube_analysis import get_video_analysis, get_all_
 from app.youtube_toolkit.credentials import rebuild_google_credentials
 from app.agents.youtube.batch_analysis import analyze_video_batch
 from app.agents.youtube.utils import get_video_id_from_url
-import logging
 import json
 import time
 
@@ -19,10 +18,6 @@ router = APIRouter(
     tags=["Youtube"],
     responses={404: {"description": "Not found"}},
 )
-
-# Set up logger
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
 
 class BatchAnalysisRequest(BaseModel):
     """Request model for batch YouTube analysis."""
@@ -79,7 +74,6 @@ async def get_cached_analyses(user_id: str, max_videos: int) -> List[Dict[str, A
         # Call the correct Convex API endpoint for getting video analyses
         analyses = await get_all_video_analyses(user_id)
         if not analyses:
-            logger.warning(f"No cached analyses found for user {user_id}")
             return []
         
         # Sort by most recent first (use publishedAt as fallback for timestamp)
@@ -132,14 +126,11 @@ async def get_cached_analyses(user_id: str, max_videos: int) -> List[Dict[str, A
                 }
                 formatted_analyses.append(formatted_analysis)
             except Exception as e:
-                logger.error(f"Error formatting cached analysis for video {analysis.get('id', 'unknown')}: {str(e)}")
                 continue
         
-        logger.info(f"Successfully formatted {len(formatted_analyses)} cached analyses")
         return formatted_analyses
         
     except Exception as e:
-        logger.error(f"Error getting cached analyses: {str(e)}")
         return []
 
 async def get_or_create_video_analysis(video: Dict[str, Any], user_id: str, existing_analyses_map: Dict[str, Dict], force_refresh: bool = False) -> Dict[str, Any]:
@@ -159,13 +150,11 @@ async def get_or_create_video_analysis(video: Dict[str, Any], user_id: str, exis
     video_id = get_video_id_from_url(video_url)
     
     if not video_id:
-        logger.error(f"Could not extract video ID from URL: {video_url}")
         return None
     
     # Check for existing analysis in pre-fetched map unless force refresh is requested
     if not force_refresh and video_id in existing_analyses_map:
         existing_analysis_data = existing_analyses_map[video_id]
-        logger.info(f"Using existing analysis for video {video_id}")
         
         # Extract the analysis data - handle both markdown and JSON formats
         analysis_data = existing_analysis_data.get('analysis', {})
@@ -213,24 +202,9 @@ async def get_or_create_video_analysis(video: Dict[str, Any], user_id: str, exis
                     },
                     "statistics": video.get('statistics', {})
                 }
-                
-                # Print the existing analysis details
-                logger.info(f"=== EXISTING ANALYSIS FOR VIDEO {video_id} ===")
-                logger.info(f"Title: {video.get('snippet', {}).get('title', 'Unknown')}")
-                logger.info(f"Main Topics: {formatted_analysis['analysis']['mainTopics']}")
-                logger.info(f"Content Type: {formatted_analysis['analysis']['contentType']}")
-                logger.info(f"Performance Score: {formatted_analysis['analysis']['performanceScore']}")
-                logger.info(f"Engagement Triggers: {formatted_analysis['analysis']['engagementTriggers']}")
-                logger.info(f"Statistics: Views={video.get('statistics', {}).get('views', 0)}, Likes={video.get('statistics', {}).get('likes', 0)}, Comments={video.get('statistics', {}).get('comments', 0)}")
-                logger.info("=" * 50)
-                
                 return formatted_analysis
-            else:
-                # Analysis exists but is empty/malformed, treat as if no analysis exists
-                logger.warning(f"Existing analysis for video {video_id} is empty or malformed, running fresh analysis")
     
     # No existing analysis found or force refresh requested - run fresh analysis
-    logger.info(f"Running fresh analysis for video {video_id} (force_refresh: {force_refresh})")
     try:
         analysis = await run_youtube_agent(
             video_url=video_url,
@@ -238,68 +212,29 @@ async def get_or_create_video_analysis(video: Dict[str, Any], user_id: str, exis
         )
         
         if "error" in analysis:
-            logger.warning(f"Error analyzing video {video_url}: {analysis['error']}")
             return None
         
-        # Print the fresh analysis details
-        logger.info(f"=== FRESH ANALYSIS FOR VIDEO {video_id} ===")
-        logger.info(f"Title: {video.get('snippet', {}).get('title', 'Unknown')}")
-        logger.info(f"Main Topics: {analysis.get('mainTopics', [])}")
-        logger.info(f"Content Type: {analysis.get('contentType', '')}")
-        logger.info(f"Performance Score: {analysis.get('performanceScore', 0)}")
-        logger.info(f"Performance Explanation: {analysis.get('performanceScoreExplanation', '')}")
-        logger.info(f"Engagement Triggers: {analysis.get('engagementTriggers', [])}")
-        
-        # Print audience reaction details if available
-        if analysis.get('audienceReaction'):
-            logger.info(f"Audience Reaction: {json.dumps(analysis['audienceReaction'], indent=2)}")
-        
-        # Print optimization recommendations if available
-        if analysis.get('optimizationRecommendations'):
-            logger.info(f"Optimization Recommendations: {json.dumps(analysis['optimizationRecommendations'], indent=2)}")
-        
-        # Print suggestions for next videos if available
-        if analysis.get('suggestionsForNextVideos'):
-            logger.info(f"Suggestions for Next Videos: {json.dumps(analysis['suggestionsForNextVideos'], indent=2)}")
-        
-        logger.info(f"Statistics: Views={video.get('statistics', {}).get('views', 0)}, Likes={video.get('statistics', {}).get('likes', 0)}, Comments={video.get('statistics', {}).get('comments', 0)}")
-        logger.info("=" * 50)
-        
-        # IMPORTANT: Store the fresh analysis result to database
-        try:
-            logger.info(f"Storing fresh analysis for video {video_id}")
-            
-            # Prepare analysis data for storage
-            analysis_data_for_storage = {
-                "aiAnalysis": analysis,
-                "analysisDate": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "videoId": video_id
-            }
-            
-            storage_result = await store_video_analysis(
-                user_id=user_id,
-                video_id=video_id,
-                analysis_data=analysis_data_for_storage
-            )
-            
-            logger.info(f"Analysis storage result for video {video_id}: {storage_result}")
-            
-        except Exception as storage_error:
-            logger.error(f"Failed to store analysis for video {video_id}: {str(storage_error)}")
-            # Continue processing even if storage fails
-        
-        # Format the response for batch analysis
-        video_analysis = {
+        # Format the analysis for batch processing
+        formatted_analysis = {
             "analysis": {
-                **analysis,
-                "videoTitle": video.get('snippet', {}).get('title', 'Unknown')  # Include video title
+                "mainTopics": analysis.get("mainTopics", []),
+                "contentType": analysis.get("contentType", ""),
+                "engagementTriggers": analysis.get("engagementTriggers", []),
+                "performanceScore": analysis.get("performanceScore", 0),
+                "performanceScoreExplanation": analysis.get("performanceScoreExplanation", ""),
+                "audienceReaction": analysis.get("audienceReaction", {}),
+                "competitiveEdge": analysis.get("competitiveEdge", {}),
+                "narrativeAnalysis": analysis.get("narrativeAnalysis", {}),
+                "optimizationRecommendations": analysis.get("optimizationRecommendations", {}),
+                "suggestionsForNextVideos": analysis.get("suggestionsForNextVideos", {}),
+                "videoTitle": video.get('snippet', {}).get('title', 'Unknown')
             },
             "statistics": video.get('statistics', {})
         }
-        return video_analysis
+        
+        return formatted_analysis
         
     except Exception as e:
-        logger.error(f"Error running fresh analysis for video {video_url}: {str(e)}")
         return None
 
 async def create_existing_analyses_map(user_id: str) -> Dict[str, Dict]:
@@ -316,7 +251,6 @@ async def create_existing_analyses_map(user_id: str) -> Dict[str, Dict]:
         # Get all existing analyses for the user
         existing_analyses = await get_all_video_analyses(user_id)
         if not existing_analyses:
-            logger.info(f"No existing analyses found for user {user_id}")
             return {}
         
         # Create lookup map: video_id -> analysis_data
@@ -326,11 +260,9 @@ async def create_existing_analyses_map(user_id: str) -> Dict[str, Dict]:
             if video_id:
                 analyses_map[video_id] = analysis
         
-        logger.info(f"Created analyses map with {len(analyses_map)} existing analyses for user {user_id}")
         return analyses_map
         
     except Exception as e:
-        logger.error(f"Error creating existing analyses map: {str(e)}")
         return {}
 
 async def ensure_video_exists_in_database(video: Dict[str, Any], user_id: str) -> bool:
@@ -347,7 +279,6 @@ async def ensure_video_exists_in_database(video: Dict[str, Any], user_id: str) -
     try:
         video_id = get_video_id_from_url(video['url'])
         if not video_id:
-            logger.error(f"Could not extract video ID from URL: {video['url']}")
             return False
         
         # Store/update the video metadata
@@ -358,14 +289,11 @@ async def ensure_video_exists_in_database(video: Dict[str, Any], user_id: str) -
         )
         
         if storage_result.get('success'):
-            logger.debug(f"Video {video_id} metadata stored successfully")
             return True
         else:
-            logger.warning(f"Failed to store video {video_id} metadata: {storage_result.get('error', 'Unknown error')}")
             return False
             
     except Exception as e:
-        logger.error(f"Error ensuring video exists in database: {str(e)}")
         return False
 
 @router.get("/cached-analyses", response_model=Dict[str, Any])
@@ -447,7 +375,6 @@ async def get_cached_video_analyses(
                 
                 formatted_analyses.append(formatted_analysis)
             except Exception as e:
-                logger.error(f"Error formatting analysis for video {analysis.get('id', 'unknown')}: {str(e)}")
                 continue
         
         if not formatted_analyses:
@@ -468,7 +395,6 @@ async def get_cached_video_analyses(
         
     except Exception as e:
         error_msg = f"An unexpected error occurred while fetching cached analyses: {str(e)}"
-        logger.error(error_msg)
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"status": "error", "error": error_msg}
@@ -519,7 +445,6 @@ async def batch_analyze_youtube_videos(
         
         # Try to get videos from YouTube API
         try:
-            logger.info(f"Fetching videos for user {request.user_id}")
             videos = fetch_all_channel_videos(
                 credentials=credentials,
                 user_id=request.user_id,
@@ -535,7 +460,6 @@ async def batch_analyze_youtube_videos(
                 raise Exception("No videos found for this channel")
                 
             # Create a lookup map of existing analyses to avoid individual SSL calls
-            logger.info(f"Creating existing analyses lookup map for user {request.user_id}")
             existing_analyses_map = await create_existing_analyses_map(request.user_id)
             
             # Process each video - use existing analysis if available, create new if needed
@@ -543,19 +467,8 @@ async def batch_analyze_youtube_videos(
             existing_count = 0
             fresh_count = 0
             
-            logger.info(f"Processing {len(videos)} videos (force_refresh: {request.force_refresh})")
-            logger.info(f"Found {len(existing_analyses_map)} existing analyses to potentially reuse")
-            
             for video in videos:
                 try:
-                    # Note: Video metadata storage endpoint doesn't exist in Convex yet
-                    # This is optional since analysis storage works fine without it
-                    # try:
-                    #     await ensure_video_exists_in_database(video, request.user_id)
-                    #     logger.debug(f"Successfully stored video metadata for {video.get('url', 'unknown')}")
-                    # except Exception as metadata_error:
-                    #     logger.warning(f"Failed to store video metadata for {video.get('url', 'unknown')}: {str(metadata_error)}. Continuing with analysis anyway.")
-                    
                     video_analysis = await get_or_create_video_analysis(
                         video=video,
                         user_id=request.user_id,
@@ -596,38 +509,13 @@ async def batch_analyze_youtube_videos(
                         logger.info(">" * 40)
                     
                 except Exception as e:
-                    logger.error(f"Error processing video {video.get('url', 'unknown')}: {str(e)}")
                     continue
                     
             if not analyses:
                 raise Exception("Failed to analyze any videos")
             
             # Run batch analysis to generate aggregated insights from the individual analyses
-            logger.info(f"Running batch analysis on {len(analyses)} video analyses (existing: {existing_count}, fresh: {fresh_count})")
             insights = analyze_video_batch(analyses)
-            
-            # Log the final batch analysis insights
-            logger.info("=" * 60)
-            logger.info("FINAL BATCH ANALYSIS INSIGHTS")
-            logger.info("=" * 60)
-            
-            if hasattr(insights, 'insights'):
-                logger.info(f"Generated {len(insights.insights)} insight cards:")
-                for i, insight in enumerate(insights.insights):
-                    logger.info(f"\n--- INSIGHT CARD {i+1} ---")
-                    logger.info(f"Title: {insight.title}")
-                    logger.info(f"Impact: {insight.impact}")
-                    logger.info(f"Platform: {insight.platform}")
-                    logger.info(f"Why Now: {insight.whyNow}")
-                    logger.info(f"Action Steps: {insight.actionSteps}")
-                    logger.info(f"Expected Outcome: {insight.expectedOutcome}")
-                    if insight.relatedItems:
-                        logger.info(f"Related Items: {[f'{item.label}: {item.value}' for item in insight.relatedItems]}")
-            else:
-                logger.warning("Batch analysis insights do not have expected structure")
-                logger.info(f"Raw insights: {insights}")
-            
-            logger.info("=" * 60)
             
             return {
                 "status": "success",
@@ -643,7 +531,6 @@ async def batch_analyze_youtube_videos(
             
         except Exception as e:
             # For any error during API fetch, immediately try to use cached data
-            logger.warning(f"Error fetching YouTube videos: {str(e)}, falling back to cached analyses")
             cached_analyses = await get_cached_analyses(request.user_id, request.max_videos)
             
             if not cached_analyses:
@@ -672,7 +559,6 @@ async def batch_analyze_youtube_videos(
                 
     except Exception as e:
         error_msg = f"An unexpected error occurred during batch analysis: {str(e)}"
-        logger.error(error_msg)
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"status": "error", "error": error_msg}
