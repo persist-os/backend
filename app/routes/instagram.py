@@ -33,6 +33,12 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 
+# Separate router for background tasks (no prefix needed)
+background_router = APIRouter(
+    tags=["Instagram"],
+    responses={404: {"description": "Not found"}},
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -107,7 +113,7 @@ async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
             detail=str(e)
         )
 
-@router.post("/full-profile-collect")
+@background_router.post("/instagram/full-profile-collect")
 async def collect_instagram_data(payload: TaskPayload):
     """
     Uses the Instagram Toolkit to fetch the Instagram profile and all posts for the user,

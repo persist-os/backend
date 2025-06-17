@@ -9,10 +9,8 @@ import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
 
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_analysis, instagram_oauth_callback, instagram_delete, markdown, platform_metadata, prompt_playground, ambient_insights
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_oauth_callback, instagram_delete, markdown, platform_metadata, prompt_playground, ambient_insights
 from app.routes import smart_note_ideas, onboarding
-from app.routes.instagram_account_insights import router as instagram_account_insights_router
-from app.routes.instagram_batch_analysis import router as instagram_batch_analysis_router
 
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
@@ -169,11 +167,9 @@ app.include_router(markdown.router, prefix="/api/v1", tags=["Markdown"])
 
 # Social media - Instagram (Consolidated)
 app.include_router(instagram.router, prefix="/api/v1/instagram", tags=["Instagram"])  # All API endpoints
-app.include_router(instagram_analysis.router, prefix="/api/v1", tags=["Instagram"])  # Analysis endpoints
-app.include_router(instagram_oauth_callback.router)  # Auth endpoints - no prefix (/instagram/auth-url, /instagram/oauth/callback)
+app.include_router(instagram.background_router)  # Background tasks - no prefix (/instagram/full-profile-collect)
+app.include_router(instagram_oauth_callback.router)  # Auth endpoints - no prefix (/instagram/oauth/callback)
 app.include_router(instagram_delete.router)  # Webhook endpoints - no prefix (/instagram/delete, /instagram/deauthorize)
-app.include_router(instagram_account_insights_router, prefix="/api/v1", tags=["Instagram"])
-app.include_router(instagram_batch_analysis_router, prefix="/api/v1", tags=["Instagram"])
 
 # Social media - YouTube
 app.include_router(youtube.router)
