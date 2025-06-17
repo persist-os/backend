@@ -9,8 +9,114 @@ import logging
 from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 from app.utility.util_functions import load_prompt
+import re
 
 logger = logging.getLogger(__name__)
+
+def detect_real_urgency(thread_content: str) -> Dict[str, str]:
+    """Detect actual urgency signals in email content."""
+    
+    urgent_signals = [
+        'deadline', 'expires', 'limited time', 'asap', 'urgent',
+        'this week', 'by friday', 'need response', 'time sensitive'
+    ]
+    
+    high_urgency = [
+        'today', 'tomorrow', 'end of day', 'eod', 'immediately'
+    ]
+    
+    content_lower = thread_content.lower()
+    
+    if any(signal in content_lower for signal in high_urgency):
+        return {
+            'level': 'immediate',
+            'timing': 'Respond within 4 hours',
+            'reason': 'Contains immediate deadline language'
+        }
+    elif any(signal in content_lower for signal in urgent_signals):
+        return {
+            'level': 'high',
+            'timing': 'Respond within 24 hours', 
+            'reason': 'Contains urgency indicators'
+        }
+    else:
+        return {
+            'level': 'normal',
+            'timing': 'Respond within 3 days',
+            'reason': 'Standard business timeline'
+        }
+
+def estimate_deal_value(thread_content: str, sender_domain: str) -> int:
+    """Better deal value estimation using multiple signals."""
+    
+    # Try to find explicit amounts first
+    dollar_matches = re.findall(r'\$[\d,]+(?:\.\d{2})?', thread_content)
+    if dollar_matches:
+        try:
+            return int(max([float(match.replace('$', '').replace(',', '')) for match in dollar_matches]))
+        except:
+            pass
+    
+    # Estimate based on company size and content type
+    content_lower = thread_content.lower()
+    
+    # Company size indicators
+    company_size_multiplier = 1.0
+    if any(indicator in sender_domain for indicator in ['.com', 'corp', 'inc']):
+        company_size_multiplier = 1.5
+    
+    # Content type indicators
+    base_value = 500  # Default minimum
+    
+    if 'sponsored post' in content_lower:
+        base_value = 1000
+    elif 'campaign' in content_lower:
+        base_value = 2000
+    elif 'brand ambassador' in content_lower:
+        base_value = 3000
+    elif 'long-term' in content_lower or 'ongoing' in content_lower:
+        base_value = 5000
+    
+    return int(base_value * company_size_multiplier)
+
+def generate_smart_actions(sender_name: str, deal_value: int, stage: str, thread_content: str) -> List[str]:
+    """Generate specific actions based on actual email context."""
+    
+    actions = []
+    
+    # Stage-specific actions
+    if stage == 'initial contact':
+        actions.append(f"Reply to {sender_name} within 24 hours expressing interest")
+        actions.append(f"Send your media kit highlighting audience demographics")
+        actions.append(f"Ask {sender_name} about their budget range and timeline")
+    
+    elif stage == 'proposal':
+        actions.append(f"Counter-propose with rate 20% higher than mentioned")
+        actions.append(f"Request examples of previous successful campaigns")
+        actions.append(f"Schedule 15-min call with {sender_name} to discuss details")
+    
+    elif stage == 'negotiation':
+        actions.append(f"Send final terms to {sender_name} by end of week")
+        actions.append(f"Prepare contract template for ${deal_value:,.0f} partnership")
+        actions.append(f"Set deadline for {sender_name} response (3 business days)")
+    
+    elif stage == 'agreement':
+        actions.append(f"Finalize contract details with {sender_name}")
+        actions.append(f"Set up project timeline and deliverable milestones")
+        actions.append(f"Establish communication schedule for campaign execution")
+    
+    # Value-based actions
+    if deal_value > 5000:
+        actions.append(f"Involve legal review for ${deal_value:,.0f} partnership")
+    
+    # Content-based actions
+    content_lower = thread_content.lower()
+    if 'media kit' in content_lower:
+        actions.append(f"Update media kit with latest analytics and case studies")
+    if 'rate' in content_lower or 'price' in content_lower:
+        actions.append(f"Research market rates for similar partnerships")
+    
+    return actions
 
 class GmailInsight(BaseModel):
     """Individual Gmail insight model."""
@@ -35,6 +141,7 @@ class GmailBatchInsights(BaseModel):
 async def analyze_gmail_batch(threads: List[Dict[str, Any]], user_id: str) -> List[Dict[str, Any]]:
     """
     Analyze Gmail threads to identify strategic opportunities for content creators.
+    Uses individual thread analysis (1:1 thread-to-insight mapping).
     
     Args:
         threads: List of Gmail thread data
@@ -44,7 +151,7 @@ async def analyze_gmail_batch(threads: List[Dict[str, Any]], user_id: str) -> Li
         List of insights in the format expected by the frontend
     """
     try:
-        logger.info(f"Starting Gmail batch analysis for user {user_id} with {len(threads)} threads")
+        logger.info(f"Starting Gmail individual thread analysis for user {user_id} with {len(threads)} threads")
         
         if not threads:
             return [{
@@ -66,536 +173,48 @@ async def analyze_gmail_batch(threads: List[Dict[str, Any]], user_id: str) -> Li
             logger.error(f"Failed to load Gmail prompts: {str(e)}")
             return [create_fallback_insight(len(threads))]
         
-        # Analyze threads for strategic opportunities
-        insights = await identify_strategic_opportunities(threads, instructions)
+        # Use individual thread analysis (CEO's vision)
+        insights = await analyze_individual_threads(threads, instructions)
         
-        logger.info(f"Generated {len(insights)} Gmail insights for user {user_id}")
+        # If no individual insights found, fall back to strategic guidance
+        if not insights:
+            logger.info("No individual opportunities found - providing strategic guidance")
+            insights = [{
+                "platform": "gmail",
+                "title": "Email Opportunity Monitoring Setup",
+                "impact": f"Impact: {len(threads)} threads analyzed - ready for opportunity detection",
+                "whyNow": [
+                    f"Analyzed {len(threads)} email threads for opportunities",
+                    "No immediate high-value opportunities detected with current filters",
+                    "Setting up monitoring will help catch future opportunities"
+                ],
+                "actionSteps": [
+                    "Review email threads manually for any missed opportunities",
+                    "Set up Gmail filters to highlight partnership and business emails",
+                    "Create email templates for responding to opportunities",
+                    "Schedule weekly email reviews for opportunity identification"
+                ],
+                "expectedOutcome": "Improved opportunity detection and faster response times",
+                "sourceDetails": [
+                    f"Total threads analyzed: {len(threads)}",
+                    "Analysis method: Individual thread scanning",
+                    "Filter criteria: High-value signals + opportunity keywords"
+                ],
+                "relatedItems": [
+                    {"label": "Threads Scanned", "value": str(len(threads))},
+                    {"label": "Analysis Type", "value": "Individual"},
+                    {"label": "Next Review", "value": "1 week"}
+                ],
+                "confidence": 80,
+                "timing": "this_week"
+            }]
+        
+        logger.info(f"Generated {len(insights)} individual Gmail insights for user {user_id}")
         return insights
         
     except Exception as e:
         logger.error(f"Error in Gmail batch analysis for user {user_id}: {str(e)}")
         return [create_error_insight(str(e))]
-
-async def identify_strategic_opportunities(threads: List[Dict[str, Any]], instructions: str) -> List[Dict[str, Any]]:
-    """
-    Identify strategic opportunities from Gmail threads.
-    """
-    insights = []
-    
-    # Analyze thread patterns for opportunities
-    opportunity_threads = []
-    brand_mentions = []
-    collaboration_signals = []
-    media_opportunities = []
-    business_inquiries = []
-    
-    logger.info(f"🔍 Starting opportunity analysis on {len(threads)} threads")
-    
-    for thread in threads:
-        # Debug: Log the full thread structure to understand the data format
-        logger.info(f"🔍 Full thread structure: {thread}")
-        
-        # NEW: Extract data from the correct structure based on user's example
-        thread_data = thread.get('data', {})
-        
-        # Initialize default values
-        subject = ""
-        snippet = ""
-        from_email = ""
-        body = ""
-        
-        # Extract from messages array (this is where the actual content is)
-        messages = thread_data.get('messages', [])
-        if messages and len(messages) > 0:
-            # Get the first message for analysis (usually contains the main content)
-            first_message = messages[0]
-            
-            # Extract subject - try multiple possible locations
-            subject = (
-                first_message.get('subject', '') or
-                thread_data.get('subject', '') or
-                thread.get('subject', '') or
-                ''
-            ).lower()
-            
-            # Extract from email - try multiple possible locations
-            from_email = (
-                first_message.get('from', '') or
-                thread_data.get('from', '') or
-                thread.get('from', '') or
-                ''
-            ).lower()
-            
-            # Extract snippet - try multiple possible locations
-            snippet = (
-                first_message.get('snippet', '') or
-                thread_data.get('snippet', '') or
-                thread.get('snippet', '') or
-                ''
-            ).lower()
-            
-            # Extract body content for more comprehensive analysis
-            body = (
-                first_message.get('body', '') or
-                thread_data.get('body', '') or
-                ''
-            ).lower()
-            
-            # If body is empty, try to get it from payload structure
-            if not body and first_message.get('payload'):
-                payload = first_message.get('payload', {})
-                # Try to extract from parts if it's multipart
-                parts = payload.get('parts', [])
-                if parts:
-                    for part in parts:
-                        part_body = part.get('body', {})
-                        if part_body.get('data'):
-                            # This might be base64 encoded, but we can still search in it
-                            body = str(part_body.get('data', ''))
-                            break
-        else:
-            # Fallback: try to extract from thread_data directly
-            subject = thread_data.get('subject', '').lower()
-            from_email = thread_data.get('from', '').lower()
-            snippet = thread_data.get('snippet', '').lower()
-        
-        # Debug: Log what we extracted
-        logger.info(f"📧 Extracted data - Subject: '{subject[:50]}...', From: '{from_email[:30]}...', Snippet: '{snippet[:50]}...'")
-        
-        # Skip empty threads
-        if not subject and not snippet and not from_email:
-            logger.warning(f"⚠️ Skipping empty thread: {thread.get('id', 'unknown')}")
-            continue
-            
-        # Look for opportunity keywords - make them more comprehensive
-        opportunity_keywords = [
-            'collaboration', 'partnership', 'sponsor', 'brand deal', 'affiliate',
-            'interview', 'podcast', 'guest', 'feature', 'press', 'media',
-            'speaking', 'conference', 'event', 'opportunity', 'proposal',
-            'consulting', 'freelance', 'project', 'client', 'business',
-            'investment', 'funding', 'acquisition', 'licensing',
-            # Add more specific terms from your emails
-            'strategic', 'integration', 'platform', 'seeking', 'partners',
-            'lead', 'offering', 'opportunities', 'collaboration'
-        ]
-        
-        brand_keywords = [
-            'brand', 'company', 'startup', 'agency', 'marketing', 'pr',
-            'influencer', 'creator', 'content', 'social media',
-            # Add more specific terms
-            'platform', 'strategic', 'partners', 'integration', 'ai platform'
-        ]
-        
-        media_keywords = [
-            'interview', 'podcast', 'youtube', 'video', 'article', 'blog',
-            'feature', 'story', 'press', 'journalist', 'reporter',
-            # Add more media-related terms
-            'guest appearance', 'speaking', 'webinar', 'panel', 'conference'
-        ]
-        
-        business_keywords = [
-            'inquiry', 'question', 'interested', 'consulting', 'project',
-            'freelance', 'service', 'hire', 'work with', 'collaboration',
-            'proposal', 'quote', 'estimate', 'budget'
-        ]
-        
-        # Categorize threads with improved logic - include body content for better matching
-        thread_text = f"{subject} {snippet} {from_email} {body}".lower()
-        
-        # Check each category
-        opportunity_found = any(keyword in thread_text for keyword in opportunity_keywords)
-        brand_found = any(keyword in thread_text for keyword in brand_keywords)
-        media_found = any(keyword in thread_text for keyword in media_keywords)
-        business_found = any(keyword in thread_text for keyword in business_keywords)
-        
-        if opportunity_found:
-            opportunity_threads.append(thread)
-            logger.debug(f"✅ Found opportunity thread: {subject[:50]}...")
-            
-        if brand_found:
-            brand_mentions.append(thread)
-            logger.debug(f"🏢 Found brand mention thread: {subject[:50]}...")
-            
-        if media_found:
-            media_opportunities.append(thread)
-            logger.debug(f"📺 Found media opportunity thread: {subject[:50]}...")
-            
-        if business_found:
-            business_inquiries.append(thread)
-            logger.debug(f"💼 Found business inquiry thread: {subject[:50]}...")
-        
-        # Log what keywords were matched for debugging
-        if opportunity_found or brand_found or media_found or business_found:
-            matched_keywords = []
-            if opportunity_found:
-                matched_keywords.extend([kw for kw in opportunity_keywords if kw in thread_text])
-            if brand_found:
-                matched_keywords.extend([kw for kw in brand_keywords if kw in thread_text])
-            if media_found:
-                matched_keywords.extend([kw for kw in media_keywords if kw in thread_text])
-            if business_found:
-                matched_keywords.extend([kw for kw in business_keywords if kw in thread_text])
-            
-            logger.info(f"🎯 Thread '{subject[:30]}...' matched keywords: {matched_keywords[:5]}")  # Limit to first 5 keywords
-    
-    # Log detection results
-    logger.info(f"🔍 Opportunity Detection Results:")
-    logger.info(f"   📧 Total threads analyzed: {len(threads)}")
-    logger.info(f"   🤝 Opportunity threads: {len(opportunity_threads)}")
-    logger.info(f"   🏢 Brand mentions: {len(brand_mentions)}")
-    logger.info(f"   📺 Media opportunities: {len(media_opportunities)}")
-    logger.info(f"   💼 Business inquiries: {len(business_inquiries)}")
-    
-    # Generate insights based on findings
-    total_threads = len(threads)
-    
-    # Brand Deal & Partnership Opportunities
-    if brand_mentions or opportunity_threads:
-        # Count unique threads by combining and deduplicating by threadId
-        combined_threads = brand_mentions + opportunity_threads
-        unique_thread_ids = set()
-        unique_threads = []
-        
-        for thread in combined_threads:
-            thread_id = thread.get('threadId') or thread.get('data', {}).get('threadId') or thread.get('id')
-            if thread_id and thread_id not in unique_thread_ids:
-                unique_thread_ids.add(thread_id)
-                
-                # Extract thread details for display
-                thread_data = thread.get('data', {})
-                messages = thread_data.get('messages', [])
-                first_message = messages[0] if messages else {}
-                
-                thread_details = {
-                    "threadId": thread_id,
-                    "subject": (
-                        first_message.get('subject', '') or
-                        thread_data.get('subject', '') or
-                        thread.get('subject', '') or
-                        'No Subject'
-                    ),
-                    "from": (
-                        first_message.get('from', '') or
-                        thread_data.get('from', '') or
-                        thread.get('from', '') or
-                        'Unknown Sender'
-                    ),
-                    "snippet": (
-                        first_message.get('snippet', '') or
-                        thread_data.get('snippet', '') or
-                        thread.get('snippet', '') or
-                        'No preview available'
-                    )[:150] + "..." if len((
-                        first_message.get('snippet', '') or
-                        thread_data.get('snippet', '') or
-                        thread.get('snippet', '') or
-                        'No preview available'
-                    )) > 150 else (
-                        first_message.get('snippet', '') or
-                        thread_data.get('snippet', '') or
-                        thread.get('snippet', '') or
-                        'No preview available'
-                    ),
-                    "date": first_message.get('date', '') or thread_data.get('date', '') or 'Unknown date'
-                }
-                unique_threads.append(thread_details)
-        
-        brand_count = len(unique_threads)
-        
-        logger.info(f"✅ Generating Brand Partnership insight (found {brand_count} relevant threads)")
-        insights.append({
-            "platform": "gmail",
-            "title": "Brand Partnership Opportunities Detected",
-            "impact": f"Impact: {brand_count} potential brand collaboration threads identified",
-            "whyNow": [
-                f"Found {brand_count} threads with partnership/brand collaboration signals",
-                "Brand partnerships are a key revenue stream for content creators",
-                "Early response to partnership inquiries increases success rate by 60%"
-            ],
-            "actionSteps": [
-                "Review threads with collaboration keywords for genuine opportunities",
-                "Create a partnership response template for quick replies",
-                "Set up a dedicated email folder for partnership inquiries",
-                "Research sender companies before responding to verify legitimacy"
-            ],
-            "expectedOutcome": "Convert 20-30% of partnership inquiries into paid collaborations",
-            "sourceDetails": [
-                f"Analyzed {total_threads} email threads",
-                f"Identified {brand_count} threads with partnership signals",
-                "Keywords: collaboration, partnership, sponsor, brand deal, affiliate"
-            ],
-            "relatedItems": [
-                {"label": "Partnership Threads", "value": str(brand_count)},
-                {"label": "Total Analyzed", "value": str(total_threads)},
-                {"label": "Success Rate Potential", "value": "20-30%"}
-            ],
-            "threadDetails": unique_threads,
-            "confidence": 85,
-            "timing": "this_week"
-        })
-    
-    # Media & Exposure Opportunities
-    if media_opportunities:
-        media_count = len(media_opportunities)
-        media_thread_details = []
-        
-        for thread in media_opportunities:
-            thread_data = thread.get('data', {})
-            messages = thread_data.get('messages', [])
-            first_message = messages[0] if messages else {}
-            thread_id = thread.get('threadId') or thread.get('data', {}).get('threadId') or thread.get('id')
-            
-            thread_details = {
-                "threadId": thread_id,
-                "subject": (
-                    first_message.get('subject', '') or
-                    thread_data.get('subject', '') or
-                    thread.get('subject', '') or
-                    'No Subject'
-                ),
-                "from": (
-                    first_message.get('from', '') or
-                    thread_data.get('from', '') or
-                    thread.get('from', '') or
-                    'Unknown Sender'
-                ),
-                "snippet": (
-                    first_message.get('snippet', '') or
-                    thread_data.get('snippet', '') or
-                    thread.get('snippet', '') or
-                    'No preview available'
-                )[:150] + "..." if len((
-                    first_message.get('snippet', '') or
-                    thread_data.get('snippet', '') or
-                    thread.get('snippet', '') or
-                    'No preview available'
-                )) > 150 else (
-                    first_message.get('snippet', '') or
-                    thread_data.get('snippet', '') or
-                    thread.get('snippet', '') or
-                    'No preview available'
-                ),
-                "date": first_message.get('date', '') or thread_data.get('date', '') or 'Unknown date'
-            }
-            media_thread_details.append(thread_details)
-        
-        logger.info(f"✅ Generating Media Exposure insight (found {media_count} relevant threads)")
-        insights.append({
-            "platform": "gmail",
-            "title": "Media Exposure Opportunities Available",
-            "impact": f"Impact: {media_count} media/interview opportunities in your inbox",
-            "whyNow": [
-                f"Identified {media_count} potential media opportunities",
-                "Media exposure builds authority and expands audience reach",
-                "Podcast and interview appearances drive 40% more followers on average"
-            ],
-            "actionSteps": [
-                "Prioritize interviews with established podcasts/publications",
-                "Prepare your media kit and key talking points",
-                "Respond to media inquiries within 24-48 hours",
-                "Create a calendar for scheduling interviews and appearances"
-            ],
-            "expectedOutcome": "Increase brand authority and reach new audiences",
-            "sourceDetails": [
-                f"Found {media_count} threads with media opportunity signals",
-                "Keywords: interview, podcast, guest, feature, press, media",
-                f"Based on analysis of {total_threads} email threads"
-            ],
-            "relatedItems": [
-                {"label": "Media Opportunities", "value": str(media_count)},
-                {"label": "Potential Reach Increase", "value": "40%"},
-                {"label": "Response Time Target", "value": "24-48h"}
-            ],
-            "threadDetails": media_thread_details,
-            "confidence": 78,
-            "timing": "immediate"
-        })
-    else:
-        logger.info("❌ No media opportunities detected - skipping Media Exposure insight")
-    
-    # Business Growth Opportunities
-    if business_inquiries:
-        inquiry_count = len(business_inquiries)
-        business_thread_details = []
-        
-        for thread in business_inquiries:
-            thread_data = thread.get('data', {})
-            messages = thread_data.get('messages', [])
-            first_message = messages[0] if messages else {}
-            thread_id = thread.get('threadId') or thread.get('data', {}).get('threadId') or thread.get('id')
-            
-            thread_details = {
-                "threadId": thread_id,
-                "subject": (
-                    first_message.get('subject', '') or
-                    thread_data.get('subject', '') or
-                    thread.get('subject', '') or
-                    'No Subject'
-                ),
-                "from": (
-                    first_message.get('from', '') or
-                    thread_data.get('from', '') or
-                    thread.get('from', '') or
-                    'Unknown Sender'
-                ),
-                "snippet": (
-                    first_message.get('snippet', '') or
-                    thread_data.get('snippet', '') or
-                    thread.get('snippet', '') or
-                    'No preview available'
-                )[:150] + "..." if len((
-                    first_message.get('snippet', '') or
-                    thread_data.get('snippet', '') or
-                    thread.get('snippet', '') or
-                    'No preview available'
-                )) > 150 else (
-                    first_message.get('snippet', '') or
-                    thread_data.get('snippet', '') or
-                    thread.get('snippet', '') or
-                    'No preview available'
-                ),
-                "date": first_message.get('date', '') or thread_data.get('date', '') or 'Unknown date'
-            }
-            business_thread_details.append(thread_details)
-        
-        logger.info(f"✅ Generating Business Inquiry insight (found {inquiry_count} relevant threads)")
-        insights.append({
-            "platform": "gmail",
-            "title": "Business Inquiry Opportunities",
-            "impact": f"Impact: {inquiry_count} potential client/business inquiries detected",
-            "whyNow": [
-                f"Found {inquiry_count} threads that may contain business opportunities",
-                "Client work and consulting can provide stable revenue streams",
-                "Quick response to business inquiries improves conversion rates"
-            ],
-            "actionSteps": [
-                "Review inquiry threads to identify genuine business opportunities",
-                "Create service packages and pricing for common requests",
-                "Set up a consultation booking system",
-                "Develop case studies to showcase your expertise"
-            ],
-            "expectedOutcome": "Convert inquiries into $2K-10K+ consulting/service contracts",
-            "sourceDetails": [
-                f"Identified {inquiry_count} threads with business inquiry patterns",
-                "Keywords: inquiry, question, interested, consulting, project",
-                f"Total threads analyzed: {total_threads}"
-            ],
-            "relatedItems": [
-                {"label": "Business Inquiries", "value": str(inquiry_count)},
-                {"label": "Potential Revenue", "value": "$2K-10K+"},
-                {"label": "Conversion Target", "value": "15-25%"}
-            ],
-            "threadDetails": business_thread_details,
-            "confidence": 72,
-            "timing": "this_week"
-        })
-    else:
-        logger.info("❌ No business inquiries detected - skipping Business Inquiry insight")
-    
-    # If no specific opportunities found, provide strategic guidance
-    if not insights:
-        logger.info("❌ No specific opportunities found - generating strategic setup insight")
-        insights.append({
-            "platform": "gmail",
-            "title": "Strategic Email Opportunity Setup",
-            "impact": f"Impact: {total_threads} threads analyzed - ready for opportunity optimization",
-            "whyNow": [
-                "Your Gmail account is connected and ready for strategic analysis",
-                "Setting up opportunity identification systems now prevents missed chances",
-                "Content creators who actively monitor email opportunities earn 35% more"
-            ],
-            "actionSteps": [
-                "Continue building your email presence with strategic outreach",
-                "Join industry newsletters and communities to increase inbound opportunities",
-                "Create an email signature that highlights your content creator status",
-                "Set up Google Alerts for your name and brand to track mentions"
-            ],
-            "expectedOutcome": "Increase inbound opportunities and strategic partnerships",
-            "sourceDetails": [
-                f"Gmail account connected with {total_threads} threads",
-                "Baseline established for future opportunity tracking",
-                "Strategic email optimization recommendations"
-            ],
-            "relatedItems": [
-                {"label": "Threads Analyzed", "value": str(total_threads)},
-                {"label": "Earning Potential Increase", "value": "35%"},
-                {"label": "Setup Status", "value": "Ready"}
-            ],
-            "confidence": 88,
-            "timing": "ongoing"
-        })
-    
-    # Always add email organization insight if we have enough threads
-    if total_threads > 20 and not any(insight['title'] == "Strategic Email Organization for Opportunities" for insight in insights):
-        logger.info(f"✅ Adding Email Organization insight as fallback (found {total_threads} threads > 20)")
-        insights.append({
-            "platform": "gmail",
-            "title": "Strategic Email Organization for Opportunities",
-            "impact": f"Impact: Optimize {total_threads} threads for better opportunity identification",
-            "whyNow": [
-                f"With {total_threads} threads, opportunities can easily be missed",
-                "Organized email system increases opportunity response rate by 45%",
-                "Content creators lose an average of $5K annually from missed email opportunities"
-            ],
-            "actionSteps": [
-                "Create Gmail labels: 'Opportunities', 'Partnerships', 'Media', 'Clients'",
-                "Set up Gmail filters to auto-sort opportunity emails",
-                "Use Gmail's priority inbox to highlight important senders",
-                "Schedule weekly 'opportunity review' sessions"
-            ],
-            "expectedOutcome": "Never miss high-value opportunities, increase response efficiency",
-            "sourceDetails": [
-                f"Current inbox contains {total_threads} threads",
-                "Opportunity identification patterns detected",
-                "Email organization best practices for content creators"
-            ],
-            "relatedItems": [
-                {"label": "Total Threads", "value": str(total_threads)},
-                {"label": "Efficiency Increase", "value": "45%"},
-                {"label": "Potential Lost Revenue", "value": "$5K/year"}
-            ],
-            "confidence": 90,
-            "timing": "this_month"
-        })
-    
-    # Add a general opportunity monitoring insight if we have few specific insights
-    if len(insights) < 2 and total_threads > 10:
-        logger.info(f"✅ Adding Opportunity Monitoring insight as fallback (only {len(insights)} insights so far)")
-        insights.append({
-            "platform": "gmail",
-            "title": "Email Opportunity Monitoring System",
-            "impact": f"Impact: Monitor {total_threads} threads for hidden business opportunities",
-            "whyNow": [
-                "Your email contains potential opportunities that may not be immediately obvious",
-                "Manual review of emails can reveal partnership and collaboration chances",
-                "Content creators often miss 30% of opportunities due to poor email monitoring"
-            ],
-            "actionSteps": [
-                "Review recent emails for partnership keywords and collaboration hints",
-                "Set up email alerts for opportunity-related keywords",
-                "Create a weekly email review routine to identify potential deals",
-                "Respond promptly to any business-related inquiries"
-            ],
-            "expectedOutcome": "Identify and capitalize on hidden email opportunities",
-            "sourceDetails": [
-                f"Email threads available for review: {total_threads}",
-                "Opportunity monitoring best practices",
-                "Content creator email optimization strategies"
-            ],
-            "relatedItems": [
-                {"label": "Threads to Review", "value": str(total_threads)},
-                {"label": "Missed Opportunity Rate", "value": "30%"},
-                {"label": "Review Frequency", "value": "Weekly"}
-            ],
-            "confidence": 75,
-            "timing": "this_week"
-        })
-    
-    logger.info(f"🎯 Final result: Generated {len(insights)} insights")
-    for i, insight in enumerate(insights, 1):
-        logger.info(f"   {i}. {insight['title']}")
-    
-    return insights
 
 def create_fallback_insight(thread_count: int) -> Dict[str, Any]:
     """Create a fallback insight when prompt loading fails."""
@@ -653,4 +272,235 @@ def create_error_insight(error_message: str) -> Dict[str, Any]:
             {"label": "Status", "value": "Error"},
             {"label": "Action Required", "value": "Retry"}
         ]
-    } 
+    }
+
+async def analyze_individual_threads(threads: List[Dict[str, Any]], instructions: str) -> List[Dict[str, Any]]:
+    """
+    Analyze Gmail threads to identify partnership opportunities - one insight per thread.
+    This creates individual thread insights instead of grouping by sender.
+    """
+    insights = []
+    
+    logger.info(f"🔍 Starting individual thread analysis on {len(threads)} threads")
+    
+    for thread in threads:
+        try:
+            # Extract thread data
+            thread_data = thread.get('data', {})
+            messages = thread_data.get('messages', [])
+            
+            if not messages:
+                continue
+                
+            first_message = messages[0]
+            
+            # Extract sender information
+            from_email = (
+                first_message.get('from', '') or
+                thread_data.get('from', '') or
+                thread.get('from', '') or
+                ''
+            )
+            
+            if not from_email or '@' not in from_email:
+                continue
+                
+            # Extract sender name and domain
+            sender_name = from_email.split('@')[0].replace('.', ' ').replace('_', ' ').title()
+            sender_domain = from_email.split('@')[1].lower()
+            
+            # Extract thread details FIRST (before using them in filtering)
+            subject = (
+                first_message.get('subject', '') or
+                thread_data.get('subject', '') or
+                thread.get('subject', '') or
+                'No Subject'
+            )
+            
+            snippet = (
+                first_message.get('snippet', '') or
+                thread_data.get('snippet', '') or
+                thread.get('snippet', '') or
+                ''
+            )[:200]
+            
+            # STRICT FILTERING FIRST - Filter out automated/no-reply emails BEFORE checking partnership signals
+            
+            # 1. Skip personal domains
+            skip_domains = ['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com']
+            if any(skip in sender_domain for skip in skip_domains):
+                logger.debug(f"🚫 Filtered out {from_email} - personal domain")
+                continue
+            
+            # 2. Skip no-reply patterns (check full email address AND sender name)
+            no_reply_patterns = [
+                'noreply', 'no-reply', 'donotreply', 'do-not-reply', 
+                'support', 'notifications', 'automated', 'system',
+                'billing', 'invoice', 'receipt', 'statement', 'security',
+                'alerts', 'updates', 'newsletter', 'marketing', 'promo',
+                'hello', 'info', 'contact', 'admin', 'team', 'service',
+                '<no reply>', 'no reply>', '<noreply', 'communications'
+            ]
+            
+            email_lower = from_email.lower()
+            sender_name_lower = sender_name.lower()
+            
+            # Also check the full from_email string for patterns like "Name <noreply@domain.com>"
+            # Extract everything before @ symbol to catch display names
+            full_sender_part = from_email.split('@')[0].lower()
+            
+            # Check email, sender name, and full sender part for no-reply patterns
+            is_no_reply = any(pattern in email_lower for pattern in no_reply_patterns) or \
+                         any(pattern in sender_name_lower for pattern in no_reply_patterns) or \
+                         any(pattern in full_sender_part for pattern in no_reply_patterns) or \
+                         'no reply' in from_email.lower()
+            
+            if is_no_reply:
+                logger.debug(f"🚫 Filtered out {from_email} - no-reply/automated email")
+                continue
+            
+            # 2.5. Skip known financial/payment services (never partnerships)
+            financial_services = [
+                'paypal', 'stripe', 'square', 'venmo', 'cashapp', 'zelle',
+                'bank', 'credit', 'visa', 'mastercard', 'amex', 'discover',
+                'billing', 'payments', 'invoice', 'accounting'
+            ]
+            
+            is_financial_service = any(service in sender_domain for service in financial_services) or \
+                                  any(service in sender_name_lower for service in financial_services)
+            
+            if is_financial_service:
+                logger.debug(f"🚫 Filtered out {from_email} - financial/payment service")
+                continue
+            
+            # 3. Skip automated subject patterns
+            subject_lower = subject.lower()
+            automated_subject_patterns = [
+                'receipt', 'invoice', 'statement', 'payment received', 'transaction',
+                'security alert', 'password', 'verification', 'confirm',
+                'newsletter', 'update', 'notification', 'welcome to',
+                'thank you for your', 'your order', 'payment confirmation'
+            ]
+            
+            is_automated_subject = any(pattern in subject_lower for pattern in automated_subject_patterns)
+            if is_automated_subject:
+                logger.debug(f"🚫 Filtered out {from_email} - automated subject: {subject[:50]}")
+                continue
+            
+            # NOW check for partnership opportunities (after filtering)
+            date = first_message.get('date', '') or thread_data.get('date', '') or 'Unknown date'
+            thread_id = thread.get('threadId') or thread.get('data', {}).get('threadId') or thread.get('id')
+            
+            # Check if this looks like a partnership opportunity
+            thread_text = f"{subject} {snippet}".lower()
+            
+            partnership_signals = [
+                'collaboration', 'partnership', 'sponsor', 'brand deal', 'affiliate',
+                'paid collaboration', 'brand ambassador', 'cooperation', 'work together',
+                'opportunity', 'proposal', 'offer', 'deal', 'contract', 'agreement',
+                'business', 'project', 'campaign', 'content', 'review', 'feature'
+            ]
+            
+            value_signals = [
+                '$', 'compensation', 'fee', 'budget', 'price', 'cost',
+                'revenue', 'commission', 'rate', 'amount', 'value', 'paid', 'money'
+            ]
+            
+            has_partnership_signal = any(signal in thread_text for signal in partnership_signals)
+            has_value_signal = any(signal in thread_text for signal in value_signals)
+            
+            # Only create insights for threads with clear partnership potential
+            if has_partnership_signal or has_value_signal:
+                
+                # Extract deal values
+                import re
+                deal_values = []
+                dollar_matches = re.findall(r'\$[\d,]+(?:\.\d{2})?', thread_text)
+                for match in dollar_matches:
+                    try:
+                        value = float(match.replace('$', '').replace(',', ''))
+                        deal_values.append(value)
+                    except:
+                        pass
+                
+                # Estimate deal value
+                if deal_values:
+                    avg_deal_value = int(sum(deal_values) / len(deal_values))
+                else:
+                    avg_deal_value = estimate_deal_value(thread_text, sender_domain)
+                
+                # Detect urgency
+                urgency_info = detect_real_urgency(thread_text)
+                
+                # Detect deal type
+                if 'sponsored content' in thread_text or 'sponsored post' in thread_text:
+                    deal_type = 'Sponsored Content'
+                elif 'paid collaboration' in thread_text or 'paid partnership' in thread_text:
+                    deal_type = 'Paid Collaboration'
+                elif 'brand ambassador' in thread_text:
+                    deal_type = 'Brand Ambassador'
+                elif 'affiliate' in thread_text:
+                    deal_type = 'Affiliate'
+                else:
+                    deal_type = 'Partnership'
+                
+                # Detect stage
+                if 'negotiation' in thread_text or 'negotiate' in thread_text:
+                    stage = 'negotiation'
+                elif 'proposal' in thread_text or 'offer' in thread_text:
+                    stage = 'proposal'
+                elif 'agreement' in thread_text or 'contract' in thread_text:
+                    stage = 'agreement'
+                else:
+                    stage = 'initial contact'
+                
+                # Generate individual insight for this thread
+                insight = {
+                    "platform": "gmail",
+                    "title": f"Partnership Opportunity: {sender_name}",
+                    "impact": f"Impact: ${avg_deal_value:,.0f} estimated value - {urgency_info['timing']}",
+                    "whyNow": [
+                        f"New partnership opportunity from {sender_name}",
+                        f"Subject: {subject}",
+                        f"Estimated deal value: ${avg_deal_value:,.0f}",
+                        f"Urgency level: {urgency_info['level']} - {urgency_info['reason']}",
+                        f"Partnership stage: {stage}"
+                    ],
+                    "actionSteps": generate_smart_actions(sender_name, avg_deal_value, stage, thread_text),
+                    "expectedOutcome": f"Close ${avg_deal_value:,.0f} {deal_type.lower()} with {sender_name} within {urgency_info['timing'].lower()}",
+                    "sourceDetails": [
+                        f"Email from: {from_email}",
+                        f"Subject: {subject}",
+                        f"Estimated deal value: ${avg_deal_value:,.0f}",
+                        f"Partnership stage: {stage}",
+                        f"Deal type: {deal_type}"
+                    ],
+                    "relatedItems": [
+                        {"label": "Sender", "value": sender_name},
+                        {"label": "Estimated Value", "value": f"${avg_deal_value:,.0f}"},
+                        {"label": "Urgency Level", "value": urgency_info['level'].title()},
+                        {"label": "Partnership Stage", "value": stage.title()}
+                    ],
+                    "threadDetails": [{
+                        'threadId': thread_id,
+                        'subject': subject,
+                        'snippet': snippet,
+                        'date': date,
+                        'from': from_email
+                    }],
+                    "confidence": min(95, 70 + (15 if avg_deal_value > 1000 else 5) + (10 if urgency_info['level'] != 'normal' else 0)),
+                    "timing": urgency_info['level']
+                }
+                
+                insights.append(insight)
+                logger.info(f"✅ Generated individual insight for {sender_name}: {subject[:50]}...")
+                
+        except Exception as e:
+            logger.error(f"❌ Error processing thread: {str(e)}")
+            continue
+    
+    # Sort insights by confidence and deal value
+    insights.sort(key=lambda x: (x.get('confidence', 0), x['relatedItems'][1]['value']), reverse=True)
+    
+    logger.info(f"🎯 Individual thread analysis complete: Generated {len(insights)} insights")
+    return insights 

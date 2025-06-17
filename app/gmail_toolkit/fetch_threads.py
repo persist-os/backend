@@ -29,7 +29,7 @@ def extract_body(payload):
 
 async def fetch_threads(
     user_id: str,
-    max_results: int = 10,
+    max_results: int = 100, # Subject to change
     label_ids: Optional[List[str]] = None,
     query: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
