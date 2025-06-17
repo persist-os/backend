@@ -33,6 +33,12 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 
+# Separate router for background tasks (no prefix needed)
+background_router = APIRouter(
+    tags=["Instagram"],
+    responses={404: {"description": "Not found"}},
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -43,15 +49,6 @@ class TaskPayload(BaseModel):
 class InstagramRefreshRequest(BaseModel):
     post_id: str = Field(..., description="The Instagram post ID to refresh.")
     post_url: str = Field(..., description="The Instagram post URL to refresh.")
-
-class BatchAnalysisRequest(BaseModel):
-    """Request model for Instagram batch analysis."""
-    user_id: str = Field(..., description="The ID of the user requesting the analysis.")
-    instagram_account_id: str = Field(..., description="The Instagram account ID to analyze.")
-    max_posts: Optional[int] = Field(50, description="Maximum number of posts to analyze. Defaults to 50. Use a large number like 1000 for all posts.")
-    include_stories: Optional[bool] = Field(True, description="Whether to include stories in the analysis.")
-    include_comments: Optional[bool] = Field(True, description="Whether to include comments in the analysis.")
-    force_refresh: Optional[bool] = Field(False, description="Force refresh all post analyses, even if they exist.")
 
 class AccountInsightsRequest(BaseModel):
     """Request model for Instagram account insights."""
@@ -107,7 +104,7 @@ async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
             detail=str(e)
         )
 
-@router.post("/full-profile-collect")
+@background_router.post("/instagram/full-profile-collect")
 async def collect_instagram_data(payload: TaskPayload):
     """
     Uses the Instagram Toolkit to fetch the Instagram profile and all posts for the user,
@@ -675,136 +672,6 @@ async def get_instagram_analytics(request: AnalyticsRequest = Body(...)):
             detail=f"Internal server error: {str(e)}"
         )
 
-@router.post("/batch-analysis", response_model=Dict[str, Any])
-async def batch_analyze_instagram_posts(
-    request: BatchAnalysisRequest,
-    request_obj: Request
-):
-    """
-    Analyze multiple Instagram posts in batch and generate aggregated insights.
-    
-    This endpoint:
-    1. Fetches Instagram posts for the user
-    2. Analyzes each post individually using AI
-    3. Stores individual analyses in Convex
-    4. Generates batch insights from all analyses
-    5. Returns structured insight cards for the frontend
-    
-    Args:
-        request: Contains user ID, account ID, and analysis parameters
-        request_obj: The incoming request object
-        
-    Returns:
-        Dict containing:
-            - status: "success" or "error"
-            - data: List of insight cards with analysis results
-            - error: Error message if status is "error"
-    """
-    try:
-        logger.info(f"Starting Instagram batch analysis for user {request.user_id}, account {request.instagram_account_id}")
-        
-        # Get Instagram tokens
-        tokens_response = await get_instagram_tokens(request.user_id)
-        if not tokens_response.get("success"):
-            logger.error(f"Failed to get Instagram tokens for user {request.user_id}: {tokens_response.get('error')}")
-            return JSONResponse(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                content={"status": "error", "error": "Failed to get Instagram tokens"}
-            )
-        
-        access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
-        if not access_token:
-            logger.error(f"No access token found for user {request.user_id}")
-            return JSONResponse(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                content={"status": "error", "error": "No Instagram access token found"}
-            )
-
-        # Fetch media data from Instagram API
-        logger.info(f"Fetching Instagram media data for user {request.user_id}")
-        media_data = await fetch_media_data(access_token)
-        
-        if 'error' in media_data:
-            logger.error(f"Error fetching Instagram media: {media_data['error']}")
-            return JSONResponse(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"status": "error", "error": f"Failed to fetch Instagram media: {media_data['error']}"}
-            )
-        
-        posts = media_data.get("data", [])
-        logger.info(f"Fetched {len(posts)} posts from Instagram API for user {request.user_id}")
-        
-        if not posts:
-            logger.warning(f"No posts found for Instagram account {request.instagram_account_id}")
-            return JSONResponse(
-                status_code=status.HTTP_404_NOT_FOUND,
-                content={"status": "error", "error": "No posts found for this Instagram account"}
-            )
-
-        # Limit posts based on max_posts parameter
-        if request.max_posts and request.max_posts < len(posts):
-            posts = posts[:request.max_posts]
-            logger.info(f"Limited analysis to {request.max_posts} posts for user {request.user_id}")
-
-        # Store posts in Convex database
-        logger.info(f"Storing {len(posts)} posts in Convex for user {request.user_id}")
-        store_result = await store_instagram_posts_bulk(
-            user_id=request.user_id,
-            instagram_account_id=request.instagram_account_id,
-            posts=posts
-        )
-        
-        if not store_result.get('success'):
-            logger.error(f"Failed to store Instagram posts: {store_result.get('error', {}).get('message')}")
-            return JSONResponse(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"status": "error", "error": f"Failed to store posts: {store_result.get('error', {}).get('message')}"}
-            )
-
-        # Analyze posts in batch using the batch analysis agent
-        logger.info(f"Running batch analysis on {len(posts)} posts for user {request.user_id}")
-        
-        try:
-            # Use the batch analysis agent to generate insights
-            batch_insights = await analyze_post_batch(
-                posts=posts,
-                user_id=request.user_id,
-                instagram_account_id=request.instagram_account_id,
-                include_comments=request.include_comments,
-                include_stories=request.include_stories
-            )
-            
-            if not batch_insights:
-                logger.error(f"Batch analysis failed for user {request.user_id}")
-                return JSONResponse(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    content={"status": "error", "error": "Failed to generate batch insights"}
-                )
-            
-            logger.info(f"Successfully generated batch insights for user {request.user_id}")
-            
-            # Return the batch insights
-            return {
-                "status": "success",
-                "data": batch_insights,
-                "posts_analyzed": len(posts),
-                "message": f"Successfully analyzed {len(posts)} posts and generated insights"
-            }
-            
-        except Exception as analysis_error:
-            logger.exception(f"Error during batch analysis for user {request.user_id}: {str(analysis_error)}")
-            return JSONResponse(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"status": "error", "error": f"Analysis failed: {str(analysis_error)}"}
-            )
-
-    except Exception as e:
-        logger.exception(f"Error during Instagram batch analysis: {str(e)}")
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"status": "error", "error": str(e)}
-        )
-
 @router.post("/account-insights", response_model=Dict[str, Any])
 async def get_account_insights(
     request: AccountInsightsRequest,
@@ -842,6 +709,9 @@ async def get_account_insights(
             )
         
         logger.info(f"Generating insights for Instagram account {request.instagram_account_id} (user: {request.user_id})")
+        
+        # Import the batch analysis function from the separate file
+        from app.routes.instagram_batch_analysis import batch_analyze_instagram_posts, BatchAnalysisRequest
         
         # Create a batch analysis request with the same parameters
         batch_request = BatchAnalysisRequest(
