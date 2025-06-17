@@ -21,18 +21,25 @@ logger = logging.getLogger(__name__)
 gmail_toolkit = GmailToolkit()
 
 # Use the correct Convex HTTP endpoints that actually exist
-async def get_gmail_threads(user_id: str) -> List[Dict[str, Any]]:
+async def get_gmail_threads(user_id: str, limit: Optional[int] = None) -> List[Dict[str, Any]]:
     """Get Gmail threads using the correct HTTP endpoint"""
     try:
+        # Build the API path with limit parameter if provided
+        api_path = f"/api/users/{user_id}/gmail/threads"
+        if limit and limit > 0:
+            api_path += f"?limit={limit}"
+            
         response = await call_convex_api(
-            f"/api/users/{user_id}/gmail/threads",
+            api_path,
             method="GET"
         )
         if response.get("success"):
             # The actual data is nested inside the response
             data = response.get("data", {})
-            # The threads might be directly in data or in a nested structure
-            if isinstance(data, list):
+            # Check if threads are in the expected location
+            if "threads" in response:
+                threads = response["threads"]
+            elif isinstance(data, list):
                 threads = data
             elif isinstance(data, dict):
                 # Check for common patterns
@@ -43,7 +50,7 @@ async def get_gmail_threads(user_id: str) -> List[Dict[str, Any]]:
                 threads = []
                 
             # Debug: Log the actual thread structure we're getting from Convex
-            logger.info(f"🔍 Retrieved {len(threads)} threads from Convex")
+            logger.info(f"🔍 Retrieved {len(threads)} threads from Convex (limit: {limit or 'none'})")
             if threads and len(threads) > 0:
                 # Log first thread structure to understand format
                 sample_thread = threads[0]
@@ -142,7 +149,7 @@ async def get_gmail_account_insights(request: GmailInsightsRequest):
         
         # Use the working Gmail threads endpoint
         logger.info(f"🔄 Fetching Gmail threads for user {request.user_id}")
-        threads = await get_gmail_threads(request.user_id)
+        threads = await get_gmail_threads(request.user_id, request.max_threads)
         logger.info(f"📧 Fetched {len(threads)} Gmail threads for analysis")
         
         # Analyze the Gmail data and generate insights

@@ -43,7 +43,7 @@ class InboxAnalysisRequest(BaseModel):
 class TaskPayload(BaseModel):
     user_id: str = Field(..., description="User ID must be a valid identifier, not 'string'")
     max_messages: int = Field(100, description="Maximum number of messages to fetch")
-    max_threads: int = Field(50, description="Maximum number of threads to fetch")
+    max_threads: int = Field(100, description="Maximum number of threads to fetch")
     
     @property
     def is_valid_user_id(self) -> bool:
