@@ -172,10 +172,46 @@ async def chat_with_agent(
                 from agno.models.google import Gemini
                 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
                 from app.agents.gemini_flash_utils import get_gemini_flash_client
+                from app.gmail_toolkit.core import GmailToolkit
                 
                 try:
-                    # Extract Gmail context data
-                    gmail_data = request.content_context.get('content', {})
+                    # Extract Gmail context data - this is just basic metadata
+                    gmail_basic_data = request.content_context.get('content', {})
+                    thread_id = request.content_context.get('contentId') or gmail_basic_data.get('data', {}).get('threadId')
+                    
+                    # Fetch the complete thread data with all replies using GmailToolkit
+                    gmail_toolkit = GmailToolkit()
+                    enriched_thread_data = None
+                    
+                    if thread_id:
+                        print(f"[chat_with_agent] Fetching complete Gmail thread: {thread_id}")
+                        try:
+                            # Get the full thread with all messages/replies
+                            thread_result = await gmail_toolkit.get_thread(request.user_id, thread_id)
+                            
+                            if 'error' not in thread_result:
+                                enriched_thread_data = thread_result
+                                print(f"[chat_with_agent] Successfully fetched thread with {len(thread_result.get('messages', []))} messages")
+                            else:
+                                print(f"[chat_with_agent] Error fetching thread: {thread_result['error']}")
+                        except Exception as e:
+                            print(f"[chat_with_agent] Exception fetching thread: {str(e)}")
+                    
+                    # Use enriched data if available, otherwise fall back to basic data
+                    if enriched_thread_data:
+                        gmail_data = enriched_thread_data
+                        # Extract subject from thread messages if not in basic data
+                        messages = enriched_thread_data.get('messages', [])
+                        if messages and not request.content_context.get('title'):
+                            first_message = messages[0]
+                            headers = first_message.get('payload', {}).get('headers', [])
+                            for header in headers:
+                                if header.get('name', '').lower() == 'subject':
+                                    request.content_context['title'] = header.get('value', 'No Subject')
+                                    break
+                    else:
+                        gmail_data = gmail_basic_data
+                        print(f"[chat_with_agent] Using basic Gmail data as fallback")
                     
                     # Format Gmail data for the agent
                     gmail_context = {
@@ -183,7 +219,9 @@ async def chat_with_agent(
                         'platform': 'gmail',
                         'content_id': request.content_context.get('contentId', ''),
                         'analysis': request.content_context.get('analysis', ''),
-                        'data': gmail_data
+                        'thread_id': thread_id,
+                        'data': gmail_data,
+                        'has_full_thread': enriched_thread_data is not None
                     }
                     
                     # Create a conversational Gmail agent (without structured response model for chat)
@@ -205,18 +243,47 @@ async def chat_with_agent(
                         markdown=True  # Enable markdown for better formatting
                     )
                     
-                    # Format the message with Gmail context
-                    email_content = json.dumps(gmail_data, indent=2) if gmail_data else "No email content available"
+                    # Format the message with Gmail context - include thread structure if available
+                    if enriched_thread_data and enriched_thread_data.get('messages'):
+                        # Format full thread conversation
+                        thread_messages = []
+                        for msg in enriched_thread_data.get('messages', []):
+                            headers = {h.get('name', '').lower(): h.get('value', '') 
+                                     for h in msg.get('payload', {}).get('headers', [])}
+                            
+                            thread_messages.append({
+                                'from': headers.get('from', 'Unknown'),
+                                'to': headers.get('to', 'Unknown'),
+                                'subject': headers.get('subject', 'No Subject'),
+                                'date': headers.get('date', 'Unknown Date'),
+                                'snippet': msg.get('snippet', 'No content'),
+                                'message_id': msg.get('id', 'Unknown ID')
+                            })
+                        
+                        email_content = f"""
+COMPLETE EMAIL THREAD (with {len(thread_messages)} messages):
+
+{json.dumps(thread_messages, indent=2)}
+
+FULL THREAD DATA:
+{json.dumps(enriched_thread_data, indent=2)}
+"""
+                    else:
+                        email_content = json.dumps(gmail_data, indent=2) if gmail_data else "No email content available"
                     
                     context_message = f"""
-I'm discussing this Gmail email with the user:
+I'm discussing this Gmail email thread with the user:
 
 **Subject:** {gmail_context['subject']}
-**Email Data:** {email_content}
+**Thread ID:** {thread_id}
+**Has Full Thread Data:** {gmail_context['has_full_thread']}
+
+**Email Thread Data:** 
+{email_content}
 
 **User's Question:** {request.query}
 
-Please help them understand and work with this email content.
+Please help them understand and work with this email thread content. If this is a thread with multiple messages, make sure to analyze the entire conversation flow and reply patterns.
 """
                     
                     # Run the Gmail agent
@@ -247,7 +314,10 @@ Please help them understand and work with this email content.
                         "metadata": {
                             "platform_context": "gmail",
                             "content_id": gmail_context['content_id'],
-                            "subject": gmail_context['subject']
+                            "subject": gmail_context['subject'],
+                            "thread_id": thread_id,
+                            "has_full_thread": gmail_context['has_full_thread'],
+                            "message_count": len(enriched_thread_data.get('messages', [])) if enriched_thread_data else 1
                         }
                     }
                     
