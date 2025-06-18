@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 import logging
 import asyncio
 import json
+import httpx
 
 from app.convex_toolkit.api.insta_convex import (
     get_instagram_tokens,
@@ -22,7 +23,6 @@ from app.convex_toolkit.api.insta_convex import (
 from app.instagram_toolkit.fetch_media_data import fetch_media_data
 from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
 from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
-from app.instagram_toolkit.fetch_ig_data import InstagramRateLimitError
 from app.agents.instagram.batch_analysis import analyze_post_batch
 
 router = APIRouter(
@@ -486,49 +486,6 @@ async def batch_analyze_instagram_posts(
                 }
             }
             
-        except InstagramRateLimitError as e:
-            # Handle rate limiting specifically with a more user-friendly message
-            logger.warning(f"Instagram rate limit hit for user {request.user_id}: {str(e)}")
-            error_message = "Instagram API rate limit exceeded. Using cached data instead."
-            if e.retry_after:
-                error_message += f" Please try again in {e.retry_after} seconds."
-            
-            # Use the same optimization logic for calculating max_posts_int
-            max_posts_int = min(requested_posts, cached_posts_count) if has_cached_posts else (requested_posts if requested_posts <= 50 else 50)
-            
-            cached_analyses = await get_cached_post_analyses(request.user_id, max_posts_int)
-            
-            if not cached_analyses:
-                return JSONResponse(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    content={
-                        "status": "error",
-                        "error": f"{error_message} No cached analyses available.",
-                        "error_type": "rate_limit",
-                        "retry_after": e.retry_after,
-                        "cached_posts_available": cached_posts_count,
-                        "requested_posts": requested_posts
-                    }
-                )
-            
-            # Run batch analysis on cached data
-            insights = analyze_post_batch(analyses=cached_analyses)
-            
-            return {
-                "status": "success",
-                "data": insights,
-                "warning": error_message,
-                "analysis_summary": {
-                    "total_posts": len(cached_analyses),
-                    "existing_analyses_used": len(cached_analyses),
-                    "fresh_analyses_created": 0,
-                    "fallback_to_cache": True,
-                    "rate_limited": True,
-                    "cached_posts_available": cached_posts_count,
-                    "requested_posts": requested_posts,
-                    "actual_posts_analyzed": len(cached_analyses)
-                }
-            }
         except Exception as e:
             # For any other error during API fetch, try to use cached data
             logger.warning(f"Error fetching Instagram posts: {str(e)}, falling back to cached analyses")
