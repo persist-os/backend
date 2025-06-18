@@ -9,6 +9,9 @@ from app.youtube_toolkit.credentials import rebuild_google_credentials
 from app.youtube_toolkit.channel import fetch_youtube_profile
 from app.utility.json_to_markdown import clean_analysis_insights
 from app.agents.youtube.fetch import fetch_youtube_data
+from app.auth.auth_service import AuthService
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 
 router = APIRouter(
     prefix="/youtube",
@@ -130,31 +133,260 @@ async def refresh_youtube_video(
     This is a metered endpoint and is rate-limited per user.
     """
     try:
-        # Get authenticated user_id from middleware
+        # Step 1: Get authenticated user_id from middleware with better error handling
         user_id = getattr(request.state, "user_id", None)
+        print(f"DEBUG: user_id from request.state: {user_id}")
+        
         if not user_id:
-            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
-        # Get YouTube credentials for the user
-        token_response = await get_youtube_token(user_id)
-        if not token_response or not token_response.get('success') or not token_response.get('data', {}).get('tokens'):
+            # Fallback: Try to authenticate using AuthService
+            try:
+                print("DEBUG: Attempting fallback authentication using AuthService")
+                user_id = await AuthService.authenticate_request(request)
+                print(f"DEBUG: Fallback authentication successful, user_id: {user_id}")
+                # Set in request.state for future use
+                request.state.user_id = user_id
+            except Exception as auth_error:
+                # Try to extract from Authorization header if middleware failed
+                auth_header = request.headers.get("authorization", "")
+                print(f"DEBUG: Authorization header present: {bool(auth_header)}")
+                print(f"DEBUG: AuthService authentication failed: {str(auth_error)}")
+                
+                return JSONResponse(
+                    status_code=401, 
+                    content={
+                        "status": "error", 
+                        "error": "Authentication required - user_id not found in request state",
+                        "debug": {
+                            "has_auth_header": bool(auth_header),
+                            "middleware_auth_failed": True,
+                            "fallback_auth_error": str(auth_error),
+                            "request_state_keys": list(vars(request.state).keys()) if hasattr(request, 'state') else []
+                        }
+                    }
+                )
+        
+        print(f"DEBUG: Processing refresh for user_id: {user_id}, video_id: {refresh_request.video_id}")
+        
+        # Step 2: Get YouTube credentials for the user with detailed error handling
+        try:
+            token_response = await get_youtube_token(user_id)
+            print(f"DEBUG: Token response success: {token_response.get('success') if token_response else None}")
+        except Exception as token_error:
+            print(f"ERROR: Failed to get YouTube token: {str(token_error)}")
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "status": "error", 
+                    "error": f"Failed to retrieve YouTube credentials: {str(token_error)}"
+                }
+            )
+        
+        if not token_response or not token_response.get('success'):
             return JSONResponse(
                 status_code=400,
-                content={"status": "error", "error": "Could not fetch YouTube credentials"}
+                content={
+                    "status": "error", 
+                    "error": "YouTube not connected - no valid credentials found",
+                    "debug": {
+                        "token_response_exists": bool(token_response),
+                        "token_response_success": token_response.get('success') if token_response else None
+                    }
+                }
             )
-        token = token_response['data']['tokens'][0]
-        creds = rebuild_google_credentials({
-            'access_token': token['accessToken'],
-            'refresh_token': token.get('refreshToken'),
-            'token_expiry': token.get('expiryDate'),
-            'token_type': token.get('tokenType', 'Bearer'),
-            'scope': token.get('scope')
-        })
-        # Fetch latest data from YouTube
-        data, fetch_errors = await fetch_youtube_data(refresh_request.video_url, creds, user_id=user_id)
-        # Store in Convex
-        store_result = await store_youtube_video_data(user_id, refresh_request.video_id, data)
+            
+        tokens_data = token_response.get('data', {}).get('tokens')
+        if not tokens_data or len(tokens_data) == 0:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "status": "error", 
+                    "error": "No YouTube tokens found for user",
+                    "debug": {
+                        "tokens_data_exists": bool(tokens_data),
+                        "tokens_count": len(tokens_data) if tokens_data else 0
+                    }
+                }
+            )
+        
+        token = tokens_data[0]
+        print(f"DEBUG: Using token with access_token length: {len(token.get('accessToken', ''))}")
+        
+        # Step 3: Rebuild Google credentials with error handling
+        try:
+            creds = rebuild_google_credentials({
+                'access_token': token['accessToken'],
+                'refresh_token': token.get('refreshToken'),
+                'token_expiry': token.get('expiryDate'),
+                'token_type': token.get('tokenType', 'Bearer'),
+                'scope': token.get('scope')
+            })
+            print("DEBUG: Successfully rebuilt Google credentials")
+        except Exception as creds_error:
+            print(f"ERROR: Failed to rebuild Google credentials: {str(creds_error)}")
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "status": "error", 
+                    "error": f"Invalid YouTube credentials: {str(creds_error)}"
+                }
+            )
+        
+        # Step 4: Fetch latest data from YouTube with error handling
+        try:
+            print(f"DEBUG: Fetching YouTube data for URL: {refresh_request.video_url}")
+            
+            # First, get the complete video metadata
+            print(f"DEBUG: Fetching complete video metadata for video_id: {refresh_request.video_id}")
+            complete_metadata = await fetch_complete_video_metadata(creds, refresh_request.video_id)
+            print(f"DEBUG: Complete metadata keys: {list(complete_metadata.keys()) if complete_metadata else None}")
+            
+            if "error" in complete_metadata:
+                return JSONResponse(
+                    status_code=404,
+                    content={
+                        "status": "error", 
+                        "error": f"Video metadata not found: {complete_metadata['error']}"
+                    }
+                )
+            
+            # Then, get the supplementary data (comments, captions, analytics)
+            supplementary_data, fetch_errors = await fetch_youtube_data(refresh_request.video_url, creds, user_id=user_id)
+            print(f"DEBUG: Supplementary data fetch completed. Data keys: {list(supplementary_data.keys()) if supplementary_data else None}")
+            print(f"DEBUG: Fetch errors: {fetch_errors}")
+            
+            # Combine complete metadata with supplementary data
+            combined_data = {
+                **complete_metadata,  # Basic video metadata (title, description, stats, etc.)
+                **supplementary_data  # Supplementary data (comments, captions, analytics, public_stats)
+            }
+            print(f"DEBUG: Combined data keys: {list(combined_data.keys())}")
+            
+        except Exception as fetch_error:
+            print(f"ERROR: Failed to fetch YouTube data: {str(fetch_error)}")
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "status": "error", 
+                    "error": f"Failed to fetch YouTube data: {str(fetch_error)}"
+                }
+            )
+        
+        # Step 5: Store in Convex with error handling
+        try:
+            print(f"DEBUG: Storing combined video data for video_id: {refresh_request.video_id}")
+            store_result = await store_youtube_video_data(user_id, refresh_request.video_id, combined_data)
+            print(f"DEBUG: Store result: {store_result}")
+        except Exception as store_error:
+            print(f"ERROR: Failed to store video data: {str(store_error)}")
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "status": "error", 
+                    "error": f"Failed to store video data: {str(store_error)}"
+                }
+            )
+        
         if not store_result.get('success', True):
-            return JSONResponse(status_code=500, content={"status": "error", "error": store_result.get('error', 'Failed to store video data')})
+            return JSONResponse(
+                status_code=500, 
+                content={
+                    "status": "error", 
+                    "error": store_result.get('error', 'Failed to store video data'),
+                    "debug": {"store_result": store_result}
+                }
+            )
+        
+        print(f"DEBUG: Refresh completed successfully for video_id: {refresh_request.video_id}")
         return {"status": "success", "data": store_result, "fetch_errors": fetch_errors}
+        
     except Exception as e:
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+        # Enhanced error logging
+        import traceback
+        error_traceback = traceback.format_exc()
+        print(f"ERROR: Unexpected error in refresh_youtube_video: {str(e)}")
+        print(f"ERROR: Full traceback: {error_traceback}")
+        
+        return JSONResponse(
+            status_code=500, 
+            content={
+                "status": "error", 
+                "error": f"Internal server error: {str(e)}",
+                "debug": {
+                    "video_id": refresh_request.video_id,
+                    "video_url": refresh_request.video_url,
+                    "error_type": type(e).__name__
+                }
+            }
+        )
+
+async def fetch_complete_video_metadata(credentials, video_id: str) -> Dict[str, Any]:
+    """
+    Fetch complete YouTube video metadata including snippet, statistics, content details, and status.
+    Returns formatted data similar to the existing video format.
+    """
+    try:
+        youtube = build("youtube", "v3", credentials=credentials)
+        request = youtube.videos().list(
+            part="snippet,statistics,contentDetails,status",
+            id=video_id
+        )
+        response = request.execute()
+        
+        if not response.get("items"):
+            return {"error": f"Video {video_id} not found"}
+        
+        video = response["items"][0]
+        video_url = f"https://www.youtube.com/watch?v={video_id}"
+        
+        # Format the data to match existing schema structure
+        formatted_data = {
+            "id": video_id,
+            "videoId": video_id,
+            "url": video_url,
+            "snippet": {
+                "title": video["snippet"]["title"],
+                "description": video["snippet"]["description"],
+                "published_at": video["snippet"]["publishedAt"],
+                "channel": {
+                    "id": video["snippet"]["channelId"],
+                    "title": video["snippet"]["channelTitle"]
+                },
+                "thumbnails": {
+                    "default": video["snippet"]["thumbnails"].get("default", {}).get("url"),
+                    "medium": video["snippet"]["thumbnails"].get("medium", {}).get("url"),
+                    "high": video["snippet"]["thumbnails"].get("high", {}).get("url"),
+                    "standard": video["snippet"]["thumbnails"].get("standard", {}).get("url"),
+                    "maxres": video["snippet"]["thumbnails"].get("maxres", {}).get("url")
+                },
+                "tags": video["snippet"].get("tags", [])
+            },
+            "statistics": {
+                "views": int(video["statistics"].get("viewCount", 0)),
+                "likes": int(video["statistics"].get("likeCount", 0)),
+                "dislikes": int(video["statistics"].get("dislikeCount", 0)),
+                "comments": int(video["statistics"].get("commentCount", 0))
+            },
+            "content_details": {
+                "duration": video["contentDetails"]["duration"],
+                "definition": video["contentDetails"]["definition"],
+                "dimension": video["contentDetails"]["dimension"],
+                "has_captions": video["contentDetails"].get("caption") == "true",
+                "is_live": video["contentDetails"].get("liveBroadcastContent") == "live"
+            },
+            "status": {
+                "privacyStatus": video["status"]["privacyStatus"],
+                "uploadStatus": video["status"]["uploadStatus"],
+                "embeddable": video["status"].get("embeddable", True),
+                "license": video["status"].get("license", "youtube"),
+                "madeForKids": video["status"].get("madeForKids", False),
+                "selfDeclaredMadeForKids": video["status"].get("selfDeclaredMadeForKids", False),
+                "publicStatsViewable": video["status"].get("publicStatsViewable", True)
+            }
+        }
+        
+        return formatted_data
+        
+    except HttpError as e:
+        return {"error": f"YouTube API error: {e.resp.status} - {e.content}"}
+    except Exception as e:
+        return {"error": f"Error fetching video metadata: {str(e)}"}
