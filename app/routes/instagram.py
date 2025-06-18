@@ -7,8 +7,10 @@ from app.instagram_toolkit.fetch_profile_insights import fetch_profile_insights
 from app.instagram_toolkit.fetch_stories import fetch_stories
 from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
 from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+from app.instagram_toolkit.fetch_media_by_id import fetch_media_by_id
 from app.convex_toolkit.api.insta_convex import (
     store_instagram_posts_bulk,
+    store_instagram_post,
     store_instagram_profile_data,
     store_instagram_profile_insights,
     store_instagram_stories,
@@ -16,6 +18,7 @@ from app.convex_toolkit.api.insta_convex import (
     store_instagram_post_comments,
     update_instagram_token,
     get_instagram_tokens,
+    get_instagram_account,
     store_instagram_tracker_analysis,
     store_instagram_post_analysis
 )
@@ -255,17 +258,122 @@ async def refresh_instagram_post(
 ):
     """
     Refreshes (fetches and stores) the latest Instagram post data for a given user and post.
-    This should NOT trigger analysis and should NOT require user_id in the body.
+    This should NOT trigger analysis.
     """
     try:
         # Get authenticated user_id from middleware or request
         user_id = getattr(request.state, "user_id", None)
         if not user_id:
             return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
-        # Fetch latest data from Instagram (implement your fetch logic here)
-        # Store in Convex (implement your store logic here)
-        return {"status": "success", "message": "Instagram post refreshed (raw data only)"}
+        
+        logger.info(f"Refreshing Instagram post {refresh_request.post_id} for user {user_id}")
+        
+        # Get Instagram tokens
+        tokens_response = await get_instagram_tokens(user_id)
+        if not tokens_response.get("success"):
+            logger.error(f"Failed to get Instagram tokens for user {user_id}: {tokens_response.get('error')}")
+            return JSONResponse(
+                status_code=401,
+                content={"status": "error", "error": "Failed to get Instagram access token"}
+            )
+        
+        access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
+        if not access_token:
+            logger.error(f"No access token found for user {user_id}")
+            return JSONResponse(
+                status_code=401,
+                content={"status": "error", "error": "No Instagram access token found"}
+            )
+
+        # Get Instagram account data to extract the account ID
+        account_response = await get_instagram_account(user_id)
+        logger.info(f"DEBUG: Full account response for user {user_id}: {account_response}")
+        
+        if not account_response.get("success"):
+            logger.error(f"Failed to get Instagram account for user {user_id}: {account_response.get('error')}")
+            return JSONResponse(
+                status_code=400,
+                content={"status": "error", "error": "Failed to get Instagram account data"}
+            )
+
+        instagram_account_id = account_response.get("data", {}).get("account", {}).get("instagramAccountId")
+        logger.info(f"DEBUG: Extracted Instagram account ID for user {user_id}: {instagram_account_id}")
+        
+        if not instagram_account_id:
+            logger.error(f"No Instagram account ID found for user {user_id}")
+            return JSONResponse(
+                status_code=400,
+                content={"status": "error", "error": "No Instagram account ID found"}
+            )
+
+        # Fetch latest data from Instagram API
+        logger.info(f"Fetching Instagram post data for post {refresh_request.post_id}")
+        media_data = await fetch_media_by_id(refresh_request.post_id, access_token)
+        
+        if "error" in media_data:
+            logger.error(f"Error fetching Instagram post {refresh_request.post_id}: {media_data['error']}")
+            return JSONResponse(
+                status_code=500,
+                content={"status": "error", "error": f"Failed to fetch post data: {media_data['error']}"}
+            )
+
+        # Store in Convex using the individual post storage pattern
+        logger.info(f"Storing Instagram post {refresh_request.post_id} in Convex")
+        
+        # Use the individual post storage function
+        store_result = await store_instagram_post(
+            user_id=user_id,
+            instagram_account_id=str(instagram_account_id),
+            post_data=media_data
+        )
+        
+        if not store_result.get('success'):
+            logger.error(f"Failed to store Instagram post: {store_result.get('error', {}).get('message')}")
+            return JSONResponse(
+                status_code=500,
+                content={"status": "error", "error": f"Failed to store post: {store_result.get('error', {}).get('message')}"}
+            )
+
+        # Optionally fetch and store insights and comments (following the pattern from collect_instagram_data)
+        post_id = media_data.get("id")
+        if post_id:
+            try:
+                # Fetch and store post insights
+                logger.info(f"Fetching insights for post {post_id}")
+                post_insights = await fetch_post_insights(post_id, access_token)
+                if "error" not in post_insights:
+                    insight_store_result = await store_instagram_post_insights(
+                        user_id=user_id,
+                        post_id=post_id,
+                        insights_data=post_insights
+                    )
+                    if not insight_store_result.get('success'):
+                        logger.warning(f"Failed to store post insights for post {post_id}: {insight_store_result.get('error', {}).get('message')}")
+
+                # Fetch and store post comments
+                logger.info(f"Fetching comments for post {post_id}")
+                post_comments = await fetch_post_comments(post_id, access_token)
+                if "error" not in post_comments and post_comments.get("data"):
+                    comments_store_result = await store_instagram_post_comments(
+                        user_id=user_id,
+                        post_id=post_id,
+                        comments_data=post_comments.get("data", [])
+                    )
+                    if not comments_store_result.get('success'):
+                        logger.warning(f"Failed to store post comments for post {post_id}: {comments_store_result.get('error', {}).get('message')}")
+            except Exception as e:
+                logger.warning(f"Error fetching additional data for post {post_id}: {str(e)}")
+                # Don't fail the entire request if insights/comments fail
+
+        logger.info(f"Successfully refreshed Instagram post {refresh_request.post_id} for user {user_id}")
+        return {
+            "status": "success", 
+            "message": "Instagram post refreshed (raw data only)",
+            "post_id": refresh_request.post_id,
+            "store_status": store_result.get("data", {})
+        }
     except Exception as e:
+        logger.error(f"Error refreshing Instagram post {refresh_request.post_id}: {str(e)}")
         return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
 
 @router.post("/refresh-posts-and-analysis")
