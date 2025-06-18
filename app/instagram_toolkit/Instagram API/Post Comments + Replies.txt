@@ -1,1 +1,0 @@
-/{media-id}/comments?fields=id,text,timestamp,username,replies{id,text,username,timestamp}

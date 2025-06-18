@@ -1,1 +1,0 @@
-/{comment-id}/insights?metric=impressions,reach,engagement

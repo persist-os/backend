@@ -1,1 +1,0 @@
-/{story-id}/insights?metric=impressions,reach,exits,replies,taps_forward,taps_back

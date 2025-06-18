@@ -1,1 +1,0 @@
-/me/stories?fields=id,media_type,media_url,thumbnail_url,timestamp,permalink
