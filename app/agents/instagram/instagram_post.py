@@ -13,10 +13,10 @@ from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.models.instagram_models import MediaDataAnalysis
 from app.agents.gemini_flash_utils import get_gemini_flash_client
-from app.agents.instagram.utils import load_instagram_prompts
+from app.utility.util_functions import load_prompts
 
 # Load prompt templates for agent description and instructions
-comments_prompts, user_prompts, media_prompts, post_prompts, activity_prompts = load_instagram_prompts()
+post_prompts = load_prompts("instagram_posts")
 
 # Initialize Gemini client for Vertex AI
 client = get_gemini_flash_client()
@@ -25,7 +25,7 @@ client = get_gemini_flash_client()
 instagram_post_agent = Agent(
     name="Instagram Post Analysis Agent",
     model=Gemini(
-        id="gemini-2.0-flash-exp",
+        id="gemini-2.5-flash",
         vertexai=True,
         project_id=GOOGLE_PROJECT_ID,
         location=GOOGLE_LOCATION,

@@ -14,13 +14,13 @@ from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.models.instagram_models import InstagramActivity
 from app.agents.gemini_flash_utils import get_gemini_flash_client
-from app.agents.instagram.utils import load_instagram_prompts
+from app.utility.util_functions import load_prompts
 
 # Set up logger
 logger = logging.getLogger(__name__)
 
 # Load prompt templates for agent description and instructions
-comments_prompts, user_prompts, media_prompts, post_prompts, activity_prompts = load_instagram_prompts()
+activity_prompts = load_prompts("instagram_activity")
 
 # Initialize Gemini client for Vertex AI
 client = get_gemini_flash_client()

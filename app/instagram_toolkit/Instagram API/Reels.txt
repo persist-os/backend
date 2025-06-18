@@ -1,0 +1,150 @@
+18005454812469930?fields=id,media_type,media_url,caption,permalink,thumbnail_url,timestamp,username,like_count,comments_count
+{
+  "id": "18005454812469930",
+  "media_type": "VIDEO",
+  "media_url": "https://scontent-sjc3-1.cdninstagram.com/o1/v/t2/f2/m367/AQPqcBqSa_7OtCwPDIks0tAb0cWRKk0DweFKDVkt1khMp3jCgG3ywWDlUm-WsRJDP1_jaSfuLFfc6hB_EFdnjuhbjGgGPvWmhOYaeXM.mp4?_nc_cat=101&_nc_sid=5e9851&_nc_ht=scontent-sjc3-1.cdninstagram.com&_nc_ohc=o46o2SoSj_EQ7kNvwGXbidk&efg=eyJ2ZW5jb2RlX3RhZyI6Inhwdl9wcm9ncmVzc2l2ZS5JTlNUQUdSQU0uQ0xJUFMuQzMuNzIwLmRhc2hfYmFzZWxpbmVfMV92MSIsInhwdl9hc3NldF9pZCI6MTA2Nzc4NzM1ODM5NjUxNSwidmlfdXNlY2FzZV9pZCI6MTAwOTksImR1cmF0aW9uX3MiOjE1LCJ1cmxnZW5fc291cmNlIjoid3d3In0%3D&ccb=17-1&vs=19ddc37dcd2a554&_nc_vs=HBksFQIYQGlnX2VwaGVtZXJhbC83MDQ3OTJFNjQ5MDMxMjU0N0QzRTJBRDAyRjc1M0Y5N192aWRlb19kYXNoaW5pdC5tcDQVAALIARIAFQIYOnBhc3N0aHJvdWdoX2V2ZXJzdG9yZS9HQVQ5Ynh1NjlZQU9wb1FEQUhNbDhKUEZpREZFYnFfRUFBQUYVAgLIARIAKAAYABsCiAd1c2Vfb2lsATEScHJvZ3Jlc3NpdmVfcmVjaXBlATEVAAAmxoGL47PJ5QMVAigCQzMsF0AuEOVgQYk3GBJkYXNoX2Jhc2VsaW5lXzFfdjERAHX-B2XmnQEA&_nc_zt=28&oh=00_AfMN9MBLSsCE0RdGDUKxIbosfbEup5hxdedHQcacZcvacw&oe=6858AECE",
+  "caption": "Style inspo alert! 📸✨
+
+We asked @tokyotolagirl about the influencers who inspire her style:
+
+Mary has a unique approach to finding style inspiration. Here’s what she shared:
+
+🔍 @shestyledwhat - Really cute casual style
+📌 Pinterest - Mary’s main source of inspiration!
+
+How they inspire Mary:
+
+👚 Cute, casual everyday looks
+🎨 Diverse range of styles
+🔥 Latest fashion trends
+💡 Creative outfit combinations
+
+« I often find my inspiration from the incredible variety of individuals and content on Pinterest, » says Mary. This approach allows her to discover a wide variety of styles and stay on top of the latest trends.
+
+By drawing inspiration from both established influencers and the diverse content on Pinterest, Mary curates a unique style that’s all her own.
+
+Where do you find your style inspiration? Share your go-to sources below! 👇
+
+#IAMAVA #StyleInspo #PinterestFashion #FashionCommunity #OutfitInspiration",
+  "permalink": "https://www.instagram.com/reel/DAJWzFNPeSx/",
+  "thumbnail_url": "https://scontent-sjc3-1.cdninstagram.com/v/t51.29350-15/460736332_1574159866847179_6330187327262204806_n.jpg?stp=dst-jpg_e35_tt6&_nc_cat=105&ccb=1-7&_nc_sid=18de74&_nc_ohc=omQtBon38P4Q7kNvwHxca9q&_nc_oc=AdlbPPQIuBRM6d3vRqYCQmQFgviLy0wiNbmV7WyLMOPyNbLf8O0_c8SiMUn2YzDIQQs&_nc_zt=23&_nc_ht=scontent-sjc3-1.cdninstagram.com&edm=ANQ71j8EAAAA&_nc_gid=U09XVdUY_XiPZSH-qS1oww&oh=00_AfMglCC_r649jpO2BeFoQTUdb7ZCA9OwpwN4QSe3GkPDSw&oe=6858A747",
+  "timestamp": "2024-09-20T16:59:31+0000",
+  "username": "avasetail",
+  "like_count": 2,
+  "comments_count": 0
+}
+
+18005454812469930/insights?metric=reach,likes,comments,saved,shares,total_interactions,views,ig_reels_avg_watch_time,ig_reels_video_view_total_time
+{
+  "data": [
+    {
+      "name": "reach",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 104
+        }
+      ],
+      "title": "Accounts reached",
+      "description": "The number of unique accounts that have seen this reel, at least once. Reach is different from impressions, which may include multiple views of your reel by the same accounts. This metric is estimated.",
+      "id": "18005454812469930/insights/reach/lifetime"
+    },
+    {
+      "name": "likes",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 2
+        }
+      ],
+      "title": "Likes",
+      "description": "The number of likes on your reel.",
+      "id": "18005454812469930/insights/likes/lifetime"
+    },
+    {
+      "name": "comments",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 0
+        }
+      ],
+      "title": "Comments",
+      "description": "The number of comments on your reel.",
+      "id": "18005454812469930/insights/comments/lifetime"
+    },
+    {
+      "name": "saved",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 0
+        }
+      ],
+      "title": "Saved",
+      "description": "The number of saves of your reel.",
+      "id": "18005454812469930/insights/saved/lifetime"
+    },
+    {
+      "name": "shares",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 0
+        }
+      ],
+      "title": "Shares",
+      "description": "The number of shares of your reel.",
+      "id": "18005454812469930/insights/shares/lifetime"
+    },
+    {
+      "name": "total_interactions",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 2
+        }
+      ],
+      "title": "Reels interactions",
+      "description": "The number of likes, saves, comments and shares on your reels minus the number of unlikes, unsaves and deleted comments.",
+      "id": "18005454812469930/insights/total_interactions/lifetime"
+    },
+    {
+      "name": "views",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 141
+        }
+      ],
+      "title": "Views",
+      "description": "The number of times your reels was played or displayed",
+      "id": "18005454812469930/insights/views/lifetime"
+    },
+    {
+      "name": "ig_reels_avg_watch_time",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 5679
+        }
+      ],
+      "title": "Reels Average Watch Time (milliseconds)",
+      "description": "This body communicates the definition for reels average watch time",
+      "id": "18005454812469930/insights/ig_reels_avg_watch_time/lifetime"
+    },
+    {
+      "name": "ig_reels_video_view_total_time",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 602022
+        }
+      ],
+      "title": "Video View Total Time (milliseconds)",
+      "description": "This body communicates the definition for reels video view watch time",
+      "id": "18005454812469930/insights/ig_reels_video_view_total_time/lifetime"
+    }
+  ]
+}
+

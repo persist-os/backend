@@ -1,0 +1,149 @@
+17878260224040173?fields=id,media_type,media_url,caption,permalink,thumbnail_url,timestamp,username,like_count,comments_count
+{
+  "id": "17878260224040173",
+  "media_type": "VIDEO",
+  "media_url": "https://scontent-sjc3-1.cdninstagram.com/o1/v/t16/f2/m84/AQN3izLcn0Bdo9DTBXw6sTfP1bj90rHaQ8489W-KVqoUyTdrVmAsFRZDzZSt2gQgkjsROvgtCmpj4OcpWxAh-fNLHMbRxb76Uj8ZaSw.mp4?_nc_cat=111&_nc_sid=5e9851&_nc_ht=scontent-sjc3-1.cdninstagram.com&_nc_ohc=HqH0To2NI10Q7kNvwHV6epf&efg=eyJ2ZW5jb2RlX3RhZyI6Inhwdl9wcm9ncmVzc2l2ZS5JTlNUQUdSQU0uRkVFRC5DMy43MjAuZGFzaF9iYXNlbGluZV8xX3YxIiwieHB2X2Fzc2V0X2lkIjozNDEzMzk0MjE1NjM5MTIyLCJhc3NldF9hZ2VfZGF5cyI6MTYzNCwidmlfdXNlY2FzZV9pZCI6MTAxNDYsImR1cmF0aW9uX3MiOjIxLCJ1cmxnZW5fc291cmNlIjoid3d3In0%3D&ccb=17-1&vs=36d7ee235da132b0&_nc_vs=HBksFQIYTGlnX2JhY2tmaWxsX3RpbWVsaW5lX3ZvZC9EODQ4RjZDQzRDMTQ3ODQyRjlCODkwMjNGOUEyMkFBOV92aWRlb19kYXNoaW5pdC5tcDQVAALIARIAFQIYOnBhc3N0aHJvdWdoX2V2ZXJzdG9yZS9HQVBURmhlLW92aGs5NjREQUlYQ0I0WTdmYW82YnBrd0FBQUYVAgLIARIAKAAYABsCiAd1c2Vfb2lsATEScHJvZ3Jlc3NpdmVfcmVjaXBlATEVAAAmpOGc29idkAwVAigCQzMsF0A1mZmZmZmaGBJkYXNoX2Jhc2VsaW5lXzFfdjERAHXqB2XEngEA&_nc_zt=28&oh=00_AfPvA6RD067y7O6ieaHDIc6yIsmnrG5VbyfmHI-gi-TOMw&oe=68549631",
+  "caption": "Complete video on the link in our bio.
+—
+
+AVA Setail passionately creates solutions to empower e-commerce and local brands. We help brands build more robust collaboration networks, reach, and retain high-value customers. 
+
+AVA Setail, is geared towards simplifying all things e-commerce. It connects stores, brands, and customers to a single platform that helps them connect easier, simpler, and faster. AVA is doing everything to help brands and influencers boost their earnings while meeting customer’s needs.
+—-
+
+AVA Setail crée avec passion des solutions pour renforcer le e-commerce et les marques locales. Nous aidons les marques à créer des réseaux de collaboration plus robustes, à atteindre et à fidéliser des clients de grande valeur. AVA Setail, vise à simplifier tout ce qui concerne le commerce électronique. Il connecte les magasins, les marques et les clients à une plate-forme unique qui les aide à se connecter plus facilement, plus simplement et plus rapidement. AVA met tout en œuvre pour aider les marques et les influenceurs à augmenter leurs revenus tout en répondant aux besoins des clients.
+
+@avasetail",
+  "permalink": "https://www.instagram.com/p/CJRyp0-AjWo/",
+  "thumbnail_url": "https://scontent-sjc3-1.cdninstagram.com/v/t51.29350-15/132973122_109881997663239_3747169456430306145_n.jpg?stp=dst-jpg_e35_tt6&_nc_cat=105&ccb=1-7&_nc_sid=18de74&_nc_ohc=S7w-9_Zl5ZgQ7kNvwELJYj5&_nc_oc=Adm_30pyT1ARvBdaxv9jz9kSWnlo1Qqpw-N_I95-WN-WiCOrIbh4UH6ygPOTHawK7ao&_nc_zt=23&_nc_ht=scontent-sjc3-1.cdninstagram.com&edm=ANQ71j8EAAAA&_nc_gid=cs_la_6xD-N3lJPnEhOrZw&oh=00_AfPybDkBbwOApagkRsFOqHYrX1Mmx9EzhFdhJj_LFBJHHA&oe=6858A894",
+  "timestamp": "2020-12-26T22:51:25+0000",
+  "username": "avasetail",
+  "like_count": 21,
+  "comments_count": 1
+}
+
+17878260224040173/insights?metric=impressions,reach,likes,comments,saved,shares,total_interactions,profile_visits,profile_activity,views,follows
+{
+  "data": [
+    {
+      "name": "impressions",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 39
+        }
+      ],
+      "title": "Impressions",
+      "description": "The number of times your post was on screen.",
+      "id": "17878260224040173/insights/impressions/lifetime"
+    },
+    {
+      "name": "reach",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 38
+        }
+      ],
+      "title": "Accounts reached",
+      "description": "The number of unique accounts that have seen this post, at least once. Reach is different from impressions, which may include multiple views of your post by the same accounts. This metric is estimated.",
+      "id": "17878260224040173/insights/reach/lifetime"
+    },
+    {
+      "name": "likes",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 21
+        }
+      ],
+      "title": "Likes",
+      "description": "The number of likes on your post.",
+      "id": "17878260224040173/insights/likes/lifetime"
+    },
+    {
+      "name": "comments",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 1
+        }
+      ],
+      "title": "Comments",
+      "description": "The number of comments on your post.",
+      "id": "17878260224040173/insights/comments/lifetime"
+    },
+    {
+      "name": "saved",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 2
+        }
+      ],
+      "title": "Saved",
+      "description": "The number of saves of your post.",
+      "id": "17878260224040173/insights/saved/lifetime"
+    },
+    {
+      "name": "shares",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 0
+        }
+      ],
+      "title": "Shares",
+      "description": "The number of shares of your post.",
+      "id": "17878260224040173/insights/shares/lifetime"
+    },
+    {
+      "name": "total_interactions",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 24
+        }
+      ],
+      "title": "Post interactions",
+      "description": "The number of likes, saves, comments and shares on your post minus the number of unlikes, unsaves and deleted comments.",
+      "id": "17878260224040173/insights/total_interactions/lifetime"
+    },
+    {
+      "name": "profile_visits",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 2
+        }
+      ],
+      "title": "Profile Visits",
+      "description": "The number of times your profile was visited.",
+      "id": "17878260224040173/insights/profile_visits/lifetime"
+    },
+    {
+      "name": "profile_activity",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 0
+        }
+      ],
+      "title": "Profile activity",
+      "description": "[IG Insights] This header is the name of a metric that appears on an educational info sheet for a particular post, story, video or promotion. This metric is the sum of all profile actions people take when they engage with this content.",
+      "id": "17878260224040173/insights/profile_activity/lifetime"
+    },
+    {
+      "name": "views",
+      "period": "lifetime",
+      "values": [
+        {
+          "value": 0
+        }
+      ],
+      "title": "Views",
+      "description": "The number of times your post was played or displayed.",
+      "id": "17878260224040173/insights/views/lifetime"
+    }
+  ]
+}

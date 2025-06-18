@@ -22,6 +22,7 @@ from app.convex_toolkit.api.insta_convex import (
 from app.instagram_toolkit.fetch_media_data import fetch_media_data
 from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
 from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+from app.instagram_toolkit.fetch_ig_data import InstagramRateLimitError
 from app.agents.instagram.batch_analysis import analyze_post_batch
 
 router = APIRouter(
@@ -55,6 +56,25 @@ async def get_cached_post_analyses(user_id: str, max_posts: int) -> List[Dict[st
         List of cached post analyses
     """
     try:
+        # Ensure max_posts is an integer with robust type checking
+        if max_posts is None:
+            max_posts = 50
+        elif isinstance(max_posts, str):
+            try:
+                max_posts = int(max_posts) if max_posts != 'all' else 1000
+            except ValueError:
+                max_posts = 50
+        elif not isinstance(max_posts, int):
+            # Handle any other unexpected types (including slice objects)
+            logger.warning(f"Unexpected type for max_posts: {type(max_posts)}, defaulting to 50")
+            max_posts = 50
+        
+        # Ensure max_posts is positive
+        if max_posts <= 0:
+            max_posts = 50
+        
+        logger.debug(f"Using max_posts: {max_posts} (type: {type(max_posts)})")
+        
         # Fetch all posts for the user
         posts_response = await get_all_instagram_posts(user_id)
         
@@ -64,10 +84,22 @@ async def get_cached_post_analyses(user_id: str, max_posts: int) -> List[Dict[st
         
         posts_data = posts_response.get("data", [])
         
+        # Ensure posts_data is a list before slicing
+        if not isinstance(posts_data, list):
+            logger.error(f"Expected posts_data to be a list, got {type(posts_data)}")
+            return []
+        
         # Filter posts that have analysis and format them
         formatted_analyses = []
         
-        for post in posts_data[:max_posts]:
+        # Use max_posts for slicing - double-check it's an integer
+        if not isinstance(max_posts, int):
+            logger.error(f"max_posts is not an integer after conversion: {type(max_posts)}, using 50")
+            max_posts = 50
+            
+        posts_to_process = posts_data[:max_posts] if max_posts > 0 else posts_data
+        
+        for post in posts_to_process:
             # Check if post has analysis data
             if post.get('analysis') or post.get('analysisMarkdown'):
                 try:
@@ -265,11 +297,12 @@ async def batch_analyze_instagram_posts(
     Analyze multiple Instagram posts in batch and generate aggregated insights.
     
     This endpoint:
-    1. Fetches Instagram posts for the user
-    2. Analyzes each post individually using AI
-    3. Stores individual analyses in Convex
-    4. Generates batch insights from all analyses
-    5. Returns structured insight cards for the frontend
+    1. Checks cached post count to avoid unnecessary API calls
+    2. Fetches Instagram posts only if needed
+    3. Analyzes each post individually using AI
+    4. Stores individual analyses in Convex
+    5. Generates batch insights from all analyses
+    6. Returns structured insight cards for the frontend
     
     Args:
         request: Contains user ID, account ID, and analysis parameters
@@ -301,9 +334,63 @@ async def batch_analyze_instagram_posts(
                 content={"status": "error", "error": "No Instagram access token found"}
             )
 
+        # OPTIMIZATION: Check cached posts first to avoid unnecessary API calls
+        logger.info(f"Checking cached posts for user {request.user_id} to optimize API usage")
+        cached_posts_response = await get_all_instagram_posts(request.user_id)
+        cached_posts_count = 0
+        has_cached_posts = False
+        
+        if cached_posts_response.get("success"):
+            cached_posts_data = cached_posts_response.get("data", [])
+            if isinstance(cached_posts_data, list):
+                cached_posts_count = len(cached_posts_data)
+                has_cached_posts = cached_posts_count > 0
+                logger.info(f"Found {cached_posts_count} cached posts for user {request.user_id}")
+        
+        # Determine if we need to make an API call
+        requested_posts = request.max_posts if request.max_posts is not None else 50
+        if isinstance(requested_posts, str):
+            requested_posts = 1000 if requested_posts == 'all' else int(requested_posts)
+        
+        # If user has cached posts and requested count is >= cached count, 
+        # and we're not force refreshing, use cached data
+        should_use_cached = (
+            has_cached_posts and 
+            not request.force_refresh and 
+            requested_posts >= cached_posts_count
+        )
+        
+        if should_use_cached:
+            logger.info(f"Using cached data: user has {cached_posts_count} posts, requested {requested_posts}, no force refresh")
+            
+            # Ensure max_posts is an integer for the cached analysis call
+            max_posts_int = min(requested_posts, cached_posts_count)
+            cached_analyses = await get_cached_post_analyses(request.user_id, max_posts_int)
+            
+            if cached_analyses:
+                # Run batch analysis on cached data
+                insights = analyze_post_batch(analyses=cached_analyses)
+                
+                return {
+                    "status": "success",
+                    "data": insights,
+                    "note": f"Using cached analyses to avoid unnecessary API calls. User has {cached_posts_count} posts, requested {requested_posts}.",
+                    "analysis_summary": {
+                        "total_posts": len(cached_analyses),
+                        "existing_analyses_used": len(cached_analyses),
+                        "fresh_analyses_created": 0,
+                        "fallback_to_cache": False,
+                        "optimized_api_usage": True,
+                        "cached_posts_available": cached_posts_count,
+                        "requested_posts": requested_posts
+                    }
+                }
+            else:
+                logger.warning(f"Expected to use cached data but no analyses found for user {request.user_id}")
+
         # Try to fetch media data from Instagram API
         try:
-            logger.info(f"Fetching Instagram media data for user {request.user_id}")
+            logger.info(f"Fetching Instagram media data for user {request.user_id} (requested: {requested_posts}, cached: {cached_posts_count})")
             media_data = await fetch_media_data(access_token)
             
             if 'error' in media_data:
@@ -315,10 +402,11 @@ async def batch_analyze_instagram_posts(
             if not posts:
                 raise Exception("No posts found for this Instagram account")
 
-            # Limit posts based on max_posts parameter
-            if request.max_posts and request.max_posts < len(posts):
-                posts = posts[:request.max_posts]
-                logger.info(f"Limited analysis to {request.max_posts} posts for user {request.user_id}")
+            # Limit posts based on max_posts parameter and actual available posts
+            actual_max_posts = min(requested_posts, len(posts))
+            if actual_max_posts < len(posts):
+                posts = posts[:actual_max_posts]
+                logger.info(f"Limited analysis to {actual_max_posts} posts for user {request.user_id} (available: {len(posts)}, requested: {requested_posts})")
 
             # Store posts in Convex database
             logger.info(f"Storing {len(posts)} posts in Convex for user {request.user_id}")
@@ -392,21 +480,72 @@ async def batch_analyze_instagram_posts(
                     "existing_analyses_used": existing_count,
                     "fresh_analyses_created": fresh_count,
                     "force_refresh_enabled": request.force_refresh,
-                    "existing_analyses_available": len(existing_analyses_map)
+                    "existing_analyses_available": len(existing_analyses_map),
+                    "requested_posts": requested_posts,
+                    "actual_posts_analyzed": len(analyses)
                 }
             }
             
+        except InstagramRateLimitError as e:
+            # Handle rate limiting specifically with a more user-friendly message
+            logger.warning(f"Instagram rate limit hit for user {request.user_id}: {str(e)}")
+            error_message = "Instagram API rate limit exceeded. Using cached data instead."
+            if e.retry_after:
+                error_message += f" Please try again in {e.retry_after} seconds."
+            
+            # Use the same optimization logic for calculating max_posts_int
+            max_posts_int = min(requested_posts, cached_posts_count) if has_cached_posts else (requested_posts if requested_posts <= 50 else 50)
+            
+            cached_analyses = await get_cached_post_analyses(request.user_id, max_posts_int)
+            
+            if not cached_analyses:
+                return JSONResponse(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    content={
+                        "status": "error",
+                        "error": f"{error_message} No cached analyses available.",
+                        "error_type": "rate_limit",
+                        "retry_after": e.retry_after,
+                        "cached_posts_available": cached_posts_count,
+                        "requested_posts": requested_posts
+                    }
+                )
+            
+            # Run batch analysis on cached data
+            insights = analyze_post_batch(analyses=cached_analyses)
+            
+            return {
+                "status": "success",
+                "data": insights,
+                "warning": error_message,
+                "analysis_summary": {
+                    "total_posts": len(cached_analyses),
+                    "existing_analyses_used": len(cached_analyses),
+                    "fresh_analyses_created": 0,
+                    "fallback_to_cache": True,
+                    "rate_limited": True,
+                    "cached_posts_available": cached_posts_count,
+                    "requested_posts": requested_posts,
+                    "actual_posts_analyzed": len(cached_analyses)
+                }
+            }
         except Exception as e:
-            # For any error during API fetch, immediately try to use cached data
+            # For any other error during API fetch, try to use cached data
             logger.warning(f"Error fetching Instagram posts: {str(e)}, falling back to cached analyses")
-            cached_analyses = await get_cached_post_analyses(request.user_id, request.max_posts or 50)
+            
+            # Use the same optimization logic for calculating max_posts_int
+            max_posts_int = min(requested_posts, cached_posts_count) if has_cached_posts else (requested_posts if requested_posts <= 50 else 50)
+            
+            cached_analyses = await get_cached_post_analyses(request.user_id, max_posts_int)
             
             if not cached_analyses:
                 return JSONResponse(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     content={
                         "status": "error",
-                        "error": f"Error fetching Instagram posts and no cached analyses found: {str(e)}"
+                        "error": f"Error fetching Instagram posts and no cached analyses found: {str(e)}",
+                        "cached_posts_available": cached_posts_count,
+                        "requested_posts": requested_posts
                     }
                 )
             
@@ -421,7 +560,10 @@ async def batch_analyze_instagram_posts(
                     "total_posts": len(cached_analyses),
                     "existing_analyses_used": len(cached_analyses),
                     "fresh_analyses_created": 0,
-                    "fallback_to_cache": True
+                    "fallback_to_cache": True,
+                    "cached_posts_available": cached_posts_count,
+                    "requested_posts": requested_posts,
+                    "actual_posts_analyzed": len(cached_analyses)
                 }
             }
 
