@@ -47,7 +47,7 @@ async def instagram_delete_callback(request: Request, signed_request: str = Form
         return JSONResponse(status_code=HTTP_400_BAD_REQUEST, content={"error": "Invalid signed_request"})
     user_id = data['user_id']
     try:
-        delete_instagram_data(user_id)
+        await delete_instagram_data(user_id)
         logger.info(f"Instagram data deleted for user_id={user_id}")
         return {"status": "success", "user_id": user_id}
     except Exception as e:
@@ -68,7 +68,7 @@ async def instagram_deauthorize_callback(request: Request, signed_request: str =
         return JSONResponse(status_code=HTTP_400_BAD_REQUEST, content={"error": "Invalid signed_request"})
     user_id = data['user_id']
     try:
-        delete_instagram_data(user_id)
+        await delete_instagram_data(user_id)
         logger.info(f"Instagram deauthorized for user_id={user_id}")
         return {"status": "success", "user_id": user_id}
     except Exception as e:
