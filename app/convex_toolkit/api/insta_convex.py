@@ -99,6 +99,50 @@ async def get_instagram_tokens(user_id: str) -> Dict[str, Any]:
         logger.error(f"Error fetching Instagram tokens for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id}}
 
+async def get_instagram_account(user_id: str) -> Dict[str, Any]:
+    """
+    Get Instagram account data for a user.
+    
+    Args:
+        user_id: Convex user ID
+        
+    Returns:
+        Response containing the Instagram account data if successful
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    try:
+        # Call the Convex query to get Instagram account
+        response = await call_convex_api(f"api/users/{user_id}/instagram/account", method="GET", args=None)
+        logger.info(f"DEBUG: Full Convex response for user {user_id}: {response}")
+        
+        if response.get("success"):
+            # The response from call_convex_api wraps the actual Convex response in a "data" field
+            convex_response = response.get("data", {})
+            logger.info(f"DEBUG: Actual Convex data for user {user_id}: {convex_response}")
+            
+            if convex_response.get("success"):
+                account = convex_response.get("account", {})
+                logger.info(f"DEBUG: Extracted account data for user {user_id}: {account}")
+                logger.info(f"DEBUG: Account data type: {type(account)}")
+                
+                if not account or account is None:
+                    logger.warning("No Instagram account found for user %s", user_id)
+                    return {"success": False, "error": {"message": "No Instagram account found", "user_id": user_id}}
+                return {"success": True, "data": {"account": account}}
+            else:
+                error_msg = convex_response.get("error", "Unknown error from Convex")
+                logger.error("Error from Convex: %s", error_msg)
+                return {"success": False, "error": {"message": error_msg, "user_id": user_id}}
+        else:
+            error_msg = response.get("message", "Unknown error from API call")
+            logger.error("Error from API call: %s", error_msg)
+            return {"success": False, "error": {"message": error_msg, "user_id": user_id}}
+    except Exception as e:
+        logger.error(f"Error fetching Instagram account for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
 async def update_instagram_token(
     user_id: str,
     instagram_account_id: str,
@@ -242,6 +286,52 @@ async def store_instagram_posts_bulk(
         return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
     except Exception as e:
         logger.error(f"Error storing Instagram posts for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
+async def store_instagram_post(
+    user_id: str,
+    instagram_account_id: str,
+    post_data: Dict[str, Any]
+) -> Dict[str, Any]:
+    """
+    Store a single Instagram post for a user.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        post_data: Post data dictionary
+        
+    Returns:
+        Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    if not post_data or not isinstance(post_data, dict):
+        return {"success": False, "error": {"message": "No post data provided or invalid format", "user_id": user_id}}
+
+    if not post_data.get("id"):
+        return {"success": False, "error": {"message": "Post ID is required", "user_id": user_id}}
+
+    try:
+        # Use the dedicated single post endpoint
+        response = await call_convex_api(
+            f"api/users/{user_id}/instagram/posts/single",
+            method="POST",
+            args={
+                "instagramAccountId": instagram_account_id,
+                "postData": post_data
+            }
+        )
+        if response.get("success"):
+            return {"success": True, "data": {
+                "status": response.get("status"),
+                "postId": response.get("postId"),
+                "internalId": response.get("internalId")
+            }}
+        return {"success": False, "error": {"message": response.get("error", "Unknown error"), "user_id": user_id}}
+    except Exception as e:
+        logger.error(f"Error storing Instagram post for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id}}
 
 async def store_instagram_profile(
