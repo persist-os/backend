@@ -86,7 +86,8 @@ async def get_channel_insights(
             user_id=request.user_id,
             max_videos=request.max_videos,
             include_captions=request.include_captions,
-            include_comments=request.include_comments
+            include_comments=request.include_comments,
+            force_refresh=False
         )
         
         # Use the existing batch analysis logic

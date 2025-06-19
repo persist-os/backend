@@ -150,7 +150,7 @@ async def get_or_create_video_analysis(video: Dict[str, Any], user_id: str, exis
     video_id = get_video_id_from_url(video_url)
     
     if not video_id:
-        return None
+        return {}
     
     # Check for existing analysis in pre-fetched map unless force refresh is requested
     if not force_refresh and video_id in existing_analyses_map:
@@ -203,6 +203,9 @@ async def get_or_create_video_analysis(video: Dict[str, Any], user_id: str, exis
                     "statistics": video.get('statistics', {})
                 }
                 return formatted_analysis
+            else:
+                # Analysis exists but is empty/malformed, treat as if no analysis exists
+                pass
     
     # No existing analysis found or force refresh requested - run fresh analysis
     try:
@@ -212,7 +215,7 @@ async def get_or_create_video_analysis(video: Dict[str, Any], user_id: str, exis
         )
         
         if "error" in analysis:
-            return None
+            return {}
         
         # Format the analysis for batch processing
         formatted_analysis = {
@@ -235,7 +238,7 @@ async def get_or_create_video_analysis(video: Dict[str, Any], user_id: str, exis
         return formatted_analysis
         
     except Exception as e:
-        return None
+        return {}
 
 async def create_existing_analyses_map(user_id: str) -> Dict[str, Dict]:
     """
@@ -448,9 +451,9 @@ async def batch_analyze_youtube_videos(
             videos = fetch_all_channel_videos(
                 credentials=credentials,
                 user_id=request.user_id,
-                max_results=request.max_videos,
-                include_captions=request.include_captions,
-                include_comments=request.include_comments
+                max_results=request.max_videos or 50,
+                include_captions=request.include_captions or True,
+                include_comments=request.include_comments or True
             )
             
             if isinstance(videos, str) and videos.startswith("Error"):
@@ -469,11 +472,13 @@ async def batch_analyze_youtube_videos(
             
             for video in videos:
                 try:
+                    if not isinstance(video, dict):
+                        continue
                     video_analysis = await get_or_create_video_analysis(
                         video=video,
                         user_id=request.user_id,
                         existing_analyses_map=existing_analyses_map,
-                        force_refresh=request.force_refresh
+                        force_refresh=request.force_refresh or False
                     )
                     
                     if video_analysis:
@@ -493,20 +498,6 @@ async def batch_analyze_youtube_videos(
                             fresh_count += 1
                             analysis_type = "fresh"
                         
-                        # Log summary of processed video analysis
-                        analysis = video_analysis.get('analysis', {})
-                        logger.info(f">>> PROCESSED VIDEO ANALYSIS <<<")
-                        logger.info(f"Video ID: {video_id}")
-                        logger.info(f"Title: {video.get('snippet', {}).get('title', 'Unknown')}")
-                        logger.info(f"Analysis Type: {analysis_type}")
-                        logger.info(f"Has Analysis Data: {bool(analysis)}")
-                        if analysis:
-                            logger.info(f"  - Main Topics: {len(analysis.get('mainTopics', []))} topics")
-                            logger.info(f"  - Content Type: {analysis.get('contentType', 'Not specified')}")
-                            logger.info(f"  - Performance Score: {analysis.get('performanceScore', 'Not specified')}")
-                            logger.info(f"  - Engagement Triggers: {len(analysis.get('engagementTriggers', []))} triggers")
-                        logger.info(f"Statistics: {video.get('statistics', {})}")
-                        logger.info(">" * 40)
                     
                 except Exception as e:
                     continue
@@ -531,7 +522,7 @@ async def batch_analyze_youtube_videos(
             
         except Exception as e:
             # For any error during API fetch, immediately try to use cached data
-            cached_analyses = await get_cached_analyses(request.user_id, request.max_videos)
+            cached_analyses = await get_cached_analyses(request.user_id, request.max_videos or 50)
             
             if not cached_analyses:
                 return JSONResponse(
