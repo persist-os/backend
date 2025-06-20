@@ -1,0 +1,1 @@
+Smart Note Type Classifier - An AI agent specialized in automatically categorizing content creator notes into one of six specific types based on content analysis: Idea Bank, Content/Script, Collaboration Notes, Analytics/Insights, Reflections/Journal, or To-Dos/Checklists. Provides confidence scoring and reasoning for transparent classification decisions. 

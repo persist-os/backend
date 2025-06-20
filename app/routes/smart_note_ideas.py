@@ -4,7 +4,8 @@ from pydantic import BaseModel
 from app.convex_toolkit.api.smart_note_convex import get_notes_by_user, get_smart_note_analyses_by_user
 from app.agents.smart_notes.smart_notes_ideas.agent import idea_agent
 from app.agents.smart_notes.title_generator.agent import title_agent
-from app.models.smart_note import TitleGenerationRequest, TitleGenerationResponse
+from app.agents.smart_notes.type_classifier.agent import type_classifier_agent
+from app.models.smart_note import TitleGenerationRequest, TitleGenerationResponse, TypeClassificationRequest, TypeClassificationResponse
 from app.convex_toolkit.api.smart_note_convex import get_note_by_id, update_note
 from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
 
@@ -340,4 +341,113 @@ async def generate_title_for_note(request: Request):
     except Exception as e:
         # Log error but don't regenerate
         print(f"Title generation error for note {note_id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Title generation failed: {str(e)}") 
+        raise HTTPException(status_code=500, detail=f"Title generation failed: {str(e)}")
+
+@router.post("/classify-type", response_model=TypeClassificationResponse)
+async def classify_note_type(request: Request):
+    """
+    Classify a note into one of six types - IDEMPOTENT (only classifies once per note).
+    
+    Types: idea_bank, content_script, collaboration_note, analytics_insight, 
+           reflection_journal, task_checklist
+    
+    Safeguards:
+    1. Checks typeGenerated flag before classification
+    2. Returns existing type if already classified
+    3. Atomic update to prevent race conditions
+    4. Only classifies if confidence >= 80%
+    """
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authentication failed")
+    
+    body = await request.json()
+    note_id = body.get("noteId")
+    content = body.get("content", "")
+    platform = body.get("platform", "general")
+    
+    # Validation
+    if not note_id:
+        raise HTTPException(status_code=400, detail="Note ID is required")
+    if not content or len(content.strip()) < 5:
+        return TypeClassificationResponse(
+            success=True,
+            type="idea_bank",
+            confidence=60,
+            reasoning="Content too short for reliable classification",
+            message="Defaulted to idea_bank for short content",
+            typeGenerated=False
+        )
+    
+    try:
+        # SAFEGUARD 1: Check if type already classified
+        note = await get_note_by_id(note_id, user_id)
+        if not note:
+            raise HTTPException(status_code=404, detail="Note not found")
+            
+        if note.get("typeGenerated", False):
+            # Type already classified - return existing type
+            return TypeClassificationResponse(
+                success=True,
+                type=note.get("type", "idea_bank"),
+                confidence=100,
+                reasoning="Type already classified",
+                message="Type already classified",
+                typeGenerated=True
+            )
+        
+        # SAFEGUARD 2: Check if note already has a non-default type
+        existing_type = note.get("type", "idea_bank")
+        if existing_type != "idea_bank":
+            # Update typeGenerated flag for existing meaningful types
+            await update_note(note_id, {"typeGenerated": True}, user_id)
+            return TypeClassificationResponse(
+                success=True,
+                type=existing_type,
+                confidence=90,
+                reasoning="Existing type preserved",
+                message="Existing type preserved",
+                typeGenerated=True
+            )
+        
+        # Classify the note type
+        classification_result = type_classifier_agent.classify_type(content, platform)
+        
+        # SAFEGUARD 3: Only update if high confidence
+        if classification_result["confidence"] >= 80:
+            # Atomic update with typeGenerated flag
+            updated_note = await update_note(
+                note_id,
+                {
+                    "type": classification_result["type"],
+                    "typeGenerated": True  # Prevent future reclassification
+                },
+                user_id
+            )
+            
+            if not updated_note:
+                raise HTTPException(status_code=500, detail="Failed to update note")
+            
+            return TypeClassificationResponse(
+                success=True,
+                type=classification_result["type"],
+                confidence=classification_result["confidence"],
+                reasoning=classification_result["reasoning"],
+                message="Type classified successfully",
+                typeGenerated=True
+            )
+        else:
+            # Low confidence - don't update the note, return classification but don't persist
+            return TypeClassificationResponse(
+                success=True,
+                type="idea_bank",  # Default
+                confidence=classification_result["confidence"],
+                reasoning=f"Low confidence classification: {classification_result['reasoning']}",
+                message="Defaulted to idea_bank due to low confidence",
+                typeGenerated=False
+            )
+        
+    except Exception as e:
+        # Log error but don't reclassify
+        print(f"Type classification error for note {note_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Type classification failed: {str(e)}") 

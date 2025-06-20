@@ -26,7 +26,9 @@ __all__ = [
     'SmartNotesResponse',
     'SmartNoteRequest',
     'TitleGenerationRequest',
-    'TitleGenerationResponse'
+    'TitleGenerationResponse',
+    'TypeClassificationRequest',
+    'TypeClassificationResponse'
 ]
 
 class JSONDataMixin:
@@ -732,4 +734,17 @@ class TitleGenerationResponse(BaseModel):
     success: bool
     title: str
     message: str
-    titleGenerated: Optional[bool] = Field(False, description="Whether title was AI-generated") 
+    titleGenerated: Optional[bool] = Field(False, description="Whether title was AI-generated")
+
+class TypeClassificationRequest(BaseModel):
+    content: str = Field(..., description="Note content to analyze")
+    platform: Optional[str] = Field("general", description="Platform context")
+    noteId: Optional[str] = Field(None, description="Note ID to update")
+
+class TypeClassificationResponse(BaseModel):
+    success: bool
+    type: str = Field(..., description="Classified note type")
+    confidence: int = Field(..., description="Confidence score (0-100)")
+    reasoning: str = Field(..., description="Explanation for the classification")
+    message: str
+    typeGenerated: Optional[bool] = Field(False, description="Whether type was AI-generated") 
