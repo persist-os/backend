@@ -188,7 +188,7 @@ async def test_gmail_connection(user_id: str):
     try:
         # Get tokens from Convex
         logger.info(f"Fetching Gmail tokens from Convex for user_id={user_id}")
-        tokens = await convex_toolkit.get_gmail_tokens(user_id)
+        tokens = await get_gmail_token(user_id)
         if not tokens:
             logger.error(f"No Gmail credentials found in Convex for user_id={user_id}")
             raise HTTPException(status_code=401, detail="No Gmail credentials found in Convex")
@@ -228,7 +228,7 @@ async def send_email(user_id: str, message: EmailMessage):
     try:
         # Get tokens from Convex
         logger.info(f"Fetching Gmail tokens from Convex for user_id={user_id}")
-        tokens = await convex_toolkit.get_gmail_tokens(user_id)
+        tokens = await get_gmail_token(user_id)
         if not tokens:
             logger.error(f"No Gmail credentials found in Convex for user_id={user_id}")
             raise HTTPException(status_code=401, detail="No Gmail credentials found in Convex")
