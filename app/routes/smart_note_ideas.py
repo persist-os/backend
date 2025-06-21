@@ -258,28 +258,27 @@ async def generate_title_for_note(
     if not user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found.")
     
-    if not body.note_content:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="note_content is required.")
+    # Use the correct field name from TitleGenerationRequest model
+    if not body.content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="content is required.")
         
     try:
-        # Pass user_id to the agent runner
-        result = await title_agent.arun(
-            input=body.note_content,
-            user_id=user_id
+        # Use the correct method - generate_title, not arun
+        platform = getattr(body, 'platform', 'general')
+        title = title_agent.generate_title(
+            context=body.content,
+            platform=platform
         )
         
-        # Check for different possible response structures
-        if hasattr(result, 'content'):
-            titles = getattr(result.content, 'titles', [])
-        elif isinstance(result, dict):
-            titles = result.get('titles', [])
-        else:
-            # Fallback for unexpected response types
-            titles = []
-
-        return TitleGenerationResponse(titles=titles)
+        return TitleGenerationResponse(
+            success=True,
+            title=title,
+            message="Title generated successfully",
+            titleGenerated=True
+        )
         
     except Exception as e:
+        print(f"Title generation error: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 @router.post("/classify-type", response_model=TypeClassificationResponse)
@@ -294,19 +293,12 @@ async def classify_note_type(
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentication failed")
     
-    try:
-        body = await request.json()
-    except Exception as e:
-        raise HTTPException(status_code=400, detail="Invalid JSON body")
-    
-    # Handle both 'content' and 'note_content' for backward compatibility
-    note_id = body.get("noteId")
-    content = body.get("content") or body.get("note_content", "")
-    platform = body.get("platform", "general")
+    # Use the correct field name from TypeClassificationRequest model
+    content = body.content
+    note_id = body.noteId if hasattr(body, 'noteId') else None
+    platform = body.platform if hasattr(body, 'platform') else "general"
     
     # Validation
-    if not note_id:
-        raise HTTPException(status_code=400, detail="Note ID is required")
     if not content or len(content.strip()) < 5:
         return TypeClassificationResponse(
             success=True,
@@ -318,59 +310,48 @@ async def classify_note_type(
         )
     
     try:
-        # SAFEGUARD 1: Check if type already classified
-        note = await get_note_by_id(note_id, user_id)
-        if not note:
-            raise HTTPException(status_code=404, detail="Note not found")
-            
-        if note.get("typeGenerated", False):
-            # Type already classified - return existing type
-            return TypeClassificationResponse(
-                success=True,
-                type=note.get("type", "idea_bank"),
-                confidence=100,
-                reasoning="Type already classified",
-                message="Type already classified",
-                typeGenerated=True
-            )
-        
-        # SAFEGUARD 2: Check if note already has a non-default type
-        existing_type = note.get("type", "idea_bank")
-        if existing_type != "idea_bank":
-            # Update typeGenerated flag for existing meaningful types
-            await update_note(note_id, {"typeGenerated": True}, user_id)
-            return TypeClassificationResponse(
-                success=True,
-                type=existing_type,
-                confidence=90,
-                reasoning="Existing type preserved",
-                message="Existing type preserved",
-                typeGenerated=True
-            )
+        # If note_id is provided, check existing classification
+        if note_id:
+            note = await get_note_by_id(note_id, user_id)
+            if note and note.get("typeGenerated", False):
+                # Type already classified - return existing type
+                return TypeClassificationResponse(
+                    success=True,
+                    type=note.get("type", "idea_bank"),
+                    confidence=100,
+                    reasoning="Type already classified",
+                    message="Type already classified",
+                    typeGenerated=True
+                )
         
         # Classify the note type
         classification_result = type_classifier_agent.classify_type(content, platform)
         
-        # SAFEGUARD 3: Only update if high confidence
-        if classification_result["confidence"] >= 80:
-            # Atomic update with typeGenerated flag
-            updated_note = await update_note(
+        # Extract results
+        note_type = classification_result.get("type", "idea_bank")
+        confidence = classification_result.get("confidence", 60)
+        reasoning = classification_result.get("reasoning", "Classified using AI")
+        
+        # Update note if note_id provided and high confidence
+        if note_id and confidence >= 80:
+            await update_note(
                 note_id,
                 {
-                    "type": classification_result["type"],
-                    "typeGenerated": True  # Prevent future reclassification
+                    "type": note_type,
+                    "typeGenerated": True
                 },
                 user_id
             )
-            
-            if not updated_note:
-                raise HTTPException(status_code=500, detail="Failed to update note")
-            
+
         return TypeClassificationResponse(
-            note_type=note_type,
+            success=True,
+            type=note_type,
             confidence=confidence,
-            reasoning=reasoning
+            reasoning=reasoning,
+            message="Type classified successfully",
+            typeGenerated=True
         )
         
     except Exception as e:
+        print(f"Type classification error: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)) 

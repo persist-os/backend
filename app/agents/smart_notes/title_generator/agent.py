@@ -48,7 +48,9 @@ class SmartNoteTitleGenerator(Agent):
         if not context or len(context.strip()) < 10:
             return "Quick Note"
         try:
-            response = self.run(context)
+            # Format the content properly for the agent
+            formatted_input = f"Platform: {platform}\nContent: {context.strip()}"
+            response = self.run(formatted_input)
             title = self._extract_title(response)
             # Guarantee non-empty, non-whitespace title
             if not title or not title.strip():
