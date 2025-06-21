@@ -46,6 +46,8 @@ METERED_ROUTE_PREFIXES = [
     "/api/v1/chat",                        # AI chat endpoint
     "/api/v1/smart-note/analyze",          # Smart note analysis (AI)
     "/api/v1/smart-note/ideas/generate",   # Idea generation (AI)
+    "/api/v1/smart-note/ideas/classify-type",  # Type classification (AI)
+    "/api/v1/smart-note/ideas/generate-title", # Title generation (AI)
     "/api/v1/instagram/analyze",           # Instagram analysis (AI)
     "/api/v1/youtube/analyze",             # YouTube analysis (AI)
     "/api/v1/youtube/refresh",             # YouTube refresh (AI, metered)
