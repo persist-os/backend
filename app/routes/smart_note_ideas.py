@@ -361,9 +361,14 @@ async def classify_note_type(request: Request):
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentication failed")
     
-    body = await request.json()
+    try:
+        body = await request.json()
+    except Exception as e:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+    
+    # Handle both 'content' and 'note_content' for backward compatibility
     note_id = body.get("noteId")
-    content = body.get("content", "")
+    content = body.get("content") or body.get("note_content", "")
     platform = body.get("platform", "general")
     
     # Validation
