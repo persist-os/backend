@@ -29,11 +29,18 @@ async def check_instagram_collision(instagram_id: str) -> Dict[str, Any]:
         logger.info(f"Checking Instagram collision for account ID: {instagram_id}")
         
         # Query Convex directly via HTTP API
-        response = await call_convex_api(
+        api_response = await call_convex_api(
             "api/collision/instagram", 
             method="GET",
             args={"instagramAccountId": instagram_id}
         )
+        
+        if not api_response.get("success"):
+            logger.error(f"API call failed: {api_response.get('message')}")
+            # In case of API error, allow connection (fail open)
+            return {"collision": False, "instagram_id": instagram_id, "error": api_response.get('message')}
+        
+        response = api_response.get("data", {})
         
         if response.get("hasCollision"):
             existing_account = response.get("existingAccount", {})
@@ -73,11 +80,18 @@ async def check_youtube_collision(channel_id: str) -> Dict[str, Any]:
     try:
         logger.info(f"Checking YouTube collision for channel ID: {channel_id}")
         
-        response = await call_convex_api(
+        api_response = await call_convex_api(
             "api/collision/youtube",
             method="GET", 
             args={"channelId": channel_id}
         )
+        
+        if not api_response.get("success"):
+            logger.error(f"API call failed: {api_response.get('message')}")
+            # In case of API error, allow connection (fail open)
+            return {"collision": False, "channel_id": channel_id, "error": api_response.get('message')}
+        
+        response = api_response.get("data", {})
         
         if response.get("hasCollision"):
             existing_account = response.get("existingAccount", {})
@@ -117,11 +131,18 @@ async def check_gmail_collision(email: str) -> Dict[str, Any]:
     try:
         logger.info(f"Checking Gmail collision for email: {email}")
         
-        response = await call_convex_api(
+        api_response = await call_convex_api(
             "api/collision/gmail",
             method="GET",
             args={"email": email}
         )
+        
+        if not api_response.get("success"):
+            logger.error(f"API call failed: {api_response.get('message')}")
+            # In case of API error, allow connection (fail open)
+            return {"collision": False, "email": email, "error": api_response.get('message')}
+        
+        response = api_response.get("data", {})
         
         if response.get("hasCollision"):
             existing_account = response.get("existingAccount", {})
