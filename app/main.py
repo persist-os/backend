@@ -9,7 +9,7 @@ import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
 
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_batch_analysis, instagram_oauth_callback, instagram_delete, markdown, platform_metadata, prompt_playground, ambient_insights, content_hub
+from app.routes import chat, smart_note, smart_note_typed, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_batch_analysis, instagram_oauth_callback, instagram_delete, markdown, platform_metadata, prompt_playground, ambient_insights, content_hub
 from app.routes import smart_note_ideas, onboarding
 
 from app.subscription import endpoints as subscription_endpoints
@@ -160,6 +160,7 @@ async def health_check():
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(onboarding.router)
 app.include_router(smart_note.router, prefix="/api/v1")
+app.include_router(smart_note_typed.router, prefix="/api/v1")
 app.include_router(smart_note_ideas.router, prefix="/api/v1")
 
 # Utilities
