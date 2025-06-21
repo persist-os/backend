@@ -6,6 +6,7 @@ import json
 from typing import Dict, Any, Optional
 from app.instagram_toolkit.instagram_api import exchange_code_for_token
 from app.utility.task_enqueue import enqueue_task
+from app.utility.collision_detection import check_instagram_collision, CollisionDetectionError
 from app.config import (
     INSTAGRAM_CLIENT_ID,
     INSTAGRAM_CLIENT_SECRET,
@@ -88,7 +89,19 @@ async def instagram_oauth_callback(
                 logger.error(f"Missing required token data for user_id={user_id}. Access token: {bool(access_token)}, Instagram ID: {bool(user_instagram_id)}")
                 return {"success": False, "error": "Missing required token data"}
             
-            # 2. Enqueue background task for data collection
+            # 2. Check for collision before proceeding
+            logger.info(f"Checking Instagram collision for account ID: {user_instagram_id}")
+            try:
+                await check_instagram_collision(user_instagram_id)
+                logger.info(f"No collision detected for Instagram account: {user_instagram_id}")
+            except CollisionDetectionError as e:
+                logger.warning(f"Instagram collision detected for user_id={user_id}: {str(e)}")
+                # Redirect to frontend with collision error
+                error_message = str(e).replace(" ", "%20")
+                redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?error=account_already_connected&platform=instagram&message={error_message}"
+                return RedirectResponse(url=redirect_url, status_code=302)
+            
+            # 3. Enqueue background task for data collection
             logger.info(f"Enqueuing Instagram background task for user_id={user_id}")
 
             enqueue_result = enqueue_task(
@@ -105,8 +118,8 @@ async def instagram_oauth_callback(
             if task_name:
                 logger.info(f"Successfully enqueued Instagram task: {task_name}")
             
-            # 3. Redirect to frontend /settings on success
-            redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
+            # 4. Redirect to frontend /settings on success
+            redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=instagram_connected"
             return RedirectResponse(url=redirect_url, status_code=302)
 
         except Exception as e:
