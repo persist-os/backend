@@ -38,11 +38,20 @@ class ChatOrchestrator:
             return query
         return query[:max_length-3] + "..."
 
+    def _extract_user_question(self, input_text: str) -> str:
+        """Extracts the user question from a formatted string."""
+        if "User question:" in input_text:
+            parts = input_text.split("User question:")
+            if len(parts) > 1 and parts[-1].strip():
+                return parts[-1].strip()
+        return input_text
+
     async def process_message(self, input_text: str, user_id: str,
                         user_info: Optional[str] = None,
                         is_first_message: bool = False,
                         session_id: Optional[str] = None,
-                        include_suggestions: bool = True) -> Dict[str, Any]:
+                        include_suggestions: bool = True,
+                        use_vector_search: bool = True) -> Dict[str, Any]:
         """
         Handles the full message-processing pipeline with proper Convex integration.
 
@@ -53,6 +62,7 @@ class ChatOrchestrator:
             is_first_message (bool): If it's the first message of the session.
             session_id (str, optional): Session identifier (conversation ID for continuing chats).
             include_suggestions (bool): Whether to include follow-up suggestions (default: True)
+            use_vector_search (bool): Whether to use vector search for context (default: True)
 
         Returns:
             dict: {
@@ -68,24 +78,27 @@ class ChatOrchestrator:
             - Calls Gemini via Agno.
             - Updates memory.
         """
+        user_question = self._extract_user_question(input_text)
         try:
             if is_first_message:
-                # Fetch user info for first messages
-                try:
-                    user_info = await get_user_info(user_id)
-                except Exception as e:
-                    user_info = None
+                # Fetch user info for first messages if not already provided and search is enabled
+                if user_info is None and use_vector_search:
+                    try:
+                        user_info = await get_user_info(user_id)
+                    except Exception as e:
+                        user_info = None
+                elif not use_vector_search:
+                    user_info = None # Explicitly clear user_info if search is disabled
                 
                 # Generate AI response first
                 agent = create_agent(user_id, None, user_info)
                 mem_key = self.memory.get_key(user_id, None)
                 
-                # Format user message with context
-                persona_section = self._format_persona_section(user_info)
-                user_message = self.memory.summarize_if_needed(format_user_info(input_text, user_info, persona_section))
+                # Format user message with context for the agent
+                user_message_for_agent = format_user_info(input_text, user_info)
                 
                 # Get conversation context for agent
-                conversation_context = f"User: {user_message}"
+                conversation_context = f"User: {user_message_for_agent}"
                 
                 # Generate AI response
                 final_output = agent.run(
@@ -96,18 +109,18 @@ class ChatOrchestrator:
                 ai_response = final_output.get_content_as_string() if final_output else "I apologize, but I couldn't generate a response. Please try again."
                 
                 # Create conversation in Convex with BOTH user and AI messages
-                title = self.extract_title_from_query(input_text)
+                title = self.extract_title_from_query(user_question)
                 current_timestamp = int(time.time() * 1000)
                 
                 messages = [
                     {
-                        "content": user_message,
+                        "content": user_question,
                         "role": "user",
                         "timestamp": current_timestamp
                     },
                     {
                         "content": ai_response,
-                        "role": "assistant", 
+                        "role": "assistant",
                         "timestamp": current_timestamp + 1  # Slight offset for ordering
                     }
                 ]
@@ -133,7 +146,7 @@ class ChatOrchestrator:
                     }
                 
                 # Update memory with the conversation
-                await self.memory.append(mem_key, "User", user_message, user_id)
+                await self.memory.append(mem_key, "User", input_text, user_id)
                 await self.memory.append(mem_key, "Assistant", ai_response, user_id)
                 
                 # Store conversation mapping
@@ -156,7 +169,7 @@ class ChatOrchestrator:
                 # Add user message to existing conversation
                 current_timestamp = int(time.time() * 1000)
                 user_message_obj = {
-                    "content": input_text,
+                    "content": user_question,
                     "role": "user",
                     "timestamp": current_timestamp
                 }
