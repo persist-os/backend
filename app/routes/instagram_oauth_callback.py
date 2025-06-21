@@ -98,7 +98,7 @@ async def instagram_oauth_callback(
                 logger.warning(f"Instagram collision detected for user_id={user_id}: {str(e)}")
                 # Redirect to frontend with collision error
                 error_message = str(e).replace(" ", "%20")
-                redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?error=account_already_connected&platform=instagram&message={error_message}"
+                redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?error=account_already_connected&platform=instagram&message={error_message}&tab=integrations"
                 return RedirectResponse(url=redirect_url, status_code=302)
             
             # 3. Enqueue background task for data collection
@@ -118,8 +118,8 @@ async def instagram_oauth_callback(
             if task_name:
                 logger.info(f"Successfully enqueued Instagram task: {task_name}")
             
-            # 4. Redirect to frontend /settings on success
-            redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=instagram_connected"
+            # 4. Redirect to frontend /settings integrations tab on success
+            redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=instagram_connected&tab=integrations"
             return RedirectResponse(url=redirect_url, status_code=302)
 
         except Exception as e:
