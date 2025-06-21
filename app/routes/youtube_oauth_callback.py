@@ -6,6 +6,7 @@ from typing import Any, Dict
 from app.convex_toolkit.api.youtube_convex import store_youtube_token, store_youtube_channel_data
 from app.utility.task_enqueue import enqueue_task
 from app.utility.google_credentials import get_credentials
+from app.utility.collision_detection import check_youtube_collision, CollisionDetectionError
 from app.config import YOUTUBE_SCOPES, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, BACKEND_URL
 from app.utility.youtube_auth import exchange_code_for_youtube_tokens
 from app.youtube_toolkit.channel import fetch_youtube_profile
@@ -74,7 +75,25 @@ async def youtube_oauth_callback(
         if not channel:
             logger.info("No channel found for user_id=%s", user_id)
             return {"success": False, "error": "No channel found"}
-        # 4. Store tokens in Convex
+        
+        # 4. Check for collision before proceeding
+        channel_id = channel.get('id')
+        if not channel_id:
+            logger.error("No channel ID found in channel data for user_id=%s", user_id)
+            return {"success": False, "error": "Invalid channel data: missing channel ID"}
+        
+        logger.info(f"Checking YouTube collision for channel ID: {channel_id}")
+        try:
+            await check_youtube_collision(channel_id)
+            logger.info(f"No collision detected for YouTube channel: {channel_id}")
+        except CollisionDetectionError as e:
+            logger.warning(f"YouTube collision detected for user_id={user_id}: {str(e)}")
+            # Redirect to frontend with collision error
+            error_message = str(e).replace(" ", "%20")
+            redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?error=account_already_connected&platform=youtube&message={error_message}"
+            return RedirectResponse(url=redirect_url, status_code=302)
+        
+        # 5. Store tokens in Convex
         expires_at = int(credentials.expiry.timestamp()) if hasattr(credentials.expiry, 'timestamp') else int(credentials.expiry)
         token_result = await store_youtube_token(
             user_id=user_id,
@@ -88,7 +107,7 @@ async def youtube_oauth_callback(
             logger.info("Failed to store YouTube token for user_id=%s. Error: %s", user_id, token_result.get('error'))
             return {"success": False, "error": f"Failed to store YouTube token: {token_result.get('error')}"}
         logger.info("Successfully stored YouTube token for user_id=%s", user_id)
-        # 5. Store channel data in Convex
+        # 6. Store channel data in Convex
         channel_result = await store_youtube_channel_data(
             user_id=user_id,
             channel_data=channel
@@ -97,7 +116,7 @@ async def youtube_oauth_callback(
             logger.info("Failed to store YouTube channel data for user_id=%s. Error: %s", user_id, channel_result.get('error'))
             return {"success": False, "error": f"Failed to store YouTube channel data: {channel_result.get('error')}"}
         logger.info("Successfully stored YouTube channel data for user_id=%s", user_id)
-        # 6. Prepare credentials dict for enqueue_task
+        # 7. Prepare credentials dict for enqueue_task
         # Get service account email for OIDC (from service account credentials)
         service_creds = get_credentials()
         client_email = getattr(service_creds, "service_account_email", None)
@@ -112,7 +131,7 @@ async def youtube_oauth_callback(
             "scope": " ".join(credentials.scopes),
             "client_email": client_email
         }
-        # 7. Enqueue background task with logging
+        # 8. Enqueue background task with logging
         logger.info(f"Enqueuing YouTube background task for user_id={user_id} with credentials keys: {list(creds_dict.keys())}")
         enqueue_result = enqueue_task(user_id=user_id, platform="youtube")
         # Log the result in detail (task name/id if available)
@@ -124,8 +143,8 @@ async def youtube_oauth_callback(
             logger.warning("Cloud Task enqueued, but no task name found in response.")
         # Successfully stored tokens and channel data, return success
         logger.info("OAuth flow and enqueue completed successfully for user_id=%s", user_id)
-        # Redirect to frontend/settings on success
-        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
+        # 9. Redirect to frontend/settings on success
+        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=youtube_connected"
         return RedirectResponse(url=redirect_url, status_code=302)
     except Exception as e:
         # Use user_id if available, else log without

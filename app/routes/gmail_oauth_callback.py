@@ -7,6 +7,7 @@ from app.utility.gmail_auth import create_oauth_flow, GMAIL_SCOPES, GMAIL_REDIRE
 from app.convex_toolkit.api.gmail_convex import save_gmail_token, store_gmail_profile
 from typing import Any
 from app.utility.google_credentials import get_credentials
+from app.utility.collision_detection import check_gmail_collision, CollisionDetectionError
 from googleapiclient.discovery import build
 from urllib.parse import urlparse
 import jwt
@@ -121,7 +122,7 @@ async def gmail_oauth_callback(
             return {"success": False, "error": f"Failed to store Gmail token: {str(e)}"}
         logger.info("Successfully stored Gmail token for user_id=%s", user_id)
         
-        # 4. Fetch and store Gmail profile data
+        # 4. Fetch Gmail profile data and check for collision
         try:
             # Build the Gmail service
             gmail_service = build('gmail', 'v1', credentials=credentials)
@@ -129,11 +130,29 @@ async def gmail_oauth_callback(
             # Get profile data including message counts
             profile = gmail_service.users().getProfile(userId='me').execute()
             
-            # Store profile data in Convex
+            # Extract email address for collision check
+            profile_email = profile.get('emailAddress')
+            if not profile_email:
+                logger.error("No email address found in Gmail profile for user_id=%s", user_id)
+                return {"success": False, "error": "Could not retrieve email address from Gmail profile"}
+            
+            # 5. Check for collision before proceeding
+            logger.info(f"Checking Gmail collision for email: {profile_email}")
+            try:
+                await check_gmail_collision(profile_email)
+                logger.info(f"No collision detected for Gmail account: {profile_email}")
+            except CollisionDetectionError as e:
+                logger.warning(f"Gmail collision detected for user_id={user_id}: {str(e)}")
+                # Redirect to frontend with collision error
+                error_message = str(e).replace(" ", "%20")
+                redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?error=account_already_connected&platform=gmail&message={error_message}"
+                return RedirectResponse(url=redirect_url, status_code=302)
+            
+            # 6. Store profile data in Convex
             try:
                 profile_result = await store_gmail_profile(
                     user_id=user_id,
-                    email=email,
+                    email=profile_email,  # Use profile_email instead of email from JWT
                     messages_total=profile.get('messagesTotal'),
                     threads_total=profile.get('threadsTotal'),
                     history_id=profile.get('historyId')
@@ -150,7 +169,7 @@ async def gmail_oauth_callback(
             logger.exception("Failed to fetch or store Gmail profile data: %s", str(e))
             # Continue with the flow even if profile storage fails
         
-        # 5. Prepare credentials dict for enqueue_task
+        # 7. Prepare credentials dict for enqueue_task
         service_creds = get_credentials()
         client_email = getattr(service_creds, "service_account_email", None)
         if not client_email:
@@ -164,7 +183,7 @@ async def gmail_oauth_callback(
             "scope": " ".join(credentials.scopes),
             "client_email": client_email
         }
-        # 6. Enqueue background task with logging
+        # 8. Enqueue background task with logging
         logger.info(f"Enqueuing Gmail background task for user_id={user_id} with credentials keys: {list(creds_dict.keys())}")
         enqueue_result = enqueue_task(user_id=user_id, platform="gmail")
         task_name = getattr(enqueue_result, 'name', None)
@@ -173,10 +192,10 @@ async def gmail_oauth_callback(
             logger.info(f"Cloud Task successfully enqueued with name: {task_name}")
         else:
             logger.warning("Cloud Task enqueued, but no task name found in response.")
-        # 7. Return success JSON
+        # 9. Return success redirect
         logger.info("Gmail OAuth flow and enqueue completed successfully for user_id=%s", user_id)
         # Redirect to frontend/settings on success
-        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings"
+        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=gmail_connected"
         return RedirectResponse(url=redirect_url, status_code=302)
     except Exception as e:
         logger.exception("Exception in /auth/gmail/callback for user_id=%s: %s", user_id, str(e))
