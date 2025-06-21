@@ -20,6 +20,8 @@ class ChatRequest(BaseModel):
     session_id: Optional[str] = None
     content_context: Optional[Dict[str, Any]] = None
     has_context_injection: Optional[bool] = False
+    vector_search_metadata: Optional[Dict[str, Any]] = None
+    use_vector_search: Optional[bool] = True
 
     def validate(self):
         if self.is_first_message and self.session_id is not None:
@@ -333,12 +335,14 @@ Please help them understand and work with this email thread content. If this is 
                     }
             else:
                 # Process the message using the chat agent
-                # Note: Not passing user_info parameter, letting the chat_agent fetch it for first messages
+                # Note: Passing user_info parameter, letting the chat_agent fetch it for first messages
                 result = await chat_agent.process_message(
                     input_text=request.query,
                     user_id=request.user_id,
                     is_first_message=request.is_first_message,
-                    session_id=request.session_id
+                    session_id=request.session_id,
+                    user_info=request.vector_search_metadata.get("context") if request.vector_search_metadata else None,
+                    use_vector_search=request.use_vector_search
                 )
             
             # Ensure metadata exists and is a dictionary

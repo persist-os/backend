@@ -17,6 +17,7 @@ from app.agents.onboarding.persona_helpers import PersonaHelper
 from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
 from app.agents.onboarding.onboarding_agent import onboarding_agent
 from app.agents.onboarding.suggestion_helpers import SuggestionHelper
+from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,7 @@ class OnboardingSession:
         self.metadata = {}
         self.created_at = datetime.now(timezone.utc)
         self.updated_at = datetime.now(timezone.utc)
+        self.convex_conversation_id: Optional[str] = None
 
 class OnboardingResponse(BaseModel):
     """Response model for onboarding messages."""
@@ -129,7 +131,7 @@ class OnboardingManager:
             
         return all(self.required_fields.values())
     
-    async def _generate_agent_response(self, session: OnboardingSession) -> str:
+    async def _generate_agent_response(self, session: OnboardingSession, existing_context: Optional[str] = None) -> str:
         """Generate response from the onboarding agent."""
         # Format messages with proper role markers
         formatted_messages = []
@@ -142,6 +144,9 @@ class OnboardingManager:
         
         # Join all messages with newlines
         conversation_text = "\n".join(formatted_messages)
+        
+        if existing_context:
+            conversation_text = f"{existing_context}\n\n{conversation_text}"
         
         logger.info(f"Generating agent response with {len(session.messages)} messages")
         if session.metadata.get("is_update_mode"):
@@ -160,7 +165,7 @@ class OnboardingManager:
             return str(response.output)
         return str(response)
     
-    async def _handle_persona_generation(self, session: OnboardingSession, is_update: bool = False) -> Dict[str, Any]:
+    async def _handle_persona_generation(self, session: OnboardingSession, is_update: bool = False, existing_context: Optional[str] = None) -> Dict[str, Any]:
         """Handle persona generation and saving."""
         conversation = "\n".join(
             f"{msg.role.upper()}: {msg.content}" 
@@ -168,7 +173,9 @@ class OnboardingManager:
             if msg.role in [MessageRole.USER, MessageRole.ASSISTANT]
         )
         
-        persona_result = await PersonaHelper.generate_persona(conversation, session.user_id, is_update=is_update)
+        persona_result = await PersonaHelper.generate_persona(
+            conversation, session.user_id, is_update=is_update, existing_context=existing_context
+        )
         persona_dict = persona_result["persona"]
         convex_response = persona_result.get("convex_response")
         response_data = PersonaHelper.format_persona_response(persona_dict)
@@ -176,11 +183,30 @@ class OnboardingManager:
         response_data["convex_response"] = convex_response
         return response_data
     
-    async def _handle_regular_response(self, session: OnboardingSession) -> Dict[str, Any]:
+    async def _handle_regular_response(self, session: OnboardingSession, existing_context: Optional[str] = None) -> Dict[str, Any]:
         """Handle regular conversation flow."""
         # Generate agent response
-        agent_message = await self._generate_agent_response(session)
+        agent_message = await self._generate_agent_response(session, existing_context)
         session.messages.append(Message(role=MessageRole.ASSISTANT, content=agent_message))
+        
+        # Save to Convex
+        if not session.convex_conversation_id:
+            # Create a new conversation in Convex for the first message exchange
+            first_user_message = session.messages[0].content
+            title = f"Persona Onboarding: {first_user_message[:30]}..."
+            messages_to_save = [
+                {"role": "user", "content": first_user_message, "timestamp": int(session.messages[0].timestamp.timestamp() * 1000)},
+                {"role": "assistant", "content": agent_message, "timestamp": int(datetime.now(timezone.utc).timestamp() * 1000)}
+            ]
+            convex_result = await create_conversation(session.user_id, title, messages_to_save)
+            if convex_result and convex_result.get("success"):
+                session.convex_conversation_id = convex_result.get("data")
+        else:
+            # Add new messages to the existing conversation
+            user_message_obj = session.messages[-2]
+            ai_message_obj = session.messages[-1]
+            await add_message_to_conversation(session.user_id, session.convex_conversation_id, {"role": "user", "content": user_message_obj.content, "timestamp": int(user_message_obj.timestamp.timestamp() * 1000)})
+            await add_message_to_conversation(session.user_id, session.convex_conversation_id, {"role": "assistant", "content": ai_message_obj.content, "timestamp": int(ai_message_obj.timestamp.timestamp() * 1000)})
         
         # Get memory key and manager
         memory = self.suggestion_helper.suggestion_manager.memory
@@ -226,6 +252,7 @@ class OnboardingManager:
         """Process a user message through the onboarding flow."""
         try:
             logger.info(f"Processing message for user {user_id}, session {session_id}, is_update: {is_update}")
+            existing_context = None
             
             # Store is_update flag in session metadata for debugging
             session = await self.get_or_create_session(user_id, session_id)
@@ -244,27 +271,27 @@ class OnboardingManager:
                 user_info = await get_user_info(user_id)
                 if user_info and (user_info.get("user") or user_info.get("persona")):
                     # Format the context using the shared formatter
-                    system_message = format_user_info(
+                    existing_context = format_user_info(
                         "The user is updating their content persona. Use their existing persona information as context for the conversation:",
                         user_info
                     )
-                    session.messages.append(Message(role=MessageRole.SYSTEM, content=system_message))
-                    logger.info(f"Added existing persona context as system message for user {user_id}")
+                    logger.info(f"Loaded existing persona context for user {user_id}")
                 else:
                     logger.warning(f"No existing personas found for user {user_id} despite update request")
-                    # Add a fallback system message
-                    session.messages.append(Message(
-                        role=MessageRole.SYSTEM,
-                        content="The user wants to update their content persona, but no existing persona was found. Treat this as a new persona creation, but don't mention that it's a new persona creation."
-                    ))
+
                 # Return regular response to start the conversation flow
-                return await self._handle_regular_response(session)
+                return await self._handle_regular_response(session, existing_context=existing_context)
             
             if self._is_onboarding_complete(session):
                 logger.info(f"Onboarding complete, generating persona... (update mode: {is_update})")
-                return await self._handle_persona_generation(session, is_update=is_update)
+                if is_update and not existing_context:
+                     user_info = await get_user_info(user_id)
+                     if user_info:
+                        existing_context = format_user_info("Context:", user_info)
+
+                return await self._handle_persona_generation(session, is_update=is_update, existing_context=existing_context)
                 
-            return await self._handle_regular_response(session)
+            return await self._handle_regular_response(session, existing_context=existing_context)
             
         except HTTPException:
             raise

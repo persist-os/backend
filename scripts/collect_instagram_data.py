@@ -27,6 +27,7 @@ from app.convex_toolkit.api.insta_convex import (
     store_instagram_post_insights,
     store_instagram_post_comments
 )
+from app.utility.collision_detection import check_instagram_collision, CollisionDetectionError
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -66,6 +67,23 @@ async def test_instagram_tables():
             raise Exception("Failed to get Instagram ID from profile data")
 
         logger.info(f"Retrieved Instagram ID: {instagram_id}")
+
+        # COLLISION DETECTION: Check if this Instagram account is already connected
+        logger.info("=== TESTING COLLISION DETECTION ===")
+        try:
+            logger.info(f"Checking for collision with Instagram account ID: {instagram_id}")
+            collision_result = await check_instagram_collision(instagram_id)
+            logger.info(f"✅ No collision detected. Result: {collision_result}")
+        except CollisionDetectionError as e:
+            logger.error(f"❌ COLLISION DETECTED: {str(e)}")
+            logger.error("This Instagram account is already connected to another Content account!")
+            logger.error("Stopping execution to prevent duplicate account creation.")
+            return
+        except Exception as e:
+            logger.error(f"⚠️ Error during collision detection: {str(e)}")
+            logger.error("Proceeding with caution - collision detection failed")
+        
+        logger.info("=== COLLISION DETECTION COMPLETE ===\n")
 
         # Store the profile data first to get the Convex ID
         profile_result = await store_instagram_profile_data(

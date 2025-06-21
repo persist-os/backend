@@ -53,6 +53,7 @@ METERED_ROUTE_PREFIXES = [
     "/api/v1/youtube/refresh",             # YouTube refresh (AI, metered)
     "/api/v1/gmail/analyze-inbox",         # Gmail inbox analysis (AI)
     "/api/v1/ambient_insights/generate",   # Ambient insights generation (AI)
+    "/api/v1/content_hub/generate",        # Content hub insights generation (AI)
 ]
 
 def is_metered_route(path: str) -> bool:
