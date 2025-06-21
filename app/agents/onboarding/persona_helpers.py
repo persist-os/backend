@@ -15,7 +15,7 @@ class PersonaHelper:
     """Handles persona generation, validation, and persistence."""
     
     @staticmethod
-    async def generate_persona(conversation: str, user_id: str, is_update: bool = False) -> Dict[str, Any]:
+    async def generate_persona(conversation: str, user_id: str, is_update: bool = False, existing_context: Optional[str] = None) -> Dict[str, Any]:
         """
         Generate a persona based on the conversation history and save it to Convex.
         
@@ -23,6 +23,7 @@ class PersonaHelper:
             conversation: Formatted conversation history
             user_id: The user ID to associate the persona with
             is_update: Whether this is updating an existing persona (injects context)
+            existing_context: Pre-fetched existing persona context.
         Returns:
             Dictionary containing the generated persona data and Convex API response
         Raises:
@@ -32,15 +33,12 @@ class PersonaHelper:
             logger.info(f"Generating persona for user {user_id}, is_update={is_update}")
             # If this is an update, fetch existing persona context
             enhanced_conversation = conversation
-            if is_update:
-                logger.info(f"Update mode detected, fetching existing persona context for user {user_id}")
-                existing_context = await PersonaHelper._get_existing_persona_context(user_id)
-                if existing_context:
-                    enhanced_conversation = f"{existing_context}\n\n{conversation}"
-                    logger.info(f"Successfully injected existing persona context for user {user_id}")
-                else:
-                    logger.warning(f"No existing persona context found for user {user_id} despite update mode")
-            
+            if is_update and existing_context:
+                enhanced_conversation = f"{existing_context}\n\n{conversation}"
+                logger.info(f"Successfully injected existing persona context for user {user_id}")
+            elif is_update:
+                logger.warning(f"Update mode is on but no existing context was provided for user {user_id}")
+
             # Call persona agent (synchronously)
             response = persona_agent.run(enhanced_conversation)
             
@@ -153,27 +151,27 @@ class PersonaHelper:
         """Format persona data for the frontend response."""
         return {
             "agent_response": "\n".join([
-                "🎭 *Your Content Persona*",
+                "*Your Content Persona*",
                 "",
-                "✨ *Content Style*:",
+                "*Content Style*:",
                 f"- *Tone*: {persona.get('content_tone', 'N/A')}",
                 f"- *Voice*: {persona.get('content_voice', 'N/A')}",
                 f"- *Formats*: {', '.join(persona.get('content_formats', []))}",
                 "",
-                "🎯 *Content Focus*:",
+                "*Content Focus*:",
                 "*Primary Topics*:",
                 "\n".join(f"  • {topic}" for topic in persona.get('primary_topics', [])),
                 "",
                 "*Secondary Topics*:",
                 "\n".join(f"  • {topic}" for topic in persona.get('secondary_topics', [])),
                 "",
-                "🚀 *Future Goals*:",
+                "*Future Goals*:",
                 "\n".join(f"  • {goal}" for goal in persona.get('goals', [])),
                 "",
-                "💡 *Unique Value*:",
+                " *Unique Value*:",
                 persona.get('unique_value', 'N/A'),
                 "",
-                "🎯 *Target Audience*:",
+                " *Target Audience*:",
                 persona.get('audience_type', 'N/A'),
                 "",
                 "You can now use this persona to guide your content creation. "
