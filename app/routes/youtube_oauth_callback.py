@@ -90,7 +90,7 @@ async def youtube_oauth_callback(
             logger.warning(f"YouTube collision detected for user_id={user_id}: {str(e)}")
             # Redirect to frontend with collision error
             error_message = str(e).replace(" ", "%20")
-            redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?error=account_already_connected&platform=youtube&message={error_message}"
+            redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?error=account_already_connected&platform=youtube&message={error_message}&tab=integrations"
             return RedirectResponse(url=redirect_url, status_code=302)
         
         # 5. Store tokens in Convex
@@ -143,8 +143,8 @@ async def youtube_oauth_callback(
             logger.warning("Cloud Task enqueued, but no task name found in response.")
         # Successfully stored tokens and channel data, return success
         logger.info("OAuth flow and enqueue completed successfully for user_id=%s", user_id)
-        # 9. Redirect to frontend/settings on success
-        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=youtube_connected"
+        # 9. Redirect to frontend/settings integrations tab on success
+        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=youtube_connected&tab=integrations"
         return RedirectResponse(url=redirect_url, status_code=302)
     except Exception as e:
         # Use user_id if available, else log without

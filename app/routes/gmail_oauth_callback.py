@@ -145,7 +145,7 @@ async def gmail_oauth_callback(
                 logger.warning(f"Gmail collision detected for user_id={user_id}: {str(e)}")
                 # Redirect to frontend with collision error
                 error_message = str(e).replace(" ", "%20")
-                redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?error=account_already_connected&platform=gmail&message={error_message}"
+                redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?error=account_already_connected&platform=gmail&message={error_message}&tab=integrations"
                 return RedirectResponse(url=redirect_url, status_code=302)
             
             # 6. Store profile data in Convex
@@ -194,8 +194,8 @@ async def gmail_oauth_callback(
             logger.warning("Cloud Task enqueued, but no task name found in response.")
         # 9. Return success redirect
         logger.info("Gmail OAuth flow and enqueue completed successfully for user_id=%s", user_id)
-        # Redirect to frontend/settings on success
-        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=gmail_connected"
+        # Redirect to frontend/settings integrations tab on success
+        redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=gmail_connected&tab=integrations"
         return RedirectResponse(url=redirect_url, status_code=302)
     except Exception as e:
         logger.exception("Exception in /auth/gmail/callback for user_id=%s: %s", user_id, str(e))
