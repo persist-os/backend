@@ -1,1 +1,0 @@
-Smart Note Title Generator - An AI agent specialized in creating concise, meaningful titles for content notes by analyzing content and generating descriptive titles that capture the essence and main value of the note. 
