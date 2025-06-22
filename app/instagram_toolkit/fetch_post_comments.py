@@ -45,17 +45,37 @@ async def fetch_post_comments(media_id: str, access_token: str) -> Dict[str, Any
             logger.warning(f"No comments available for post {media_id}: {comments_data['error']}")
             return {"data": [], "paging": {}}
         
-        # Convert timestamps to Unix format
+        # Convert timestamps to Unix format and deduplicate replies
         if "data" in comments_data:
+            # First pass: collect all reply IDs to filter out duplicates
+            reply_ids = set()
             for comment in comments_data["data"]:
-                if "timestamp" in comment:
-                    comment["timestamp"] = convert_iso_to_unix(comment["timestamp"])
                 if "replies" in comment and "data" in comment["replies"]:
                     for reply in comment["replies"]["data"]:
-                        if "timestamp" in reply:
-                            reply["timestamp"] = convert_iso_to_unix(reply["timestamp"])
+                        reply_ids.add(reply["id"])
+            
+            # Second pass: filter out comments that are actually replies and convert timestamps
+            filtered_comments = []
+            for comment in comments_data["data"]:
+                # Skip comments that are actually replies (appear in nested replies)
+                if comment["id"] not in reply_ids:
+                    # Convert timestamp for main comment
+                    if "timestamp" in comment:
+                        comment["timestamp"] = convert_iso_to_unix(comment["timestamp"])
+                    
+                    # Convert timestamps for nested replies
+                    if "replies" in comment and "data" in comment["replies"]:
+                        for reply in comment["replies"]["data"]:
+                            if "timestamp" in reply:
+                                reply["timestamp"] = convert_iso_to_unix(reply["timestamp"])
+                    
+                    filtered_comments.append(comment)
+            
+            # Update the data with filtered comments
+            comments_data["data"] = filtered_comments
+            
+            logger.info(f"Successfully fetched and deduplicated comments from Instagram API. Original: {len(comments_data.get('data', []))}, Filtered: {len(filtered_comments)}")
         
-        logger.info(f"Successfully fetched comments from Instagram API: {comments_data}")
         return comments_data
             
     except Exception as e:

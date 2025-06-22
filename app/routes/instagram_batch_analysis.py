@@ -13,20 +13,32 @@ import logging
 import asyncio
 import json
 import httpx
+import uuid
+from datetime import datetime
 
 from app.convex_toolkit.api.insta_convex import (
     get_instagram_tokens,
     store_instagram_posts_bulk,
     store_instagram_post_analysis,
-    get_all_instagram_posts
+    get_all_instagram_posts,
+    store_instagram_batch_analysis,
+    get_instagram_batch_analysis,
+    update_instagram_batch_analysis_status
 )
 from app.instagram_toolkit.fetch_media_data import fetch_media_data
 from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
 from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
 from app.agents.instagram.batch_analysis import analyze_post_batch
+from app.utility.task_enqueue import enqueue_batch_analysis_task
 
 router = APIRouter(
     tags=["Instagram"],
+    responses={404: {"description": "Not found"}},
+)
+
+# Background task router (no prefix needed)
+background_router = APIRouter(
+    tags=["Instagram"],  
     responses={404: {"description": "Not found"}},
 )
 
@@ -43,6 +55,22 @@ class BatchAnalysisRequest(BaseModel):
     include_comments: Optional[bool] = Field(True, description="Whether to include comments in the analysis.")
     force_refresh: Optional[bool] = Field(False, description="Force refresh all post analyses, even if they exist.")
 
+class BatchAnalysisTaskPayload(BaseModel):
+    """Payload model for background batch analysis task."""
+    user_id: str = Field(..., description="The ID of the user requesting the analysis.")
+    task_id: str = Field(..., description="Unique task identifier.")
+    analysis_params: Dict[str, Any] = Field(..., description="Parameters for the batch analysis.")
+    enqueued_at: str = Field(..., description="When the task was enqueued.")
+
+class BatchAnalysisStatusResponse(BaseModel):
+    """Response model for batch analysis status."""
+    status: str = Field(..., description="Current status of the analysis.")
+    task_id: Optional[str] = Field(None, description="Task ID if available.")
+    progress: Optional[float] = Field(None, description="Progress percentage (0-100).")
+    started_at: Optional[str] = Field(None, description="When analysis started.")
+    completed_at: Optional[str] = Field(None, description="When analysis completed.")
+    error: Optional[str] = Field(None, description="Error message if failed.")
+    data: Optional[Dict[str, Any]] = Field(None, description="Analysis results if completed.")
 
 async def get_cached_post_analyses(user_id: str, max_posts: int) -> List[Dict[str, Any]]:
     """
@@ -294,25 +322,257 @@ async def batch_analyze_instagram_posts(
     request_obj: Request
 ):
     """
-    Analyze multiple Instagram posts in batch and generate aggregated insights.
+    Enqueue Instagram batch analysis as a background task.
     
-    This endpoint:
-    1. Checks cached post count to avoid unnecessary API calls
-    2. Fetches Instagram posts only if needed
-    3. Analyzes each post individually using AI
-    4. Stores individual analyses in Convex
-    5. Generates batch insights from all analyses
-    6. Returns structured insight cards for the frontend
+    This endpoint now immediately enqueues the analysis task and returns a task ID
+    for tracking. The actual analysis runs in the background.
     
     Args:
-        request: Contains user ID, account ID, and analysis parameters
+        request: The request payload containing user ID and analysis parameters
         request_obj: The incoming request object
         
     Returns:
         Dict containing:
-            - status: "success" or "error"
-            - data: List of insight cards with analysis results
-            - error: Error message if status is "error"
+            - status: "enqueued" or "error"
+            - task_id: Unique task identifier for tracking
+            - message: Description of the action taken
+    """
+    try:
+        logger.info(f"Enqueueing Instagram batch analysis for user {request.user_id}, account {request.instagram_account_id}")
+        
+        # Prepare analysis parameters
+        analysis_params = {
+            "instagram_account_id": request.instagram_account_id,
+            "max_posts": request.max_posts,
+            "include_stories": request.include_stories,
+            "include_comments": request.include_comments,
+            "force_refresh": request.force_refresh
+        }
+        
+        # Enqueue the batch analysis task
+        enqueue_result = enqueue_batch_analysis_task(
+            user_id=request.user_id,
+            platform="instagram",
+            analysis_params=analysis_params
+        )
+        
+        if not enqueue_result.get("success"):
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={
+                    "status": "error",
+                    "error": f"Failed to enqueue batch analysis: {enqueue_result.get('error')}",
+                    "task_id": enqueue_result.get("task_id")
+                }
+            )
+        
+        task_id = enqueue_result["task_id"]
+        
+        # Update the analysis status in the database
+        try:
+            await update_instagram_batch_analysis_status(
+                user_id=request.user_id,
+                instagram_account_id=request.instagram_account_id,
+                task_id=task_id,
+                status="processing",
+                started_at=datetime.utcnow().isoformat()
+            )
+        except Exception as e:
+            logger.warning(f"Failed to update batch analysis status: {str(e)}")
+            # Continue even if status update fails
+        
+        logger.info(f"Successfully enqueued Instagram batch analysis with task_id: {task_id}")
+        
+        return {
+            "status": "enqueued",
+            "task_id": task_id,
+            "message": "Batch analysis has been enqueued and will run in the background",
+            "enqueued_at": enqueue_result["enqueued_at"]
+        }
+        
+    except Exception as e:
+        error_msg = f"An unexpected error occurred while enqueueing batch analysis: {str(e)}"
+        logger.error(error_msg)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"status": "error", "error": error_msg}
+        )
+
+@router.get("/batch-analyze-status/{user_id}/{instagram_account_id}", response_model=BatchAnalysisStatusResponse)
+async def get_batch_analysis_status(
+    user_id: str,
+    instagram_account_id: str
+):
+    """
+    Get the status of a batch analysis task.
+    
+    Args:
+        user_id: The ID of the user
+        instagram_account_id: The Instagram account ID
+        
+    Returns:
+        BatchAnalysisStatusResponse with current status and results if completed
+    """
+    try:
+        # Get the batch analysis record
+        analysis_result = await get_instagram_batch_analysis(user_id, instagram_account_id)
+        
+        if not analysis_result or not analysis_result.get("success"):
+            return BatchAnalysisStatusResponse(
+                status="not_found",
+                error="No batch analysis found for this account"
+            )
+        
+        analysis_data = analysis_result.get("data")
+        if not analysis_data:
+            return BatchAnalysisStatusResponse(
+                status="not_found",
+                error="No analysis data available"
+            )
+        
+        # Extract status information
+        status_info = analysis_data.get("status", {})
+        insights = analysis_data.get("insights")
+        
+        response = BatchAnalysisStatusResponse(
+            status=status_info.get("status", "unknown"),
+            task_id=status_info.get("task_id"),
+            progress=status_info.get("progress"),
+            started_at=status_info.get("started_at"),
+            completed_at=status_info.get("completed_at"),
+            error=status_info.get("error"),
+            data=insights if insights else None
+        )
+        
+        return response
+        
+    except Exception as e:
+        logger.error(f"Error getting batch analysis status: {str(e)}")
+        return BatchAnalysisStatusResponse(
+            status="error",
+            error=f"Failed to get status: {str(e)}"
+        )
+
+@background_router.post("/instagram/batch-analyze-task")
+async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
+    """
+    Background task handler for Instagram batch analysis.
+    
+    This endpoint runs the actual batch analysis in the background and updates
+    the status throughout the process.
+    """
+    logger.info(f"🔥 BACKGROUND TASK ENDPOINT CALLED! Payload: {payload}")
+    
+    user_id = payload.user_id
+    task_id = payload.task_id
+    analysis_params = payload.analysis_params
+    
+    logger.info(f"Starting Instagram batch analysis task {task_id} for user {user_id}")
+    
+    try:
+        # Update status to processing
+        await update_instagram_batch_analysis_status(
+            user_id=user_id,
+            instagram_account_id=analysis_params["instagram_account_id"],
+            task_id=task_id,
+            status="processing",
+            started_at=datetime.utcnow().isoformat(),
+            progress=0
+        )
+        
+        # Create a BatchAnalysisRequest from the parameters
+        batch_request = BatchAnalysisRequest(
+            user_id=user_id,
+            instagram_account_id=analysis_params["instagram_account_id"],
+            max_posts=analysis_params.get("max_posts", 50),
+            include_stories=analysis_params.get("include_stories", True),
+            include_comments=analysis_params.get("include_comments", True),
+            force_refresh=analysis_params.get("force_refresh", False)
+        )
+        
+        # Run the original batch analysis logic
+        logger.info(f"Running Instagram batch analysis for task {task_id}")
+        
+        # Update progress
+        await update_instagram_batch_analysis_status(
+            user_id=user_id,
+            instagram_account_id=analysis_params["instagram_account_id"],
+            task_id=task_id,
+            status="processing",
+            progress=25
+        )
+        
+        # Run the existing batch analysis logic
+        result = await run_instagram_batch_analysis(batch_request)
+        
+        if result.get("status") == "success":
+            # Update status to completed with results
+            await update_instagram_batch_analysis_status(
+                user_id=user_id,
+                instagram_account_id=analysis_params["instagram_account_id"],
+                task_id=task_id,
+                status="completed",
+                completed_at=datetime.utcnow().isoformat(),
+                progress=100,
+                results=result.get("data")
+            )
+            
+            logger.info(f"Successfully completed Instagram batch analysis task {task_id}")
+            
+            return {
+                "status": "completed",
+                "task_id": task_id,
+                "results": result.get("data")
+            }
+        else:
+            # Update status to failed
+            error_msg = result.get("error", "Unknown error occurred")
+            await update_instagram_batch_analysis_status(
+                user_id=user_id,
+                instagram_account_id=analysis_params["instagram_account_id"],
+                task_id=task_id,
+                status="failed",
+                completed_at=datetime.utcnow().isoformat(),
+                error=error_msg
+            )
+            
+            logger.error(f"Instagram batch analysis task {task_id} failed: {error_msg}")
+            
+            return {
+                "status": "failed",
+                "task_id": task_id,
+                "error": error_msg
+            }
+        
+    except Exception as e:
+        error_msg = f"Exception in Instagram batch analysis task {task_id}: {str(e)}"
+        logger.exception(error_msg)
+        
+        # Update status to failed
+        try:
+            await update_instagram_batch_analysis_status(
+                user_id=user_id,
+                instagram_account_id=analysis_params["instagram_account_id"],
+                task_id=task_id,
+                status="failed",
+                completed_at=datetime.utcnow().isoformat(),
+                error=str(e)
+            )
+        except Exception as status_error:
+            logger.error(f"Failed to update status after task failure: {str(status_error)}")
+        
+        return {
+            "status": "failed",
+            "task_id": task_id,
+            "error": str(e)
+        }
+
+async def run_instagram_batch_analysis(request: BatchAnalysisRequest) -> Dict[str, Any]:
+    """
+    Run the original Instagram batch analysis logic.
+    
+    This function contains the core batch analysis logic extracted from the
+    original batch_analyze_instagram_posts function.
     """
     try:
         logger.info(f"Starting Instagram batch analysis for user {request.user_id}, account {request.instagram_account_id}")
@@ -321,18 +581,12 @@ async def batch_analyze_instagram_posts(
         tokens_response = await get_instagram_tokens(request.user_id)
         if not tokens_response.get("success"):
             logger.error(f"Failed to get Instagram tokens for user {request.user_id}: {tokens_response.get('error')}")
-            return JSONResponse(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                content={"status": "error", "error": "Failed to get Instagram tokens"}
-            )
+            return {"status": "error", "error": "Failed to get Instagram tokens"}
         
         access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
         if not access_token:
             logger.error(f"No access token found for user {request.user_id}")
-            return JSONResponse(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                content={"status": "error", "error": "No Instagram access token found"}
-            )
+            return {"status": "error", "error": "No Instagram access token found"}
 
         # OPTIMIZATION: Check cached posts first to avoid unnecessary API calls
         logger.info(f"Checking cached posts for user {request.user_id} to optimize API usage")
@@ -418,10 +672,8 @@ async def batch_analyze_instagram_posts(
             
             if not store_result.get('success'):
                 logger.error(f"Failed to store Instagram posts: {store_result.get('error', {}).get('message')}")
-                return JSONResponse(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    content={"status": "error", "error": f"Failed to store posts: {store_result.get('error', {}).get('message')}"}
-                )
+                return {"status": "error", "error": f"Failed to store posts: {store_result.get('error', {}).get('message')}"}
+                
 
             # Create a lookup map of existing analyses to avoid redundant API calls
             logger.info(f"Creating existing analyses lookup map for user {request.user_id}")
@@ -496,15 +748,12 @@ async def batch_analyze_instagram_posts(
             cached_analyses = await get_cached_post_analyses(request.user_id, max_posts_int)
             
             if not cached_analyses:
-                return JSONResponse(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    content={
-                        "status": "error",
-                        "error": f"Error fetching Instagram posts and no cached analyses found: {str(e)}",
-                        "cached_posts_available": cached_posts_count,
-                        "requested_posts": requested_posts
-                    }
-                )
+                return {
+                    "status": "error",
+                    "error": f"Error fetching Instagram posts and no cached analyses found: {str(e)}",
+                    "cached_posts_available": cached_posts_count,
+                    "requested_posts": requested_posts
+                }
             
             # Run batch analysis on cached data
             insights = analyze_post_batch(analyses=cached_analyses)
@@ -525,9 +774,5 @@ async def batch_analyze_instagram_posts(
             }
 
     except Exception as e:
-        error_msg = f"An unexpected error occurred during batch analysis: {str(e)}"
-        logger.error(error_msg)
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"status": "error", "error": error_msg}
-        ) 
+        logger.error(f"Error in Instagram batch analysis: {str(e)}")
+        return {"status": "error", "error": str(e)} 

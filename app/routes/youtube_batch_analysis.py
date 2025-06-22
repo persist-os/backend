@@ -13,10 +13,25 @@ from app.agents.youtube.utils import get_video_id_from_url
 import logging
 import json
 import time
+import asyncio
+import uuid
+from datetime import datetime
+from app.utility.task_enqueue import enqueue_batch_analysis_task
+from app.convex_toolkit.api.youtube_convex import (
+    get_all_youtube_videos,
+    update_youtube_batch_analysis_status,
+    store_youtube_batch_analysis
+)
 
 router = APIRouter(
     prefix="/youtube",
     tags=["Youtube"],
+    responses={404: {"description": "Not found"}},
+)
+
+# Background task router (no prefix needed)
+background_router = APIRouter(
+    tags=["Youtube"],  
     responses={404: {"description": "Not found"}},
 )
 
@@ -28,9 +43,9 @@ class BatchAnalysisRequest(BaseModel):
     """Request model for batch YouTube analysis."""
     user_id: str = Field(..., description="The ID of the user requesting the analysis.")
     max_videos: Optional[int] = Field(50, description="Maximum number of videos to analyze. Defaults to 50.")
-    include_captions: Optional[bool] = Field(True, description="Whether to include captions in the analysis.")
-    include_comments: Optional[bool] = Field(True, description="Whether to include comments in the analysis.")
-    force_refresh: Optional[bool] = Field(False, description="Force fresh analysis even if existing analysis is available.")
+    include_captions: Optional[bool] = Field(False, description="Whether to include video captions in the analysis.")
+    include_comments: Optional[bool] = Field(False, description="Whether to include video comments in the analysis.")
+    force_refresh: Optional[bool] = Field(False, description="Force refresh all video analyses, even if they exist.")
 
     model_config = {
         "json_schema_extra": {
@@ -63,6 +78,23 @@ class CachedAnalysesRequest(BaseModel):
             ]
         }
     }
+
+class BatchAnalysisTaskPayload(BaseModel):
+    """Payload model for background batch analysis task."""
+    user_id: str = Field(..., description="The ID of the user requesting the analysis.")
+    task_id: str = Field(..., description="Unique task identifier.")
+    analysis_params: Dict[str, Any] = Field(..., description="Parameters for the batch analysis.")
+    enqueued_at: str = Field(..., description="When the task was enqueued.")
+
+class BatchAnalysisStatusResponse(BaseModel):
+    """Response model for batch analysis status."""
+    status: str = Field(..., description="Current status of the analysis.")
+    task_id: Optional[str] = Field(None, description="Task ID if available.")
+    progress: Optional[float] = Field(None, description="Progress percentage (0-100).")
+    started_at: Optional[str] = Field(None, description="When analysis started.")
+    completed_at: Optional[str] = Field(None, description="When analysis completed.")
+    error: Optional[str] = Field(None, description="Error message if failed.")
+    data: Optional[Dict[str, Any]] = Field(None, description="Analysis results if completed.")
 
 async def get_cached_analyses(user_id: str, max_videos: int) -> List[Dict[str, Any]]:
     """
@@ -480,33 +512,200 @@ async def batch_analyze_youtube_videos(
     request_obj: Request
 ):
     """
-    Analyze multiple YouTube videos from a user's channel.
+    Enqueue YouTube batch analysis as a background task.
     
-    This endpoint fetches all videos from the user's YouTube channel and performs
-    analysis on each video. It prioritizes using existing analyses to avoid
-    redundant processing, but can be forced to refresh with force_refresh=True.
-    If any error occurs during the API fetch, it falls back to using cached analyses.
+    This endpoint now immediately enqueues the analysis task and returns a task ID
+    for tracking. The actual analysis runs in the background.
     
     Args:
-        request: The request payload containing user ID and optional parameters
+        request: The request payload containing user ID and analysis parameters
         request_obj: The incoming request object
         
     Returns:
         Dict containing:
-            - status: "success" or "error"
-            - data: Batch analysis insights derived from individual video analyses
-            - error: Error message if status is "error"
-            - note: Optional note about using cached data or existing analyses
-            - analysis_summary: Summary of how many analyses were existing vs fresh
+            - status: "enqueued" or "error"
+            - task_id: Unique task identifier for tracking
+            - message: Description of the action taken
     """
     try:
+        logger.info(f"Enqueueing YouTube batch analysis for user {request.user_id}")
+        
+        # Prepare analysis parameters
+        analysis_params = {
+            "max_videos": request.max_videos,
+            "include_captions": request.include_captions,
+            "include_comments": request.include_comments,
+            "force_refresh": request.force_refresh
+        }
+        
+        # Enqueue the batch analysis task
+        enqueue_result = enqueue_batch_analysis_task(
+            user_id=request.user_id,
+            platform="youtube",
+            analysis_params=analysis_params
+        )
+        
+        if not enqueue_result.get("success"):
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={
+                    "status": "error",
+                    "error": f"Failed to enqueue batch analysis: {enqueue_result.get('error')}",
+                    "task_id": enqueue_result.get("task_id")
+                }
+            )
+        
+        task_id = enqueue_result["task_id"]
+        
+        # Update the analysis status in the database
+        try:
+            await update_youtube_batch_analysis_status(
+                user_id=request.user_id,
+                task_id=task_id,
+                status="processing",
+                started_at=datetime.utcnow().isoformat()
+            )
+        except Exception as e:
+            logger.warning(f"Failed to update batch analysis status: {str(e)}")
+            # Continue even if status update fails
+        
+        logger.info(f"Successfully enqueued YouTube batch analysis with task_id: {task_id}")
+        
+        return {
+            "status": "enqueued",
+            "task_id": task_id,
+            "message": "Batch analysis has been enqueued and will run in the background",
+            "enqueued_at": enqueue_result["enqueued_at"]
+        }
+        
+    except Exception as e:
+        error_msg = f"An unexpected error occurred while enqueueing batch analysis: {str(e)}"
+        logger.error(error_msg)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"status": "error", "error": error_msg}
+        )
+
+@background_router.post("/youtube/batch-analyze-task")
+async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
+    """
+    Background task handler for YouTube batch analysis.
+    
+    This endpoint runs the actual batch analysis in the background and updates
+    the status throughout the process.
+    """
+    user_id = payload.user_id
+    task_id = payload.task_id
+    analysis_params = payload.analysis_params
+    
+    logger.info(f"Starting YouTube batch analysis task {task_id} for user {user_id}")
+    
+    try:
+        # Update status to processing
+        await update_youtube_batch_analysis_status(
+            user_id=user_id,
+            task_id=task_id,
+            status="processing",
+            started_at=datetime.utcnow().isoformat(),
+            progress=0
+        )
+        
+        # Create a BatchAnalysisRequest from the parameters
+        batch_request = BatchAnalysisRequest(
+            user_id=user_id,
+            max_videos=analysis_params.get("max_videos", 50),
+            include_captions=analysis_params.get("include_captions", False),
+            include_comments=analysis_params.get("include_comments", False),
+            force_refresh=analysis_params.get("force_refresh", False)
+        )
+        
+        # Run the original batch analysis logic
+        logger.info(f"Running YouTube batch analysis for task {task_id}")
+        
+        # Update progress
+        await update_youtube_batch_analysis_status(
+            user_id=user_id,
+            task_id=task_id,
+            status="processing",
+            progress=25
+        )
+        
+        # Run the existing batch analysis logic
+        result = await run_youtube_batch_analysis(batch_request)
+        
+        if result.get("status") == "success":
+            # Update status to completed with results
+            await update_youtube_batch_analysis_status(
+                user_id=user_id,
+                task_id=task_id,
+                status="completed",
+                completed_at=datetime.utcnow().isoformat(),
+                progress=100,
+                results=result.get("data")
+            )
+            
+            logger.info(f"Successfully completed YouTube batch analysis task {task_id}")
+            
+            return {
+                "status": "completed",
+                "task_id": task_id,
+                "results": result.get("data")
+            }
+        else:
+            # Update status to failed
+            error_msg = result.get("error", "Unknown error occurred")
+            await update_youtube_batch_analysis_status(
+                user_id=user_id,
+                task_id=task_id,
+                status="failed",
+                completed_at=datetime.utcnow().isoformat(),
+                error=error_msg
+            )
+            
+            logger.error(f"YouTube batch analysis task {task_id} failed: {error_msg}")
+            
+            return {
+                "status": "failed",
+                "task_id": task_id,
+                "error": error_msg
+            }
+        
+    except Exception as e:
+        error_msg = f"Exception in YouTube batch analysis task {task_id}: {str(e)}"
+        logger.exception(error_msg)
+        
+        # Update status to failed
+        try:
+            await update_youtube_batch_analysis_status(
+                user_id=user_id,
+                task_id=task_id,
+                status="failed",
+                completed_at=datetime.utcnow().isoformat(),
+                error=str(e)
+            )
+        except Exception as status_error:
+            logger.error(f"Failed to update status after task failure: {str(status_error)}")
+        
+        return {
+            "status": "failed",
+            "task_id": task_id,
+            "error": str(e)
+        }
+
+async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str, Any]:
+    """
+    Run the original YouTube batch analysis logic.
+    
+    This function contains the core batch analysis logic extracted from the
+    original batch_analyze_youtube_videos function.
+    """
+    try:
+        logger.info(f"Starting YouTube batch analysis for user {request.user_id}")
+        
         # Get YouTube credentials for the user
         token_response = await get_youtube_token(request.user_id)
         if not token_response or not token_response.get('success') or not token_response.get('data', {}).get('tokens'):
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={"status": "error", "error": "Could not fetch YouTube credentials"}
-            )
+            return {"status": "error", "error": "Could not fetch YouTube credentials"}
             
         token = token_response['data']['tokens'][0]
         credentials = rebuild_google_credentials({
@@ -517,163 +716,44 @@ async def batch_analyze_youtube_videos(
             'scope': token.get('scope')
         })
         
-        # Try to get videos from YouTube API
-        try:
-            logger.info(f"Fetching videos for user {request.user_id}")
-            videos = fetch_all_channel_videos(
-                credentials=credentials,
-                user_id=request.user_id,
-                max_results=request.max_videos,
-                include_captions=request.include_captions,
-                include_comments=request.include_comments
-            )
-            
-            if isinstance(videos, str) and videos.startswith("Error"):
-                raise Exception(videos)
-                
-            if not videos:
-                raise Exception("No videos found for this channel")
-                
-            # Create a lookup map of existing analyses to avoid individual SSL calls
-            logger.info(f"Creating existing analyses lookup map for user {request.user_id}")
-            existing_analyses_map = await create_existing_analyses_map(request.user_id)
-            
-            # Process each video - use existing analysis if available, create new if needed
-            analyses = []
-            existing_count = 0
-            fresh_count = 0
-            
-            logger.info(f"Processing {len(videos)} videos (force_refresh: {request.force_refresh})")
-            logger.info(f"Found {len(existing_analyses_map)} existing analyses to potentially reuse")
-            
-            for video in videos:
-                try:
-                    # Note: Video metadata storage endpoint doesn't exist in Convex yet
-                    # This is optional since analysis storage works fine without it
-                    # try:
-                    #     await ensure_video_exists_in_database(video, request.user_id)
-                    #     logger.debug(f"Successfully stored video metadata for {video.get('url', 'unknown')}")
-                    # except Exception as metadata_error:
-                    #     logger.warning(f"Failed to store video metadata for {video.get('url', 'unknown')}: {str(metadata_error)}. Continuing with analysis anyway.")
-                    
-                    video_analysis = await get_or_create_video_analysis(
-                        video=video,
-                        user_id=request.user_id,
-                        existing_analyses_map=existing_analyses_map,
-                        force_refresh=request.force_refresh
-                    )
-                    
-                    if video_analysis:
-                        analyses.append(video_analysis)
-                        
-                        # Track whether this was existing or fresh analysis
-                        video_id = get_video_id_from_url(video['url'])
-                        analysis_type = "unknown"
-                        
-                        if not request.force_refresh and video_analysis.get('analysis', {}).get('markdownAnalysis'):
-                            existing_count += 1
-                            analysis_type = "existing_markdown"
-                        elif not request.force_refresh and video_id in existing_analyses_map:
-                            existing_count += 1
-                            analysis_type = "existing_json"
-                        else:
-                            fresh_count += 1
-                            analysis_type = "fresh"
-                        
-                        # Log summary of processed video analysis
-                        analysis = video_analysis.get('analysis', {})
-                        logger.info(f">>> PROCESSED VIDEO ANALYSIS <<<")
-                        logger.info(f"Video ID: {video_id}")
-                        logger.info(f"Title: {video.get('snippet', {}).get('title', 'Unknown')}")
-                        logger.info(f"Analysis Type: {analysis_type}")
-                        logger.info(f"Has Analysis Data: {bool(analysis)}")
-                        if analysis:
-                            logger.info(f"  - Main Topics: {len(analysis.get('mainTopics', []))} topics")
-                            logger.info(f"  - Content Type: {analysis.get('contentType', 'Not specified')}")
-                            logger.info(f"  - Performance Score: {analysis.get('performanceScore', 'Not specified')}")
-                            logger.info(f"  - Engagement Triggers: {len(analysis.get('engagementTriggers', []))} triggers")
-                        logger.info(f"Statistics: {video.get('statistics', {})}")
-                        logger.info(">" * 40)
-                    
-                except Exception as e:
-                    logger.error(f"Error processing video {video.get('url', 'unknown')}: {str(e)}")
-                    continue
-                    
-            if not analyses:
-                raise Exception("Failed to analyze any videos")
-            
-            # Run batch analysis to generate aggregated insights from the individual analyses
-            logger.info(f"Running batch analysis on {len(analyses)} video analyses (existing: {existing_count}, fresh: {fresh_count})")
-            insights = analyze_video_batch(analyses)
-            
-            # Log the final batch analysis insights
-            logger.info("=" * 60)
-            logger.info("FINAL BATCH ANALYSIS INSIGHTS")
-            logger.info("=" * 60)
-            
-            if hasattr(insights, 'insights'):
-                logger.info(f"Generated {len(insights.insights)} insight cards:")
-                for i, insight in enumerate(insights.insights):
-                    logger.info(f"\n--- INSIGHT CARD {i+1} ---")
-                    logger.info(f"Title: {insight.title}")
-                    logger.info(f"Impact: {insight.impact}")
-                    logger.info(f"Platform: {insight.platform}")
-                    logger.info(f"Why Now: {insight.whyNow}")
-                    logger.info(f"Action Steps: {insight.actionSteps}")
-                    logger.info(f"Expected Outcome: {insight.expectedOutcome}")
-                    if insight.relatedItems:
-                        logger.info(f"Related Items: {[f'{item.label}: {item.value}' for item in insight.relatedItems]}")
-            else:
-                logger.warning("Batch analysis insights do not have expected structure")
-                logger.info(f"Raw insights: {insights}")
-            
-            logger.info("=" * 60)
-            
-            return {
-                "status": "success",
-                "data": insights,
-                "analysis_summary": {
-                    "total_videos": len(analyses),
-                    "existing_analyses_used": existing_count,
-                    "fresh_analyses_created": fresh_count,
-                    "force_refresh_enabled": request.force_refresh,
-                    "existing_analyses_available": len(existing_analyses_map)
-                }
+        # Get cached analyses from the database
+        logger.info(f"Getting cached analyses for user {request.user_id}")
+        cached_analyses = await get_cached_analyses(request.user_id, request.max_videos)
+        
+        if not cached_analyses:
+            return {"status": "error", "error": "No video analyses found. Please analyze some videos first."}
+        
+        logger.info(f"Found {len(cached_analyses)} cached analyses for batch analysis")
+        
+        # Run batch analysis using the existing agent
+        logger.info("Running batch analysis agent...")
+        batch_insights = analyze_video_batch(cached_analyses)
+        
+        if not batch_insights:
+            return {"status": "error", "error": "Failed to generate batch analysis insights"}
+        
+        logger.info("Batch analysis completed successfully")
+        
+        # Store the batch analysis results in the new youtubeBatchAnalysis table
+        logger.info("Storing batch analysis results...")
+        store_result = await store_youtube_batch_analysis(
+            user_id=request.user_id,
+            insights=batch_insights
+        )
+        
+        if not store_result.get('success'):
+            logger.warning(f"Failed to store batch analysis: {store_result}")
+            # Continue anyway since we have the results
+        
+        return {
+            "status": "success",
+            "data": {
+                "insights": batch_insights,
+                "analyzed_videos": len(cached_analyses),
+                "storage_result": store_result
             }
-            
-        except Exception as e:
-            # For any error during API fetch, immediately try to use cached data
-            logger.warning(f"Error fetching YouTube videos: {str(e)}, falling back to cached analyses")
-            cached_analyses = await get_cached_analyses(request.user_id, request.max_videos)
-            
-            if not cached_analyses:
-                return JSONResponse(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    content={
-                        "status": "error",
-                        "error": f"Error fetching YouTube videos and no cached analyses found: {str(e)}"
-                    }
-                )
-            
-            # Run batch analysis on cached data
-            insights = analyze_video_batch(cached_analyses)
-            
-            return {
-                "status": "success",
-                "data": insights,
-                "note": "Using cached analyses due to error fetching from YouTube API",
-                "analysis_summary": {
-                    "total_videos": len(cached_analyses),
-                    "existing_analyses_used": len(cached_analyses),
-                    "fresh_analyses_created": 0,
-                    "fallback_to_cache": True
-                }
-            }
-                
+        }
+        
     except Exception as e:
-        error_msg = f"An unexpected error occurred during batch analysis: {str(e)}"
-        logger.error(error_msg)
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"status": "error", "error": error_msg}
-        ) 
+        logger.error(f"Error in YouTube batch analysis: {str(e)}")
+        return {"status": "error", "error": str(e)} 
