@@ -734,11 +734,24 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
         
         logger.info("Batch analysis completed successfully")
         
+        # Convert BatchAnalysisResponse object to dictionary for JSON serialization
+        if hasattr(batch_insights, 'model_dump'):
+            # Pydantic v2 method
+            insights_dict = batch_insights.model_dump()
+        elif hasattr(batch_insights, 'dict'):
+            # Pydantic v1 method
+            insights_dict = batch_insights.dict()
+        else:
+            # Fallback: try to convert to dict directly
+            insights_dict = dict(batch_insights) if batch_insights else {}
+        
+        logger.info(f"Converted batch insights to dict: {type(insights_dict)}")
+        
         # Store the batch analysis results in the new youtubeBatchAnalysis table
         logger.info("Storing batch analysis results...")
         store_result = await store_youtube_batch_analysis(
             user_id=request.user_id,
-            insights=batch_insights
+            insights=insights_dict
         )
         
         if not store_result.get('success'):
@@ -748,7 +761,7 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
         return {
             "status": "success",
             "data": {
-                "insights": batch_insights,
+                "insights": insights_dict,
                 "analyzed_videos": len(cached_analyses),
                 "storage_result": store_result
             }
