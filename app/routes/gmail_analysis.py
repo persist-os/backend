@@ -210,7 +210,7 @@ async def get_gmail_account_insights(request: GmailInsightsRequest):
                 gmail_account_id=request.gmail_account_id,
                 task_id=task_id,
                 status="processing",
-                started_at=datetime.now(datetime.UTC).isoformat()
+                started_at=datetime.utcnow().isoformat()
             )
         except Exception as e:
             logger.warning(f"Failed to update batch analysis status: {str(e)}")
@@ -309,7 +309,7 @@ async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             gmail_account_id=analysis_params["gmail_account_id"],
             task_id=task_id,
             status="processing",
-            started_at=datetime.now(datetime.UTC).isoformat(),
+            started_at=datetime.utcnow().isoformat(),
             progress=0
         )
         
@@ -346,7 +346,7 @@ async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 gmail_account_id=analysis_params["gmail_account_id"],
                 task_id=task_id,
                 status="completed",
-                completed_at=datetime.now(datetime.UTC).isoformat(),
+                completed_at=datetime.utcnow().isoformat(),
                 progress=100,
                 results=result.get("data")
             )
@@ -366,7 +366,7 @@ async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 gmail_account_id=analysis_params["gmail_account_id"],
                 task_id=task_id,
                 status="failed",
-                completed_at=datetime.now(datetime.UTC).isoformat(),
+                completed_at=datetime.utcnow().isoformat(),
                 error=error_msg
             )
             
@@ -389,7 +389,7 @@ async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 gmail_account_id=analysis_params["gmail_account_id"],
                 task_id=task_id,
                 status="failed",
-                completed_at=datetime.now(datetime.UTC).isoformat(),
+                completed_at=datetime.utcnow().isoformat(),
                 error=str(e)
             )
         except Exception as status_error:

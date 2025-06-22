@@ -368,7 +368,7 @@ async def batch_analyze_instagram_posts(request: BatchAnalysisRequest, request_o
                 instagram_account_id=request.instagram_account_id,
                 task_id=task_id,
                 status="processing",
-                started_at=datetime.now(datetime.UTC).isoformat()
+                started_at=datetime.utcnow().isoformat()
             )
             print(f"🔍 ENQUEUE_DEBUG: Initial status update successful")
         except Exception as e:
@@ -456,7 +456,7 @@ async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             instagram_account_id=analysis_params["instagram_account_id"],
             task_id=task_id,
             status="processing",
-            started_at=datetime.now(datetime.UTC).isoformat(),
+            started_at=datetime.utcnow().isoformat(),
             progress=0
         )
         print(f"🔍 TASK_DEBUG: Status update successful")
@@ -497,7 +497,7 @@ async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 instagram_account_id=analysis_params["instagram_account_id"],
                 task_id=task_id,
                 status="completed",
-                completed_at=datetime.now(datetime.UTC).isoformat(),
+                completed_at=datetime.utcnow().isoformat(),
                 progress=100,
                 results=result.get("data")
             )
@@ -511,7 +511,7 @@ async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 instagram_account_id=analysis_params["instagram_account_id"],
                 task_id=task_id,
                 status="failed",
-                completed_at=datetime.now(datetime.UTC).isoformat(),
+                completed_at=datetime.utcnow().isoformat(),
                 error=error_msg
             )
             print(f"🔍 TASK_DEBUG: === BACKGROUND TASK FAILED ===")
@@ -530,7 +530,7 @@ async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 instagram_account_id=analysis_params["instagram_account_id"],
                 task_id=task_id,
                 status="failed",
-                completed_at=datetime.now(datetime.UTC).isoformat(),
+                completed_at=datetime.utcnow().isoformat(),
                 error=str(e)
             )
             print(f"🔍 TASK_DEBUG: Status update to 'failed' successful")
@@ -552,7 +552,7 @@ async def reset_stuck_instagram_status(
             instagram_account_id=instagram_account_id,
             task_id="manual-reset",
             status="failed",
-            completed_at=datetime.now(datetime.UTC).isoformat(),
+            completed_at=datetime.utcnow().isoformat(),
             error="Status reset due to stuck processing state"
         )
         return {"status": "success", "message": "Instagram batch analysis status has been reset"}
