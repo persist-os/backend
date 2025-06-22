@@ -26,6 +26,12 @@ async def fetch_user_data(access_token: str) -> Dict[str, Any]:
         }
         
         user_data = await fetch_ig_data(endpoint, params, access_token)
+        
+        # Handle case where profile_picture_url might not be returned by Instagram
+        if isinstance(user_data, dict) and "profile_picture_url" not in user_data:
+            logger.info(f"profile_picture_url not returned by Instagram API for user {user_data.get('username', 'unknown')}")
+            # Don't add a default value - let it be missing and handled as optional by Convex
+        
         logger.info(f"Successfully fetched user data from Instagram API: {user_data}")
         return user_data
             
