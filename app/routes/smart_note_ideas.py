@@ -290,4 +290,4 @@ async def execute_smartnote_idea(request: Request) -> Dict[str, Any]:
         user_id=user_id
     )
     # The response here might be different, adapt as needed
-    return {"execution_result": str(result)} 
+    return {"execution_result": str(result)}

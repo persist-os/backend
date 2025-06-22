@@ -93,7 +93,7 @@ async def analyze_title_and_type(
         # Save to backend if noteId provided
         if body.noteId:
             updates = {
-                "title": title,
+            "title": title,
                 "type": note_type,
                 "titleGenerated": True,
                 "typeGenerated": True
