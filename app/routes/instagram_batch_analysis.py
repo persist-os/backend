@@ -295,15 +295,35 @@ async def create_existing_analyses_map(user_id: str) -> Dict[str, Dict]:
         # Fetch all posts with analyses for this user
         posts_response = await get_all_instagram_posts(user_id)
         
+        # Handle case where response is a string (error case)
+        if isinstance(posts_response, str):
+            logger.warning(f"Received string response instead of dict for user {user_id}: {posts_response}")
+            return {}
+        
+        # Handle normal dictionary response
+        if not isinstance(posts_response, dict):
+            logger.warning(f"Unexpected response type for user {user_id}: {type(posts_response)}")
+            return {}
+            
         if not posts_response.get("success"):
-            logger.warning(f"Failed to fetch posts for existing analyses map: {posts_response.get('error')}")
+            error_msg = posts_response.get("error", "Unknown error")
+            logger.warning(f"Failed to fetch posts for existing analyses map: {error_msg}")
             return {}
         
         posts_data = posts_response.get("data", [])
         
+        # Ensure posts_data is a list
+        if not isinstance(posts_data, list):
+            logger.warning(f"Expected list of posts but got {type(posts_data)} for user {user_id}")
+            return {}
+        
         # Create map of post_id -> analysis_data
         analyses_map = {}
         for post in posts_data:
+            if not isinstance(post, dict):
+                logger.warning(f"Skipping non-dict post for user {user_id}: {type(post)}")
+                continue
+                
             post_id = post.get("postId")
             if post_id and (post.get('analysis') or post.get('analysisMarkdown')):
                 analyses_map[post_id] = post
@@ -313,6 +333,7 @@ async def create_existing_analyses_map(user_id: str) -> Dict[str, Dict]:
         
     except Exception as e:
         logger.error(f"Error creating existing analyses map for user {user_id}: {str(e)}")
+        logger.error(f"Exception type: {type(e).__name__}, Details: {repr(e)}")
         return {}
 
 
@@ -625,9 +646,24 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest) -> Dict[st
                 # Run batch analysis on cached data
                 insights = analyze_post_batch(analyses=cached_analyses)
                 
+                # Convert BatchAnalysisResponse object to dictionary for JSON serialization
+                if hasattr(insights, 'model_dump'):
+                    insights_dict = insights.model_dump()
+                elif hasattr(insights, 'dict'):
+                    insights_dict = insights.dict()
+                else:
+                    insights_dict = dict(insights) if insights else {}
+                
+                # Store the batch analysis results
+                store_result = await store_instagram_batch_analysis(
+                    user_id=request.user_id,
+                    instagram_account_id=request.instagram_account_id,
+                    insights=insights_dict
+                )
+                
                 return {
                     "status": "success",
-                    "data": insights,
+                    "data": insights_dict,
                     "note": f"Using cached analyses to avoid unnecessary API calls. User has {cached_posts_count} posts, requested {requested_posts}.",
                     "analysis_summary": {
                         "total_posts": len(cached_analyses),
@@ -636,7 +672,8 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest) -> Dict[st
                         "fallback_to_cache": False,
                         "optimized_api_usage": True,
                         "cached_posts_available": cached_posts_count,
-                        "requested_posts": requested_posts
+                        "requested_posts": requested_posts,
+                        "storage_result": store_result
                     }
                 }
             else:
@@ -724,9 +761,34 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest) -> Dict[st
             
             logger.info(f"Successfully generated batch insights for user {request.user_id}")
             
+            # Convert BatchAnalysisResponse object to dictionary for JSON serialization
+            if hasattr(insights, 'model_dump'):
+                # Pydantic v2 method
+                insights_dict = insights.model_dump()
+            elif hasattr(insights, 'dict'):
+                # Pydantic v1 method
+                insights_dict = insights.dict()
+            else:
+                # Fallback: try to convert to dict directly
+                insights_dict = dict(insights) if insights else {}
+            
+            logger.info(f"Converted batch insights to dict: {type(insights_dict)}")
+            
+            # Store the batch analysis results in the new instagramBatchAnalysis table
+            logger.info("Storing Instagram batch analysis results...")
+            store_result = await store_instagram_batch_analysis(
+                user_id=request.user_id,
+                instagram_account_id=request.instagram_account_id,
+                insights=insights_dict
+            )
+            
+            if not store_result.get('success'):
+                logger.warning(f"Failed to store Instagram batch analysis: {store_result}")
+                # Continue anyway since we have the results
+            
             return {
                 "status": "success",
-                "data": insights,
+                "data": insights_dict,
                 "analysis_summary": {
                     "total_posts": len(analyses),
                     "existing_analyses_used": existing_count,
@@ -734,7 +796,8 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest) -> Dict[st
                     "force_refresh_enabled": request.force_refresh,
                     "existing_analyses_available": len(existing_analyses_map),
                     "requested_posts": requested_posts,
-                    "actual_posts_analyzed": len(analyses)
+                    "actual_posts_analyzed": len(analyses),
+                    "storage_result": store_result
                 }
             }
             
@@ -758,9 +821,24 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest) -> Dict[st
             # Run batch analysis on cached data
             insights = analyze_post_batch(analyses=cached_analyses)
             
+            # Convert BatchAnalysisResponse object to dictionary for JSON serialization
+            if hasattr(insights, 'model_dump'):
+                insights_dict = insights.model_dump()
+            elif hasattr(insights, 'dict'):
+                insights_dict = insights.dict()
+            else:
+                insights_dict = dict(insights) if insights else {}
+            
+            # Store the batch analysis results
+            store_result = await store_instagram_batch_analysis(
+                user_id=request.user_id,
+                instagram_account_id=request.instagram_account_id,
+                insights=insights_dict
+            )
+            
             return {
                 "status": "success",
-                "data": insights,
+                "data": insights_dict,
                 "note": "Using cached analyses due to error fetching from Instagram API",
                 "analysis_summary": {
                     "total_posts": len(cached_analyses),
@@ -769,7 +847,8 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest) -> Dict[st
                     "fallback_to_cache": True,
                     "cached_posts_available": cached_posts_count,
                     "requested_posts": requested_posts,
-                    "actual_posts_analyzed": len(cached_analyses)
+                    "actual_posts_analyzed": len(cached_analyses),
+                    "storage_result": store_result
                 }
             }
 
