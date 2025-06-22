@@ -19,7 +19,8 @@ from datetime import datetime
 from app.utility.task_enqueue import enqueue_batch_analysis_task
 from app.convex_toolkit.api.youtube_convex import (
     get_all_youtube_videos,
-    update_youtube_batch_analysis_status
+    update_youtube_batch_analysis_status,
+    store_youtube_batch_analysis
 )
 
 router = APIRouter(
@@ -715,12 +716,42 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
             'scope': token.get('scope')
         })
         
-        # ... [rest of original analysis logic would go here]
-        # For now, return a placeholder
+        # Get cached analyses from the database
+        logger.info(f"Getting cached analyses for user {request.user_id}")
+        cached_analyses = await get_cached_analyses(request.user_id, request.max_videos)
+        
+        if not cached_analyses:
+            return {"status": "error", "error": "No video analyses found. Please analyze some videos first."}
+        
+        logger.info(f"Found {len(cached_analyses)} cached analyses for batch analysis")
+        
+        # Run batch analysis using the existing agent
+        logger.info("Running batch analysis agent...")
+        batch_insights = analyze_video_batch(cached_analyses)
+        
+        if not batch_insights:
+            return {"status": "error", "error": "Failed to generate batch analysis insights"}
+        
+        logger.info("Batch analysis completed successfully")
+        
+        # Store the batch analysis results in the new youtubeBatchAnalysis table
+        logger.info("Storing batch analysis results...")
+        store_result = await store_youtube_batch_analysis(
+            user_id=request.user_id,
+            insights=batch_insights
+        )
+        
+        if not store_result.get('success'):
+            logger.warning(f"Failed to store batch analysis: {store_result}")
+            # Continue anyway since we have the results
         
         return {
             "status": "success",
-            "data": {"placeholder": "YouTube analysis results would go here"}
+            "data": {
+                "insights": batch_insights,
+                "analyzed_videos": len(cached_analyses),
+                "storage_result": store_result
+            }
         }
         
     except Exception as e:

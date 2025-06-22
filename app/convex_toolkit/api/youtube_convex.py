@@ -278,6 +278,59 @@ async def get_all_youtube_videos(user_id: str) -> Dict[str, Any]:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
 
+async def store_youtube_batch_analysis(
+    user_id: str,
+    insights: Dict[str, Any]
+) -> Dict[str, Any]:
+    """
+    Store YouTube batch analysis insights in Convex.
+    
+    Args:
+        user_id: User ID
+        insights: Batch analysis insights data from the agent
+        
+    Returns:
+        Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+
+    args = {
+        "userId": user_id,
+        "insights": insights,
+    }
+
+    try:
+        path = "/api/youtube/batch_analysis"
+        response = await call_convex_api(path, method="POST", args=args)
+        return response
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
+async def get_youtube_batch_analysis(
+    user_id: str
+) -> Dict[str, Any]:
+    """
+    Get YouTube batch analysis results for a user.
+    
+    Args:
+        user_id: User ID
+        
+    Returns:
+        Response containing the batch analysis data if successful
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+
+    try:
+        path = f"/api/youtube/batch_analysis?userId={user_id}"
+        response = await call_convex_api(path, method="GET", args=None)
+        return response
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
 async def update_youtube_batch_analysis_status(
     user_id: str,
     task_id: str,
