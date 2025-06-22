@@ -257,4 +257,37 @@ async def update_note(note_id: str, updates: Dict[str, Any], user_id: str) -> Di
         response = await call_convex_api(path, method="PATCH", args=request_body)
         return response
     except Exception as e:
-        return format_api_response(False, error=f"Error updating note: {str(e)}") 
+        return format_api_response(False, error=f"Error updating note: {str(e)}")
+
+async def create_note(note_data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Create a new note in Convex.
+    
+    Corresponds to: POST /api/notes/create
+    
+    Args:
+        note_data: Dictionary containing note data including userId, content, title, etc.
+    
+    Response: { success, note, noteId }
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+    
+    # Validate required fields
+    if not note_data.get("userId"):
+        return format_api_response(False, error="userId is required")
+    
+    if not note_data.get("content"):
+        return format_api_response(False, error="content is required")
+    
+    user_id = note_data.get("userId")
+    if not is_valid_convex_id(user_id, expected_length=20):
+        return format_api_response(False, error=f"Invalid user_id format: {user_id}")
+    
+    path = "api/notes/create"
+    
+    try:
+        response = await call_convex_api(path, method="POST", args=note_data)
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error creating note: {str(e)}") 
