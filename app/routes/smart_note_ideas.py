@@ -17,17 +17,34 @@ class SmartNoteIdeasRequest(BaseModel):
 router = APIRouter(prefix="/smart-note/ideas", tags=["Smart Notes"])
 
 def summarize_smartnote_analyses(analyses: List[Dict[str, Any]]) -> str:
+    if not analyses:
+        return "No previous analyses found."
+    
     summaries = []
     for a in analyses:
         topics = ', '.join(a.get("mainTopics", []))
         recommendations = ', '.join(a.get("recommendations", {}).get("immediate", []))
-        summaries.append(f"Topics: {topics}\nImmediate Recommendations: {recommendations}")
+        if topics or recommendations:
+            summaries.append(f"Topics: {topics}\nImmediate Recommendations: {recommendations}")
+    
+    if not summaries:
+        return "No detailed analysis content found."
+    
     return "\n\n".join(summaries)
 
 def summarize_notes(notes):
     if not notes:
         return "No raw notes found."
-    return "\n".join([f"- {n.get('content', '')}" for n in notes])
+    summaries = []
+    for n in notes:
+        content = n.get('content', '')
+        if content and content.strip():
+            summaries.append(f"- {content.strip()}")
+    
+    if not summaries:
+        return "No content found in notes."
+    
+    return "\n".join(summaries)
 
 def unwrap_convex_data(response, key=None):
     """Utility function to handle unwrapping potentially nested data in Convex responses."""
@@ -202,13 +219,46 @@ async def generate_hybrid_ideas(
         f"Previous analyses:\n{analyses_summary}\n\n"
     )
     
+    # Validate the context string has meaningful content
+    if (not notes_summary or 
+        notes_summary.strip() == "No raw notes found." or 
+        notes_summary.strip() == "No content found in notes."):
+        if (not analyses_summary or 
+            analyses_summary.strip() == "No previous analyses found." or
+            analyses_summary.strip() == "No detailed analysis content found."):
+            # If both notes and analyses are empty, provide a minimal context
+            base_context_string = (
+                f"Platform: {platform}\n"
+                f"Context: This user is just getting started and needs fresh content ideas for {platform}.\n"
+                f"Please provide {limit} creative, platform-specific content ideas.\n\n"
+            )
+    
     # The agent framework will handle adding user context.
     context_string = base_context_string
     
-    result = await idea_agent.arun(
-        input=context_string, 
-        user_id=user_id
-    )
+    print(f"[SMART-NOTE-IDEAS] Context string being sent to agent: {context_string[:200]}...")
+    
+    # Ensure context string is not empty
+    if not context_string or len(context_string.strip()) < 10:
+        raise HTTPException(status_code=400, detail="Unable to generate ideas: insufficient context data")
+    
+    try:
+        result = await idea_agent.arun(
+            input=context_string, 
+            user_id=user_id
+        )
+    except Exception as e:
+        print(f"[SMART-NOTE-IDEAS] Error calling Gemini agent: {str(e)}")
+        # Provide fallback ideas if Gemini fails
+        fallback_ideas = [
+            {"content": f"Create engaging {platform} content about your industry expertise"},
+            {"content": f"Share behind-the-scenes content on {platform}"},
+            {"content": f"Post tips and tricks relevant to your {platform} audience"},
+            {"content": f"Create educational content that helps your {platform} followers"},
+            {"content": f"Share your personal journey and insights on {platform}"}
+        ]
+        return {"ideas": fallback_ideas[:limit]}
+    
     ideas = extract_ideas_from_result(result)
     return {"ideas": ideas}
 

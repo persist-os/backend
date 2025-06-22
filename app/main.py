@@ -9,7 +9,7 @@ import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
 
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_batch_analysis, instagram_oauth_callback, instagram_delete, markdown, platform_metadata, prompt_playground, ambient_insights, content_hub
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_batch_analysis, instagram_oauth_callback, instagram_delete, markdown, platform_metadata, prompt_playground, ambient_insights, content_hub, images
 from app.routes import smart_note_ideas, onboarding
 
 from app.subscription import endpoints as subscription_endpoints
@@ -201,3 +201,6 @@ app.include_router(ambient_insights.router, prefix="/api/v1")
 
 # Content Hub
 app.include_router(content_hub.router, prefix="/api/v1")
+
+# Images (for image upload notifications from cloud function)
+app.include_router(images.router, tags=["Images"])
