@@ -1,12 +1,8 @@
-from fastapi import APIRouter, HTTPException, Body, Depends, Request, status
+from fastapi import APIRouter, HTTPException, Request, status
 from typing import List, Dict, Any
 from pydantic import BaseModel
 from app.convex_toolkit.api.smart_note_convex import get_notes_by_user, get_smart_note_analyses_by_user
 from app.agents.smart_notes.smart_notes_ideas.agent import idea_agent
-from app.agents.smart_notes.title_generator.agent import title_agent
-from app.agents.smart_notes.type_classifier.agent import type_classifier_agent
-from app.models.smart_note import TitleGenerationRequest, TitleGenerationResponse, TypeClassificationRequest, TypeClassificationResponse
-from app.convex_toolkit.api.smart_note_convex import get_note_by_id, update_note
 from app.agents.chat_engine.user_info_fetcher import get_user_info
 
 
@@ -294,114 +290,4 @@ async def execute_smartnote_idea(request: Request) -> Dict[str, Any]:
         user_id=user_id
     )
     # The response here might be different, adapt as needed
-    return {"execution_result": str(result)}
-
-@router.post("/generate-title", response_model=TitleGenerationResponse)
-async def generate_title_for_note(
-    request: Request,
-    body: TitleGenerationRequest = Body(...)
-):
-    """
-    Generate a title for a given note content.
-    """
-    user_id = getattr(request.state, "user_id", None)
-    if not user_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found.")
-    
-    # Use the correct field name from TitleGenerationRequest model
-    if not body.content:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="content is required.")
-        
-    try:
-        # Use the correct method - generate_title, not arun
-        platform = getattr(body, 'platform', 'general')
-        title = title_agent.generate_title(
-            context=body.content,
-            platform=platform
-        )
-        
-        return TitleGenerationResponse(
-            success=True,
-            title=title,
-            message="Title generated successfully",
-            titleGenerated=True
-        )
-        
-    except Exception as e:
-        print(f"Title generation error: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-
-@router.post("/classify-type", response_model=TypeClassificationResponse)
-async def classify_note_type(
-    request: Request,
-    body: TypeClassificationRequest = Body(...)
-):
-    """
-    Classify the type of a given note content.
-    """
-    user_id = getattr(request.state, "user_id", None)
-    if not user_id:
-        raise HTTPException(status_code=401, detail="Authentication failed")
-    
-    # Use the correct field name from TypeClassificationRequest model
-    content = body.content
-    note_id = body.noteId if hasattr(body, 'noteId') else None
-    platform = body.platform if hasattr(body, 'platform') else "general"
-    
-    # Validation
-    if not content or len(content.strip()) < 5:
-        return TypeClassificationResponse(
-            success=True,
-            type="idea_bank",
-            confidence=60,
-            reasoning="Content too short for reliable classification",
-            message="Defaulted to idea_bank for short content",
-            typeGenerated=False
-        )
-    
-    try:
-        # If note_id is provided, check existing classification
-        if note_id:
-            note = await get_note_by_id(note_id, user_id)
-            if note and note.get("typeGenerated", False):
-                # Type already classified - return existing type
-                return TypeClassificationResponse(
-                    success=True,
-                    type=note.get("type", "idea_bank"),
-                    confidence=100,
-                    reasoning="Type already classified",
-                    message="Type already classified",
-                    typeGenerated=True
-                )
-        
-        # Classify the note type
-        classification_result = type_classifier_agent.classify_type(content, platform)
-        
-        # Extract results
-        note_type = classification_result.get("type", "idea_bank")
-        confidence = classification_result.get("confidence", 60)
-        reasoning = classification_result.get("reasoning", "Classified using AI")
-        
-        # Update note if note_id provided and high confidence
-        if note_id and confidence >= 80:
-            await update_note(
-                note_id,
-                {
-                    "type": note_type,
-                    "typeGenerated": True
-                },
-                user_id
-            )
-
-        return TypeClassificationResponse(
-            success=True,
-            type=note_type,
-            confidence=confidence,
-            reasoning=reasoning,
-            message="Type classified successfully",
-            typeGenerated=True
-        )
-        
-    except Exception as e:
-        print(f"Type classification error: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)) 
+    return {"execution_result": str(result)} 

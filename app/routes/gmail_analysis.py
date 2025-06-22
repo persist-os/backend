@@ -10,12 +10,21 @@ from app.convex_toolkit.api.base import call_convex_api
 import logging
 import os
 import httpx
+import uuid
 from datetime import datetime
 from app.utility.util_functions import load_prompt
 from app.utility.google_credentials import get_credentials
+from app.utility.task_enqueue import enqueue_batch_analysis_task
 from app.config import CONVEX_HTTP_URL
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
+
+# Background task router (no prefix needed)
+background_router = APIRouter(
+    tags=["Gmail"],  
+    responses={404: {"description": "Not found"}},
+)
+
 logger = logging.getLogger(__name__)
 
 gmail_toolkit = GmailToolkit()
@@ -101,6 +110,23 @@ class GmailInsightsRequest(BaseModel):
     force_refresh: Optional[bool] = Field(False, description="Force refresh analysis.")
     analysis_depth: Optional[str] = Field("standard", description="Analysis depth: quick, standard, deep, comprehensive, all")
 
+class BatchAnalysisTaskPayload(BaseModel):
+    """Payload model for background batch analysis task."""
+    user_id: str = Field(..., description="The ID of the user requesting the analysis.")
+    task_id: str = Field(..., description="Unique task identifier.")
+    analysis_params: Dict[str, Any] = Field(..., description="Parameters for the batch analysis.")
+    enqueued_at: str = Field(..., description="When the task was enqueued.")
+
+class BatchAnalysisStatusResponse(BaseModel):
+    """Response model for batch analysis status."""
+    status: str = Field(..., description="Current status of the analysis.")
+    task_id: Optional[str] = Field(None, description="Task ID if available.")
+    progress: Optional[float] = Field(None, description="Progress percentage (0-100).")
+    started_at: Optional[str] = Field(None, description="When analysis started.")
+    completed_at: Optional[str] = Field(None, description="When analysis completed.")
+    error: Optional[str] = Field(None, description="Error message if failed.")
+    data: Optional[Dict[str, Any]] = Field(None, description="Analysis results if completed.")
+
 class InboxAnalysisRequest(BaseModel):
     """Request model for Gmail inbox analysis."""
     user_id: str = Field(..., description="The ID of the user whose inbox to analyze.")
@@ -140,9 +166,247 @@ class BatchSpamFlagResponse(BaseModel):
 @router.post("/account-insights", response_model=Dict[str, Any])
 async def get_gmail_account_insights(request: GmailInsightsRequest):
     """
-    Analyze a Gmail account and generate insights about email patterns,
-    response times, and communication efficiency.
-    Following the same pattern as Instagram account-insights.
+    Enqueue Gmail account analysis as a background task.
+    
+    This endpoint now immediately enqueues the analysis task and returns a task ID
+    for tracking. The actual analysis runs in the background.
+    """
+    try:
+        logger.info(f"Enqueueing Gmail account insights for user {request.user_id}, email {request.gmail_account_id}")
+        
+        # Prepare analysis parameters
+        analysis_params = {
+            "gmail_account_id": request.gmail_account_id,
+            "max_threads": request.max_threads,
+            "max_messages": request.max_messages,
+            "include_spam_analysis": request.include_spam_analysis,
+            "force_refresh": request.force_refresh,
+            "analysis_depth": request.analysis_depth
+        }
+        
+        # Enqueue the batch analysis task
+        enqueue_result = enqueue_batch_analysis_task(
+            user_id=request.user_id,
+            platform="gmail",
+            analysis_params=analysis_params
+        )
+        
+        if not enqueue_result.get("success"):
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "status": "error",
+                    "error": f"Failed to enqueue analysis: {enqueue_result.get('error')}",
+                    "task_id": enqueue_result.get("task_id")
+                }
+            )
+        
+        task_id = enqueue_result["task_id"]
+        
+        # Update the analysis status in the database
+        try:
+            await update_gmail_batch_analysis_status(
+                user_id=request.user_id,
+                gmail_account_id=request.gmail_account_id,
+                task_id=task_id,
+                status="processing",
+                started_at=datetime.utcnow().isoformat()
+            )
+        except Exception as e:
+            logger.warning(f"Failed to update batch analysis status: {str(e)}")
+            # Continue even if status update fails
+        
+        logger.info(f"Successfully enqueued Gmail analysis with task_id: {task_id}")
+        
+        return {
+            "status": "enqueued",
+            "task_id": task_id,
+            "message": "Gmail analysis has been enqueued and will run in the background",
+            "enqueued_at": enqueue_result["enqueued_at"]
+        }
+        
+    except Exception as e:
+        error_msg = f"An unexpected error occurred while enqueueing Gmail analysis: {str(e)}"
+        logger.error(error_msg)
+        return JSONResponse(
+            status_code=500,
+            content={"status": "error", "error": error_msg}
+        )
+
+@router.get("/batch-analyze-status/{user_id}/{gmail_account_id}", response_model=BatchAnalysisStatusResponse)
+async def get_gmail_batch_analysis_status(
+    user_id: str,
+    gmail_account_id: str
+):
+    """
+    Get the status of a Gmail batch analysis task.
+    
+    Args:
+        user_id: The ID of the user
+        gmail_account_id: The Gmail account ID (email)
+        
+    Returns:
+        BatchAnalysisStatusResponse with current status and results if completed
+    """
+    try:
+        # Get the batch analysis record
+        analysis_result = await get_gmail_batch_analysis_data(user_id, gmail_account_id)
+        
+        if not analysis_result or not analysis_result.get("success"):
+            return BatchAnalysisStatusResponse(
+                status="not_found",
+                error="No batch analysis found for this account"
+            )
+        
+        analysis_data = analysis_result.get("data")
+        if not analysis_data:
+            return BatchAnalysisStatusResponse(
+                status="not_found",
+                error="No analysis data available"
+            )
+        
+        # Extract status information
+        status_info = analysis_data.get("status", {})
+        insights = analysis_data.get("insights")
+        
+        response = BatchAnalysisStatusResponse(
+            status=status_info.get("status", "unknown"),
+            task_id=status_info.get("task_id"),
+            progress=status_info.get("progress"),
+            started_at=status_info.get("started_at"),
+            completed_at=status_info.get("completed_at"),
+            error=status_info.get("error"),
+            data=insights if insights else None
+        )
+        
+        return response
+        
+    except Exception as e:
+        logger.error(f"Error getting Gmail batch analysis status: {str(e)}")
+        return BatchAnalysisStatusResponse(
+            status="error",
+            error=f"Failed to get status: {str(e)}"
+        )
+
+@background_router.post("/gmail/batch-analyze-task")
+async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
+    """
+    Background task handler for Gmail batch analysis.
+    
+    This endpoint runs the actual batch analysis in the background and updates
+    the status throughout the process.
+    """
+    user_id = payload.user_id
+    task_id = payload.task_id
+    analysis_params = payload.analysis_params
+    
+    logger.info(f"Starting Gmail batch analysis task {task_id} for user {user_id}")
+    
+    try:
+        # Update status to processing
+        await update_gmail_batch_analysis_status(
+            user_id=user_id,
+            gmail_account_id=analysis_params["gmail_account_id"],
+            task_id=task_id,
+            status="processing",
+            started_at=datetime.utcnow().isoformat(),
+            progress=0
+        )
+        
+        # Create a GmailInsightsRequest from the parameters
+        insights_request = GmailInsightsRequest(
+            user_id=user_id,
+            gmail_account_id=analysis_params["gmail_account_id"],
+            max_threads=analysis_params.get("max_threads", 50),
+            max_messages=analysis_params.get("max_messages", 100),
+            include_spam_analysis=analysis_params.get("include_spam_analysis", True),
+            force_refresh=analysis_params.get("force_refresh", False),
+            analysis_depth=analysis_params.get("analysis_depth", "standard")
+        )
+        
+        # Run the original analysis logic
+        logger.info(f"Running Gmail analysis for task {task_id}")
+        
+        # Update progress
+        await update_gmail_batch_analysis_status(
+            user_id=user_id,
+            gmail_account_id=analysis_params["gmail_account_id"],
+            task_id=task_id,
+            status="processing",
+            progress=25
+        )
+        
+        # Run the existing analysis logic
+        result = await run_gmail_batch_analysis(insights_request)
+        
+        if result.get("status") == "success":
+            # Update status to completed with results
+            await update_gmail_batch_analysis_status(
+                user_id=user_id,
+                gmail_account_id=analysis_params["gmail_account_id"],
+                task_id=task_id,
+                status="completed",
+                completed_at=datetime.utcnow().isoformat(),
+                progress=100,
+                results=result.get("data")
+            )
+            
+            logger.info(f"Successfully completed Gmail analysis task {task_id}")
+            
+            return {
+                "status": "completed",
+                "task_id": task_id,
+                "results": result.get("data")
+            }
+        else:
+            # Update status to failed
+            error_msg = result.get("error", "Unknown error occurred")
+            await update_gmail_batch_analysis_status(
+                user_id=user_id,
+                gmail_account_id=analysis_params["gmail_account_id"],
+                task_id=task_id,
+                status="failed",
+                completed_at=datetime.utcnow().isoformat(),
+                error=error_msg
+            )
+            
+            logger.error(f"Gmail analysis task {task_id} failed: {error_msg}")
+            
+            return {
+                "status": "failed",
+                "task_id": task_id,
+                "error": error_msg
+            }
+        
+    except Exception as e:
+        error_msg = f"Exception in Gmail analysis task {task_id}: {str(e)}"
+        logger.exception(error_msg)
+        
+        # Update status to failed
+        try:
+            await update_gmail_batch_analysis_status(
+                user_id=user_id,
+                gmail_account_id=analysis_params["gmail_account_id"],
+                task_id=task_id,
+                status="failed",
+                completed_at=datetime.utcnow().isoformat(),
+                error=str(e)
+            )
+        except Exception as status_error:
+            logger.error(f"Failed to update status after task failure: {str(status_error)}")
+        
+        return {
+            "status": "failed",
+            "task_id": task_id,
+            "error": str(e)
+        }
+
+async def run_gmail_batch_analysis(request: GmailInsightsRequest) -> Dict[str, Any]:
+    """
+    Run the original Gmail batch analysis logic.
+    
+    This function contains the core analysis logic extracted from the
+    original get_gmail_account_insights function.
     """
     try:
         logger.info(f"🔍 Gmail insights request started - user: {request.user_id}, email: {request.gmail_account_id}")
@@ -186,15 +450,97 @@ async def get_gmail_account_insights(request: GmailInsightsRequest):
             }
         }
         
-    except HTTPException:
-        raise
     except Exception as e:
         error_msg = f"An unexpected error occurred during Gmail analysis: {str(e)}"
         logger.error(f"❌ Error generating Gmail insights: {error_msg}")
-        return JSONResponse(
-            status_code=500,
-            content={"status": "error", "error": error_msg}
+        return {"status": "error", "error": error_msg}
+
+async def update_gmail_batch_analysis_status(
+    user_id: str,
+    gmail_account_id: str,
+    task_id: str,
+    status: str,
+    started_at: Optional[str] = None,
+    completed_at: Optional[str] = None,
+    progress: Optional[float] = None,
+    error: Optional[str] = None,
+    results: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    """
+    Update the status of a Gmail batch analysis task.
+    
+    Args:
+        user_id: User ID
+        gmail_account_id: Gmail account ID (email)
+        task_id: Unique task identifier
+        status: Current status ('processing', 'completed', 'failed')
+        started_at: When the task started (ISO string)
+        completed_at: When the task completed (ISO string)
+        progress: Progress percentage (0-100)
+        error: Error message if failed
+        results: Analysis results if completed
+        
+    Returns:
+        Response from Convex
+    """
+    try:
+        # Prepare status update data
+        status_data = {
+            "status": status,
+            "task_id": task_id
+        }
+        
+        if started_at is not None:
+            status_data["started_at"] = started_at
+        if completed_at is not None:
+            status_data["completed_at"] = completed_at
+        if progress is not None:
+            status_data["progress"] = progress
+        if error is not None:
+            status_data["error"] = error
+
+        args = {
+            "userId": user_id,
+            "gmailAccountId": gmail_account_id,
+            "statusUpdate": status_data
+        }
+        
+        # If we have results, include them
+        if results is not None:
+            args["insights"] = results
+
+        response = await call_convex_api(
+            "/api/gmail/batch_analysis_status",
+            method="POST",
+            args=args
         )
+        
+        return response
+    except Exception as e:
+        logger.error(f"Error updating Gmail batch analysis status: {str(e)}")
+        return {"success": False, "error": str(e)}
+
+async def get_gmail_batch_analysis_data(user_id: str, gmail_account_id: str) -> Dict[str, Any]:
+    """
+    Get Gmail batch analysis data from Convex.
+    
+    Args:
+        user_id: User ID
+        gmail_account_id: Gmail account ID (email)
+        
+    Returns:
+        Response containing the analysis data
+    """
+    try:
+        response = await call_convex_api(
+            f"/api/gmail/batch_analysis?userId={user_id}&gmailAccountId={gmail_account_id}",
+            method="GET",
+            args=None
+        )
+        return response
+    except Exception as e:
+        logger.error(f"Error getting Gmail batch analysis data: {str(e)}")
+        return {"success": False, "error": str(e)}
 
 async def analyze_gmail_data(user_id: str, email: str, threads: list, max_threads: int = 50) -> list:
     """

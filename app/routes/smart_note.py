@@ -1,10 +1,14 @@
-from fastapi import APIRouter, HTTPException, Request, status, Depends
+from fastapi import APIRouter, HTTPException, Request, status, Depends, Body
 from typing import Dict, Any, Optional
 from pydantic import BaseModel, Field
 from app.agents.smart_notes.runner import run_smart_note_agent
-from app.agents.smart_notes.title_generator.agent import title_agent
-from app.models.smart_note import SmartNoteRequest
-from app.convex_toolkit.api.smart_note_convex import update_note
+from app.agents.smart_notes.title_type_analyzer.agent import title_type_analyzer
+from app.models.smart_note import (
+    SmartNoteRequest, 
+    TitleTypeAnalysisRequest,
+    TitleTypeAnalysisResponse
+)
+from app.convex_toolkit.api.smart_note_convex import update_note, get_note_by_id
 
 import logging
 logger = logging.getLogger("smart_note")
@@ -29,8 +33,6 @@ router = APIRouter(
     tags=["Smart Notes"],
     responses={404: {"description": "Not found"}},
 )
-
-from fastapi import Body
 
 def get_user_id(request: Request) -> str:
     user_id = getattr(request.state, "user_id", None)
@@ -58,71 +60,60 @@ async def analyze_content(request: Request, body: SmartNoteAnalyzeInput) -> Dict
     agent_result = await run_smart_note_agent(note, user_id)
     return agent_result
 
-@router.post("/generate-title")
-async def generate_note_title(
-    request: SmartNoteRequest,
-    user_id: str = Depends(get_user_id)  # Your auth dependency
+@router.post("/analyze-title-type", response_model=TitleTypeAnalysisResponse)
+async def analyze_title_and_type(
+    request: Request,
+    body: TitleTypeAnalysisRequest = Body(...)
 ):
     """
-    Generate a title for note content using AI.
+    🎯 UNIFIED ENDPOINT: Generate both title and type classification in one call.
+    Saves directly to backend - no frontend Convex calls needed.
     """
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state")
+    
+    # Validate content
+    if not body.content or len(body.content.strip()) < 5:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Content too short for analysis")
+    
     try:
-        if not request.content or len(request.content.strip()) < 10:
-            raise HTTPException(status_code=400, detail="Content too short for title generation")
-        
-        # Generate title using the agent
-        title = title_agent.generate_title(
-            content=request.content,
-            platform=request.platform or "general"
+        # Use unified agent to get both title and type
+        result = title_type_analyzer.analyze_content(
+            content=body.content,
+            platform=body.platform or "general"
         )
         
-        # Update the note if noteId is provided
-        if request.noteId:
-            await update_note(request.noteId, {"title": title}, user_id)
+        # Extract results
+        title = result.get("title", "Smart Note")
+        note_type = result.get("type", "idea_bank")
+        confidence = result.get("confidence", 60)
+        reasoning = result.get("reasoning", "AI analysis completed")
         
-        return {
-            "success": True,
-            "title": title,
-            "message": "Title generated successfully"
-        }
+        # Save to backend if noteId provided
+        if body.noteId:
+            updates = {
+                "title": title,
+                "type": note_type,
+                "titleGenerated": True,
+                "typeGenerated": True
+            }
+            
+            update_result = await update_note(body.noteId, updates, user_id)
+            if not update_result.get("success"):
+                logger.warning(f"Failed to save title/type to note {body.noteId}: {update_result.get('error')}")
         
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Title generation failed: {str(e)}")
-
-@router.post("/save-with-title")
-async def save_note_with_generated_title(
-    request: SmartNoteRequest,
-    user_id: str = Depends(get_user_id)
-):
-    """
-    Save a note and automatically generate title if needed.
-    """
-    try:
-        # Check if title generation is needed
-        needs_title = (
-            not request.title or 
-            request.title.strip() == "" or 
-            request.title == "Untitled Note"
+        return TitleTypeAnalysisResponse(
+            success=True,
+            title=title,
+            type=note_type,
+            confidence=confidence,
+            reasoning=reasoning,
+            message="Title and type generated successfully",
+            titleGenerated=True,
+            typeGenerated=True
         )
         
-        if needs_title and request.content and len(request.content.strip()) >= 10:
-            # Generate title
-            generated_title = title_agent.generate_title(
-                content=request.content,
-                platform=request.platform or "general"
-            )
-            request.title = generated_title
-        
-        # Save the note (integrate with your existing save logic)
-        note_id = await save_note_to_convex(request, user_id)
-        
-        return {
-            "success": True,
-            "noteId": note_id,
-            "title": request.title,
-            "titleGenerated": needs_title,
-            "message": "Note saved successfully"
-        }
-        
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Save failed: {str(e)}")
+        logger.error(f"Title/type analysis error: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))

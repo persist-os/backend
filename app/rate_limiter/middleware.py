@@ -206,10 +206,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/health",
             "/instagram/auth-url",
             "/instagram/full-profile-collect",
+            "/instagram/batch-analyze-task",  # Background task endpoint
             "/instagram/oauth/callback",
             "/youtube/oauth/callback",
             "/youtube/full-profile-collect",
+            "/youtube/batch-analyze-task",   # Background task endpoint
             "/gmail/full-profile-collect",
+            "/gmail/batch-analyze-task",     # Background task endpoint
             "/gmail/oauth/callback",
             "/api/v1/subscription",
             "/subscription",

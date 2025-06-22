@@ -12,6 +12,7 @@ import json
 # Import utility functions
 
 __all__ = [
+    # Core Smart Note Models
     'Demographics',
     'EngagementPatterns',
     'ContentPreferences',
@@ -25,10 +26,10 @@ __all__ = [
     'FinalReport',
     'SmartNotesResponse',
     'SmartNoteRequest',
-    'TitleGenerationRequest',
-    'TitleGenerationResponse',
-    'TypeClassificationRequest',
-    'TypeClassificationResponse'
+    
+    # Title & Type Analysis Models
+    'TitleTypeAnalysisRequest',
+    'TitleTypeAnalysisResponse'
 ]
 
 class JSONDataMixin:
@@ -725,26 +726,23 @@ class SmartNoteRequest(BaseModel):
         }
     }
 
-class TitleGenerationRequest(BaseModel):
+# =============================================================================
+# TITLE & TYPE ANALYSIS MODELS
+# =============================================================================
+
+class TitleTypeAnalysisRequest(BaseModel):
+    """Unified request for both title generation and type classification"""
     content: str = Field(..., description="Note content to analyze")
     platform: Optional[str] = Field("general", description="Platform context")
     noteId: Optional[str] = Field(None, description="Note ID to update")
 
-class TitleGenerationResponse(BaseModel):
+class TitleTypeAnalysisResponse(BaseModel):
+    """Unified response with both title and type"""
     success: bool
-    title: str
-    message: str
-    titleGenerated: Optional[bool] = Field(False, description="Whether title was AI-generated")
-
-class TypeClassificationRequest(BaseModel):
-    content: str = Field(..., description="Note content to analyze")
-    platform: Optional[str] = Field("general", description="Platform context")
-    noteId: Optional[str] = Field(None, description="Note ID to update")
-
-class TypeClassificationResponse(BaseModel):
-    success: bool
+    title: str = Field(..., description="Generated title")
     type: str = Field(..., description="Classified note type")
     confidence: int = Field(..., description="Confidence score (0-100)")
     reasoning: str = Field(..., description="Explanation for the classification")
     message: str
-    typeGenerated: Optional[bool] = Field(False, description="Whether type was AI-generated") 
+    titleGenerated: bool = Field(True, description="Whether title was AI-generated")
+    typeGenerated: bool = Field(True, description="Whether type was AI-generated") 

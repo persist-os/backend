@@ -1,0 +1,1 @@
+Smart Note Title & Type Analyzer - A unified AI agent that analyzes content creator notes to generate meaningful titles and classify content types. Combines title generation and type classification into a single efficient process, providing both concise, professional titles and accurate categorization with confidence scoring and reasoning. 
