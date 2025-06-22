@@ -79,12 +79,27 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
             print("🔍 BATCH_DEBUG: ERROR - No Instagram posts found in database")
             return {"status": "error", "error": "No Instagram posts found. Please refresh your posts first."}
         
+        # Ensure posts_data is a list to avoid slice errors
+        if not isinstance(posts_data, list):
+            print(f"🔍 BATCH_DEBUG: ERROR - posts_data is not a list: {type(posts_data)}")
+            return {"status": "error", "error": "Invalid posts data structure"}
+        
         print(f"🔍 BATCH_DEBUG: Found {len(posts_data)} total posts in database")
         
         # FIXED: Limit to max_posts but never exceed available posts
         requested_max = request.max_posts or 50
+        # Ensure we have valid integer values for slicing
+        if not isinstance(requested_max, int) or requested_max < 1:
+            requested_max = 50
+        
         actual_max_posts = min(requested_max, len(posts_data))
-        posts_to_process = posts_data[:actual_max_posts]
+        
+        # Safe slicing with explicit conversion to list if needed
+        try:
+            posts_to_process = list(posts_data[:actual_max_posts])
+        except (TypeError, ValueError) as e:
+            print(f"🔍 BATCH_DEBUG: ERROR - Failed to slice posts_data: {str(e)}")
+            return {"status": "error", "error": f"Failed to process posts data: {str(e)}"}
         
         print(f"🔍 BATCH_DEBUG: Requested max_posts: {requested_max}")
         print(f"🔍 BATCH_DEBUG: Available posts in DB: {len(posts_data)}")
@@ -99,7 +114,14 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
         skipped_count = 0
         
         for i, post in enumerate(posts_to_process):
-            print(f"🔍 BATCH_DEBUG: Processing post {i+1}/{len(posts_to_process)}: {post.get('postId')}")
+            # Ensure post is a dictionary
+            if not isinstance(post, dict):
+                print(f"🔍 BATCH_DEBUG: WARNING - Post {i+1} is not a dictionary, skipping")
+                skipped_count += 1
+                continue
+                
+            post_id = post.get('postId', f'unknown_post_{i}')
+            print(f"🔍 BATCH_DEBUG: Processing post {i+1}/{len(posts_to_process)}: {post_id}")
             
             # Update progress (individual post analysis uses 0-80%)
             if update_callback:
@@ -107,14 +129,19 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
                 print(f"🔍 BATCH_DEBUG: Updating progress to {progress}%")
                 await update_callback(progress)
             
-            logger.info(f"Processing post {i+1}/{len(posts_to_process)}: {post.get('postId')}")
+            logger.info(f"Processing post {i+1}/{len(posts_to_process)}: {post_id}")
             
             if post.get('analysis'):
-                print(f"🔍 BATCH_DEBUG: Post {post.get('postId')} already has analysis - using existing")
+                print(f"🔍 BATCH_DEBUG: Post {post_id} already has analysis - using existing")
                 # Post already has analysis - format and add to list
                 analysis_data = post.get('analysis', {})
+                if not isinstance(analysis_data, dict):
+                    print(f"🔍 BATCH_DEBUG: WARNING - Analysis data for post {post_id} is not a dictionary, skipping")
+                    skipped_count += 1
+                    continue
+                    
                 formatted_analysis = {
-                    "id": post.get("postId"),
+                    "id": post_id,
                     "data": post.get("data", {}),
                     "statistics": {
                         "likes": post.get("data", {}).get("like_count", 0),
@@ -133,40 +160,40 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
                 }
                 analyses_list.append(formatted_analysis)
                 existing_count += 1
-                print(f"🔍 BATCH_DEBUG: Successfully added existing analysis for post {post.get('postId')}")
+                print(f"🔍 BATCH_DEBUG: Successfully added existing analysis for post {post_id}")
             else:
-                print(f"🔍 BATCH_DEBUG: Post {post.get('postId')} needs new analysis - creating...")
+                print(f"🔍 BATCH_DEBUG: Post {post_id} needs new analysis - creating...")
                 # Post needs analysis - create it
                 post_data = post.get("data", {})
-                if not post_data:
-                    print(f"🔍 BATCH_DEBUG: WARNING - Post {post.get('postId')} has no data, skipping")
-                    logger.warning(f"Post {post.get('postId')} has no data, skipping")
+                if not post_data or not isinstance(post_data, dict):
+                    print(f"🔍 BATCH_DEBUG: WARNING - Post {post_id} has no valid data, skipping")
+                    logger.warning(f"Post {post_id} has no valid data, skipping")
                     skipped_count += 1
                     continue
                 
                 try:
-                    print(f"🔍 BATCH_DEBUG: Calling AI agent to analyze post {post.get('postId')}")
+                    print(f"🔍 BATCH_DEBUG: Calling AI agent to analyze post {post_id}")
                     from app.agents.instagram.instagram_post import analyze_instagram_post
                     analysis = await analyze_instagram_post(post_data=post_data, metrics={})
                     
                     if analysis:
-                        print(f"🔍 BATCH_DEBUG: AI analysis successful for post {post.get('postId')}, storing in Convex...")
+                        print(f"🔍 BATCH_DEBUG: AI analysis successful for post {post_id}, storing in Convex...")
                         # Store new analysis in Convex
                         try:
                             analysis_data = {
                                 "analysis": analysis.__dict__,
                                 "markdown": analysis.format_for_display()
                             }
-                            await store_instagram_post_analysis(request.user_id, post.get('postId'), analysis_data)
-                            print(f"🔍 BATCH_DEBUG: Successfully stored analysis for post {post.get('postId')}")
-                            logger.info(f"Stored analysis for post {post.get('postId')}")
+                            await store_instagram_post_analysis(request.user_id, post_id, analysis_data)
+                            print(f"🔍 BATCH_DEBUG: Successfully stored analysis for post {post_id}")
+                            logger.info(f"Stored analysis for post {post_id}")
                         except Exception as e:
-                            print(f"🔍 BATCH_DEBUG: WARNING - Failed to store analysis for post {post.get('postId')}: {str(e)}")
+                            print(f"🔍 BATCH_DEBUG: WARNING - Failed to store analysis for post {post_id}: {str(e)}")
                             logger.warning(f"Failed to store analysis: {str(e)}")
                         
                         # Format for batch processing
                         formatted_analysis = {
-                            "id": post.get("postId"),
+                            "id": post_id,
                             "data": post_data,
                             "statistics": {
                                 "likes": post_data.get("like_count", 0),
@@ -185,14 +212,14 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
                         }
                         analyses_list.append(formatted_analysis)
                         created_count += 1
-                        print(f"🔍 BATCH_DEBUG: Successfully created and added new analysis for post {post.get('postId')}")
+                        print(f"🔍 BATCH_DEBUG: Successfully created and added new analysis for post {post_id}")
                     else:
-                        print(f"🔍 BATCH_DEBUG: ERROR - AI analysis failed for post {post.get('postId')}")
-                        logger.warning(f"Failed to analyze post {post.get('postId')}")
+                        print(f"🔍 BATCH_DEBUG: ERROR - AI analysis failed for post {post_id}")
+                        logger.warning(f"Failed to analyze post {post_id}")
                         skipped_count += 1
                 except Exception as e:
-                    print(f"🔍 BATCH_DEBUG: ERROR - Exception analyzing post {post.get('postId')}: {str(e)}")
-                    logger.error(f"Error analyzing post {post.get('postId')}: {str(e)}")
+                    print(f"🔍 BATCH_DEBUG: ERROR - Exception analyzing post {post_id}: {str(e)}")
+                    logger.error(f"Error analyzing post {post_id}: {str(e)}")
                     skipped_count += 1
                     continue
         
@@ -215,39 +242,45 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
         # Step 3: Run batch analysis (final step)
         print("🔍 BATCH_DEBUG: Step 3 - Running batch analysis agent...")
         logger.info("Running batch analysis agent...")
-        insights = analyze_post_batch(analyses=analyses_list)
         
-        if not insights:
-            print("🔍 BATCH_DEBUG: ERROR - Batch analysis agent returned no insights")
-            return {"status": "error", "error": "Failed to generate batch insights"}
-        
-        print(f"🔍 BATCH_DEBUG: Batch analysis agent completed successfully")
-        print(f"🔍 BATCH_DEBUG: Insights type: {type(insights)}")
-        
-        # Convert to dict
-        if hasattr(insights, 'model_dump'):
-            insights_dict = insights.model_dump()
-            print("🔍 BATCH_DEBUG: Converted insights using model_dump()")
-        elif hasattr(insights, 'dict'):
-            insights_dict = insights.dict()
-            print("🔍 BATCH_DEBUG: Converted insights using dict()")
-        else:
-            insights_dict = dict(insights) if insights else {}
-            print("🔍 BATCH_DEBUG: Converted insights using dict() fallback")
-        
-        print(f"🔍 BATCH_DEBUG: Insights dict keys: {list(insights_dict.keys()) if insights_dict else 'No keys'}")
+        try:
+            # Ensure analyses_list is properly formatted before passing to agent
+            if not isinstance(analyses_list, list):
+                print(f"🔍 BATCH_DEBUG: ERROR - analyses_list is not a list: {type(analyses_list)}")
+                return {"status": "error", "error": "Invalid analyses list structure"}
+            
+            batch_insights = analyze_post_batch(analyses=analyses_list)
+            
+            if not batch_insights:
+                print("🔍 BATCH_DEBUG: ERROR - Batch analysis agent returned no insights")
+                return {"status": "error", "error": "Failed to generate batch insights"}
+            
+            print(f"🔍 BATCH_DEBUG: Batch analysis agent completed successfully")
+            print(f"🔍 BATCH_DEBUG: Insights type: {type(batch_insights)}")
+            
+            # Use the new format_insights_for_display function that returns direct array
+            from app.agents.instagram.batch_analysis import format_insights_for_display
+            insights_array = format_insights_for_display(batch_insights)
+            print(f"🔍 BATCH_DEBUG: Formatted insights array with {len(insights_array)} items")
+            
+        except Exception as e:
+            print(f"🔍 BATCH_DEBUG: ERROR - Exception in batch analysis agent: {str(e)}")
+            import traceback
+            print(f"🔍 BATCH_DEBUG: Full traceback: {traceback.format_exc()}")
+            return {"status": "error", "error": f"Batch analysis failed: {str(e)}"}
         
         # Update progress to 95%
         if update_callback:
             print("🔍 BATCH_DEBUG: Updating progress to 95%")
             await update_callback(95)
         
-        # Store results
+        # Store results (for database storage, wrap in dict)
         print("🔍 BATCH_DEBUG: Storing results in Convex...")
+        insights_for_storage = {"insights": insights_array}  # Wrap for storage consistency
         store_result = await store_instagram_batch_analysis(
             user_id=request.user_id,
             instagram_account_id=request.instagram_account_id,
-            insights=insights_dict
+            insights=insights_for_storage
         )
         print(f"🔍 BATCH_DEBUG: Store result: {store_result}")
         
@@ -257,7 +290,7 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
         return {
             "status": "success",
             "data": {
-                "insights": insights_dict,
+                "insights": insights_array,  # Direct array format (frontend standard)
                 "analyzed_posts": len(analyses_list),
                 "analysis_summary": {
                     "total_posts": len(analyses_list),
