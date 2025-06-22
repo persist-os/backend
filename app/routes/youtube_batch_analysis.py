@@ -110,23 +110,40 @@ async def get_cached_analyses(user_id: str, max_videos: int) -> List[Dict[str, A
         List of video analyses formatted for batch analysis
     """
     try:
+        print(f"🔍 YT_CACHE_DEBUG: === GETTING CACHED ANALYSES ===")
+        print(f"🔍 YT_CACHE_DEBUG: User ID: {user_id}")
+        print(f"🔍 YT_CACHE_DEBUG: Requested max_videos: {max_videos}")
+        
         # Call the correct Convex API endpoint for getting video analyses
+        print(f"🔍 YT_CACHE_DEBUG: Calling get_all_video_analyses...")
         analyses = await get_all_video_analyses(user_id)
         if not analyses:
+            print(f"🔍 YT_CACHE_DEBUG: No cached analyses found for user {user_id}")
             logger.warning(f"No cached analyses found for user {user_id}")
             return []
         
+        print(f"🔍 YT_CACHE_DEBUG: Found {len(analyses)} total cached analyses")
+        
         # Sort by most recent first (use publishedAt as fallback for timestamp)
+        print(f"🔍 YT_CACHE_DEBUG: Sorting analyses by publishedAt...")
         sorted_analyses = sorted(
             analyses,
             key=lambda x: x.get('publishedAt', ''),
             reverse=True
         )
+        print(f"🔍 YT_CACHE_DEBUG: Analyses sorted successfully")
+        
+        # FIXED: Limit to max_videos but never exceed available analyses
+        actual_max = min(max_videos, len(sorted_analyses))
+        analyses_to_format = sorted_analyses[:actual_max]
+        print(f"🔍 YT_CACHE_DEBUG: Will format {actual_max} analyses (requested: {max_videos}, available: {len(sorted_analyses)})")
         
         # Transform the analyses into the format expected by batch analysis
         formatted_analyses = []
-        for analysis in sorted_analyses[:max_videos]:
+        for i, analysis in enumerate(analyses_to_format):
             try:
+                print(f"🔍 YT_CACHE_DEBUG: Formatting analysis {i+1}/{len(analyses_to_format)}: {analysis.get('id', 'unknown')}")
+                
                 # The structure from Convex is:
                 # {
                 #   "id": "videoId", 
@@ -143,6 +160,10 @@ async def get_cached_analyses(user_id: str, max_videos: int) -> List[Dict[str, A
                 # Extract the analysis data from the cached structure
                 analysis_data = analysis.get('analysis', {})
                 ai_analysis = analysis_data.get('aiAnalysis', {})
+                
+                if not ai_analysis:
+                    print(f"🔍 YT_CACHE_DEBUG: WARNING - Video {analysis.get('id')} has no aiAnalysis data, skipping")
+                    continue
                 
                 formatted_analysis = {
                     "id": analysis.get("id"),  # Use top-level id field
@@ -165,14 +186,22 @@ async def get_cached_analyses(user_id: str, max_videos: int) -> List[Dict[str, A
                     }
                 }
                 formatted_analyses.append(formatted_analysis)
+                print(f"🔍 YT_CACHE_DEBUG: Successfully formatted analysis for video {analysis.get('id')}")
             except Exception as e:
+                print(f"🔍 YT_CACHE_DEBUG: ERROR formatting analysis for video {analysis.get('id', 'unknown')}: {str(e)}")
                 logger.error(f"Error formatting cached analysis for video {analysis.get('id', 'unknown')}: {str(e)}")
                 continue
         
+        print(f"🔍 YT_CACHE_DEBUG: Successfully formatted {len(formatted_analyses)} cached analyses")
+        print(f"🔍 YT_CACHE_DEBUG: === CACHED ANALYSES RETRIEVAL COMPLETE ===")
         logger.info(f"Successfully formatted {len(formatted_analyses)} cached analyses")
         return formatted_analyses
         
     except Exception as e:
+        print(f"🔍 YT_CACHE_DEBUG: CRITICAL ERROR getting cached analyses: {str(e)}")
+        print(f"🔍 YT_CACHE_DEBUG: Exception type: {type(e)}")
+        import traceback
+        print(f"🔍 YT_CACHE_DEBUG: Full traceback: {traceback.format_exc()}")
         logger.error(f"Error getting cached analyses: {str(e)}")
         return []
 
@@ -530,6 +559,10 @@ async def batch_analyze_youtube_videos(
             - message: Description of the action taken
     """
     try:
+        print(f"🔍 YT_ENQUEUE_DEBUG: === ENQUEUEING YOUTUBE BATCH ANALYSIS ===")
+        print(f"🔍 YT_ENQUEUE_DEBUG: User ID: {request.user_id}")
+        print(f"🔍 YT_ENQUEUE_DEBUG: Channel ID: {request.channel_id}")
+        print(f"🔍 YT_ENQUEUE_DEBUG: Max videos: {request.max_videos}")
         logger.info(f"Enqueueing YouTube batch analysis for user {request.user_id}")
         
         # Prepare analysis parameters
@@ -540,15 +573,19 @@ async def batch_analyze_youtube_videos(
             "include_comments": request.include_comments,
             "force_refresh": request.force_refresh
         }
+        print(f"🔍 YT_ENQUEUE_DEBUG: Analysis params: {analysis_params}")
         
         # Enqueue the batch analysis task
+        print(f"🔍 YT_ENQUEUE_DEBUG: Calling enqueue_batch_analysis_task...")
         enqueue_result = enqueue_batch_analysis_task(
             user_id=request.user_id,
             platform="youtube",
             analysis_params=analysis_params
         )
+        print(f"🔍 YT_ENQUEUE_DEBUG: Enqueue result: {enqueue_result}")
         
         if not enqueue_result.get("success"):
+            print(f"🔍 YT_ENQUEUE_DEBUG: ERROR - Failed to enqueue: {enqueue_result.get('error')}")
             return JSONResponse(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 content={
@@ -559,9 +596,11 @@ async def batch_analyze_youtube_videos(
             )
         
         task_id = enqueue_result["task_id"]
+        print(f"🔍 YT_ENQUEUE_DEBUG: Successfully enqueued with task_id: {task_id}")
         
         # Update the analysis status in the database
         try:
+            print(f"🔍 YT_ENQUEUE_DEBUG: Updating initial status to 'processing'...")
             await update_youtube_batch_analysis_status(
                 user_id=request.user_id,
                 channel_id=request.channel_id,
@@ -569,21 +608,30 @@ async def batch_analyze_youtube_videos(
                 status="processing",
                 started_at=datetime.utcnow().isoformat()
             )
+            print(f"🔍 YT_ENQUEUE_DEBUG: Initial status update successful")
         except Exception as e:
+            print(f"🔍 YT_ENQUEUE_DEBUG: WARNING - Failed to update initial status: {str(e)}")
             logger.warning(f"Failed to update batch analysis status: {str(e)}")
             # Continue even if status update fails
         
         logger.info(f"Successfully enqueued YouTube batch analysis with task_id: {task_id}")
         
-        return {
+        response_data = {
             "status": "enqueued",
             "task_id": task_id,
             "message": "Batch analysis has been enqueued and will run in the background",
             "enqueued_at": enqueue_result["enqueued_at"]
         }
+        print(f"🔍 YT_ENQUEUE_DEBUG: === ENQUEUE SUCCESSFUL - RETURNING RESPONSE ===")
+        print(f"🔍 YT_ENQUEUE_DEBUG: Response: {response_data}")
+        return response_data
         
     except Exception as e:
         error_msg = f"An unexpected error occurred while enqueueing batch analysis: {str(e)}"
+        print(f"🔍 YT_ENQUEUE_DEBUG: CRITICAL ERROR enqueueing batch analysis: {str(e)}")
+        print(f"🔍 YT_ENQUEUE_DEBUG: Exception type: {type(e)}")
+        import traceback
+        print(f"🔍 YT_ENQUEUE_DEBUG: Full traceback: {traceback.format_exc()}")
         logger.error(error_msg)
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -602,10 +650,15 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
     task_id = payload.task_id
     analysis_params = payload.analysis_params
     
+    print(f"🔍 YT_TASK_DEBUG: === YOUTUBE BACKGROUND TASK STARTED ===")
+    print(f"🔍 YT_TASK_DEBUG: Task ID: {task_id}")
+    print(f"🔍 YT_TASK_DEBUG: User ID: {user_id}")
+    print(f"🔍 YT_TASK_DEBUG: Analysis params: {analysis_params}")
     logger.info(f"Starting YouTube batch analysis task {task_id} for user {user_id}")
     
     try:
         # Update status to processing
+        print(f"🔍 YT_TASK_DEBUG: Updating status to 'processing' with progress 0%")
         await update_youtube_batch_analysis_status(
             user_id=user_id,
             channel_id=analysis_params.get("channel_id"),
@@ -614,8 +667,10 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             started_at=datetime.utcnow().isoformat(),
             progress=0
         )
+        print(f"🔍 YT_TASK_DEBUG: Status update successful")
         
         # Create a BatchAnalysisRequest from the parameters
+        print(f"🔍 YT_TASK_DEBUG: Creating BatchAnalysisRequest...")
         batch_request = BatchAnalysisRequest(
             user_id=user_id,
             channel_id=analysis_params.get("channel_id"),
@@ -624,11 +679,14 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             include_comments=analysis_params.get("include_comments", False),
             force_refresh=analysis_params.get("force_refresh", False)
         )
+        print(f"🔍 YT_TASK_DEBUG: BatchAnalysisRequest created successfully")
         
         # Run the original batch analysis logic
+        print(f"🔍 YT_TASK_DEBUG: Running YouTube batch analysis for task {task_id}")
         logger.info(f"Running YouTube batch analysis for task {task_id}")
         
         # Update progress
+        print(f"🔍 YT_TASK_DEBUG: Updating progress to 25%")
         await update_youtube_batch_analysis_status(
             user_id=user_id,
             channel_id=analysis_params.get("channel_id"),
@@ -636,11 +694,15 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             status="processing",
             progress=25
         )
+        print(f"🔍 YT_TASK_DEBUG: Progress update to 25% successful")
         
         # Run the existing batch analysis logic
+        print(f"🔍 YT_TASK_DEBUG: Calling run_youtube_batch_analysis...")
         result = await run_youtube_batch_analysis(batch_request)
+        print(f"🔍 YT_TASK_DEBUG: run_youtube_batch_analysis returned: {result.get('status')}")
         
         if result.get("status") == "success":
+            print(f"🔍 YT_TASK_DEBUG: Analysis successful! Updating status to 'completed'")
             # Update status to completed with results
             await update_youtube_batch_analysis_status(
                 user_id=user_id,
@@ -652,7 +714,9 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 results=result.get("data")
             )
             
+            print(f"🔍 YT_TASK_DEBUG: Successfully completed YouTube batch analysis task {task_id}")
             logger.info(f"Successfully completed YouTube batch analysis task {task_id}")
+            print(f"🔍 YT_TASK_DEBUG: === YOUTUBE BACKGROUND TASK COMPLETED SUCCESSFULLY ===")
             
             return {
                 "status": "completed",
@@ -662,6 +726,7 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
         else:
             # Update status to failed
             error_msg = result.get("error", "Unknown error occurred")
+            print(f"🔍 YT_TASK_DEBUG: Analysis failed with error: {error_msg}")
             await update_youtube_batch_analysis_status(
                 user_id=user_id,
                 channel_id=analysis_params.get("channel_id"),
@@ -671,7 +736,9 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 error=error_msg
             )
             
+            print(f"🔍 YT_TASK_DEBUG: YouTube batch analysis task {task_id} failed: {error_msg}")
             logger.error(f"YouTube batch analysis task {task_id} failed: {error_msg}")
+            print(f"🔍 YT_TASK_DEBUG: === YOUTUBE BACKGROUND TASK FAILED ===")
             
             return {
                 "status": "failed",
@@ -681,10 +748,15 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
         
     except Exception as e:
         error_msg = f"Exception in YouTube batch analysis task {task_id}: {str(e)}"
+        print(f"🔍 YT_TASK_DEBUG: CRITICAL EXCEPTION in background task: {str(e)}")
+        print(f"🔍 YT_TASK_DEBUG: Exception type: {type(e)}")
+        import traceback
+        print(f"🔍 YT_TASK_DEBUG: Full traceback: {traceback.format_exc()}")
         logger.exception(error_msg)
         
         # Update status to failed
         try:
+            print(f"🔍 YT_TASK_DEBUG: Attempting to update status to 'failed'")
             await update_youtube_batch_analysis_status(
                 user_id=user_id,
                 channel_id=analysis_params.get("channel_id"),
@@ -693,9 +765,12 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 completed_at=datetime.utcnow().isoformat(),
                 error=str(e)
             )
+            print(f"🔍 YT_TASK_DEBUG: Status update to 'failed' successful")
         except Exception as status_error:
+            print(f"🔍 YT_TASK_DEBUG: ERROR - Failed to update status to 'failed': {str(status_error)}")
             logger.error(f"Failed to update status after task failure: {str(status_error)}")
         
+        print(f"🔍 YT_TASK_DEBUG: === YOUTUBE BACKGROUND TASK FAILED WITH EXCEPTION ===")
         return {
             "status": "failed",
             "task_id": task_id,
@@ -710,11 +785,17 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
     original batch_analyze_youtube_videos function.
     """
     try:
+        print("🔍 YT_BATCH_DEBUG: === STARTING YOUTUBE BATCH ANALYSIS ===")
+        print(f"🔍 YT_BATCH_DEBUG: User ID: {request.user_id}")
+        print(f"🔍 YT_BATCH_DEBUG: Channel ID: {request.channel_id}")
+        print(f"🔍 YT_BATCH_DEBUG: Requested max_videos: {request.max_videos}")
         logger.info(f"Starting YouTube batch analysis for user {request.user_id}")
         
         # Get YouTube credentials for the user
+        print("🔍 YT_BATCH_DEBUG: Step 1 - Getting YouTube credentials...")
         token_response = await get_youtube_token(request.user_id)
         if not token_response or not token_response.get('success') or not token_response.get('data', {}).get('tokens'):
+            print("🔍 YT_BATCH_DEBUG: ERROR - Could not fetch YouTube credentials")
             return {"status": "error", "error": "Could not fetch YouTube credentials"}
             
         token = token_response['data']['tokens'][0]
@@ -725,59 +806,96 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
             'token_type': token.get('tokenType', 'Bearer'),
             'scope': token.get('scope')
         })
+        print("🔍 YT_BATCH_DEBUG: YouTube credentials obtained successfully")
         
         # Get cached analyses from the database
+        print("🔍 YT_BATCH_DEBUG: Step 2 - Getting cached analyses from database...")
         logger.info(f"Getting cached analyses for user {request.user_id}")
         cached_analyses = await get_cached_analyses(request.user_id, request.max_videos)
         
         if not cached_analyses:
+            print("🔍 YT_BATCH_DEBUG: ERROR - No cached video analyses found")
             return {"status": "error", "error": "No video analyses found. Please analyze some videos first."}
         
-        logger.info(f"Found {len(cached_analyses)} cached analyses for batch analysis")
+        print(f"🔍 YT_BATCH_DEBUG: Found {len(cached_analyses)} total cached analyses")
+        
+        # FIXED: Limit to max_videos but never exceed available analyses
+        requested_max = request.max_videos or 50
+        actual_max_videos = min(requested_max, len(cached_analyses))
+        analyses_to_process = cached_analyses[:actual_max_videos]
+        
+        print(f"🔍 YT_BATCH_DEBUG: Requested max_videos: {requested_max}")
+        print(f"🔍 YT_BATCH_DEBUG: Available analyses in DB: {len(cached_analyses)}")
+        print(f"🔍 YT_BATCH_DEBUG: Actual analyses to process: {actual_max_videos}")
+        logger.info(f"Found {len(cached_analyses)} cached analyses for batch analysis (processing {actual_max_videos})")
         
         # Run batch analysis using the existing agent
+        print("🔍 YT_BATCH_DEBUG: Step 3 - Running batch analysis agent...")
         logger.info("Running batch analysis agent...")
-        batch_insights = analyze_video_batch(cached_analyses)
+        batch_insights = analyze_video_batch(analyses_to_process)
         
         if not batch_insights:
+            print("🔍 YT_BATCH_DEBUG: ERROR - Batch analysis agent returned no insights")
             return {"status": "error", "error": "Failed to generate batch analysis insights"}
         
+        print(f"🔍 YT_BATCH_DEBUG: Batch analysis agent completed successfully")
+        print(f"🔍 YT_BATCH_DEBUG: Insights type: {type(batch_insights)}")
         logger.info("Batch analysis completed successfully")
         
         # Convert BatchAnalysisResponse object to dictionary for JSON serialization
         if hasattr(batch_insights, 'model_dump'):
             # Pydantic v2 method
             insights_dict = batch_insights.model_dump()
+            print("🔍 YT_BATCH_DEBUG: Converted insights using model_dump()")
         elif hasattr(batch_insights, 'dict'):
             # Pydantic v1 method
             insights_dict = batch_insights.dict()
+            print("🔍 YT_BATCH_DEBUG: Converted insights using dict()")
         else:
             # Fallback: try to convert to dict directly
             insights_dict = dict(batch_insights) if batch_insights else {}
+            print("🔍 YT_BATCH_DEBUG: Converted insights using dict() fallback")
         
+        print(f"🔍 YT_BATCH_DEBUG: Insights dict keys: {list(insights_dict.keys()) if insights_dict else 'No keys'}")
         logger.info(f"Converted batch insights to dict: {type(insights_dict)}")
         
         # Store the batch analysis results in the new youtubeBatchAnalysis table
+        print("🔍 YT_BATCH_DEBUG: Step 4 - Storing batch analysis results...")
         logger.info("Storing batch analysis results...")
         store_result = await store_youtube_batch_analysis(
             user_id=request.user_id,
             channel_id=request.channel_id,
             insights=insights_dict
         )
+        print(f"🔍 YT_BATCH_DEBUG: Store result: {store_result}")
         
         if not store_result.get('success'):
+            print(f"🔍 YT_BATCH_DEBUG: WARNING - Failed to store batch analysis: {store_result}")
             logger.warning(f"Failed to store batch analysis: {store_result}")
             # Continue anyway since we have the results
+        else:
+            print("🔍 YT_BATCH_DEBUG: Batch analysis results stored successfully")
+        
+        print("🔍 YT_BATCH_DEBUG: === YOUTUBE BATCH ANALYSIS COMPLETED SUCCESSFULLY ===")
         
         return {
             "status": "success",
             "data": {
                 "insights": insights_dict,
-                "analyzed_videos": len(cached_analyses),
-                "storage_result": store_result
+                "analyzed_videos": len(analyses_to_process),
+                "analysis_summary": {
+                    "total_cached_analyses_available": len(cached_analyses),
+                    "requested_max_videos": requested_max,
+                    "actual_videos_analyzed": len(analyses_to_process),
+                    "storage_result": store_result
+                }
             }
         }
         
     except Exception as e:
+        print(f"🔍 YT_BATCH_DEBUG: CRITICAL ERROR in YouTube batch analysis: {str(e)}")
+        print(f"🔍 YT_BATCH_DEBUG: Exception type: {type(e)}")
+        import traceback
+        print(f"🔍 YT_BATCH_DEBUG: Full traceback: {traceback.format_exc()}")
         logger.error(f"Error in YouTube batch analysis: {str(e)}")
         return {"status": "error", "error": str(e)} 
