@@ -892,7 +892,7 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
         
         # Create standardized response using universal format
         print("🔍 YT_BATCH_DEBUG: Step 4 - Creating standardized response...")
-        task_id = f"youtube-batch-{request.user_id}-{int(datetime.now(datetime.UTC).timestamp())}"
+        task_id = f"youtube-batch-{request.user_id}-{int(datetime.utcnow().timestamp())}"
         standardized_response = create_batch_analysis_response(
             platform="youtube",
             insights_array=insights_array,
