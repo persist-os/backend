@@ -1,33 +1,18 @@
 from fastapi import APIRouter, HTTPException, Body, Depends, Request, status
-from typing import List, Dict, Any, Optional
-from pydantic import BaseModel, Field
+from typing import List, Dict, Any
+from pydantic import BaseModel
 from app.convex_toolkit.api.smart_note_convex import get_notes_by_user, get_smart_note_analyses_by_user
 from app.agents.smart_notes.smart_notes_ideas.agent import idea_agent
 from app.agents.smart_notes.title_generator.agent import title_agent
 from app.agents.smart_notes.type_classifier.agent import type_classifier_agent
 from app.models.smart_note import TitleGenerationRequest, TitleGenerationResponse, TypeClassificationRequest, TypeClassificationResponse
-from app.convex_toolkit.api.smart_note_convex import get_note_by_id, update_note, create_note
+from app.convex_toolkit.api.smart_note_convex import get_note_by_id, update_note
 from app.agents.chat_engine.user_info_fetcher import get_user_info
 
 
 class SmartNoteIdeasRequest(BaseModel):
     platform: str
     limit: int = 5
-
-class SaveWithTitleRequest(BaseModel):
-    content: str = Field(..., description="Note content")
-    platform: Optional[str] = Field("general", description="Platform context")
-    type: str = Field("idea_bank", description="Initial note type")
-    titleGenerated: Optional[bool] = Field(False, description="Whether title was already generated")
-
-class SaveWithTitleResponse(BaseModel):
-    success: bool
-    noteId: Optional[str] = None
-    title: Optional[str] = None
-    type: str
-    titleGenerated: bool = False
-    typeGenerated: bool = False
-    message: str
 
 router = APIRouter(prefix="/smart-note/ideas", tags=["Smart Notes"])
 
@@ -369,129 +354,4 @@ async def classify_note_type(
         
     except Exception as e:
         print(f"Type classification error: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-
-@router.post("/save-with-title", response_model=SaveWithTitleResponse)
-async def save_note_with_automatic_title_and_type(
-    request: Request,
-    body: SaveWithTitleRequest = Body(...)
-):
-    """
-    Save a note and automatically generate title and classify type if needed.
-    
-    This endpoint combines note saving with AI-powered title generation and type classification:
-    - If titleGenerated is False and content is substantial, generates a title
-    - If type is 'idea_bank' and content is substantial, classifies the type
-    - Saves the note with the generated title and classified type
-    """
-    user_id = getattr(request.state, "user_id", None)
-    if not user_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found.")
-    
-    if not body.content or len(body.content.strip()) < 1:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Content is required.")
-    
-    try:
-        content = body.content.strip()
-        platform = body.platform or "general"
-        current_type = body.type or "idea_bank"
-        title_generated = body.titleGenerated or False
-        
-        # Initialize response values
-        final_title = "Untitled Note"
-        final_type = current_type
-        type_generated = False
-        
-        # 1. Generate title if needed
-        should_generate_title = (
-            not title_generated and 
-            len(content) >= 10
-        )
-        
-        if should_generate_title:
-            try:
-                title = title_agent.generate_title(
-                    context=content,
-                    platform=platform
-                )
-                if title and title.strip() and len(title.strip()) >= 3:
-                    final_title = title.strip()
-                    title_generated = True
-                else:
-                    # Fallback title
-                    final_title = content[:50] + "..." if len(content) > 50 else content
-            except Exception as e:
-                print(f"Title generation failed: {e}")
-                # Fallback title
-                final_title = content[:50] + "..." if len(content) > 50 else content
-        
-        # 2. Classify type if needed
-        should_classify_type = (
-            len(content) >= 10 and 
-            current_type == "idea_bank"  # Only classify if using default type
-        )
-        
-        if should_classify_type:
-            try:
-                classification_result = type_classifier_agent.classify_type(content, platform)
-                
-                classified_type = classification_result.get("type", "idea_bank")
-                confidence = classification_result.get("confidence", 60)
-                
-                # Only use classification if high confidence and not default type
-                if confidence >= 70 and classified_type != "idea_bank":
-                    final_type = classified_type
-                    type_generated = True
-                    
-            except Exception as e:
-                print(f"Type classification failed: {e}")
-                # Keep default type
-        
-        # 3. Create the note with generated title and type
-        note_payload = {
-            "userId": user_id,
-            "content": content,
-            "title": final_title,
-            "type": final_type,
-            "platform": platform,
-            "titleGenerated": title_generated,
-            "typeGenerated": type_generated,
-            "tags": [],
-            "important": False,
-            "references": []
-        }
-        
-        note_response = await create_note(note_payload)
-        
-        if not note_response.get("success"):
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to create note: {note_response.get('message', 'Unknown error')}"
-            )
-        
-        # Extract note ID from response
-        note_id = (
-            note_response.get("data", {}).get("note", {}).get("_id") or
-            note_response.get("note", {}).get("_id") or
-            note_response.get("data", {}).get("_id") or
-            note_response.get("noteId")
-        )
-        
-        return SaveWithTitleResponse(
-            success=True,
-            noteId=note_id,
-            title=final_title,
-            type=final_type,
-            titleGenerated=title_generated,
-            typeGenerated=type_generated,
-            message="Note saved successfully with AI enhancements"
-        )
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        print(f"Save with title error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to save note: {str(e)}"
-        ) 
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)) 
