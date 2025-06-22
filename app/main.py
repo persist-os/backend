@@ -169,6 +169,7 @@ app.include_router(markdown.router, prefix="/api/v1", tags=["Markdown"])
 app.include_router(instagram.router, prefix="/api/v1/instagram", tags=["Instagram"])  # All API endpoints
 app.include_router(instagram_batch_analysis.router, prefix="/api/v1", tags=["Instagram"])  # Batch analysis - restored separate file
 app.include_router(instagram.background_router)  # Background tasks - no prefix (/instagram/full-profile-collect)
+app.include_router(instagram_batch_analysis.background_router)  # Batch analysis background tasks
 app.include_router(instagram_oauth_callback.router)  # Auth endpoints - no prefix (/instagram/oauth/callback)
 app.include_router(instagram_delete.router)  # Webhook endpoints - no prefix (/instagram/delete, /instagram/deauthorize)
 
@@ -176,12 +177,14 @@ app.include_router(instagram_delete.router)  # Webhook endpoints - no prefix (/i
 app.include_router(youtube.router)
 app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_batch_analysis.router, prefix="/api/v1", tags=["Youtube"])
+app.include_router(youtube_batch_analysis.background_router)  # YouTube batch analysis background tasks
 app.include_router(youtube_channel_insights.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_oauth_callback.router)
 
 # Social media - Gmail
 app.include_router(gmail.router)
 app.include_router(gmail_analysis.router, prefix="/api/v1", tags=["Gmail"])
+app.include_router(gmail_analysis.background_router)  # Gmail batch analysis background tasks
 app.include_router(gmail_oauth_callback.router)
 
 # API

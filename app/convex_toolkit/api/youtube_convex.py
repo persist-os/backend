@@ -1,7 +1,7 @@
 import os
 import json
 import time
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from app.config import CONVEX_HTTP_URL
 from .base import format_api_response, call_convex_api
 import aiohttp
@@ -219,6 +219,121 @@ async def get_youtube_video_details(
     path = f"api/users/{user_id}/youtube/videos/{video_id}"
     try:
         response = await call_convex_api(path, method="GET")
+        return response
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
+async def store_youtube_video_analysis(
+    user_id: str,
+    video_id: str,
+    analysis_data: Dict[str, Any]
+) -> Dict[str, Any]:
+    """
+    Store YouTube video analysis data to Convex.
+    
+    Args:
+        user_id: The user's ID in our system
+        video_id: The YouTube video ID
+        analysis_data: The analysis data to store
+        
+    Returns:
+        Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+
+    args = {
+        "userId": user_id,
+        "videoId": video_id,
+        "analysisData": analysis_data,
+    }
+
+    try:
+        path = f"api/youtube/video_analysis"
+        response = await call_convex_api(path, method="POST", args=args)
+        return response
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
+async def get_all_youtube_videos(user_id: str) -> Dict[str, Any]:
+    """
+    Get all YouTube videos for a user from Convex.
+    
+    Args:
+        user_id: The user's ID in our system
+        
+    Returns:
+        Response containing the videos data
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+
+    try:
+        path = f"api/users/{user_id}/youtube/videos"
+        response = await call_convex_api(path, method="GET", args=None)
+        return response
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
+async def update_youtube_batch_analysis_status(
+    user_id: str,
+    task_id: str,
+    status: str,
+    started_at: Optional[str] = None,
+    completed_at: Optional[str] = None,
+    progress: Optional[float] = None,
+    error: Optional[str] = None,
+    results: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    """
+    Update the status of a YouTube batch analysis task.
+    
+    Args:
+        user_id: User ID
+        task_id: Unique task identifier
+        status: Current status ('processing', 'completed', 'failed')
+        started_at: When the task started (ISO string)
+        completed_at: When the task completed (ISO string)
+        progress: Progress percentage (0-100)
+        error: Error message if failed
+        results: Analysis results if completed
+        
+    Returns:
+        Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+
+    # Prepare status update data
+    status_data = {
+        "status": status,
+        "task_id": task_id
+    }
+    
+    if started_at is not None:
+        status_data["started_at"] = started_at
+    if completed_at is not None:
+        status_data["completed_at"] = completed_at
+    if progress is not None:
+        status_data["progress"] = progress
+    if error is not None:
+        status_data["error"] = error
+
+    args = {
+        "userId": user_id,
+        "statusUpdate": status_data
+    }
+    
+    # If we have results, include them
+    if results is not None:
+        args["insights"] = results
+
+    try:
+        path = "/api/youtube/batch_analysis_status"
+        response = await call_convex_api(path, method="POST", args=args)
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"

@@ -2,6 +2,8 @@ from google.cloud import tasks_v2
 import os
 import json
 import logging
+import uuid
+from datetime import datetime
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 
 logger = logging.getLogger(__name__)
@@ -90,3 +92,131 @@ def enqueue_task(user_id: str, platform: str, token_data: dict = None):
     except Exception as e:
         logger.exception(f"[enqueue_task] Exception occurred: {str(e)}")
         raise
+
+def enqueue_batch_analysis_task(
+    user_id: str, 
+    platform: str, 
+    analysis_params: dict
+) -> dict:
+    """
+    Enqueue a batch analysis task for a specific platform.
+    
+    Args:
+        user_id: User ID requesting the analysis
+        platform: Platform to analyze ('instagram', 'youtube', 'gmail')
+        analysis_params: Parameters for the batch analysis (max_posts, etc.)
+        
+    Returns:
+        dict: Contains task_id and enqueue status
+    """
+    logger.info(f"[enqueue_batch_analysis_task] Called with user_id={user_id}, platform={platform}")
+    
+    try:
+        client = tasks_v2.CloudTasksClient()
+        
+        # Generate unique task ID for tracking
+        task_id = f"{platform}-batch-{user_id}-{uuid.uuid4().hex[:8]}"
+        
+        project = GOOGLE_PROJECT_ID
+        location = GOOGLE_LOCATION
+        queue = f"{platform}-batch-analysis-queue"
+    
+        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
+        
+        # For Cloud Tasks with OIDC, we must use HTTPS
+        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
+            url = f"https://backend.hicontent.co/{platform}/batch-analyze-task"
+        else:  # Local development
+            url = f"{backend_url}/{platform}/batch-analyze-task"
+
+        logger.info(f"[enqueue_batch_analysis_task] Using queue={queue}, url={url}")
+
+        payload = {
+            "user_id": user_id,
+            "task_id": task_id,
+            "analysis_params": analysis_params,
+            "enqueued_at": datetime.utcnow().isoformat()
+        }
+        
+        payload_json = json.dumps(payload)
+        logger.info(f"[enqueue_batch_analysis_task] Payload: {payload_json}")
+
+        if not os.environ.get('K_SERVICE'):  # Local development
+            # For local development, don't use OIDC
+            task = {
+                "http_request": {
+                    "http_method": tasks_v2.HttpMethod.POST,
+                    "url": url,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": payload_json.encode()
+                },
+                "name": client.task_path(project, location, queue, task_id)
+            }
+            parent = client.queue_path(project, location, queue)
+            logger.info(f"[enqueue_batch_analysis_task] Full parent path: {parent}")
+            response = client.create_task(parent=parent, task=task)
+            logger.info(f"[enqueue_batch_analysis_task] Cloud Tasks response: {response!r}")
+            
+            return {
+                "success": True,
+                "task_id": task_id,
+                "task_name": response.name,
+                "enqueued_at": payload["enqueued_at"]
+            }
+
+        # Use the Cloud Run service account for OIDC token
+        import requests
+        _cached_service_account_email = None
+        def get_cloud_run_service_account_email():
+            nonlocal _cached_service_account_email
+            if _cached_service_account_email is None:
+                try:
+                    # Try to get from metadata server (Cloud Run)
+                    url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
+                    headers = {"Metadata-Flavor": "Google"}
+                    response = requests.get(url, headers=headers, timeout=2)
+                    response.raise_for_status()
+                    _cached_service_account_email = response.text
+                except Exception as e:
+                    # If metadata server is not available (local development), use environment variable
+                    logger.info("Not running in Cloud Run, using GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable")
+                    _cached_service_account_email = os.environ.get('GOOGLE_SERVICE_ACCOUNT_EMAIL')
+                    if not _cached_service_account_email:
+                        raise ValueError("GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable must be set for local development")
+            return _cached_service_account_email
+        
+        service_account_email = get_cloud_run_service_account_email()
+        logger.info(f"[enqueue_batch_analysis_task] Using Cloud Run service account email: {service_account_email}")
+
+        task = {
+            "http_request": {
+                "http_method": tasks_v2.HttpMethod.POST,
+                "url": url,
+                "headers": {"Content-Type": "application/json"},
+                "body": payload_json.encode(),
+                "oidc_token": {
+                    "service_account_email": service_account_email
+                }
+            },
+            "name": client.task_path(project, location, queue, task_id)
+        }
+
+        parent = client.queue_path(project, location, queue)
+        logger.info(f"[enqueue_batch_analysis_task] Full parent path: {parent}")
+        response = client.create_task(parent=parent, task=task)
+        logger.info(f"[enqueue_batch_analysis_task] Cloud Tasks response: {response!r}")
+        
+        return {
+            "success": True,
+            "task_id": task_id,
+            "task_name": response.name,
+            "enqueued_at": payload["enqueued_at"]
+        }
+        
+    except Exception as e:
+        logger.exception(f"[enqueue_batch_analysis_task] Exception occurred: {str(e)}")
+        return {
+            "success": False,
+            "error": str(e),
+            "task_id": task_id if 'task_id' in locals() else None
+        }

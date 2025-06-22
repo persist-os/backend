@@ -815,30 +815,104 @@ async def get_instagram_batch_analysis(
     instagram_account_id: str
 ) -> Dict[str, Any]:
     """
-    Get Instagram batch analysis insights from Convex.
+    Get Instagram batch analysis results for a user and account.
     
     Args:
         user_id: Convex user ID
         instagram_account_id: Instagram account ID
         
     Returns:
-        Response containing the batch analysis insights if successful
+        Response containing the batch analysis data if successful
     """
     if not CONVEX_HTTP_URL:
         return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     try:
         response = await call_convex_api(
-            f"api/instagram/batch_analysis",
+            f"/api/instagram/batch_analysis?userId={user_id}&instagramAccountId={instagram_account_id}",
             method="GET",
-            args={
-                "userId": user_id,
-                "instagramAccountId": instagram_account_id
-            }
+            args=None
         )
+        
         if response.get("success"):
-            return {"success": True, "data": response.get("data", {})}
-        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
+            return {"success": True, "data": response.get("data")}
+        else:
+            error_msg = response.get("error", "Unknown error from Convex")
+            logger.error("Error from Convex: %s", error_msg)
+            return {"success": False, "error": {"message": error_msg, "user_id": user_id}}
     except Exception as e:
         logger.error(f"Error fetching Instagram batch analysis for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
+async def update_instagram_batch_analysis_status(
+    user_id: str,
+    instagram_account_id: str,
+    task_id: str,
+    status: str,
+    started_at: Optional[str] = None,
+    completed_at: Optional[str] = None,
+    progress: Optional[float] = None,
+    error: Optional[str] = None,
+    results: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    """
+    Update the status of an Instagram batch analysis task.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        task_id: Unique task identifier
+        status: Current status ('processing', 'completed', 'failed')
+        started_at: When the task started (ISO string)
+        completed_at: When the task completed (ISO string)
+        progress: Progress percentage (0-100)
+        error: Error message if failed
+        results: Analysis results if completed
+        
+    Returns:
+        Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    # Prepare status update data
+    status_data = {
+        "status": status,
+        "task_id": task_id
+    }
+    
+    if started_at is not None:
+        status_data["started_at"] = started_at
+    if completed_at is not None:
+        status_data["completed_at"] = completed_at
+    if progress is not None:
+        status_data["progress"] = progress
+    if error is not None:
+        status_data["error"] = error
+
+    args = {
+        "userId": user_id,
+        "instagramAccountId": instagram_account_id,
+        "statusUpdate": status_data
+    }
+    
+    # If we have results, include them
+    if results is not None:
+        args["insights"] = results
+
+    try:
+        response = await call_convex_api(
+            "/api/instagram/batch_analysis_status",
+            method="POST",
+            args=args
+        )
+        
+        if response.get("success"):
+            return {"success": True, "data": response.get("data")}
+        else:
+            error_msg = response.get("error", "Unknown error from Convex")
+            logger.error("Error updating Instagram batch analysis status: %s", error_msg)
+            return {"success": False, "error": {"message": error_msg, "user_id": user_id}}
+    except Exception as e:
+        logger.error(f"Error updating Instagram batch analysis status for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id}}
