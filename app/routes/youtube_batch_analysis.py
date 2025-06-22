@@ -843,29 +843,49 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
         logger.info("Batch analysis completed successfully")
         
         # Convert BatchAnalysisResponse object to dictionary for JSON serialization
-        if hasattr(batch_insights, 'model_dump'):
-            # Pydantic v2 method
-            insights_dict = batch_insights.model_dump()
-            print("🔍 YT_BATCH_DEBUG: Converted insights using model_dump()")
-        elif hasattr(batch_insights, 'dict'):
-            # Pydantic v1 method
-            insights_dict = batch_insights.dict()
-            print("🔍 YT_BATCH_DEBUG: Converted insights using dict()")
-        else:
-            # Fallback: try to convert to dict directly
-            insights_dict = dict(batch_insights) if batch_insights else {}
-            print("🔍 YT_BATCH_DEBUG: Converted insights using dict() fallback")
+        insights_dict = {}
+        try:
+            if hasattr(batch_insights, 'model_dump'):
+                # Pydantic v2 method
+                insights_dict = batch_insights.model_dump()
+                print("🔍 YT_BATCH_DEBUG: Converted insights using model_dump()")
+            elif hasattr(batch_insights, 'dict'):
+                # Pydantic v1 method
+                insights_dict = batch_insights.dict()
+                print("🔍 YT_BATCH_DEBUG: Converted insights using dict()")
+            elif isinstance(batch_insights, dict):
+                insights_dict = batch_insights
+                print("🔍 YT_BATCH_DEBUG: Insights already a dictionary")
+            else:
+                # Fallback: try to convert to dict directly
+                insights_dict = dict(batch_insights) if batch_insights else {}
+                print("🔍 YT_BATCH_DEBUG: Converted insights using dict() fallback")
+        except Exception as e:
+            print(f"🔍 YT_BATCH_DEBUG: ERROR - Failed to convert insights to dict: {str(e)}")
+            return {"status": "error", "error": f"Failed to process insights: {str(e)}"}
+        
+        # Ensure insights_dict has the expected structure for frontend
+        if not isinstance(insights_dict, dict):
+            print(f"🔍 YT_BATCH_DEBUG: ERROR - insights_dict is not a dictionary: {type(insights_dict)}")
+            return {"status": "error", "error": "Invalid insights dictionary structure"}
+        
+        # Use the new format_insights_for_display function that returns direct array
+        from app.agents.youtube.batch_analysis import format_insights_for_display
+        insights_array = format_insights_for_display(batch_insights)
+        print(f"🔍 YT_BATCH_DEBUG: Formatted insights array with {len(insights_array)} items")
         
         print(f"🔍 YT_BATCH_DEBUG: Insights dict keys: {list(insights_dict.keys()) if insights_dict else 'No keys'}")
+        print(f"🔍 YT_BATCH_DEBUG: Final insights array length: {len(insights_array)}")
         logger.info(f"Converted batch insights to dict: {type(insights_dict)}")
         
         # Store the batch analysis results in the new youtubeBatchAnalysis table
         print("🔍 YT_BATCH_DEBUG: Step 4 - Storing batch analysis results...")
         logger.info("Storing batch analysis results...")
+        insights_for_storage = {"insights": insights_array}  # Wrap for storage consistency
         store_result = await store_youtube_batch_analysis(
             user_id=request.user_id,
             channel_id=request.channel_id,
-            insights=insights_dict
+            insights=insights_for_storage
         )
         print(f"🔍 YT_BATCH_DEBUG: Store result: {store_result}")
         
@@ -881,7 +901,7 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
         return {
             "status": "success",
             "data": {
-                "insights": insights_dict,
+                "insights": insights_array,  # Direct array format (frontend standard)
                 "analyzed_videos": len(analyses_to_process),
                 "analysis_summary": {
                     "total_cached_analyses_available": len(cached_analyses),
