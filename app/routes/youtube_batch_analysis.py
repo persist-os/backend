@@ -42,6 +42,7 @@ logger.setLevel(logging.INFO)
 class BatchAnalysisRequest(BaseModel):
     """Request model for batch YouTube analysis."""
     user_id: str = Field(..., description="The ID of the user requesting the analysis.")
+    channel_id: str = Field(..., description="The YouTube channel ID to analyze.")
     max_videos: Optional[int] = Field(50, description="Maximum number of videos to analyze. Defaults to 50.")
     include_captions: Optional[bool] = Field(False, description="Whether to include video captions in the analysis.")
     include_comments: Optional[bool] = Field(False, description="Whether to include video comments in the analysis.")
@@ -52,6 +53,7 @@ class BatchAnalysisRequest(BaseModel):
             "examples": [
                 {
                     "user_id": "user123",
+                    "channel_id": "channel123",
                     "max_videos": 10,
                     "include_captions": True,
                     "include_comments": True,
@@ -532,6 +534,7 @@ async def batch_analyze_youtube_videos(
         
         # Prepare analysis parameters
         analysis_params = {
+            "channel_id": request.channel_id,
             "max_videos": request.max_videos,
             "include_captions": request.include_captions,
             "include_comments": request.include_comments,
@@ -561,6 +564,7 @@ async def batch_analyze_youtube_videos(
         try:
             await update_youtube_batch_analysis_status(
                 user_id=request.user_id,
+                channel_id=request.channel_id,
                 task_id=task_id,
                 status="processing",
                 started_at=datetime.utcnow().isoformat()
@@ -604,6 +608,7 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
         # Update status to processing
         await update_youtube_batch_analysis_status(
             user_id=user_id,
+            channel_id=analysis_params.get("channel_id"),
             task_id=task_id,
             status="processing",
             started_at=datetime.utcnow().isoformat(),
@@ -613,6 +618,7 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
         # Create a BatchAnalysisRequest from the parameters
         batch_request = BatchAnalysisRequest(
             user_id=user_id,
+            channel_id=analysis_params.get("channel_id"),
             max_videos=analysis_params.get("max_videos", 50),
             include_captions=analysis_params.get("include_captions", False),
             include_comments=analysis_params.get("include_comments", False),
@@ -625,6 +631,7 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
         # Update progress
         await update_youtube_batch_analysis_status(
             user_id=user_id,
+            channel_id=analysis_params.get("channel_id"),
             task_id=task_id,
             status="processing",
             progress=25
@@ -637,6 +644,7 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             # Update status to completed with results
             await update_youtube_batch_analysis_status(
                 user_id=user_id,
+                channel_id=analysis_params.get("channel_id"),
                 task_id=task_id,
                 status="completed",
                 completed_at=datetime.utcnow().isoformat(),
@@ -656,6 +664,7 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             error_msg = result.get("error", "Unknown error occurred")
             await update_youtube_batch_analysis_status(
                 user_id=user_id,
+                channel_id=analysis_params.get("channel_id"),
                 task_id=task_id,
                 status="failed",
                 completed_at=datetime.utcnow().isoformat(),
@@ -678,6 +687,7 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
         try:
             await update_youtube_batch_analysis_status(
                 user_id=user_id,
+                channel_id=analysis_params.get("channel_id"),
                 task_id=task_id,
                 status="failed",
                 completed_at=datetime.utcnow().isoformat(),
@@ -751,6 +761,7 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
         logger.info("Storing batch analysis results...")
         store_result = await store_youtube_batch_analysis(
             user_id=request.user_id,
+            channel_id=request.channel_id,
             insights=insights_dict
         )
         

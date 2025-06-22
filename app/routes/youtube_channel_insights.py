@@ -91,9 +91,11 @@ async def get_channel_insights(
         # Create a batch analysis request with the same parameters
         batch_request = BatchAnalysisRequest(
             user_id=request.user_id,
+            channel_id=request.channel_id,
             max_videos=request.max_videos,
             include_captions=request.include_captions,
-            include_comments=request.include_comments
+            include_comments=request.include_comments,
+            force_refresh=request.force_refresh
         )
         
         # Use the existing batch analysis logic

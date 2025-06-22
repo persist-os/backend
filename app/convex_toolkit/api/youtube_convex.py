@@ -280,6 +280,7 @@ async def get_all_youtube_videos(user_id: str) -> Dict[str, Any]:
 
 async def store_youtube_batch_analysis(
     user_id: str,
+    channel_id: str,
     insights: Dict[str, Any]
 ) -> Dict[str, Any]:
     """
@@ -287,6 +288,7 @@ async def store_youtube_batch_analysis(
     
     Args:
         user_id: User ID
+        channel_id: YouTube channel ID
         insights: Batch analysis insights data from the agent
         
     Returns:
@@ -297,25 +299,28 @@ async def store_youtube_batch_analysis(
 
     args = {
         "userId": user_id,
+        "channelId": channel_id,
         "insights": insights,
     }
 
     try:
-        path = "/api/youtube/batch_analysis"
-        response = await call_convex_api(path, method="POST", args=args)
+        response = await call_convex_api("/api/youtube/batch_analysis", method="POST", args=args)
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
+        logger.error(error_msg)
         return format_api_response(False, error=error_msg)
 
 async def get_youtube_batch_analysis(
-    user_id: str
+    user_id: str,
+    channel_id: str
 ) -> Dict[str, Any]:
     """
-    Get YouTube batch analysis results for a user.
+    Get YouTube batch analysis results for a user and channel.
     
     Args:
         user_id: User ID
+        channel_id: YouTube channel ID
         
     Returns:
         Response containing the batch analysis data if successful
@@ -324,15 +329,17 @@ async def get_youtube_batch_analysis(
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
     try:
-        path = f"/api/youtube/batch_analysis?userId={user_id}"
+        path = f"/api/youtube/batch_analysis?userId={user_id}&channelId={channel_id}"
         response = await call_convex_api(path, method="GET", args=None)
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
+        logger.error(error_msg)
         return format_api_response(False, error=error_msg)
 
 async def update_youtube_batch_analysis_status(
     user_id: str,
+    channel_id: str,
     task_id: str,
     status: str,
     started_at: Optional[str] = None,
@@ -346,6 +353,7 @@ async def update_youtube_batch_analysis_status(
     
     Args:
         user_id: User ID
+        channel_id: YouTube channel ID
         task_id: Unique task identifier
         status: Current status ('processing', 'completed', 'failed')
         started_at: When the task started (ISO string)
@@ -360,34 +368,35 @@ async def update_youtube_batch_analysis_status(
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
-    # Prepare status update data
-    status_data = {
-        "status": status,
-        "task_id": task_id
-    }
-    
-    if started_at is not None:
-        status_data["started_at"] = started_at
-    if completed_at is not None:
-        status_data["completed_at"] = completed_at
-    if progress is not None:
-        status_data["progress"] = progress
-    if error is not None:
-        status_data["error"] = error
-
-    args = {
-        "userId": user_id,
-        "statusUpdate": status_data
-    }
-    
-    # If we have results, include them
-    if results is not None:
-        args["insights"] = results
-
     try:
-        path = "/api/youtube/batch_analysis_status"
-        response = await call_convex_api(path, method="POST", args=args)
+        # Prepare status update data
+        status_data = {
+            "status": status,
+            "task_id": task_id
+        }
+        
+        if started_at is not None:
+            status_data["started_at"] = started_at
+        if completed_at is not None:
+            status_data["completed_at"] = completed_at
+        if progress is not None:
+            status_data["progress"] = progress
+        if error is not None:
+            status_data["error"] = error
+
+        args = {
+            "userId": user_id,
+            "channelId": channel_id,
+            "statusUpdate": status_data
+        }
+        
+        # If we have results, include them
+        if results is not None:
+            args["insights"] = results
+
+        response = await call_convex_api("/api/youtube/batch_analysis_status", method="POST", args=args)
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
+        logger.error(error_msg)
         return format_api_response(False, error=error_msg)
