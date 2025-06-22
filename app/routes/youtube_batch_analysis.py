@@ -878,14 +878,38 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
         print(f"🔍 YT_BATCH_DEBUG: Final insights array length: {len(insights_array)}")
         logger.info(f"Converted batch insights to dict: {type(insights_dict)}")
         
-        # Store the batch analysis results in the new youtubeBatchAnalysis table
-        print("🔍 YT_BATCH_DEBUG: Step 4 - Storing batch analysis results...")
-        logger.info("Storing batch analysis results...")
-        insights_for_storage = {"insights": insights_array}  # Wrap for storage consistency
+        # Import universal data structure helpers
+        from app.models.batch_analysis_models import create_batch_analysis_response
+        
+        # Create optimization details
+        optimizations = {
+            "cachedPostsUsed": len(analyses_to_process),
+            "totalAvailable": len(cached_analyses),
+            "apiCallsSaved": 0,  # YouTube doesn't use API calls for cached analysis
+            "rateLimited": False,
+            "fallbackToCache": True
+        }
+        
+        # Create standardized response using universal format
+        print("🔍 YT_BATCH_DEBUG: Step 4 - Creating standardized response...")
+        task_id = f"youtube-batch-{request.user_id}-{int(datetime.now(datetime.UTC).timestamp())}"
+        standardized_response = create_batch_analysis_response(
+            platform="youtube",
+            insights_array=insights_array,
+            analyzed_count=len(analyses_to_process),
+            requested_count=requested_max,
+            total_available=len(cached_analyses),
+            task_id=task_id,
+            optimizations=optimizations
+        )
+        
+        # Store the standardized response
+        print("🔍 YT_BATCH_DEBUG: Step 5 - Storing batch analysis results...")
+        logger.info("Storing batch analysis results with universal format...")
         store_result = await store_youtube_batch_analysis(
             user_id=request.user_id,
             channel_id=request.channel_id,
-            insights=insights_for_storage
+            insights=standardized_response
         )
         print(f"🔍 YT_BATCH_DEBUG: Store result: {store_result}")
         
@@ -894,22 +918,14 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
             logger.warning(f"Failed to store batch analysis: {store_result}")
             # Continue anyway since we have the results
         else:
-            print("🔍 YT_BATCH_DEBUG: Batch analysis results stored successfully")
+            print("🔍 YT_BATCH_DEBUG: Batch analysis results stored successfully with universal format")
         
         print("🔍 YT_BATCH_DEBUG: === YOUTUBE BATCH ANALYSIS COMPLETED SUCCESSFULLY ===")
         
+        # Return the standardized response
         return {
             "status": "success",
-            "data": {
-                "insights": insights_array,  # Direct array format (frontend standard)
-                "analyzed_videos": len(analyses_to_process),
-                "analysis_summary": {
-                    "total_cached_analyses_available": len(cached_analyses),
-                    "requested_max_videos": requested_max,
-                    "actual_videos_analyzed": len(analyses_to_process),
-                    "storage_result": store_result
-                }
-            }
+            "data": standardized_response
         }
         
     except Exception as e:
@@ -918,4 +934,86 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
         import traceback
         print(f"🔍 YT_BATCH_DEBUG: Full traceback: {traceback.format_exc()}")
         logger.error(f"Error in YouTube batch analysis: {str(e)}")
-        return {"status": "error", "error": str(e)} 
+        return {"status": "error", "error": str(e)}
+
+@router.post("/batch-analyze-local", response_model=Dict[str, Any])
+async def batch_analyze_youtube_videos_local(
+    request: BatchAnalysisRequest,
+    request_obj: Request
+):
+    """
+    Local synchronous YouTube batch analysis for testing.
+    
+    This endpoint runs the analysis synchronously without background tasks
+    for easier local development and testing.
+    
+    Args:
+        request: The request payload containing user ID and analysis parameters
+        request_obj: The incoming request object
+        
+    Returns:
+        Dict containing the analysis results in the new universal format
+    """
+    try:
+        print(f"🧪 LOCAL_TEST: === SYNCHRONOUS YOUTUBE BATCH ANALYSIS ===")
+        print(f"🧪 LOCAL_TEST: User ID: {request.user_id}")
+        print(f"🧪 LOCAL_TEST: Channel ID: {request.channel_id}")
+        print(f"🧪 LOCAL_TEST: Max videos: {request.max_videos}")
+        logger.info(f"Running synchronous YouTube batch analysis for user {request.user_id}")
+        
+        # Generate a test task ID for consistency
+        task_id = f"youtube-local-{uuid.uuid4().hex[:8]}"
+        print(f"🧪 LOCAL_TEST: Generated task ID: {task_id}")
+        
+        # Run the batch analysis directly
+        print(f"🧪 LOCAL_TEST: Starting batch analysis...")
+        result = await run_youtube_batch_analysis(request)
+        print(f"🧪 LOCAL_TEST: Batch analysis completed with status: {result.get('status')}")
+        
+        if result.get("status") == "success":
+            print(f"🧪 LOCAL_TEST: Success! Data keys: {list(result.get('data', {}).keys())}")
+            
+            # Store the results in Convex for consistency
+            try:
+                print(f"🧪 LOCAL_TEST: Storing results in Convex...")
+                await store_youtube_batch_analysis(
+                    user_id=request.user_id,
+                    channel_id=request.channel_id,
+                    insights=result.get("data")
+                )
+                print(f"🧪 LOCAL_TEST: Results stored successfully in Convex")
+            except Exception as store_error:
+                print(f"🧪 LOCAL_TEST: WARNING - Failed to store in Convex: {str(store_error)}")
+                # Don't fail the entire request if storage fails
+            
+            # Return the data directly for immediate testing
+            return {
+                "status": "success",
+                "task_id": task_id,
+                "data": result.get("data"),
+                "message": "Analysis completed synchronously (local test mode)"
+            }
+        else:
+            error_msg = result.get("error", "Unknown error occurred")
+            print(f"🧪 LOCAL_TEST: Analysis failed: {error_msg}")
+            
+            return {
+                "status": "error",
+                "task_id": task_id,
+                "error": error_msg,
+                "message": "Analysis failed (local test mode)"
+            }
+        
+    except Exception as e:
+        error_msg = f"Exception in local YouTube batch analysis: {str(e)}"
+        print(f"🧪 LOCAL_TEST: EXCEPTION: {error_msg}")
+        logger.exception(error_msg)
+        
+        return JSONResponse(
+            status_code=500,
+            content={
+                "status": "error",
+                "error": str(e),
+                "message": "Analysis failed with exception (local test mode)"
+            }
+        ) 

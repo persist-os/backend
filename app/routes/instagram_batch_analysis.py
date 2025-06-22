@@ -274,32 +274,45 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
             print("🔍 BATCH_DEBUG: Updating progress to 95%")
             await update_callback(95)
         
-        # Store results (for database storage, wrap in dict)
-        print("🔍 BATCH_DEBUG: Storing results in Convex...")
-        insights_for_storage = {"insights": insights_array}  # Wrap for storage consistency
+        # Import universal data structure helpers
+        from app.models.batch_analysis_models import create_batch_analysis_response
+        
+        # Create optimization details
+        optimizations = {
+            "cachedPostsUsed": existing_count,
+            "apiCallsSaved": existing_count,  # Each cached post saves an API call
+            "rateLimited": False,  # Instagram doesn't typically hit rate limits with our usage
+            "fallbackToCache": existing_count > 0
+        }
+        
+        # Create standardized response using universal format
+        print("🔍 BATCH_DEBUG: Creating standardized response with universal format...")
+        standardized_response = create_batch_analysis_response(
+            platform="instagram",
+            insights_array=insights_array,
+            analyzed_count=len(analyses_list),
+            requested_count=request.max_posts,
+            total_available=existing_count + created_count,
+            task_id=f"instagram-batch-{request.user_id}",
+            optimizations=optimizations
+        )
+        
+        # Store results using universal format
+        print("🔍 BATCH_DEBUG: Storing results in Convex with universal format...")
         store_result = await store_instagram_batch_analysis(
             user_id=request.user_id,
             instagram_account_id=request.instagram_account_id,
-            insights=insights_for_storage
+            insights=standardized_response
         )
         print(f"🔍 BATCH_DEBUG: Store result: {store_result}")
         
         # Final progress update will be done by caller
         print("🔍 BATCH_DEBUG: === BATCH ANALYSIS COMPLETED SUCCESSFULLY ===")
         
+        # Return the standardized response
         return {
             "status": "success",
-            "data": {
-                "insights": insights_array,  # Direct array format (frontend standard)
-                "analyzed_posts": len(analyses_list),
-                "analysis_summary": {
-                    "total_posts": len(analyses_list),
-                    "existing_analyses_used": existing_count,
-                    "fresh_analyses_created": created_count,
-                    "posts_skipped": skipped_count,
-                    "storage_result": store_result
-                }
-            }
+            "data": standardized_response
         }
         
     except Exception as e:
@@ -355,7 +368,7 @@ async def batch_analyze_instagram_posts(request: BatchAnalysisRequest, request_o
                 instagram_account_id=request.instagram_account_id,
                 task_id=task_id,
                 status="processing",
-                started_at=datetime.utcnow().isoformat()
+                started_at=datetime.now(datetime.UTC).isoformat()
             )
             print(f"🔍 ENQUEUE_DEBUG: Initial status update successful")
         except Exception as e:
@@ -443,7 +456,7 @@ async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             instagram_account_id=analysis_params["instagram_account_id"],
             task_id=task_id,
             status="processing",
-            started_at=datetime.utcnow().isoformat(),
+            started_at=datetime.now(datetime.UTC).isoformat(),
             progress=0
         )
         print(f"🔍 TASK_DEBUG: Status update successful")
@@ -484,7 +497,7 @@ async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 instagram_account_id=analysis_params["instagram_account_id"],
                 task_id=task_id,
                 status="completed",
-                completed_at=datetime.utcnow().isoformat(),
+                completed_at=datetime.now(datetime.UTC).isoformat(),
                 progress=100,
                 results=result.get("data")
             )
@@ -498,7 +511,7 @@ async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 instagram_account_id=analysis_params["instagram_account_id"],
                 task_id=task_id,
                 status="failed",
-                completed_at=datetime.utcnow().isoformat(),
+                completed_at=datetime.now(datetime.UTC).isoformat(),
                 error=error_msg
             )
             print(f"🔍 TASK_DEBUG: === BACKGROUND TASK FAILED ===")
@@ -517,7 +530,7 @@ async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 instagram_account_id=analysis_params["instagram_account_id"],
                 task_id=task_id,
                 status="failed",
-                completed_at=datetime.utcnow().isoformat(),
+                completed_at=datetime.now(datetime.UTC).isoformat(),
                 error=str(e)
             )
             print(f"🔍 TASK_DEBUG: Status update to 'failed' successful")
@@ -539,10 +552,86 @@ async def reset_stuck_instagram_status(
             instagram_account_id=instagram_account_id,
             task_id="manual-reset",
             status="failed",
-            completed_at=datetime.utcnow().isoformat(),
+            completed_at=datetime.now(datetime.UTC).isoformat(),
             error="Status reset due to stuck processing state"
         )
         return {"status": "success", "message": "Instagram batch analysis status has been reset"}
     except Exception as e:
         logger.error(f"Error resetting status: {str(e)}")
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)}) 
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+
+@router.post("/batch-analyze-local", response_model=Dict[str, Any])
+async def batch_analyze_instagram_posts_local(request: BatchAnalysisRequest, request_obj: Request):
+    """
+    Local synchronous Instagram batch analysis for testing.
+    
+    This endpoint runs the analysis synchronously without background tasks
+    for easier local development and testing.
+    
+    Returns:
+        Dict containing the analysis results in the new universal format
+    """
+    try:
+        print(f"🧪 LOCAL_TEST: === SYNCHRONOUS INSTAGRAM BATCH ANALYSIS ===")
+        print(f"🧪 LOCAL_TEST: User ID: {request.user_id}")
+        print(f"🧪 LOCAL_TEST: Instagram Account ID: {request.instagram_account_id}")
+        print(f"🧪 LOCAL_TEST: Max posts: {request.max_posts}")
+        logger.info(f"Running synchronous Instagram batch analysis for user {request.user_id}")
+        
+        # Generate a test task ID for consistency
+        import uuid
+        task_id = f"instagram-local-{uuid.uuid4().hex[:8]}"
+        print(f"🧪 LOCAL_TEST: Generated task ID: {task_id}")
+        
+        # Run the batch analysis directly
+        print(f"🧪 LOCAL_TEST: Starting batch analysis...")
+        result = await run_instagram_batch_analysis(request)
+        print(f"🧪 LOCAL_TEST: Batch analysis completed with status: {result.get('status')}")
+        
+        if result.get("status") == "success":
+            print(f"🧪 LOCAL_TEST: Success! Data keys: {list(result.get('data', {}).keys())}")
+            
+            # Store the results in Convex for consistency
+            try:
+                print(f"🧪 LOCAL_TEST: Storing results in Convex...")
+                await store_instagram_batch_analysis(
+                    user_id=request.user_id,
+                    instagram_account_id=request.instagram_account_id,
+                    insights=result.get("data")
+                )
+                print(f"🧪 LOCAL_TEST: Results stored successfully in Convex")
+            except Exception as store_error:
+                print(f"🧪 LOCAL_TEST: WARNING - Failed to store in Convex: {str(store_error)}")
+                # Don't fail the entire request if storage fails
+            
+            # Return the data directly for immediate testing
+            return {
+                "status": "success",
+                "task_id": task_id,
+                "data": result.get("data"),
+                "message": "Analysis completed synchronously (local test mode)"
+            }
+        else:
+            error_msg = result.get("error", "Unknown error occurred")
+            print(f"🧪 LOCAL_TEST: Analysis failed: {error_msg}")
+            
+            return {
+                "status": "error",
+                "task_id": task_id,
+                "error": error_msg,
+                "message": "Analysis failed (local test mode)"
+            }
+        
+    except Exception as e:
+        error_msg = f"Exception in local Instagram batch analysis: {str(e)}"
+        print(f"🧪 LOCAL_TEST: EXCEPTION: {error_msg}")
+        logger.exception(error_msg)
+        
+        return JSONResponse(
+            status_code=500,
+            content={
+                "status": "error",
+                "error": str(e),
+                "message": "Analysis failed with exception (local test mode)"
+            }
+        ) 
