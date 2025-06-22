@@ -5,7 +5,7 @@ This module handles the batch analysis of Instagram posts for a user's account.
 It fetches post data, analyzes individual posts, and generates aggregated insights.
 """
 
-from fastapi import APIRouter, HTTPException, status, Request
+from fastapi import APIRouter, HTTPException, status, Request, Query
 from fastapi.responses import JSONResponse
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
@@ -594,264 +594,102 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest) -> Dict[st
     
     This function contains the core batch analysis logic extracted from the
     original batch_analyze_instagram_posts function.
+    
+    IMPORTANT: This function ONLY uses cached data and never calls Instagram API
+    to avoid backend slowdown. Fresh data collection should be a separate operation.
     """
     try:
         logger.info(f"Starting Instagram batch analysis for user {request.user_id}, account {request.instagram_account_id}")
         
-        # Get Instagram tokens
-        tokens_response = await get_instagram_tokens(request.user_id)
-        if not tokens_response.get("success"):
-            logger.error(f"Failed to get Instagram tokens for user {request.user_id}: {tokens_response.get('error')}")
-            return {"status": "error", "error": "Failed to get Instagram tokens"}
+        # ONLY use cached analyses - never call Instagram API for batch analysis
+        logger.info(f"Getting cached post analyses for user {request.user_id} to avoid API calls")
+        cached_analyses = await get_cached_post_analyses(request.user_id, request.max_posts or 50)
         
-        access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
-        if not access_token:
-            logger.error(f"No access token found for user {request.user_id}")
-            return {"status": "error", "error": "No Instagram access token found"}
-
-        # OPTIMIZATION: Check cached posts first to avoid unnecessary API calls
-        logger.info(f"Checking cached posts for user {request.user_id} to optimize API usage")
-        cached_posts_response = await get_all_instagram_posts(request.user_id)
-        cached_posts_count = 0
-        has_cached_posts = False
+        if not cached_analyses:
+            return {
+                "status": "error", 
+                "error": "No cached Instagram post analyses found. Please refresh your Instagram posts first to collect data."
+            }
         
-        if cached_posts_response.get("success"):
-            cached_posts_data = cached_posts_response.get("data", [])
-            if isinstance(cached_posts_data, list):
-                cached_posts_count = len(cached_posts_data)
-                has_cached_posts = cached_posts_count > 0
-                logger.info(f"Found {cached_posts_count} cached posts for user {request.user_id}")
+        logger.info(f"Found {len(cached_analyses)} cached analyses for batch analysis")
         
-        # Determine if we need to make an API call
-        requested_posts = request.max_posts if request.max_posts is not None else 50
-        if isinstance(requested_posts, str):
-            requested_posts = 1000 if requested_posts == 'all' else int(requested_posts)
+        # Run batch analysis using the existing agent
+        logger.info("Running Instagram batch analysis agent...")
+        insights = analyze_post_batch(analyses=cached_analyses)
         
-        # If user has cached posts and requested count is >= cached count, 
-        # and we're not force refreshing, use cached data
-        should_use_cached = (
-            has_cached_posts and 
-            not request.force_refresh and 
-            requested_posts >= cached_posts_count
+        if not insights:
+            return {"status": "error", "error": "Failed to generate Instagram batch analysis insights"}
+        
+        logger.info("Instagram batch analysis completed successfully")
+        
+        # Convert BatchAnalysisResponse object to dictionary for JSON serialization
+        if hasattr(insights, 'model_dump'):
+            insights_dict = insights.model_dump()
+        elif hasattr(insights, 'dict'):
+            insights_dict = insights.dict()
+        else:
+            insights_dict = dict(insights) if insights else {}
+        
+        # Store the batch analysis results
+        store_result = await store_instagram_batch_analysis(
+            user_id=request.user_id,
+            instagram_account_id=request.instagram_account_id,
+            insights=insights_dict
         )
         
-        if should_use_cached:
-            logger.info(f"Using cached data: user has {cached_posts_count} posts, requested {requested_posts}, no force refresh")
-            
-            # Ensure max_posts is an integer for the cached analysis call
-            max_posts_int = min(requested_posts, cached_posts_count)
-            cached_analyses = await get_cached_post_analyses(request.user_id, max_posts_int)
-            
-            if cached_analyses:
-                # Run batch analysis on cached data
-                insights = analyze_post_batch(analyses=cached_analyses)
-                
-                # Convert BatchAnalysisResponse object to dictionary for JSON serialization
-                if hasattr(insights, 'model_dump'):
-                    insights_dict = insights.model_dump()
-                elif hasattr(insights, 'dict'):
-                    insights_dict = insights.dict()
-                else:
-                    insights_dict = dict(insights) if insights else {}
-                
-                # Store the batch analysis results
-                store_result = await store_instagram_batch_analysis(
-                    user_id=request.user_id,
-                    instagram_account_id=request.instagram_account_id,
-                    insights=insights_dict
-                )
-                
-                return {
-                    "status": "success",
-                    "data": insights_dict,
-                    "note": f"Using cached analyses to avoid unnecessary API calls. User has {cached_posts_count} posts, requested {requested_posts}.",
-                    "analysis_summary": {
-                        "total_posts": len(cached_analyses),
-                        "existing_analyses_used": len(cached_analyses),
-                        "fresh_analyses_created": 0,
-                        "fallback_to_cache": False,
-                        "optimized_api_usage": True,
-                        "cached_posts_available": cached_posts_count,
-                        "requested_posts": requested_posts,
-                        "storage_result": store_result
-                    }
-                }
-            else:
-                logger.warning(f"Expected to use cached data but no analyses found for user {request.user_id}")
-
-        # Try to fetch media data from Instagram API
-        try:
-            logger.info(f"Fetching Instagram media data for user {request.user_id} (requested: {requested_posts}, cached: {cached_posts_count})")
-            media_data = await fetch_media_data(access_token)
-            
-            if 'error' in media_data:
-                raise Exception(f"Instagram API error: {media_data['error']}")
-            
-            posts = media_data.get("data", [])
-            logger.info(f"Fetched {len(posts)} posts from Instagram API for user {request.user_id}")
-            
-            if not posts:
-                raise Exception("No posts found for this Instagram account")
-
-            # Limit posts based on max_posts parameter and actual available posts
-            actual_max_posts = min(requested_posts, len(posts))
-            if actual_max_posts < len(posts):
-                posts = posts[:actual_max_posts]
-                logger.info(f"Limited analysis to {actual_max_posts} posts for user {request.user_id} (available: {len(posts)}, requested: {requested_posts})")
-
-            # Store posts in Convex database
-            logger.info(f"Storing {len(posts)} posts in Convex for user {request.user_id}")
-            store_result = await store_instagram_posts_bulk(
-                user_id=request.user_id,
-                instagram_account_id=request.instagram_account_id,
-                posts=posts
-            )
-            
-            if not store_result.get('success'):
-                logger.error(f"Failed to store Instagram posts: {store_result.get('error', {}).get('message')}")
-                return {"status": "error", "error": f"Failed to store posts: {store_result.get('error', {}).get('message')}"}
-                
-
-            # Create a lookup map of existing analyses to avoid redundant API calls
-            logger.info(f"Creating existing analyses lookup map for user {request.user_id}")
-            existing_analyses_map = await create_existing_analyses_map(request.user_id)
-            
-            # Process each post - use existing analysis if available, create new if needed
-            analyses = []
-            existing_count = 0
-            fresh_count = 0
-            
-            logger.info(f"Processing {len(posts)} posts (force_refresh: {request.force_refresh})")
-            logger.info(f"Found {len(existing_analyses_map)} existing analyses to potentially reuse")
-            
-            for post in posts:
-                try:
-                    post_analysis = await get_or_create_post_analysis(
-                        post=post,
-                        user_id=request.user_id,
-                        access_token=access_token,
-                        existing_analyses_map=existing_analyses_map,
-                        force_refresh=request.force_refresh
-                    )
-                    
-                    if post_analysis:
-                        analyses.append(post_analysis)
-                        
-                        # Track whether this was existing or fresh analysis
-                        post_id = post.get('id')
-                        if not request.force_refresh and post_id in existing_analyses_map:
-                            existing_count += 1
-                        else:
-                            fresh_count += 1
-                        
-                        logger.info(f"Processed analysis for post {post_id}")
-                    
-                except Exception as e:
-                    logger.error(f"Error processing post {post.get('id', 'unknown')}: {str(e)}")
-                    continue
-                    
-            if not analyses:
-                raise Exception("Failed to analyze any posts")
-            
-            # Run batch analysis to generate aggregated insights from the individual analyses
-            logger.info(f"Running batch analysis on {len(analyses)} post analyses (existing: {existing_count}, fresh: {fresh_count})")
-            
-            # Call the batch analysis function with the correct parameter name
-            insights = analyze_post_batch(analyses=analyses)
-            
-            logger.info(f"Successfully generated batch insights for user {request.user_id}")
-            
-            # Convert BatchAnalysisResponse object to dictionary for JSON serialization
-            if hasattr(insights, 'model_dump'):
-                # Pydantic v2 method
-                insights_dict = insights.model_dump()
-            elif hasattr(insights, 'dict'):
-                # Pydantic v1 method
-                insights_dict = insights.dict()
-            else:
-                # Fallback: try to convert to dict directly
-                insights_dict = dict(insights) if insights else {}
-            
-            logger.info(f"Converted batch insights to dict: {type(insights_dict)}")
-            
-            # Store the batch analysis results in the new instagramBatchAnalysis table
-            logger.info("Storing Instagram batch analysis results...")
-            store_result = await store_instagram_batch_analysis(
-                user_id=request.user_id,
-                instagram_account_id=request.instagram_account_id,
-                insights=insights_dict
-            )
-            
-            if not store_result.get('success'):
-                logger.warning(f"Failed to store Instagram batch analysis: {store_result}")
-                # Continue anyway since we have the results
-            
-            return {
-                "status": "success",
-                "data": insights_dict,
-                "analysis_summary": {
-                    "total_posts": len(analyses),
-                    "existing_analyses_used": existing_count,
-                    "fresh_analyses_created": fresh_count,
-                    "force_refresh_enabled": request.force_refresh,
-                    "existing_analyses_available": len(existing_analyses_map),
-                    "requested_posts": requested_posts,
-                    "actual_posts_analyzed": len(analyses),
-                    "storage_result": store_result
-                }
-            }
-            
-        except Exception as e:
-            # For any other error during API fetch, try to use cached data
-            logger.warning(f"Error fetching Instagram posts: {str(e)}, falling back to cached analyses")
-            
-            # Use the same optimization logic for calculating max_posts_int
-            max_posts_int = min(requested_posts, cached_posts_count) if has_cached_posts else (requested_posts if requested_posts <= 50 else 50)
-            
-            cached_analyses = await get_cached_post_analyses(request.user_id, max_posts_int)
-            
-            if not cached_analyses:
-                return {
-                    "status": "error",
-                    "error": f"Error fetching Instagram posts and no cached analyses found: {str(e)}",
-                    "cached_posts_available": cached_posts_count,
-                    "requested_posts": requested_posts
-                }
-            
-            # Run batch analysis on cached data
-            insights = analyze_post_batch(analyses=cached_analyses)
-            
-            # Convert BatchAnalysisResponse object to dictionary for JSON serialization
-            if hasattr(insights, 'model_dump'):
-                insights_dict = insights.model_dump()
-            elif hasattr(insights, 'dict'):
-                insights_dict = insights.dict()
-            else:
-                insights_dict = dict(insights) if insights else {}
-            
-            # Store the batch analysis results
-            store_result = await store_instagram_batch_analysis(
-                user_id=request.user_id,
-                instagram_account_id=request.instagram_account_id,
-                insights=insights_dict
-            )
-            
-            return {
-                "status": "success",
-                "data": insights_dict,
-                "note": "Using cached analyses due to error fetching from Instagram API",
+        return {
+            "status": "success",
+            "data": {
+                "insights": insights_dict,
+                "analyzed_posts": len(cached_analyses),
+                "note": "Used cached post analyses to avoid unnecessary Instagram API calls",
                 "analysis_summary": {
                     "total_posts": len(cached_analyses),
                     "existing_analyses_used": len(cached_analyses),
                     "fresh_analyses_created": 0,
-                    "fallback_to_cache": True,
-                    "cached_posts_available": cached_posts_count,
-                    "requested_posts": requested_posts,
-                    "actual_posts_analyzed": len(cached_analyses),
+                    "fallback_to_cache": False,
+                    "optimized_api_usage": True,
+                    "cached_posts_available": len(cached_analyses),
+                    "requested_posts": request.max_posts or 50,
                     "storage_result": store_result
                 }
             }
-
+        }
+        
     except Exception as e:
         logger.error(f"Error in Instagram batch analysis: {str(e)}")
-        return {"status": "error", "error": str(e)} 
+        return {"status": "error", "error": str(e)}
+
+@router.post("/reset-stuck-status")
+async def reset_stuck_instagram_status(
+    user_id: str = Query(..., description="User ID"),
+    instagram_account_id: str = Query(..., description="Instagram account ID")
+):
+    """
+    Reset stuck processing status for Instagram batch analysis.
+    This is a utility endpoint to clear stuck 'processing' statuses.
+    """
+    try:
+        logger.info(f"Resetting stuck Instagram status for user {user_id}, account {instagram_account_id}")
+        
+        # Update status to failed so it can be retried
+        await update_instagram_batch_analysis_status(
+            user_id=user_id,
+            instagram_account_id=instagram_account_id,
+            task_id="manual-reset",
+            status="failed",
+            completed_at=datetime.utcnow().isoformat(),
+            error="Status reset due to stuck processing state"
+        )
+        
+        return {
+            "status": "success",
+            "message": "Instagram batch analysis status has been reset"
+        }
+        
+    except Exception as e:
+        logger.error(f"Error resetting Instagram status: {str(e)}")
+        return JSONResponse(
+            status_code=500,
+            content={"status": "error", "error": str(e)}
+        ) 
