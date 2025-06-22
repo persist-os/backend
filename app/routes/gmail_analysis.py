@@ -210,7 +210,7 @@ async def get_gmail_account_insights(request: GmailInsightsRequest):
                 gmail_account_id=request.gmail_account_id,
                 task_id=task_id,
                 status="processing",
-                started_at=datetime.utcnow().isoformat()
+                started_at=datetime.now(datetime.UTC).isoformat()
             )
         except Exception as e:
             logger.warning(f"Failed to update batch analysis status: {str(e)}")
@@ -309,7 +309,7 @@ async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             gmail_account_id=analysis_params["gmail_account_id"],
             task_id=task_id,
             status="processing",
-            started_at=datetime.utcnow().isoformat(),
+            started_at=datetime.now(datetime.UTC).isoformat(),
             progress=0
         )
         
@@ -346,7 +346,7 @@ async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 gmail_account_id=analysis_params["gmail_account_id"],
                 task_id=task_id,
                 status="completed",
-                completed_at=datetime.utcnow().isoformat(),
+                completed_at=datetime.now(datetime.UTC).isoformat(),
                 progress=100,
                 results=result.get("data")
             )
@@ -366,7 +366,7 @@ async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 gmail_account_id=analysis_params["gmail_account_id"],
                 task_id=task_id,
                 status="failed",
-                completed_at=datetime.utcnow().isoformat(),
+                completed_at=datetime.now(datetime.UTC).isoformat(),
                 error=error_msg
             )
             
@@ -389,7 +389,7 @@ async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
                 gmail_account_id=analysis_params["gmail_account_id"],
                 task_id=task_id,
                 status="failed",
-                completed_at=datetime.utcnow().isoformat(),
+                completed_at=datetime.now(datetime.UTC).isoformat(),
                 error=str(e)
             )
         except Exception as status_error:
@@ -425,15 +425,38 @@ async def run_gmail_batch_analysis(request: GmailInsightsRequest) -> Dict[str, A
             insight_titles = [insight.get('title', 'No title') for insight in insights]
             logger.info(f"🔍 Insight titles: {insight_titles}")
         
-        # Store the insights in Convex (following Instagram pattern)
-        logger.info(f"💾 Storing insights in Convex...")
+        # Import universal data structure helpers
+        from app.models.batch_analysis_models import create_batch_analysis_response
+        
+        # Create optimization details
+        optimizations = {
+            "cachedPostsUsed": 0,  # Gmail doesn't use cached analyses yet
+            "apiCallsSaved": 0,
+            "rateLimited": False,
+            "fallbackToCache": False
+        }
+        
+        # Create standardized response using universal format
+        logger.info(f"💾 Creating standardized response with universal format...")
+        standardized_response = create_batch_analysis_response(
+            platform="gmail",
+            insights_array=insights,
+            analyzed_count=len(insights),
+            requested_count=request.max_threads,
+            total_available=len(threads),
+            task_id=f"gmail-batch-{request.user_id}",
+            optimizations=optimizations
+        )
+        
+        # Store the insights in Convex using universal format
+        logger.info(f"💾 Storing insights in Convex with universal format...")
         store_response = await call_convex_api(
             "/api/gmail/batch_analysis",
             method="POST",
             args={
                 "userId": request.user_id,
                 "gmailAccountId": request.gmail_account_id,
-                "insights": {"insights": insights}
+                "insights": standardized_response
             }
         )
         
@@ -443,11 +466,11 @@ async def run_gmail_batch_analysis(request: GmailInsightsRequest) -> Dict[str, A
             logger.warning(f"⚠️ Failed to store Gmail insights: {store_response}")
         
         logger.info(f"✅ Successfully generated {len(insights)} Gmail insights")
+        
+        # Return the standardized response
         return {
             "status": "success",
-            "data": {
-                "insights": insights
-            }
+            "data": standardized_response
         }
         
     except Exception as e:
@@ -808,4 +831,81 @@ async def debug_gmail_data(user_id: str):
             "status": "debug_error",
             "error": str(e),
             "user_id": user_id
-        } 
+        }
+
+@router.post("/account-insights-local", response_model=Dict[str, Any])
+async def get_gmail_account_insights_local(request: GmailInsightsRequest):
+    """
+    Local synchronous Gmail account insights for testing.
+    
+    This endpoint runs the analysis synchronously without background tasks
+    for easier local development and testing.
+    
+    Returns:
+        Dict containing the analysis results in the new universal format
+    """
+    try:
+        print(f"🧪 LOCAL_TEST: === SYNCHRONOUS GMAIL BATCH ANALYSIS ===")
+        print(f"🧪 LOCAL_TEST: User ID: {request.user_id}")
+        print(f"🧪 LOCAL_TEST: Gmail Account ID: {request.gmail_account_id}")
+        print(f"🧪 LOCAL_TEST: Max threads: {request.max_threads}")
+        logger.info(f"Running synchronous Gmail batch analysis for user {request.user_id}")
+        
+        # Generate a test task ID for consistency
+        import uuid
+        task_id = f"gmail-local-{uuid.uuid4().hex[:8]}"
+        print(f"🧪 LOCAL_TEST: Generated task ID: {task_id}")
+        
+        # Run the batch analysis directly
+        print(f"🧪 LOCAL_TEST: Starting batch analysis...")
+        result = await run_gmail_batch_analysis(request)
+        print(f"🧪 LOCAL_TEST: Batch analysis completed with status: {result.get('status')}")
+        
+        if result.get("status") == "success":
+            print(f"🧪 LOCAL_TEST: Success! Data keys: {list(result.get('data', {}).keys())}")
+            
+            # Store the results in Convex for consistency
+            try:
+                print(f"🧪 LOCAL_TEST: Storing results in Convex...")
+                from app.convex_toolkit.api.gmail_convex import store_gmail_batch_analysis
+                await store_gmail_batch_analysis(
+                    user_id=request.user_id,
+                    gmail_account_id=request.gmail_account_id,
+                    insights=result.get("data")
+                )
+                print(f"🧪 LOCAL_TEST: Results stored successfully in Convex")
+            except Exception as store_error:
+                print(f"🧪 LOCAL_TEST: WARNING - Failed to store in Convex: {str(store_error)}")
+                # Don't fail the entire request if storage fails
+            
+            # Return the data directly for immediate testing
+            return {
+                "status": "success",
+                "task_id": task_id,
+                "data": result.get("data"),
+                "message": "Analysis completed synchronously (local test mode)"
+            }
+        else:
+            error_msg = result.get("error", "Unknown error occurred")
+            print(f"🧪 LOCAL_TEST: Analysis failed: {error_msg}")
+            
+            return {
+                "status": "error",
+                "task_id": task_id,
+                "error": error_msg,
+                "message": "Analysis failed (local test mode)"
+            }
+        
+    except Exception as e:
+        error_msg = f"Exception in local Gmail batch analysis: {str(e)}"
+        print(f"🧪 LOCAL_TEST: EXCEPTION: {error_msg}")
+        logger.exception(error_msg)
+        
+        return JSONResponse(
+            status_code=500,
+            content={
+                "status": "error",
+                "error": str(e),
+                "message": "Analysis failed with exception (local test mode)"
+            }
+        ) 
