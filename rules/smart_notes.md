@@ -46,11 +46,12 @@ The Inline AI Assistant is orchestrated by the API routes in `app/routes/smart_n
 
 ---
 
-## 3. Utility Agents (TODO)
+## 3. Utility & Background Agents
 
-### 3.1. Title Generation
+### 3.1. Metadata Generation Agent
 
-- **(TODO: Document the `TitleGeneratorAgent` and its usage within the inline workflow.)**
+- **Agent**: `app.agents.smart_notes.metadata_agent.NoteMetadataAgent`
+- **Functionality**: A background agent triggered after a note is saved. It analyzes the entire note content to automatically generate a title, a list of relevant tags, and classify the note's type based on the content. This is distinct from the inline agents and is meant to provide a baseline organization for notes without explicit user action.
 
 ### 3.2. Type Classification
 
@@ -73,3 +74,4 @@ The feature's functionality is exposed through the router defined in `app/routes
 - `POST /api/v1/smart-notes-inline/generic-writing`: The endpoint for the "Ask AI Anything" functionality.
 - `POST /api/v1/smart-notes-inline/smart-note-analysis`: The proxy endpoint that triggers analysis from a typed-note specialist.
 - `POST /api/v1/smart-notes-inline/note-idea-suggestions`: The endpoint for generating new content ideas based on the current note.
+- `POST /api/v1/smart-notes/generate-metadata`: A background endpoint designed to be called after a note is saved. It analyzes the note's content to generate and persist a title, tags, and a classified note type.

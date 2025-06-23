@@ -224,7 +224,7 @@ async def request_idea_suggestions(
     try:
         # Import the ideas agent
         from app.agents.smart_notes.smart_notes_ideas.agent import idea_agent
-        from app.routes.smart_note_ideas import extract_ideas_from_result
+        from app.utility.smart_note_utils import extract_ideas_from_result
         
         # Prepare user message with note content and context
         platform_context = body.platform if body.platform else "general"

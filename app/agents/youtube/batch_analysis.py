@@ -87,30 +87,28 @@ def analyze_video_batch(analyses: List[Dict[str, Any]]) -> BatchAnalysisResponse
     
     return result.content if hasattr(result, 'content') else result
 
-def format_insights_for_display(insights: BatchAnalysisResponse) -> Dict[str, List[Dict[str, Any]]]:
+def format_insights_for_display(insights: BatchAnalysisResponse) -> List[Dict[str, Any]]:
     """
-    Format insights for display in a user-friendly format.
+    Format insights for display as a direct array (frontend standard format).
     
     Args:
         insights: BatchAnalysisResponse containing the insights
         
     Returns:
-        Dict containing formatted insights ready for UI display
+        List of insights ready for UI display (direct array format)
     """
-    return {
-        "insights": [
-            {
-                "platform": insight.platform,
-                "title": insight.title,
-                "impact": insight.impact,
-                "highlightColor": insight.highlightColor,
-                "whyNow": insight.whyNow,
-                "actionSteps": insight.actionSteps,
-                "expectedOutcome": insight.expectedOutcome,
-                "outcomeColor": insight.outcomeColor,
-                "sourceDetails": insight.sourceDetails,
-                "relatedItems": [{"label": item.label, "value": item.value} for item in insight.relatedItems]
-            }
-            for insight in insights.insights
-        ]
-    } 
+    return [
+        {
+            "platform": insight.platform,
+            "title": insight.title,
+            "impact": insight.impact,
+            "highlightColor": insight.highlightColor,
+            "whyNow": insight.whyNow,
+            "actionSteps": insight.actionSteps,
+            "expectedOutcome": insight.expectedOutcome,
+            "outcomeColor": insight.outcomeColor,
+            "sourceDetails": insight.sourceDetails,
+            "relatedItems": [{"label": item.label, "value": item.value} for item in insight.relatedItems]
+        }
+        for insight in insights.insights
+    ] 

@@ -44,16 +44,15 @@ REDIS_SHORT_TIMEOUT = 2.0  # Short timeout for Redis operations
 # =======================================================================
 METERED_ROUTE_PREFIXES = [
     "/api/v1/chat",                        # AI chat endpoint
-    "/api/v1/smart-note/analyze",          # Smart note analysis (AI)
-    "/api/v1/smart-note/ideas/generate",   # Idea generation (AI)
-    "/api/v1/smart-note/ideas/classify-type",  # Type classification (AI)
-    "/api/v1/smart-note/ideas/generate-title", # Title generation (AI)
     "/api/v1/instagram/analyze",           # Instagram analysis (AI)
     "/api/v1/youtube/analyze",             # YouTube analysis (AI)
     "/api/v1/youtube/refresh",             # YouTube refresh (AI, metered)
     "/api/v1/gmail/analyze-inbox",         # Gmail inbox analysis (AI)
     "/api/v1/ambient_insights/generate",   # Ambient insights generation (AI)
-    "/api/v1/content_hub/generate",        # Content hub insights generation (AI)
+    "/api/v1/content_hub/generate",        # Content hub insights generation
+    "/api/v1/smart-notes-inline/generic-writing",
+    "/api/v1/smart-notes-inline/smart-note-analysis",
+    "/api/v1/smart-notes-inline/note-idea-suggestions",
 ]
 
 def is_metered_route(path: str) -> bool:

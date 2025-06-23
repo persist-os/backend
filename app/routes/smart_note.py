@@ -1,119 +1,96 @@
-from fastapi import APIRouter, HTTPException, Request, status, Depends, Body
-from typing import Dict, Any, Optional
-from pydantic import BaseModel, Field
-from app.agents.smart_notes.runner import run_smart_note_agent
-from app.agents.smart_notes.title_type_analyzer.agent import title_type_analyzer
-from app.models.smart_note import (
-    SmartNoteRequest, 
-    TitleTypeAnalysisRequest,
-    TitleTypeAnalysisResponse
-)
-from app.convex_toolkit.api.smart_note_convex import update_note, get_note_by_id
-
 import logging
-logger = logging.getLogger("smart_note")
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from app.models.smart_note_models import NoteMetadataRequest, NoteMetadataResponse, NoteMetadata
+from app.agents.smart_notes.metadata_agent import NoteMetadataAgent
+from app.convex_toolkit.api.smart_note_convex import update_note
+from enum import Enum
 
-class SmartNoteAnalyzeRequest(BaseModel):
-    noteId: str = Field(..., description="ID of the note to analyze")
-    platform: str = Field(..., description="Platform (e.g., 'web', 'instagram')")
-    templateInput: Optional[Dict[str, Any]] = Field(None, description="Optional template input")
-
-    model_config = {
-        "json_schema_extra": {
-            "required": ["noteId", "platform"],
-            "additionalProperties": False
-        }
-    }
-
-class SmartNoteAnalyzeInput(BaseModel):
-    content: str
+# Configure logging
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
-    prefix="/smart-note",
-    tags=["Smart Notes"],
-    responses={404: {"description": "Not found"}},
+    prefix="/smart-notes",
+    tags=["Smart Notes"]
 )
 
-def get_user_id(request: Request) -> str:
-    user_id = getattr(request.state, "user_id", None)
-    if not user_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
-    return user_id
-
-def summarize_analyses(analyses):
-    summaries = []
-    for i, analysis in enumerate(analyses):
-        output = analysis.get("output", {})
-        platform = analysis.get("platform", "unknown")
-        content_type = output.get("contentStrategy", {}).get("overview", {}).get("contentType", "N/A")
-        core_idea = output.get("contentStrategy", {}).get("overview", {}).get("coreIdea", "N/A")
-        summary = f"{i+1}. Platform: {platform}, Type: {content_type}, Idea: {core_idea}"
-        summaries.append(summary)
-    return "\n".join(summaries) if summaries else "No previous analyses found."
-
-@router.post("/analyze")
-async def analyze_content(request: Request, body: SmartNoteAnalyzeInput) -> Dict[str, Any]:
-    user_id = getattr(request.state, "user_id", None)
-    if not user_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state (authentication failed)")
-    note = {"content": body.content}
-    agent_result = await run_smart_note_agent(note, user_id)
-    return agent_result
-
-@router.post("/analyze-title-type", response_model=TitleTypeAnalysisResponse)
-async def analyze_title_and_type(
+@router.post("/generate-metadata", 
+             response_model=NoteMetadataResponse,
+             status_code=status.HTTP_200_OK,
+             summary="Generate and Save Note Metadata",
+             description="Analyzes note content to generate a title, tags, and type, then saves it to Convex.")
+async def generate_and_save_note_metadata(
     request: Request,
-    body: TitleTypeAnalysisRequest = Body(...)
+    request_data: NoteMetadataRequest,
 ):
     """
-    🎯 UNIFIED ENDPOINT: Generate both title and type classification in one call.
-    Saves directly to backend - no frontend Convex calls needed.
-    """
-    user_id = getattr(request.state, "user_id", None)
-    if not user_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User ID not found in request state")
+    This endpoint orchestrates the process of enriching a smart note.
     
-    # Validate content
-    if not body.content or len(body.content.strip()) < 5:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Content too short for analysis")
+    - It authenticates the user via the `user_id` attached to the request state.
+    - It invokes the `NoteMetadataAgent` to generate a title, tags, and type from the note's content.
+    - It calls the `updateNote` mutation in Convex to persist the new metadata.
+    """
+    # The user_id is attached to the request state by the auth middleware
+    user_id = request.state.user_id
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+        )
+    
+    logger.info(f"Generating metadata for note {request_data.note_id} for user {user_id}")
     
     try:
-        # Use unified agent to get both title and type
-        result = title_type_analyzer.analyze_content(
-            content=body.content,
-            platform=body.platform or "general"
+        # Initialize and run the agent
+        agent = NoteMetadataAgent()
+        run_response = await agent.generate_metadata(request_data.note_content)
+        
+        # The parsed Pydantic model is in the 'content' attribute of the RunResponse.
+        # Add a fallback to ensure the response is in the expected format.
+        if not isinstance(run_response.content, NoteMetadata):
+            error_msg = f"Agent returned unexpected content type: {type(run_response.content).__name__}"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+
+        metadata = run_response.content
+
+        # Get the string value from the note_type enum, whether it's an enum member or a raw string.
+        note_type_value = metadata.note_type.value if isinstance(metadata.note_type, Enum) else metadata.note_type
+
+        # Prepare the updates for the Convex function
+        updates_payload = {
+            "title": metadata.title,
+            "tags": metadata.tags,
+            "type": note_type_value,
+            "titleGenerated": True,
+            "typeGenerated": True,
+        }
+        
+        logger.debug(f"Calling 'update_note' toolkit function with payload: {updates_payload}")
+        
+        # Call the Convex toolkit function
+        result = await update_note(
+            note_id=request_data.note_id,
+            user_id=user_id,
+            updates=updates_payload
         )
         
-        # Extract results
-        title = result.get("title", "Smart Note")
-        note_type = result.get("type", "idea_bank")
-        confidence = result.get("confidence", 60)
-        reasoning = result.get("reasoning", "AI analysis completed")
-        
-        # Save to backend if noteId provided
-        if body.noteId:
-            updates = {
-            "title": title,
-                "type": note_type,
-                "titleGenerated": True,
-                "typeGenerated": True
-            }
-            
-            update_result = await update_note(body.noteId, updates, user_id)
-            if not update_result.get("success"):
-                logger.warning(f"Failed to save title/type to note {body.noteId}: {update_result.get('error')}")
-        
-        return TitleTypeAnalysisResponse(
-            success=True,
-            title=title,
-            type=note_type,
-            confidence=confidence,
-            reasoning=reasoning,
-            message="Title and type generated successfully",
-            titleGenerated=True,
-            typeGenerated=True
+        if not result.get("success"):
+            error_msg = result.get("error", "Failed to update note in database.")
+            logger.error(f"Failed to update note {request_data.note_id} in Convex: {error_msg}")
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=error_msg)
+
+        logger.info(f"Successfully updated note {request_data.note_id} with new metadata.")
+
+        return NoteMetadataResponse(
+            note_id=request_data.note_id,
+            title=metadata.title,
+            tags=metadata.tags,
+            note_type=note_type_value
         )
-        
+
+    except ValueError as e:
+        logger.error(f"Error generating metadata for note {request_data.note_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
     except Exception as e:
-        logger.error(f"Title/type analysis error: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        logger.error(f"An unexpected error occurred while processing note {request_data.note_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="An internal error occurred.")
