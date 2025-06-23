@@ -79,10 +79,22 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
             print("🔍 BATCH_DEBUG: ERROR - No Instagram posts found in database")
             return {"status": "error", "error": "No Instagram posts found. Please refresh your posts first."}
         
+        print(f"🔍 BATCH_DEBUG: Raw posts_data type: {type(posts_data)}")
+        print(f"🔍 BATCH_DEBUG: Raw posts_data content: {posts_data}")
+        
+        # Handle case where posts_data might be wrapped in additional structure
+        if isinstance(posts_data, dict) and "data" in posts_data:
+            print("🔍 BATCH_DEBUG: posts_data appears to be double-wrapped, extracting inner data")
+            posts_data = posts_data["data"]
+        elif isinstance(posts_data, dict) and not isinstance(posts_data, list):
+            print(f"🔍 BATCH_DEBUG: posts_data is a dict but not the expected format: {list(posts_data.keys())}")
+            # If it's a dict with other keys, it might be an error response or unexpected format
+            return {"status": "error", "error": f"Invalid posts data structure - got dict with keys: {list(posts_data.keys())}"}
+        
         # Ensure posts_data is a list to avoid slice errors
         if not isinstance(posts_data, list):
-            print(f"🔍 BATCH_DEBUG: ERROR - posts_data is not a list: {type(posts_data)}")
-            return {"status": "error", "error": "Invalid posts data structure"}
+            print(f"🔍 BATCH_DEBUG: ERROR - posts_data is still not a list after processing: {type(posts_data)}")
+            return {"status": "error", "error": f"Invalid posts data structure - expected list, got {type(posts_data)}"}
         
         print(f"🔍 BATCH_DEBUG: Found {len(posts_data)} total posts in database")
         
