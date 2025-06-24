@@ -15,8 +15,6 @@ from app.instagram_toolkit.fetch_media_data import fetch_media_data
 from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
 from app.convex_toolkit.api.insta_convex import (
     get_instagram_post,
-    get_post_insights,
-    get_post_comments,
     get_instagram_tokens,
     store_instagram_tracker_analysis,
 )
@@ -96,6 +94,7 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
         # Fetch post data from Convex
         logger.info(f"Fetching post data for post ID: {post_id}")
         post_response = await get_instagram_post(user_id, post_id)
+        logger.info(f"[runner.py] Post response received for post ID {post_id}")
         
         if not post_response.get("success"):
             error_msg = post_response.get("error", "Unknown error")
@@ -106,28 +105,19 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
                 "user_id": user_id
             }
         
-        post_data = post_response.get("data", {})
+        # Extract the Instagram post object and media_type from the row
+        row = post_response.get("post", {})
+        post_data = row.get("data", {})
+        media_type = row.get("mediaType")
         logger.info(f"Successfully fetched post data for post ID: {post_id}")
         
-        # Fetch post insights from Convex
-        logger.info(f"Fetching post insights for post ID: {post_id}")
-        insights_response = await get_post_insights(user_id, post_id)
-        insights_data = insights_response.get("data", {}) if insights_response.get("success") else {}
-        
-        # Fetch post comments from Convex
-        logger.info(f"Fetching post comments for post ID: {post_id}")
-        comments_response = await get_post_comments(user_id, post_id)
-        comments_data = comments_response.get("data", {}) if comments_response.get("success") else {}
-        
-        # Combine all data for analysis
-        metrics = {
-            "insights": insights_data,
-            "comments": comments_data
-        }
+        # Debug logging for data being sent to the agent
+        logger.debug(f"[ANALYZE_POST] post_data for post ID {post_id}: {json.dumps(post_data, indent=2)[:1000]}")
+        logger.debug(f"[ANALYZE_POST] media_type for post ID {post_id}: {media_type}")
         
         # Run the analysis through the instagram_post_agent
         from app.agents.instagram.instagram_post import analyze_instagram_post
-        analysis = await analyze_instagram_post(post_data=post_data, metrics=metrics)
+        analysis = await analyze_instagram_post(post_data=post_data, media_type=media_type)
         
         # Return the analysis results
         return {

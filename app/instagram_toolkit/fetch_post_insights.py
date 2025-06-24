@@ -23,7 +23,10 @@ def transform_post_insights(insights_data: Dict[str, Any]) -> Dict[str, Any]:
         "follows": 0,
         "profile_visits": 0,
         "profile_activity": 0,
-        "views": 0
+        "views": 0,
+        # Reels-specific metrics
+        "ig_reels_avg_watch_time": 0,
+        "ig_reels_video_view_total_time": 0
     }
 
     if "data" in insights_data:
@@ -37,14 +40,18 @@ def transform_post_insights(insights_data: Dict[str, Any]) -> Dict[str, Any]:
                 # Map API metric names to our schema
                 metric_mapping = {
                     "shares": "shares",
-                    "comments": "comments",
+                    "comments": "comments", 
                     "likes": "likes",
                     "saved": "saved",
                     "total_interactions": "total_interactions",
                     "reach": "reach",
                     "views": "views",
-                    "plays": "views",  # For videos
                     "impressions": "impressions",
+                    "profile_visits": "profile_visits",
+                    "profile_activity": "profile_activity",
+                    "follows": "follows",
+                    "ig_reels_avg_watch_time": "ig_reels_avg_watch_time",
+                    "ig_reels_video_view_total_time": "ig_reels_video_view_total_time"
                 }
                 
                 if name in metric_mapping:
@@ -63,6 +70,7 @@ def transform_post_insights(insights_data: Dict[str, Any]) -> Dict[str, Any]:
 async def fetch_post_insights(media_id: str, access_token: str) -> Dict[str, Any]:
     """
     Fetch post insights from Instagram Graph API using the provided access token.
+    Uses different metrics based on media type as per Instagram API requirements.
     Args:
         media_id: The ID of the Instagram media to fetch insights for
         access_token: The Instagram access token to use for the API call
@@ -81,9 +89,9 @@ async def fetch_post_insights(media_id: str, access_token: str) -> Dict[str, Any
 
         logger.info(f"🔍 Fetching insights for post {media_id}")
         
-        # First, get the media type to determine which metrics to request
+        # First, get the media type and permalink to determine which metrics to request
         media_endpoint = f"{media_id}"
-        media_params = {"fields": "media_type"}
+        media_params = {"fields": "media_type,permalink"}
         logger.info(f"Fetching media type from endpoint: {media_endpoint}")
         media_data = await fetch_ig_data(media_endpoint, media_params, access_token)
         
@@ -91,21 +99,19 @@ async def fetch_post_insights(media_id: str, access_token: str) -> Dict[str, Any
             logger.warning(f"❌ Could not determine media type for post {media_id}: {media_data['error']}")
             return transform_post_insights({"data": []})
 
-        media_type = media_data.get("media_type", "")
-        logger.info(f"📝 Post {media_id} is of type: {media_type}")
+        media_type = media_data.get("media_type", "IMAGE")
+        permalink = media_data.get("permalink", "")
         
-        # Define metrics based on media type
-        metrics = []
-        if media_type == "VIDEO":
-            metrics = ["likes", "plays", "reach", "impressions", "saved", "shares"]
-            logger.info("🎥 Video metrics selected")
-        elif media_type == "CAROUSEL_ALBUM":
-            metrics = ["likes", "reach", "impressions", "saved", "shares"]
-            logger.info("🖼️ Carousel metrics selected")
-        else:  # PHOTO or other types
-            metrics = ["likes", "reach", "impressions", "saved", "shares"]
-            logger.info("📸 Photo metrics selected")
-
+        # Determine if it's a REEL (Instagram returns both as VIDEO)
+        if media_type == "VIDEO" and "/reel/" in permalink:
+            actual_media_type = "REELS"
+        else:
+            actual_media_type = media_type
+            
+        logger.info(f"📝 Post {media_id} is of type: {actual_media_type}")
+        
+        # Define metrics based on actual media type as per Instagram API docs
+        metrics = get_metrics_for_media_type(actual_media_type)
         logger.info(f"📊 Requesting metrics: {metrics}")
 
         # Fetch insights for each metric group
@@ -143,3 +149,26 @@ async def fetch_post_insights(media_id: str, access_token: str) -> Dict[str, Any
         logger.error(f"❌ Error fetching post insights for post {media_id}: {str(e)}")
         # Return default transformed data with all metrics set to 0
         return transform_post_insights({"data": []})
+
+def get_metrics_for_media_type(media_type: str) -> list:
+    """
+    Get the appropriate metrics for each media type based on Instagram API requirements.
+    
+    Args:
+        media_type: The media type (IMAGE, VIDEO, REELS, CAROUSEL_ALBUM)
+        
+    Returns:
+        List of metric names available for this media type
+    """
+    if media_type == "VIDEO":
+        # Video metrics
+        return ["impressions", "reach", "likes", "comments", "saved", "shares", "total_interactions", "profile_visits", "profile_activity", "views", "follows"]
+    elif media_type == "REELS":
+        # Reels metrics (no impressions, but has reels-specific metrics)
+        return ["reach", "likes", "comments", "saved", "shares", "total_interactions", "views", "ig_reels_avg_watch_time", "ig_reels_video_view_total_time"]
+    elif media_type == "CAROUSEL_ALBUM":
+        # Carousel metrics (no impressions)
+        return ["reach", "likes", "comments", "saved", "shares", "total_interactions", "profile_visits", "profile_activity", "views", "follows"]
+    else:  # IMAGE
+        # Image metrics (includes impressions)
+        return ["impressions", "reach", "likes", "comments", "saved", "shares", "total_interactions", "profile_visits", "profile_activity", "views", "follows"]
