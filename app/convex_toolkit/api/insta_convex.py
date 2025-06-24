@@ -6,6 +6,46 @@ from app.config import CONVEX_HTTP_URL
 from .base import format_api_response, call_convex_api
 logger = logging.getLogger(__name__)
 
+async def store_unified_instagram_posts(
+    user_id: str,
+    instagram_account_id: str,
+    posts: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """
+    Store unified Instagram posts with embedded insights and comments in one call.
+    This is the new primary function for storing Instagram data.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        posts: List of unified post dictionaries with insights and comments
+        
+    Returns:
+        Response from Convex
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    if not posts or not isinstance(posts, list):
+        return {"success": False, "error": {"message": "No posts provided or invalid format", "user_id": user_id}}
+
+    try:
+        response = await call_convex_api(
+            "api/instagram/unified_posts",
+            method="POST",
+            args={
+                "userId": user_id,
+                "instagramAccountId": instagram_account_id,
+                "posts": posts
+            }
+        )
+        
+        if response.get("success"):
+            return {"success": True, "data": response.get("data", {})}
+        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
+    except Exception as e:
+        logger.error(f"Error storing unified Instagram posts for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
 
 async def delete_instagram_data(user_id: str) -> Dict[str, Any]:
     """
@@ -250,13 +290,15 @@ async def store_instagram_profile_data(
         error_msg = f"Error calling Convex API: {str(e)}"
         return {"success": False, "error": {"message": error_msg, "user_id": user_id}}
 
+# Legacy function - still supported but unified function is preferred
 async def store_instagram_posts_bulk(
     user_id: str,
     instagram_account_id: str,
     posts: List[Dict[str, Any]]
 ) -> Dict[str, Any]:
     """
-    Store Instagram posts in bulk for a user.
+    Store Instagram posts in bulk for a user (legacy function).
+    Use store_unified_instagram_posts for new implementations.
     
     Args:
         user_id: Convex user ID
@@ -288,13 +330,15 @@ async def store_instagram_posts_bulk(
         logger.error(f"Error storing Instagram posts for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id}}
 
+# Legacy function - still supported but unified function is preferred
 async def store_instagram_post(
     user_id: str,
     instagram_account_id: str,
     post_data: Dict[str, Any]
 ) -> Dict[str, Any]:
     """
-    Store a single Instagram post for a user.
+    Store a single Instagram post for a user (legacy function).
+    Use store_unified_instagram_posts for new implementations.
     
     Args:
         user_id: Convex user ID
@@ -334,323 +378,60 @@ async def store_instagram_post(
         logger.error(f"Error storing Instagram post for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id}}
 
-async def store_instagram_profile(
-    user_id: str,
-    instagram_account_id: str,
-    username: str,
-    profile_data: Dict[str, Any],
-    created_at: Optional[int] = None,
-    updated_at: Optional[int] = None,
-) -> Dict[str, Any]:
+async def get_all_instagram_posts(user_id: str) -> Dict[str, Any]:
     """
-    Store Instagram profile data.
+    Get all Instagram posts for a user.
     
     Args:
-        user_id: Convex user ID
-        instagram_account_id: Instagram account ID
-        username: Instagram username
-        profile_data: Profile data dictionary
-        created_at: Optional creation timestamp
-        updated_at: Optional update timestamp
+        user_id: The user ID to fetch posts for
         
     Returns:
-        Response from Convex
+        Response containing all posts for the user
     """
     if not CONVEX_HTTP_URL:
-        return {"error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
-
-    if not profile_data or not profile_data.get("id"):
-        return {"error": {"message": "Invalid profile data", "user_id": user_id}}
-
-    args = {
-        "instagramAccountId": instagram_account_id,
-        "username": username,
-        "profileData": profile_data,
-        "createdAt": created_at or int(time.time() * 1000),
-        "updatedAt": updated_at or int(time.time() * 1000),
-    }
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     try:
-        response = await call_convex_api(f"api/users/{user_id}/instagram/profile", method="POST", args=args)
-        if response["success"]:
-            return response["data"]
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "user_id": user_id}}
+        response = await call_convex_api(f"api/users/{user_id}/instagram/posts/all", method="GET", args=None)
+        if response.get("success"):
+            return {"success": True, "data": response.get("data", [])}
+        logger.error("Error from Convex: %s", response.get("message"))
+        return {"success": False, "error": {"message": response.get("message"), "user_id": user_id}}
     except Exception as e:
-        logger.error(f"Error storing Instagram profile for user {user_id}: {str(e)}")
-        return {"error": {"message": str(e), "user_id": user_id}}
+        logger.error(f"Error fetching all Instagram posts for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
 
-async def get_instagram_post(user_id: str, post_id: str) -> Dict[str, Any]:
-    """
-    Fetch a specific Instagram post from Convex database.
-    
-    Args:
-        user_id: The user ID to fetch the post for
-        post_id: The ID of the Instagram post to fetch
-        
-    Returns:
-        Dict containing the post data or error information
-    """
-    try:
-        # Call Convex API to fetch the Instagram post
-        api_path = f"api/users/{user_id}/instagram/post/{post_id}"
-        response = await call_convex_api(path=api_path, method="GET")
-
-        if response["success"]:
-            return {
-                "success": True,
-                "data": response["data"]["post"] if response["data"] and response["data"]["post"] else {}
-            }
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {
-                "success": False,
-                "error": response["message"]
-            }
-
-    except Exception as e:
-        logger.error(f"Error fetching Instagram post {post_id}: {str(e)}")
-        return {
-            "success": False,
-            "error": str(e)
-        }
-
-async def get_post_insights(user_id: str, post_id: str) -> Dict[str, Any]:
-    """
-    Fetch insights for a specific Instagram post from Convex database.
-    
-    Args:
-        user_id: The user ID to fetch the insights for
-        post_id: The ID of the Instagram post to fetch insights for
-        
-    Returns:
-        Dict containing the post insights data or error information
-    """
-    try:
-        # Call Convex API to fetch the post insights
-        api_path = f"api/users/{user_id}/instagram/post/{post_id}/insights"
-        response = await call_convex_api(path=api_path, method="GET")
-
-        if response["success"]:
-            return {
-                "success": True,
-                "data": response["data"]["insights"] if response["data"] and response["data"]["insights"] else {}
-            }
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {
-                "success": False,
-                "error": response["message"]
-            }
-
-    except Exception as e:
-        logger.error(f"Error fetching Instagram post insights for {post_id}: {str(e)}")
-        return {
-            "success": False,
-            "error": str(e)
-        }
-
-async def get_post_comments(user_id: str, post_id: str) -> Dict[str, Any]:
-    """
-    Fetch comments for a specific Instagram post from Convex database.
-    
-    Args:
-        user_id: The user ID to fetch the comments for
-        post_id: The ID of the Instagram post to fetch comments for
-        
-    Returns:
-        Dict containing the post comments data or error information
-    """
-    try:
-        # Call Convex API to fetch the post comments
-        api_path = f"api/users/{user_id}/instagram/post/{post_id}/comments"
-        response = await call_convex_api(path=api_path, method="GET")
-
-        if response["success"]:
-            return {
-                "success": True,
-                "data": response["data"]["comments"] if response["data"] and response["data"]["comments"] else {}
-            }
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {
-                "success": False,
-                "error": response["message"]
-            }
-
-    except Exception as e:
-        logger.error(f"Error fetching Instagram post comments for {post_id}: {str(e)}")
-        return {
-            "success": False,
-            "error": str(e)
-        }
-
-async def store_instagram_profile_insights(
-    user_id: str,
-    instagram_id: str,
-    insights_data: Dict[str, Any],
-    created_at: Optional[int] = None,
-    updated_at: Optional[int] = None,
-) -> Dict[str, Any]:
-    """
-    Store Instagram profile insights data.
-    
-    Args:
-        user_id: Convex user ID
-        instagram_id: Instagram account ID
-        insights_data: Profile insights data dictionary
-        created_at: Optional creation timestamp
-        updated_at: Optional update timestamp
-        
-    Returns:
-        Response from Convex
-    """
-    if not CONVEX_HTTP_URL:
-        return {"error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
-
-    args = {
-        "userId": user_id,
-        "instagramAccountId": instagram_id,
-        "insightsData": insights_data,
-        "createdAt": created_at or int(time.time() * 1000),
-        "updatedAt": updated_at or int(time.time() * 1000),
-    }
-
-    try:
-        response = await call_convex_api(f"api/users/{user_id}/instagram/profile/insights", method="POST", args=args)
-        if response["success"]:
-            return response["data"]
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "user_id": user_id}}
-    except Exception as e:
-        logger.error(f"Error storing Instagram profile insights for user {user_id}: {str(e)}")
-        return {"error": {"message": str(e), "user_id": user_id}}
-
-async def store_instagram_stories(
-    user_id: str,
-    instagram_id: str,
-    stories_data: List[Dict[str, Any]],
-    created_at: Optional[int] = None,
-    updated_at: Optional[int] = None,
-) -> Dict[str, Any]:
-    """
-    Store Instagram stories data.
-    
-    Args:
-        user_id: Convex user ID
-        instagram_id: Instagram account ID
-        stories_data: List of stories data dictionaries
-        created_at: Optional creation timestamp
-        updated_at: Optional update timestamp
-        
-    Returns:
-        Response from Convex
-    """
-    if not CONVEX_HTTP_URL:
-        return {"error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
-
-    args = {
-        "userId": user_id,
-        "instagramAccountId": instagram_id,
-        "storiesData": stories_data,
-        "createdAt": created_at or int(time.time() * 1000),
-        "updatedAt": updated_at or int(time.time() * 1000),
-    }
-
-    try:
-        response = await call_convex_api(f"api/users/{user_id}/instagram/stories", method="POST", args=args)
-        if response["success"]:
-            return response["data"]
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "user_id": user_id}}
-    except Exception as e:
-        logger.error(f"Error storing Instagram stories for user {user_id}: {str(e)}")
-        return {"error": {"message": str(e), "user_id": user_id}}
-
-async def store_instagram_post_insights(
+async def store_instagram_post_analysis(
     user_id: str,
     post_id: str,
-    insights_data: Dict[str, Any],
-    created_at: Optional[int] = None,
-    updated_at: Optional[int] = None,
+    analysis_data: Dict[str, Any]
 ) -> Dict[str, Any]:
     """
-    Store Instagram post insights data.
+    Store Instagram post analysis data directly in instagramPosts table.
     
     Args:
-        user_id: Convex user ID
+        user_id: User ID (for compatibility/auditing)
         post_id: Instagram post ID
-        insights_data: Post insights data dictionary
-        created_at: Optional creation timestamp
-        updated_at: Optional update timestamp
+        analysis_data: Analysis data from the agent
         
     Returns:
         Response from Convex
     """
     if not CONVEX_HTTP_URL:
-        return {"error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
-
-    args = {
-        "postId": post_id,
-        "insightsData": insights_data,
-        "createdAt": created_at or int(time.time() * 1000),
-        "updatedAt": updated_at or int(time.time() * 1000),
-    }
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     try:
-        response = await call_convex_api(f"api/users/{user_id}/instagram/post/{post_id}/insights", method="POST", args=args)
-        if response["success"]:
-            return response["data"]
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "post_id": post_id}}
+        response = await call_convex_api(
+            f"api/users/{user_id}/instagram/posts/{post_id}/analysis", 
+            method="POST", 
+            args={"analysisData": analysis_data}
+        )
+        if response.get("success"):
+            return {"success": True, "data": response.get("data", {})}
+        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
     except Exception as e:
-        logger.error(f"Error storing Instagram post insights for post {post_id}: {str(e)}")
-        return {"error": {"message": str(e), "post_id": post_id}}
-
-async def store_instagram_post_comments(
-    user_id: str,
-    post_id: str,
-    comments_data: List[Dict[str, Any]],
-    created_at: Optional[int] = None,
-    updated_at: Optional[int] = None,
-) -> Dict[str, Any]:
-    """
-    Store Instagram post comments data.
-    
-    Args:
-        user_id: Convex user ID
-        post_id: Instagram post ID
-        comments_data: List of comments data dictionaries
-        created_at: Optional creation timestamp
-        updated_at: Optional update timestamp
-        
-    Returns:
-        Response from Convex
-    """
-    if not CONVEX_HTTP_URL:
-        return {"error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
-
-    args = {
-        "postId": post_id,
-        "commentsData": comments_data,
-        "createdAt": created_at or int(time.time() * 1000),
-        "updatedAt": updated_at or int(time.time() * 1000),
-    }
-
-    try:
-        response = await call_convex_api(f"api/users/{user_id}/instagram/post/{post_id}/comments", method="POST", args=args)
-        if response["success"]:
-            return response["data"]
-        else:
-            logger.error(f"Error from Convex: {response['message']}")
-            return {"error": {"message": response["message"], "post_id": post_id}}
-    except Exception as e:
-        logger.error(f"Error storing Instagram post comments for post {post_id}: {str(e)}")
-        return {"error": {"message": str(e), "post_id": post_id}}
+        logger.error(f"Error storing Instagram post analysis for post {post_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "post_id": post_id}}
 
 async def store_instagram_tracker_analysis(
     user_id: str,
@@ -686,7 +467,6 @@ async def store_instagram_tracker_analysis(
         logger.error(f"Error storing Instagram tracker analysis for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id}}
 
-
 async def get_instagram_tracker_analysis(
     user_id: str,
     instagram_account_id: str
@@ -719,62 +499,6 @@ async def get_instagram_tracker_analysis(
     except Exception as e:
         logger.error(f"Error fetching Instagram tracker analysis for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id}}
-
-async def get_all_instagram_posts(user_id: str) -> Dict[str, Any]:
-    """
-    Get all Instagram posts for a user.
-    
-    Args:
-        user_id: The user ID to fetch posts for
-        
-    Returns:
-        Response containing all posts for the user
-    """
-    if not CONVEX_HTTP_URL:
-        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
-
-    try:
-        response = await call_convex_api(f"api/users/{user_id}/instagram/posts/all", method="GET", args=None)
-        if response.get("success"):
-            return {"success": True, "data": response.get("data", [])}
-        logger.error("Error from Convex: %s", response.get("message"))
-        return {"success": False, "error": {"message": response.get("message"), "user_id": user_id}}
-    except Exception as e:
-        logger.error(f"Error fetching all Instagram posts for user {user_id}: {str(e)}")
-        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
-
-
-async def store_instagram_post_analysis(
-    user_id: str,
-    post_id: str,
-    analysis_data: Dict[str, Any]
-) -> Dict[str, Any]:
-    """
-    Store Instagram post analysis data directly in instagramPosts table.
-    
-    Args:
-        user_id: User ID (for compatibility/auditing)
-        post_id: Instagram post ID
-        analysis_data: Analysis data from the agent
-        
-    Returns:
-        Response from Convex
-    """
-    if not CONVEX_HTTP_URL:
-        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
-
-    try:
-        response = await call_convex_api(
-            f"api/users/{user_id}/instagram/posts/{post_id}/analysis", 
-            method="POST", 
-            args={"analysisData": analysis_data}
-        )
-        if response.get("success"):
-            return {"success": True, "data": response.get("data", {})}
-        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
-    except Exception as e:
-        logger.error(f"Error storing Instagram post analysis for post {post_id}: {str(e)}")
-        return {"success": False, "error": {"message": str(e), "post_id": post_id}}
 
 async def store_instagram_batch_analysis(
     user_id: str,

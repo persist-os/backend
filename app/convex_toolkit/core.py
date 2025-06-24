@@ -30,7 +30,7 @@ from .api.gmail_convex import (
     get_unreviewed_gmail_threads,
     update_gmail_thread_spam_status,
 )
-from .api.insta_convex import store_instagram_profile
+from .api.insta_convex import store_instagram_profile_data
 
 @dataclass
 class ConvexResponse:
@@ -463,7 +463,7 @@ class ConvexToolkit(Toolkit):
         """
         Store Instagram profile data via Convex HTTP action.
         """
-        return await store_instagram_profile(
+        return await store_instagram_profile_data(
             user_id=user_id,
             account_id=account_id,
             username=username,
