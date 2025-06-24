@@ -61,14 +61,12 @@ def clean_response_data(data: Dict[str, Any]) -> Dict[str, Any]:
     
     return cleaned
 
-async def analyze_instagram_post(post_data: Dict[str, Any], metrics: Dict[str, Any]) -> MediaDataAnalysis:
+async def analyze_instagram_post(post_data: Dict[str, Any], media_type: str = None) -> MediaDataAnalysis:
     """
     Analyze an Instagram post using the Gemini model.
-    
     Args:
-        post_data: Dictionary containing post information (caption, media_type, etc.)
-        metrics: Dictionary containing post metrics (likes, comments, reach, etc.)
-        
+        post_data: Dictionary containing all post information (caption, comments, insights, etc.)
+        media_type: The media type of the post (optional, for prompt clarity)
     Returns:
         MediaDataAnalysis: Analysis of the Instagram post
     """
@@ -76,7 +74,7 @@ async def analyze_instagram_post(post_data: Dict[str, Any], metrics: Dict[str, A
     agent_input = f"""Analyze this Instagram post and provide insights in a clear, structured format.
 
 Post Data: {json.dumps(post_data, indent=2)}
-Metrics: {json.dumps(metrics, indent=2)}
+Media Type: {media_type}
 
 Please provide your analysis in JSON format with these required fields:
 - content_type: Type of content (e.g., "image", "video", "carousel")

@@ -94,6 +94,8 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
         # Fetch post data from Convex
         logger.info(f"Fetching post data for post ID: {post_id}")
         post_response = await get_instagram_post(user_id, post_id)
+        # Debug: Log the full raw post_response to inspect its structure
+        logger.debug(f"[ANALYZE_POST] Raw post_response for post ID {post_id}: {json.dumps(post_response, indent=2)[:2000]}")
         
         if not post_response.get("success"):
             error_msg = post_response.get("error", "Unknown error")
@@ -104,25 +106,19 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
                 "user_id": user_id
             }
         
-        post_data = post_response.get("data", {})
+        # Extract the Instagram post object and media_type from the row
+        row = post_response.get("post", {})
+        post_data = row.get("data", {})
+        media_type = row.get("mediaType")
         logger.info(f"Successfully fetched post data for post ID: {post_id}")
         
-        # In the new schema, insights and comments are embedded within post_data
-        insights_data = post_data.get("insights", {})
-        comments_data = post_data.get("comments", [])
-        
-        logger.info(f"Extracted embedded insights and comments for post ID: {post_id}")
-        logger.info(f"Insights available: {bool(insights_data)}, Comments count: {len(comments_data) if isinstance(comments_data, list) else 0}")
-        
-        # Combine all data for analysis
-        metrics = {
-            "insights": insights_data,
-            "comments": comments_data
-        }
+        # Debug logging for data being sent to the agent
+        logger.debug(f"[ANALYZE_POST] post_data for post ID {post_id}: {json.dumps(post_data, indent=2)[:1000]}")
+        logger.debug(f"[ANALYZE_POST] media_type for post ID {post_id}: {media_type}")
         
         # Run the analysis through the instagram_post_agent
         from app.agents.instagram.instagram_post import analyze_instagram_post
-        analysis = await analyze_instagram_post(post_data=post_data, metrics=metrics)
+        analysis = await analyze_instagram_post(post_data=post_data, media_type=media_type)
         
         # Return the analysis results
         return {

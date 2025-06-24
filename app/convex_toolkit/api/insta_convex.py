@@ -426,8 +426,13 @@ async def get_instagram_post(user_id: str, post_id: str) -> Dict[str, Any]:
 
     try:
         response = await call_convex_api(f"api/users/{user_id}/instagram/post/{post_id}", method="GET", args=None)
+        # Debug: Log the raw HTTP response from Convex
+        import json as _json
+        import logging as _logging
+        _logging.getLogger(__name__).debug(f"[CONVEX_API] Raw HTTP response for post ID {post_id}: {_json.dumps(response, indent=2)[:2000]}")
         if response.get("success"):
-            return {"success": True, "data": response.get("post", {})}
+            post = response.get("data", {}).get("post", {})
+            return {"success": True, "post": post}
         logger.error("Error from Convex: %s", response.get("message"))
         return {"success": False, "error": {"message": response.get("message"), "user_id": user_id, "post_id": post_id}}
     except Exception as e:
