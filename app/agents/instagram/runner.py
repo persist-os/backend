@@ -15,8 +15,6 @@ from app.instagram_toolkit.fetch_media_data import fetch_media_data
 from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
 from app.convex_toolkit.api.insta_convex import (
     get_instagram_post,
-    get_post_insights,
-    get_post_comments,
     get_instagram_tokens,
     store_instagram_tracker_analysis,
 )
@@ -109,15 +107,12 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
         post_data = post_response.get("data", {})
         logger.info(f"Successfully fetched post data for post ID: {post_id}")
         
-        # Fetch post insights from Convex
-        logger.info(f"Fetching post insights for post ID: {post_id}")
-        insights_response = await get_post_insights(user_id, post_id)
-        insights_data = insights_response.get("data", {}) if insights_response.get("success") else {}
+        # In the new schema, insights and comments are embedded within post_data
+        insights_data = post_data.get("insights", {})
+        comments_data = post_data.get("comments", [])
         
-        # Fetch post comments from Convex
-        logger.info(f"Fetching post comments for post ID: {post_id}")
-        comments_response = await get_post_comments(user_id, post_id)
-        comments_data = comments_response.get("data", {}) if comments_response.get("success") else {}
+        logger.info(f"Extracted embedded insights and comments for post ID: {post_id}")
+        logger.info(f"Insights available: {bool(insights_data)}, Comments count: {len(comments_data) if isinstance(comments_data, list) else 0}")
         
         # Combine all data for analysis
         metrics = {

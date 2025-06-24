@@ -409,6 +409,31 @@ async def get_all_instagram_posts(user_id: str) -> Dict[str, Any]:
         logger.error(f"Error fetching all Instagram posts for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id}}
 
+async def get_instagram_post(user_id: str, post_id: str) -> Dict[str, Any]:
+    """
+    Get a single Instagram post by ID for a user.
+    In the new schema, insights and comments are embedded within the post data.
+    
+    Args:
+        user_id: The user ID
+        post_id: The Instagram post ID
+        
+    Returns:
+        Response containing the post data with embedded insights and comments
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    try:
+        response = await call_convex_api(f"api/users/{user_id}/instagram/post/{post_id}", method="GET", args=None)
+        if response.get("success"):
+            return {"success": True, "data": response.get("post", {})}
+        logger.error("Error from Convex: %s", response.get("message"))
+        return {"success": False, "error": {"message": response.get("message"), "user_id": user_id, "post_id": post_id}}
+    except Exception as e:
+        logger.error(f"Error fetching Instagram post {post_id} for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id, "post_id": post_id}}
+
 async def store_instagram_post_analysis(
     user_id: str,
     post_id: str,
