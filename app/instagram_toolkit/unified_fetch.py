@@ -87,7 +87,7 @@ async def unified_instagram_fetch(
         # Apply limit if specified
         if limit and len(posts_data) > limit:
             posts_data = posts_data[:limit]
-        logger.info(f"Found {len(posts_data)} posts")
+        logger.info(f"[unified_fetch.py] Found {len(posts_data)} posts.")
         
         if not posts_data:
             return {

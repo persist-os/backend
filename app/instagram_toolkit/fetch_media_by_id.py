@@ -53,7 +53,7 @@ async def fetch_media_by_id(media_id: str, access_token: str) -> Dict[str, Any]:
         if "error" not in media_data:
             # Update the media_type to the correct one (REELS vs VIDEO)
             media_data["media_type"] = actual_media_type
-            logger.info(f"Successfully fetched {actual_media_type} media data: {media_data}")
+            logger.info(f"[fetch_media_by_id.py] Successfully fetched {actual_media_type} media data.")
         
         return media_data
             

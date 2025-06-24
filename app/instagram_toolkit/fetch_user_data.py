@@ -34,7 +34,7 @@ async def fetch_user_data(access_token: str) -> Dict[str, Any]:
                 logger.info(f"{field} not returned by Instagram API for user {user_data.get('username', 'unknown')}")
                 # Don't add a default value - let it be missing and handled as optional by Convex
         
-        logger.info(f"Successfully fetched user data from Instagram API: {user_data}")
+        logger.info(f"[fetch_user_data.py] Successfully fetched user data from Instagram API.")
         return user_data
             
     except Exception as e:
@@ -63,7 +63,7 @@ async def fetch_user_profile_insights(access_token: str) -> Dict[str, Any]:
         
         insights_data = await fetch_ig_data(endpoint, params, access_token)
         
-        logger.info(f"Successfully fetched user profile insights from Instagram API: {insights_data}")
+        logger.info(f"[fetch_user_data.py] Successfully fetched user profile insights from Instagram API.")
         return insights_data
             
     except Exception as e:

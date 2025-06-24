@@ -94,8 +94,7 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
         # Fetch post data from Convex
         logger.info(f"Fetching post data for post ID: {post_id}")
         post_response = await get_instagram_post(user_id, post_id)
-        # Debug: Log the full raw post_response to inspect its structure
-        logger.debug(f"[ANALYZE_POST] Raw post_response for post ID {post_id}: {json.dumps(post_response, indent=2)[:2000]}")
+        logger.info(f"[runner.py] Post response received for post ID {post_id}")
         
         if not post_response.get("success"):
             error_msg = post_response.get("error", "Unknown error")

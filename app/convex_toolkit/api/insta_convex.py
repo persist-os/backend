@@ -155,17 +155,16 @@ async def get_instagram_account(user_id: str) -> Dict[str, Any]:
     try:
         # Call the Convex query to get Instagram account
         response = await call_convex_api(f"api/users/{user_id}/instagram/account", method="GET", args=None)
-        logger.info(f"DEBUG: Full Convex response for user {user_id}: {response}")
+        logger.info(f"[insta_convex.py] Convex response received for user {user_id}")
         
         if response.get("success"):
             # The response from call_convex_api wraps the actual Convex response in a "data" field
             convex_response = response.get("data", {})
-            logger.info(f"DEBUG: Actual Convex data for user {user_id}: {convex_response}")
+            logger.info(f"[insta_convex.py] Actual Convex data for user {user_id}")
             
             if convex_response.get("success"):
                 account = convex_response.get("account", {})
-                logger.info(f"DEBUG: Extracted account data for user {user_id}: {account}")
-                logger.info(f"DEBUG: Account data type: {type(account)}")
+                logger.info(f"[insta_convex.py] Extracted account data for user {user_id}: {account}")
                 
                 if not account or account is None:
                     logger.warning("No Instagram account found for user %s", user_id)
