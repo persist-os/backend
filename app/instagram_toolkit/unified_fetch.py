@@ -181,10 +181,13 @@ def create_unified_post_structure(post_data: Dict[str, Any]) -> Dict[str, Any]:
     timestamp = post_data.get("timestamp")
     if timestamp:
         try:
-            # Convert ISO string to Unix timestamp in milliseconds
+            # Normalize timezone format for Instagram timestamps
+            if timestamp.endswith("+0000"):
+                timestamp = timestamp[:-5] + "+00:00"
             dt = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
             timestamp_ms = int(dt.timestamp() * 1000)
-        except:
+        except Exception as e:
+            logger.error(f"Timestamp parse error: {e}, value: {timestamp}")
             timestamp_ms = int(time.time() * 1000)
     else:
         timestamp_ms = int(time.time() * 1000)
