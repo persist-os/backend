@@ -187,18 +187,16 @@ async def update_instagram_token(
     user_id: str,
     instagram_account_id: str,
     access_token: str,
-    refresh_token: str,
     expires_at: int,
     scope: List[str],
 ) -> Dict[str, Any]:
     """
-    Update Instagram token for a user.
+    Update Instagram token for a user (now stored in instagramAccounts).
     
     Args:
         user_id: Convex user ID
         instagram_account_id: Instagram account ID
         access_token: New Instagram access token
-        refresh_token: New Instagram refresh token
         expires_at: Token expiration timestamp
         scope: List of permission scopes
         
@@ -212,7 +210,6 @@ async def update_instagram_token(
         "userId": user_id,
         "instagramAccountId": instagram_account_id,
         "accessToken": access_token,
-        "refreshToken": refresh_token,
         "expiresAt": expires_at,
         "scope": scope,
     }
@@ -232,17 +229,21 @@ async def store_instagram_profile_data(
     instagram_id: str,
     profile_data: dict,
     username: str = None,
+    token_data: dict = None,
+    profile_insights: dict = None,
     created_at: int = None,
     updated_at: int = None,
 ) -> dict:
     """
-    Store Instagram profile data in Convex database (new API contract).
+    Store Instagram profile data in Convex database (consolidated API).
 
     Args:
         user_id: Convex user ID
         instagram_id: Instagram account ID
         profile_data: Instagram profile data as returned by fetch_user_data
         username: Instagram username (optional, but recommended)
+        token_data: Token information dict with accessToken, expiryDate, scope, lastRefreshed
+        profile_insights: Profile insights data from the API
         created_at: Timestamp when profile was created (ms since epoch)
         updated_at: Timestamp when profile was updated (ms since epoch)
     Returns:
@@ -276,6 +277,13 @@ async def store_instagram_profile_data(
         "createdAt": created_at or int(time.time() * 1000),
         "updatedAt": updated_at or int(time.time() * 1000),
     }
+    
+    # Add optional token and insights data
+    if token_data:
+        args["token"] = token_data
+    if profile_insights:
+        args["profileInsights"] = profile_insights
+    
     try:
         response = await call_convex_api(f"api/users/{user_id}/instagram/profile", method="POST", args=args)
         if response.get("success"):
