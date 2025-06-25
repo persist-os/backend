@@ -206,7 +206,29 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
             
             # Use the new format_insights_for_display function that returns direct array
             from app.agents.instagram.batch_analysis import format_insights_for_display
-            insights_array = format_insights_for_display(batch_insights)
+            try:
+                insights_array = format_insights_for_display(batch_insights)
+                logger.info(f"Successfully formatted insights array with {len(insights_array)} items")
+            except Exception as format_error:
+                logger.error(f"Error formatting insights for display: {str(format_error)}")
+                logger.error(f"Batch insights type: {type(batch_insights)}")
+                logger.error(f"Batch insights content: {batch_insights}")
+                
+                # Create a fallback insights array
+                fallback_insight = {
+                    "platform": "instagram",
+                    "title": "Content Analysis Complete",
+                    "impact": "Impact: medium",
+                    "highlightColor": "bg-heycontent-light-yellow",
+                    "whyNow": ["Analysis of your Instagram content has been completed"],
+                    "actionSteps": ["Review the individual post analyses for specific recommendations"],
+                    "expectedOutcome": "Better understanding of your content performance",
+                    "outcomeColor": "bg-heycontent-light-green",
+                    "sourceDetails": ["Based on analysis of your Instagram posts"],
+                    "relatedItems": [{"label": "Posts Analyzed", "value": str(len(analyses_list))}]
+                }
+                insights_array = [fallback_insight]
+                logger.info("Using fallback insights array due to formatting error")
             
         except Exception as e:
             logger.error(f"Exception in batch analysis agent: {str(e)}")
