@@ -96,39 +96,68 @@ async def unified_instagram_fetch(
                 "processed": 0
             }
         
-        # Step 3: Process each post and gather insights/comments
-        unified_posts = []
+        # Step 3: Process each post and gather insights/comments in parallel
+        logger.info(f"Processing {len(posts_data)} posts with parallel API calls...")
         
-        for i, post in enumerate(posts_data):
+        # Create tasks for parallel execution
+        async def process_post(post):
             try:
-                logger.info(f"Processing post {i+1}/{len(posts_data)}: {post.get('id', 'unknown')}")
+                post_id = post.get('id', 'unknown')
+                logger.info(f"Processing post: {post_id}")
                 
                 # Create base post structure
                 unified_post = create_unified_post_structure(post)
                 
-                # Fetch insights for this post
-                if post.get("id"):
-                    insights_data = await fetch_post_insights(post["id"], access_token)
-                    if insights_data and not insights_data.get("error"):
+                # Fetch insights and comments in parallel
+                if post_id and post_id != 'unknown':
+                    insights_task = fetch_post_insights(post_id, access_token)
+                    comments_task = fetch_post_comments(post_id, access_token)
+                    
+                    # Execute both API calls in parallel
+                    insights_data, comments_response = await asyncio.gather(
+                        insights_task, 
+                        comments_task,
+                        return_exceptions=True
+                    )
+                    
+                    # Process insights
+                    if isinstance(insights_data, Exception):
+                        logger.warning(f"Failed to fetch insights for post {post_id}: {insights_data}")
+                    elif insights_data and not insights_data.get("error"):
                         unified_post["insights"] = format_insights_data(insights_data)
-                    else:
-                        logger.warning(f"Failed to fetch insights for post {post['id']}: {insights_data.get('error', 'Unknown error')}")
-                
-                # Fetch comments for this post
-                if post.get("id"):
-                    comments_response = await fetch_post_comments(post["id"], access_token)
-                    if comments_response and not comments_response.get("error"):
+                    
+                    # Process comments
+                    if isinstance(comments_response, Exception):
+                        logger.warning(f"Failed to fetch comments for post {post_id}: {comments_response}")
+                    elif comments_response and not comments_response.get("error"):
                         comments_data = comments_response.get("data", [])
                         unified_post["comments"] = format_comments_data(comments_data)
-                    else:
-                        logger.warning(f"Failed to fetch comments for post {post['id']}: {comments_response.get('error', 'Unknown error')}")
                 
-                unified_posts.append(unified_post)
+                return unified_post
                 
             except Exception as e:
                 logger.error(f"Error processing post {post.get('id', 'unknown')}: {str(e)}")
-                # Continue with other posts even if one fails
-                continue
+                return None
+        
+        # Process all posts in parallel (with some concurrency control)
+        import asyncio
+        semaphore = asyncio.Semaphore(10)  # Limit concurrent requests to avoid rate limiting
+        
+        async def process_post_with_semaphore(post):
+            async with semaphore:
+                return await process_post(post)
+        
+        # Execute all post processing in parallel
+        post_tasks = [process_post_with_semaphore(post) for post in posts_data]
+        post_results = await asyncio.gather(*post_tasks, return_exceptions=True)
+        
+        # Filter out None results and exceptions
+        unified_posts = []
+        for result in post_results:
+            if isinstance(result, Exception):
+                logger.error(f"Post processing failed: {result}")
+            elif result is not None:
+                unified_posts.append(result)
         
         # Step 4: Store all unified posts in one call
         logger.info(f"Storing {len(unified_posts)} unified posts...")
