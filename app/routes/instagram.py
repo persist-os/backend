@@ -143,10 +143,13 @@ async def collect_instagram_data(payload: TaskPayload):
 
         scope = token_result.get("scope", "").split(" ") if isinstance(token_result.get("scope"), str) else []
         
+        # Ensure scope is always a string for Convex validator
+        scope_string = " ".join(scope) if isinstance(scope, list) else str(scope)
+        
         token_data = {
             "accessToken": access_token,
             "expiryDate": expires_at or 0,
-            "scope": scope,
+            "scope": scope_string,
             "lastRefreshed": int(time.time() * 1000)
         }
 
