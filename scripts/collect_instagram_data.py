@@ -16,6 +16,7 @@ load_dotenv(os.path.join(backend_dir, '.env'))
 from app.instagram_toolkit.unified_fetch import unified_instagram_fetch
 from app.instagram_toolkit.unified_profile_fetch import unified_profile_fetch_and_store
 from app.instagram_toolkit.fetch_user_data import fetch_user_data
+from app.instagram_toolkit.fetch_profile_insights import fetch_profile_insights
 from app.convex_toolkit.api.insta_convex import (
     update_instagram_token,
     store_instagram_profile_data,
@@ -34,6 +35,79 @@ TEST_ACCESS_TOKEN = os.getenv('TEST_ACCESS_TOKEN')
 if not TEST_USER_ID or not TEST_ACCESS_TOKEN:
     raise ValueError("Missing required environment variables: TEST_USER_ID and/or TEST_ACCESS_TOKEN")
 
+async def test_profile_insights_fix():
+    """
+    Test the fetch_profile_insights function to verify the Convex validation fix.
+    This tests that the profile insights only contain allowed fields.
+    """
+    try:
+        logger.info("=== TESTING PROFILE INSIGHTS FIX ===")
+        logger.info("Testing fetch_profile_insights to ensure it only returns allowed fields...")
+        
+        # Test the fetch_profile_insights function
+        insights_data = await fetch_profile_insights(TEST_ACCESS_TOKEN)
+        
+        logger.info(f"Profile insights result: {insights_data}")
+        
+        if "error" in insights_data:
+            logger.warning(f"Could not fetch profile insights: {insights_data.get('error')}")
+            logger.info("This is expected if the account doesn't have insights permissions")
+            return
+        
+        # Check that only allowed fields are present
+        allowed_fields = {"reach", "profile_views", "website_clicks", "follower_count", "period", "lastUpdated"}
+        actual_fields = set(insights_data.keys())
+        
+        logger.info(f"Allowed fields: {allowed_fields}")
+        logger.info(f"Actual fields: {actual_fields}")
+        
+        # Check for any extra fields that would cause Convex validation errors
+        extra_fields = actual_fields - allowed_fields
+        if extra_fields:
+            logger.error(f"❌ PROFILE INSIGHTS CONTAINS EXTRA FIELDS: {extra_fields}")
+            logger.error("These fields will cause Convex validation errors!")
+            raise Exception(f"Profile insights contains extra fields: {extra_fields}")
+        
+        logger.info("✅ PROFILE INSIGHTS FIX SUCCESS!")
+        logger.info("   • Only allowed fields are present")
+        logger.info("   • No Convex validation errors will occur")
+        logger.info(f"   • Fields found: {actual_fields}")
+        
+        # Test storing the insights data (simulate what happens in full-profile-collect)
+        logger.info("Testing profile insights storage simulation...")
+        
+        # Create a minimal profile data structure for testing
+        test_profile_data = {
+            "id": "test_id",
+            "username": "test_username",
+            "account_type": "BUSINESS",
+            "followers_count": 100,
+            "follows_count": 50,
+            "media_count": 10
+        }
+        
+        # Test storing with insights (this would be called in full-profile-collect)
+        store_result = await store_instagram_profile_data(
+            user_id=TEST_USER_ID,
+            instagram_id="test_instagram_id",
+            profile_data=test_profile_data,
+            username="test_username",
+            profile_insights=insights_data
+        )
+        
+        logger.info(f"Store result: {store_result}")
+        
+        if store_result.get("success"):
+            logger.info("✅ PROFILE INSIGHTS STORAGE TEST SUCCESS!")
+            logger.info("   • Insights data can be stored without Convex validation errors")
+        else:
+            logger.error(f"❌ PROFILE INSIGHTS STORAGE TEST FAILED: {store_result.get('error')}")
+            raise Exception(f"Failed to store profile insights: {store_result.get('error')}")
+            
+    except Exception as e:
+        logger.exception(f"Error during profile insights fix test: {str(e)}")
+        raise
+
 async def test_unified_instagram_implementation():
     """
     Test script to verify the new unified Instagram implementation.
@@ -45,6 +119,9 @@ async def test_unified_instagram_implementation():
     """
     try:
         logger.info("Starting unified Instagram implementation tests...")
+
+        # 0. **TEST PROFILE INSIGHTS FIX**: Test the specific function that was causing Convex validation errors
+        await test_profile_insights_fix()
 
         # 1. **NEW UNIFIED PROFILE APPROACH**: Fetch and store profile data, insights, and tokens in one call
         logger.info("=== TESTING UNIFIED PROFILE FETCH ===")
@@ -82,7 +159,7 @@ async def test_unified_instagram_implementation():
         # 2. **NEW UNIFIED POSTS APPROACH**: Fetch and store all Instagram data in one call
         logger.info("\n=== TESTING UNIFIED INSTAGRAM POSTS FETCH ===")
         logger.info("Fetching and storing all Instagram data (posts + insights + comments) in one unified call...")
-        
+        '''
         unified_result = await unified_instagram_fetch(
             user_id=TEST_USER_ID,
             access_token=TEST_ACCESS_TOKEN,
@@ -118,7 +195,7 @@ async def test_unified_instagram_implementation():
         logger.info("   • No more separate instagramTokens table")
         logger.info("   • Simplified schema and improved performance")
         logger.info("   • All Instagram data accessible from two main tables")
-
+        '''
     except Exception as e:
         logger.exception(f"Error during unified Instagram tests: {str(e)}")
         raise

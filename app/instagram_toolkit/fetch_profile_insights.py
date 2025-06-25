@@ -9,15 +9,11 @@ def transform_insights_data(insights_data: Dict[str, Any]) -> Dict[str, Any]:
     """Transform Instagram insights data to match our schema."""
     transformed = {
         "period": "week",  # Default period
-        "timestamp": datetime.now().timestamp(),
-        "impressions": 0,
+        "lastUpdated": int(datetime.now().timestamp() * 1000),  # Use lastUpdated instead of timestamp
         "reach": 0,
         "profile_views": 0,
-        "follower_count": 0,
-        "follows_count": 0,
-        "media_count": 0,
-        "saved_count": 0,
-        "engagement_rate": 0
+        "website_clicks": 0,
+        "follower_count": 0
     }
 
     if "data" in insights_data:
@@ -29,6 +25,10 @@ def transform_insights_data(insights_data: Dict[str, Any]) -> Dict[str, Any]:
                     transformed["reach"] = value
                 elif name == "profile_views":
                     transformed["profile_views"] = value
+                elif name == "website_clicks":
+                    transformed["website_clicks"] = value
+                elif name == "follower_count":
+                    transformed["follower_count"] = value
 
     return transformed
 
@@ -38,7 +38,7 @@ async def fetch_profile_insights(access_token: str) -> Dict[str, Any]:
     Args:
         access_token: The Instagram access token to use for the API call
     Returns:
-        Dictionary containing profile insights data
+        Dictionary containing profile insights data with only allowed fields
     """
     try:
         if not access_token:
@@ -48,8 +48,8 @@ async def fetch_profile_insights(access_token: str) -> Dict[str, Any]:
         # Fetch profile insights from Instagram Graph API
         endpoint = "me/insights"
         params = {
-            "metric": "reach,profile_views",
-            "period": "week"
+            "metric": "reach,profile_views,website_clicks,follower_count",
+            "period": "days_28"
         }
         
         insights_data = await fetch_ig_data(endpoint, params, access_token)
