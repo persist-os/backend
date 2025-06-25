@@ -112,10 +112,9 @@ async def test_unified_instagram_implementation():
     """
     Test script to verify the new unified Instagram implementation.
     This tests:
-    - Unified data fetching (posts, insights, comments in one call)
-    - Unified data storage (single instagramPosts table)
-    - Profile data storage (instagramAccounts table)
-    - Token management (instagramTokens table)
+    - Unified data fetching (profile + posts + insights + comments in one call)
+    - Unified data storage (instagramAccounts + instagramPosts tables)
+    - Token management (embedded in instagramAccounts table)
     """
     try:
         logger.info("Starting unified Instagram implementation tests...")
@@ -123,10 +122,12 @@ async def test_unified_instagram_implementation():
         # 0. **TEST PROFILE INSIGHTS FIX**: Test the specific function that was causing Convex validation errors
         await test_profile_insights_fix()
 
-        # 1. **NEW UNIFIED PROFILE APPROACH**: Fetch and store profile data, insights, and tokens in one call
-        logger.info("=== TESTING UNIFIED PROFILE FETCH ===")
-        logger.info("Fetching and storing Instagram profile data, insights, and tokens in one unified call...")
+        # 1. **UNIFIED INSTAGRAM FETCH**: Test the complete unified approach
+        logger.info("\n=== TESTING UNIFIED INSTAGRAM FETCH ===")
+        logger.info("Testing the complete unified fetch that handles both profile and media data...")
         
+        # First, get the Instagram account ID from a profile fetch
+        logger.info("Getting Instagram account ID for testing...")
         profile_result = await unified_profile_fetch_and_store(
             user_id=TEST_USER_ID,
             access_token=TEST_ACCESS_TOKEN,
@@ -134,32 +135,19 @@ async def test_unified_instagram_implementation():
             scope=["basic", "instagram_basic", "instagram_content_publish"]
         )
         
-        logger.info(f"Unified profile fetch result: {profile_result}")
-        
         if not profile_result.get("success"):
-            raise Exception(f"Failed to fetch and store profile data: {profile_result.get('error')}")
+            raise Exception(f"Failed to get Instagram account ID: {profile_result.get('error')}")
         
         instagram_id = profile_result.get("instagram_account_id")
         username = profile_result.get("username")
         
-        logger.info("✅ UNIFIED PROFILE IMPLEMENTATION SUCCESS!")
-        logger.info(f"📊 Profile stored: {profile_result.get('profile_stored', False)}")
-        logger.info(f"🔑 Token stored: {profile_result.get('token_stored', False)}")
-        logger.info(f"📈 Insights stored: {profile_result.get('insights_stored', False)}")
-        logger.info(f"👤 Instagram ID: {instagram_id}")
-        logger.info(f"👤 Username: {username}")
+        logger.info(f"✅ Got Instagram account ID: {instagram_id}")
+        logger.info(f"✅ Username: {username}")
         
-        # Log the benefits of the unified approach
-        logger.info("\n🎉 UNIFIED PROFILE APPROACH BENEFITS:")
-        logger.info("   • Single API call for profile, insights, and tokens")
-        logger.info("   • All data stored in consolidated instagramAccounts table")
-        logger.info("   • No more separate token management")
-        logger.info("   • Profile insights included automatically")
-
-        # 2. **NEW UNIFIED POSTS APPROACH**: Fetch and store all Instagram data in one call
-        logger.info("\n=== TESTING UNIFIED INSTAGRAM POSTS FETCH ===")
-        logger.info("Fetching and storing all Instagram data (posts + insights + comments) in one unified call...")
-        '''
+        # Now test the unified fetch that handles both profile and media
+        logger.info("\n=== TESTING COMPLETE UNIFIED FETCH ===")
+        logger.info("Fetching and storing ALL Instagram data (profile + posts + insights + comments) in one unified call...")
+        
         unified_result = await unified_instagram_fetch(
             user_id=TEST_USER_ID,
             access_token=TEST_ACCESS_TOKEN,
@@ -168,34 +156,39 @@ async def test_unified_instagram_implementation():
             limit=None  # Fetch all posts (no limit)
         )
         
-        logger.info(f"Unified posts fetch result: {unified_result}")
+        logger.info(f"Unified fetch result: {unified_result}")
         
         if unified_result.get("success"):
-            logger.info("✅ UNIFIED POSTS IMPLEMENTATION SUCCESS!")
-            logger.info(f"📊 Posts processed: {unified_result.get('processed', 0)}")
-            logger.info(f"📈 Total fetched: {unified_result.get('total_fetched', 0)}")
-            logger.info(f"❌ Errors: {unified_result.get('errors', 0)}")
+            logger.info("✅ UNIFIED INSTAGRAM FETCH SUCCESS!")
+            logger.info(f"📊 Posts processed: {unified_result.get('posts_processed', 0)}")
+            logger.info(f"📈 Total fetched: {unified_result.get('total_posts_fetched', 0)}")
+            logger.info(f"❌ Errors: {unified_result.get('posts_errors', 0)}")
+            logger.info(f"👤 Profile stored: {unified_result.get('profile_stored', False)}")
+            logger.info(f"🔑 Token stored: {unified_result.get('token_stored', False)}")
+            logger.info(f"📈 Insights stored: {unified_result.get('insights_stored', False)}")
             
             # Log the benefits of the unified approach
-            logger.info("\n🎉 UNIFIED POSTS APPROACH BENEFITS:")
-            logger.info("   • Single API call instead of multiple separate calls")
+            logger.info("\n🎉 UNIFIED FETCH APPROACH BENEFITS:")
+            logger.info("   • Single API call handles both profile and media data")
             logger.info("   • All data (posts, insights, comments) stored together")
+            logger.info("   • Profile, tokens, and insights handled automatically")
             logger.info("   • Improved performance and reduced complexity")
             logger.info("   • Better error handling and transaction consistency")
             
         else:
-            logger.error(f"❌ UNIFIED POSTS IMPLEMENTATION FAILED: {unified_result.get('error', 'Unknown error')}")
-            raise Exception(f"Unified posts fetch failed: {unified_result.get('error')}")
+            logger.error(f"❌ UNIFIED FETCH FAILED: {unified_result.get('error', 'Unknown error')}")
+            raise Exception(f"Unified fetch failed: {unified_result.get('error')}")
 
         logger.info("\n=== ALL TESTS COMPLETED SUCCESSFULLY! ===")
-        logger.info("The new consolidated Instagram implementation is working correctly! 🚀")
-        logger.info("\n🎉 FINAL CONSOLIDATION BENEFITS:")
+        logger.info("The new unified Instagram implementation is working correctly! 🚀")
+        logger.info("\n🎉 FINAL UNIFIED APPROACH BENEFITS:")
         logger.info("   • Profile, insights, and tokens all stored in instagramAccounts table")
         logger.info("   • Posts with embedded insights and comments in instagramPosts table")  
         logger.info("   • No more separate instagramTokens table")
         logger.info("   • Simplified schema and improved performance")
         logger.info("   • All Instagram data accessible from two main tables")
-        '''
+        logger.info("   • Unified fetch handles both profile and media in one call")
+        logger.info("   • Modular design allows separate profile/media fetching when needed")
     except Exception as e:
         logger.exception(f"Error during unified Instagram tests: {str(e)}")
         raise

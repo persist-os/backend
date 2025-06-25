@@ -5,6 +5,10 @@ Simple, clean implementation that:
 1. Fetches posts from Convex
 2. Ensures all posts have analysis (creates if missing)
 3. Runs batch analysis on complete list
+
+Note: Status tracking is handled via Convex real-time subscriptions.
+The frontend uses useQuery hooks to get real-time status updates directly
+from the database without polling REST endpoints.
 """
 
 from fastapi import APIRouter, HTTPException, status, Request, Query
@@ -44,14 +48,7 @@ class BatchAnalysisTaskPayload(BaseModel):
     analysis_params: Dict[str, Any] = Field(..., description="Parameters for the batch analysis.")
     enqueued_at: str = Field(..., description="When the task was enqueued.")
 
-class BatchAnalysisStatusResponse(BaseModel):
-    status: str = Field(..., description="Current status of the analysis.")
-    task_id: Optional[str] = Field(None, description="Task ID if available.")
-    progress: Optional[float] = Field(None, description="Progress percentage (0-100).")
-    started_at: Optional[str] = Field(None, description="When analysis started.")
-    completed_at: Optional[str] = Field(None, description="When analysis completed.")
-    error: Optional[str] = Field(None, description="Error message if failed.")
-    data: Optional[Dict[str, Any]] = Field(None, description="Analysis results if completed.")
+
 
 async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_callback=None) -> Dict[str, Any]:
     """
@@ -356,44 +353,6 @@ async def batch_analyze_instagram_posts(request: BatchAnalysisRequest, request_o
             content={"status": "error", "error": str(e)}
         )
 
-@router.get("/batch-analyze-status/{user_id}/{instagram_account_id}", response_model=BatchAnalysisStatusResponse)
-async def get_batch_analysis_status(user_id: str, instagram_account_id: str):
-    """Get the status of a batch analysis task."""
-    try:
-        analysis_result = await get_instagram_batch_analysis(user_id, instagram_account_id)
-        
-        if not analysis_result or not analysis_result.get("success"):
-            return BatchAnalysisStatusResponse(
-                status="not_found",
-                error="No batch analysis found for this account"
-            )
-        
-        analysis_data = analysis_result.get("data")
-        if not analysis_data:
-            return BatchAnalysisStatusResponse(
-                status="not_found",
-                error="No analysis data available"
-            )
-        
-        status_info = analysis_data.get("status", {})
-        insights = analysis_data.get("insights")
-        
-        return BatchAnalysisStatusResponse(
-            status=status_info.get("status", "unknown"),
-            task_id=status_info.get("task_id"),
-            progress=status_info.get("progress"),
-            started_at=status_info.get("started_at"),
-            completed_at=status_info.get("completed_at"),
-            error=status_info.get("error"),
-            data=insights if insights else None
-        )
-        
-    except Exception as e:
-        logger.error(f"Error getting status: {str(e)}")
-        return BatchAnalysisStatusResponse(
-            status="error",
-            error=f"Failed to get status: {str(e)}"
-        )
 
 @background_router.post("/instagram/batch-analyze-task")
 async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):

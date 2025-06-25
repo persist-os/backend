@@ -1,3 +1,13 @@
+"""
+Gmail Batch Analysis API
+
+This module provides endpoints for analyzing Gmail data and generating insights
+about communication patterns, email engagement, and productivity opportunities.
+
+Note: Status tracking is handled via Convex real-time subscriptions.
+The frontend uses useQuery hooks to get real-time status updates directly
+from the database without polling REST endpoints.
+"""
 from fastapi import APIRouter, HTTPException, Body, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -117,15 +127,7 @@ class BatchAnalysisTaskPayload(BaseModel):
     analysis_params: Dict[str, Any] = Field(..., description="Parameters for the batch analysis.")
     enqueued_at: str = Field(..., description="When the task was enqueued.")
 
-class BatchAnalysisStatusResponse(BaseModel):
-    """Response model for batch analysis status."""
-    status: str = Field(..., description="Current status of the analysis.")
-    task_id: Optional[str] = Field(None, description="Task ID if available.")
-    progress: Optional[float] = Field(None, description="Progress percentage (0-100).")
-    started_at: Optional[str] = Field(None, description="When analysis started.")
-    completed_at: Optional[str] = Field(None, description="When analysis completed.")
-    error: Optional[str] = Field(None, description="Error message if failed.")
-    data: Optional[Dict[str, Any]] = Field(None, description="Analysis results if completed.")
+
 
 class InboxAnalysisRequest(BaseModel):
     """Request model for Gmail inbox analysis."""
@@ -233,60 +235,7 @@ async def get_gmail_account_insights(request: GmailInsightsRequest):
             content={"status": "error", "error": error_msg}
         )
 
-@router.get("/batch-analyze-status/{user_id}/{gmail_account_id}", response_model=BatchAnalysisStatusResponse)
-async def get_gmail_batch_analysis_status(
-    user_id: str,
-    gmail_account_id: str
-):
-    """
-    Get the status of a Gmail batch analysis task.
-    
-    Args:
-        user_id: The ID of the user
-        gmail_account_id: The Gmail account ID (email)
-        
-    Returns:
-        BatchAnalysisStatusResponse with current status and results if completed
-    """
-    try:
-        # Get the batch analysis record
-        analysis_result = await get_gmail_batch_analysis_data(user_id, gmail_account_id)
-        
-        if not analysis_result or not analysis_result.get("success"):
-            return BatchAnalysisStatusResponse(
-                status="not_found",
-                error="No batch analysis found for this account"
-            )
-        
-        analysis_data = analysis_result.get("data")
-        if not analysis_data:
-            return BatchAnalysisStatusResponse(
-                status="not_found",
-                error="No analysis data available"
-            )
-        
-        # Extract status information
-        status_info = analysis_data.get("status", {})
-        insights = analysis_data.get("insights")
-        
-        response = BatchAnalysisStatusResponse(
-            status=status_info.get("status", "unknown"),
-            task_id=status_info.get("task_id"),
-            progress=status_info.get("progress"),
-            started_at=status_info.get("started_at"),
-            completed_at=status_info.get("completed_at"),
-            error=status_info.get("error"),
-            data=insights if insights else None
-        )
-        
-        return response
-        
-    except Exception as e:
-        logger.error(f"Error getting Gmail batch analysis status: {str(e)}")
-        return BatchAnalysisStatusResponse(
-            status="error",
-            error=f"Failed to get status: {str(e)}"
-        )
+
 
 @background_router.post("/gmail/batch-analyze-task")
 async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
