@@ -193,16 +193,16 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
         logger.info("Running batch analysis agent...")
         
         try:
-            # Ensure analyses_list is properly formatted before passing to agent
-            if not isinstance(analyses_list, list):
-                logger.error(f"analyses_list is not a list: {type(analyses_list)}")
-                return {"status": "error", "error": "Invalid analyses list structure"}
-            
+            logger.info("=== STARTING BATCH ANALYSIS AGENT ===")
             batch_insights = analyze_post_batch(analyses=analyses_list)
             
             if not batch_insights:
                 logger.error("Batch analysis agent returned no insights")
                 return {"status": "error", "error": "Failed to generate batch insights"}
+            
+            # Debug logging for the response
+            logger.info(f"Batch analysis agent returned type: {type(batch_insights)}")
+            logger.info(f"Batch analysis agent returned: {batch_insights}")
             
             # Use the new format_insights_for_display function that returns direct array
             from app.agents.instagram.batch_analysis import format_insights_for_display
@@ -212,7 +212,16 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
             logger.error(f"Exception in batch analysis agent: {str(e)}")
             import traceback
             logger.error(f"Full traceback: {traceback.format_exc()}")
-            return {"status": "error", "error": f"Batch analysis failed: {str(e)}"}
+            
+            # Provide more specific error messages based on the exception type
+            if "validation" in str(e).lower() or "pydantic" in str(e).lower():
+                error_msg = f"Data validation error in batch analysis: {str(e)}"
+            elif "agent" in str(e).lower():
+                error_msg = f"AI agent error: {str(e)}"
+            else:
+                error_msg = f"Batch analysis failed: {str(e)}"
+                
+            return {"status": "error", "error": error_msg}
         
         # Update progress to 95%
         if update_callback:
