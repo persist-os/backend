@@ -871,8 +871,29 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
         
         # Use the new format_insights_for_display function that returns direct array
         from app.agents.youtube.batch_analysis import format_insights_for_display
-        insights_array = format_insights_for_display(batch_insights)
-        print(f"🔍 YT_BATCH_DEBUG: Formatted insights array with {len(insights_array)} items")
+        try:
+            insights_array = format_insights_for_display(batch_insights)
+            print(f"🔍 YT_BATCH_DEBUG: Formatted insights array with {len(insights_array)} items")
+        except Exception as format_error:
+            print(f"🔍 YT_BATCH_DEBUG: ERROR - Failed to format insights for display: {str(format_error)}")
+            print(f"🔍 YT_BATCH_DEBUG: Batch insights type: {type(batch_insights)}")
+            print(f"🔍 YT_BATCH_DEBUG: Batch insights content: {batch_insights}")
+            
+            # Create a fallback insights array
+            fallback_insight = {
+                "platform": "youtube",
+                "title": "Video Analysis Complete",
+                "impact": "Impact: medium",
+                "highlightColor": "bg-heycontent-light-yellow",
+                "whyNow": ["Analysis of your YouTube content has been completed"],
+                "actionSteps": ["Review the individual video analyses for specific recommendations"],
+                "expectedOutcome": "Better understanding of your video performance",
+                "outcomeColor": "bg-heycontent-light-green",
+                "sourceDetails": ["Based on analysis of your YouTube videos"],
+                "relatedItems": [{"label": "Videos Analyzed", "value": str(len(analyses_to_process))}]
+            }
+            insights_array = [fallback_insight]
+            print(f"🔍 YT_BATCH_DEBUG: Using fallback insights array due to formatting error")
         
         print(f"🔍 YT_BATCH_DEBUG: Insights dict keys: {list(insights_dict.keys()) if insights_dict else 'No keys'}")
         print(f"🔍 YT_BATCH_DEBUG: Final insights array length: {len(insights_array)}")
