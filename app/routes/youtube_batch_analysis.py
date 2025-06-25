@@ -1,3 +1,13 @@
+"""
+YouTube Batch Analysis API
+
+This module provides endpoints for analyzing YouTube videos and generating insights
+about content performance, trends, and optimization opportunities.
+
+Note: Status tracking is handled via Convex real-time subscriptions.
+The frontend uses useQuery hooks to get real-time status updates directly
+from the database without polling REST endpoints.
+"""
 from fastapi import APIRouter, HTTPException, status, Request, Query, Depends
 from fastapi.responses import JSONResponse
 from typing import Dict, Any, Optional, List

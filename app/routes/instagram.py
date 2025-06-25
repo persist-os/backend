@@ -154,28 +154,17 @@ async def collect_instagram_data(payload: TaskPayload):
             "lastRefreshed": int(time.time() * 1000)
         }
 
-        # Store profile data, token, and insights in one consolidated call
-        store_result = await store_instagram_profile_data(
-            user_id=user_id,
-            instagram_id=instagram_id,
-            profile_data=profile_data,
-            username=profile_data.get("username"),
-            token_data=token_data,
-            profile_insights=profile_insights
-        )
-        if not store_result.get('success'):
-            logger.error(f"Failed to store Instagram profile: {store_result.get('error', {}).get('message')}")
-            return {"status": "error", "error": f"Failed to store profile: {store_result.get('error', {}).get('message')}"}
-        logger.info(f"Successfully stored Instagram profile, token, and insights for user_id={user_id}")
-
-        # Use the new unified approach instead of manual processing
+        # Use the unified fetch which handles both profile and media internally
         logger.info(f"Starting unified Instagram fetch for user_id={user_id}")
+        
         unified_result = await unified_instagram_fetch(
             user_id=user_id,
             access_token=access_token,
             instagram_account_id=instagram_id,
             username=profile_data.get("username"),
-            limit=None  # Fetch all posts
+            limit=None,  # Fetch all posts
+            expires_at=expires_at,
+            scope=scope
         )
         
         if not unified_result.get('success'):
@@ -183,9 +172,9 @@ async def collect_instagram_data(payload: TaskPayload):
             return {"status": "error", "error": f"Failed to fetch unified data: {unified_result.get('error')}"}
         
         logger.info(f"Successfully completed unified Instagram fetch for user_id={user_id}")
-        logger.info(f"Posts processed: {unified_result.get('processed', 0)}")
-        logger.info(f"Total fetched: {unified_result.get('total_fetched', 0)}")
-        logger.info(f"Errors: {unified_result.get('errors', 0)}")
+        logger.info(f"Posts processed: {unified_result.get('posts_processed', 0)}")
+        logger.info(f"Total fetched: {unified_result.get('total_posts_fetched', 0)}")
+        logger.info(f"Errors: {unified_result.get('posts_errors', 0)}")
 
         # Return success response
         logger.info(f"Successfully completed Instagram profile collection for user_id={user_id}")
@@ -193,7 +182,7 @@ async def collect_instagram_data(payload: TaskPayload):
             "status": "success",
             "user_data": profile_data,
             "unified_result": unified_result,
-            "message": f"Successfully processed {unified_result.get('processed', 0)} posts"
+            "message": f"Successfully processed {unified_result.get('posts_processed', 0)} posts"
         }
 
     except Exception as e:
@@ -396,29 +385,29 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
                 content={"status": "error", "error": "No Instagram posts found"}
             )
 
-        # Step 2: Use unified fetch to get posts with insights and comments
-        logger.info(f"Processing {len(posts)} posts with unified fetch for user {user_id}")
+        # Step 2: Use unified media fetch to get posts with insights and comments
+        logger.info(f"Processing {len(posts)} posts with unified media fetch for user {user_id}")
         
-        # Import the unified fetch function
-        from app.instagram_toolkit.unified_fetch import unified_instagram_fetch
+        # Import the unified media fetch function
+        from app.instagram_toolkit.unified_media_fetch import unified_media_fetch
         
-        # Use the unified fetch function which handles insights and comments
-        unified_result = await unified_instagram_fetch(
+        # Use the unified media fetch function which handles insights and comments
+        media_result = await unified_media_fetch(
             user_id=user_id,
             access_token=access_token,
             instagram_account_id=instagram_id,
             limit=len(posts)  # Process all posts
         )
         
-        if not unified_result.get('success'):
-            logger.error(f"Failed to fetch unified Instagram data: {unified_result.get('error')}")
+        if not media_result.get('success'):
+            logger.error(f"Failed to fetch unified media data: {media_result.get('error')}")
             return JSONResponse(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"status": "error", "error": f"Failed to fetch unified data: {unified_result.get('error')}"}
+                content={"status": "error", "error": f"Failed to fetch unified media data: {media_result.get('error')}"}
             )
         
-        processed_count = unified_result.get('processed', 0)
-        logger.info(f"Successfully processed {processed_count} posts with unified fetch for user {user_id}")
+        processed_count = media_result.get('processed', 0)
+        logger.info(f"Successfully processed {processed_count} posts with unified media fetch for user {user_id}")
 
         # Step 3: Process posts data into activity data for analysis
         logger.info(f"Processing {len(posts)} posts into activity data for user {user_id}")
@@ -596,7 +585,7 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
             "status": "success",
             "data": analysis_result,
             "posts_refreshed": processed_count,
-            "message": f"Successfully refreshed {processed_count} posts with insights and comments, and generated fresh analysis"
+            "message": f"Successfully refreshed {processed_count} posts with insights and comments using media fetch, and generated fresh analysis"
         }
 
     except Exception as e:
