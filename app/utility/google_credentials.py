@@ -82,6 +82,14 @@ def get_credentials():
             else:
                 # Treat as a file path
                 logger.info(f"GOOGLE_APPLICATION_CREDENTIALS appears to be a file path: {credentials_env}")
+                
+                # Quick fail for Cloud Run - don't search extensively if file doesn't exist
+                if in_cloud_run:
+                    abs_path = os.path.abspath(credentials_env)
+                    if not os.path.exists(abs_path):
+                        logger.error(f"Running in Cloud Run but credentials file not found at: {abs_path}")
+                        raise ValueError(f"Credentials file not found in Cloud Run deployment: {abs_path}. Redeploy required.")
+                
                 credentials_path = _find_credentials_file(credentials_env)
                 try:
                     with open(credentials_path, 'r') as f:
