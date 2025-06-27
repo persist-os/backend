@@ -6,6 +6,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from agno.utils.log import logger
 from app.gmail_toolkit.credentials import get_gmail_credentials
+from app.gmail_toolkit.clean_threads import clean_threads, get_cleaning_stats
 import base64
 
 def extract_body(payload):
@@ -73,7 +74,19 @@ async def fetch_threads(
                 })
             thread_data["messages"] = enriched_messages
             threads.append(thread_data)
-        return threads
+        
+        # Clean the threads before returning them
+        logger.info(f"Cleaning {len(threads)} threads for user {user_id}")
+        cleaned_threads = clean_threads(threads)
+        
+        # Log cleaning statistics
+        stats = get_cleaning_stats(threads, cleaned_threads)
+        logger.info(f"Thread cleaning completed for user {user_id}", extra={
+            "cleaning_stats": stats,
+            "user_id": user_id
+        })
+        
+        return cleaned_threads
     except HttpError as e:
         import json
         error_details = json.loads(e.content.decode())
