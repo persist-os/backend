@@ -51,6 +51,7 @@ class BatchAnalysisTaskPayload(BaseModel):
 
 
 async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_callback=None) -> Dict[str, Any]:
+    # Runs the core Instagram batch analysis logic.
     """
     Simple batch analysis logic:
     1. Fetch posts from Convex
@@ -294,6 +295,7 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
 
 @router.post("/batch-analyze", response_model=Dict[str, Any])
 async def batch_analyze_instagram_posts(request: BatchAnalysisRequest, request_obj: Request):
+    # Enqueues Instagram batch analysis as a background task.
     """Enqueue Instagram batch analysis as a background task."""
     try:
         logger.info(f"Enqueueing batch analysis for user {request.user_id}")
@@ -356,6 +358,7 @@ async def batch_analyze_instagram_posts(request: BatchAnalysisRequest, request_o
 
 @background_router.post("/instagram/batch-analyze-task")
 async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
+    # Handles the background task for Instagram batch analysis.
     """Background task handler for Instagram batch analysis."""
     user_id = payload.user_id
     task_id = payload.task_id
@@ -452,6 +455,7 @@ async def reset_stuck_instagram_status(
     user_id: str = Query(..., description="User ID"),
     instagram_account_id: str = Query(..., description="Instagram account ID")
 ):
+    # Resets a stuck processing status for Instagram batch analysis.
     """Reset stuck processing status for Instagram batch analysis."""
     try:
         await update_instagram_batch_analysis_status(
