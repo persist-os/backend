@@ -248,7 +248,7 @@ async def refresh_instagram_post(
         logger.info(f"Fetching Instagram post data with insights and comments for post {refresh_request.post_id}")
         
         # Import the unified fetch functions
-        from app.instagram_toolkit.unified_fetch import create_unified_post_structure, format_insights_data, format_comments_data
+        from app.instagram_toolkit.unified_media_fetch import create_unified_post_structure, format_insights_data, format_comments_data
         from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
         from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
         
