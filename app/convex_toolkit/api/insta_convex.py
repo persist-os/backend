@@ -1023,3 +1023,76 @@ async def get_instagram_posts_by_user_id(
     finally:
         if should_close:
             await client.aclose()
+
+async def append_comment_to_instagram_post(
+    media_id: str,
+    new_comment: Dict[str, Any],
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """
+    Append a new comment to an Instagram post using only the media ID.
+    This function is used for webhook processing where we only have the media ID.
+    
+    Args:
+        media_id: The media ID from the webhook (this is the post ID)
+        new_comment: Comment data to append
+        client: Optional HTTP client
+        
+    Returns:
+        Dict with success status and result details
+    """
+    should_close = client is None
+    if client is None:
+        client = httpx.AsyncClient()
+    
+    try:
+        logger.info(f"Appending comment to Instagram post with media_id: {media_id}")
+        logger.info(f"New comment data: {new_comment}")
+        
+        # Call the Convex mutation to append comment
+        convex_url = os.getenv("CONVEX_URL")
+        if not convex_url:
+            return {"success": False, "error": "CONVEX_URL not configured"}
+        
+        mutation_url = f"{convex_url}/api/instagram/post/comments/append"
+        
+        payload = {
+            "mediaId": media_id,
+            "newComment": new_comment
+        }
+        
+        logger.info(f"Calling Convex mutation: {mutation_url}")
+        logger.info(f"Payload: {payload}")
+        
+        response = await client.post(mutation_url, json=payload)
+        response.raise_for_status()
+        
+        result = response.json()
+        logger.info(f"Convex mutation result: {result}")
+        
+        if result.get("success"):
+            logger.info(f"Successfully appended comment to post {media_id}")
+            return {
+                "success": True,
+                "postId": result.get("postId"),
+                "commentId": result.get("commentId"),
+                "status": result.get("status")
+            }
+        else:
+            logger.error(f"Failed to append comment to post {media_id}: {result.get('error')}")
+            return {
+                "success": False,
+                "error": result.get("error", "Unknown error from Convex")
+            }
+            
+    except httpx.HTTPStatusError as e:
+        error_msg = f"HTTP error appending comment: {e.response.status_code} - {e.response.text}"
+        logger.error(error_msg)
+        return {"success": False, "error": error_msg}
+    except Exception as e:
+        error_msg = f"Error appending comment to post: {str(e)}"
+        logger.error(error_msg)
+        return {"success": False, "error": error_msg}
+    finally:
+        if should_close:
+            await client.aclose()
