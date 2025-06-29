@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List
+from typing import List, Optional
 from enum import Enum
 
 class NoteType(str, Enum):
@@ -23,7 +23,7 @@ class NoteMetadata(BaseModel):
         
 class NoteMetadataRequest(BaseModel):
     """Request model for the metadata generation endpoint."""
-    note_id: str = Field(..., description="The ID of the note in Convex.")
+    note_id: Optional[str] = Field(None, description="The ID of the note in Convex.")
     note_content: str = Field(..., description="The full content of the note to be analyzed.")
 
 class NoteMetadataResponse(BaseModel):

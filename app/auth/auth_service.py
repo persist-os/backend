@@ -74,7 +74,7 @@ class AuthService:
     
     @staticmethod
     async def generate_key(user_id: str, scopes: Optional[List[str]] = None, 
-                         rate_tier: str = "standard") -> Dict[str, Any]:
+                         rate_tier: str = "standard", client_type: str = "web") -> Dict[str, Any]:
         """
         Generate a new API key for a user.
         
@@ -86,7 +86,7 @@ class AuthService:
         Returns:
             Dictionary with API key data
         """
-        return await generate_api_key(user_id, scopes, rate_tier)
+        return await generate_api_key(user_id, scopes, rate_tier, client_type)
     
     @staticmethod
     async def get_keys(user_id: str) -> Dict[str, Any]:

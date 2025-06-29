@@ -224,37 +224,45 @@ async def get_analyses_by_note(note_id: str) -> Dict[str, Any]:
     except Exception as e:
         return format_api_response(False, error=f"Error querying analyses: {str(e)}")
 
-async def update_note(note_id: str, updates: Dict[str, Any], user_id: str) -> Dict[str, Any]:
+async def update_note(note_id: Optional[str], updates: Dict[str, Any], user_id: str) -> Dict[str, Any]:
     """
-    Update a note with new field values.
+    Upsert a note: update if note_id is valid, otherwise create a new note.
     
-    Corresponds to: PATCH /api/notes/:noteId
+    - If note_id is provided and valid, update the note (PATCH /api/notes/:noteId)
+    - If note_id is missing or invalid, create a new note (POST /api/notes)
     
-    Args:
-        note_id: The note ID to update
-        updates: Dictionary of fields to update (e.g., {"title": "New Title", "titleGenerated": True})
-        user_id: User ID for authorization
-    
-    Response: { success, note }
+    Returns: { success, noteId, ... }
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
-    
-    if not is_valid_convex_id(note_id):
-        return format_api_response(False, error=f"Invalid note_id format: {note_id}")
-    
+
+    # Validate user_id
     if not is_valid_convex_id(user_id, expected_length=20):
         return format_api_response(False, error=f"Invalid user_id format: {user_id}")
-    
+
+    # If note_id is missing or invalid, create a new note
+    if not note_id or not is_valid_convex_id(note_id):
+        # Compose payload for note creation
+        request_body = {"userId": user_id, **updates}
+        try:
+            response = await call_convex_api("api/notes", method="POST", args=request_body)
+            # Expect response: { success, note: { _id: ... } }
+            if response.get("success") and response.get("note"):
+                note_id = response["note"].get("_id")
+                response["noteId"] = note_id
+            return response
+        except Exception as e:
+            return format_api_response(False, error=f"Error creating note: {str(e)}")
+
+    # Otherwise, update the note as before
     path = f"api/notes/{note_id}"
-    # Include userId in the request body along with the updates
     request_body = {
         "userId": user_id,
-        "updates": updates  # Put updates under the 'updates' key
+        "updates": updates
     }
-    
     try:
         response = await call_convex_api(path, method="PATCH", args=request_body)
+        response["noteId"] = note_id
         return response
     except Exception as e:
         return format_api_response(False, error=f"Error updating note: {str(e)}") 
