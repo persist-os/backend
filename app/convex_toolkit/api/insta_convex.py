@@ -4,6 +4,8 @@ from typing import Dict, Any, List, Optional
 import logging
 from app.config import CONVEX_HTTP_URL
 from .base import format_api_response, call_convex_api
+import httpx
+
 logger = logging.getLogger(__name__)
 
 async def store_unified_instagram_posts(
@@ -677,3 +679,285 @@ async def update_instagram_batch_analysis_status(
     except Exception as e:
         logger.error(f"Error updating Instagram batch analysis status for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
+async def store_instagram_webhook_event(
+    user_id: str,
+    instagram_account_id: str,
+    event_type: str,
+    event_data: Dict[str, Any],
+    timestamp: int,
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """Store Instagram webhook event in Convex."""
+    should_close = client is None
+    if client is None:
+        client = httpx.AsyncClient()
+    
+    try:
+        response = await client.post(
+            f"{CONVEX_HTTP_URL}/storeInstagramWebhookEvent",
+            json={
+                "userId": user_id,
+                "instagramAccountId": instagram_account_id,
+                "eventType": event_type,
+                "eventData": event_data,
+                "timestamp": timestamp,
+            }
+        )
+        response.raise_for_status()
+        return response.json()
+    except Exception as e:
+        logger.error(f"Error storing Instagram webhook event: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        if should_close:
+            await client.aclose()
+
+async def get_instagram_account_by_instagram_id(
+    instagram_account_id: str,
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """Get Instagram account by Instagram ID."""
+    should_close = client is None
+    if client is None:
+        client = httpx.AsyncClient()
+    
+    try:
+        response = await client.post(
+            f"{CONVEX_HTTP_URL}/getInstagramAccountByInstagramId",
+            json={"instagramAccountId": instagram_account_id}
+        )
+        response.raise_for_status()
+        result = response.json()
+        
+        if result:
+            return {"success": True, "data": result}
+        else:
+            return {"success": False, "error": "Account not found"}
+    except Exception as e:
+        logger.error(f"Error getting Instagram account by ID: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        if should_close:
+            await client.aclose()
+
+async def store_webhook_subscription(
+    user_id: str,
+    instagram_account_id: str,
+    subscribed_fields: List[str],
+    subscription_status: str,
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """Store webhook subscription status in Convex."""
+    should_close = client is None
+    if client is None:
+        client = httpx.AsyncClient()
+    
+    try:
+        response = await client.post(
+            f"{CONVEX_HTTP_URL}/storeWebhookSubscription",
+            json={
+                "userId": user_id,
+                "instagramAccountId": instagram_account_id,
+                "subscribedFields": subscribed_fields,
+                "subscriptionStatus": subscription_status,
+            }
+        )
+        response.raise_for_status()
+        return response.json()
+    except Exception as e:
+        logger.error(f"Error storing webhook subscription: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        if should_close:
+            await client.aclose()
+
+async def get_webhook_subscription(
+    user_id: str,
+    instagram_account_id: str,
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """Get webhook subscription status from Convex."""
+    should_close = client is None
+    if client is None:
+        client = httpx.AsyncClient()
+    
+    try:
+        response = await client.post(
+            f"{CONVEX_HTTP_URL}/getWebhookSubscription",
+            json={
+                "userId": user_id,
+                "instagramAccountId": instagram_account_id,
+            }
+        )
+        response.raise_for_status()
+        result = response.json()
+        return {"success": True, "data": result}
+    except Exception as e:
+        logger.error(f"Error getting webhook subscription: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        if should_close:
+            await client.aclose()
+
+async def store_instagram_story_insights(
+    user_id: str,
+    instagram_account_id: str,
+    media_id: str,
+    insights: Dict[str, Any],
+    webhook_timestamp: Optional[int] = None,
+    story_data: Optional[Dict[str, Any]] = None,
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """Store Instagram story insights in Convex."""
+    should_close = client is None
+    if client is None:
+        client = httpx.AsyncClient()
+    
+    try:
+        if webhook_timestamp is None:
+            webhook_timestamp = int(time.time() * 1000)
+        
+        response = await client.post(
+            f"{CONVEX_HTTP_URL}/storeInstagramStoryInsights",
+            json={
+                "userId": user_id,
+                "instagramAccountId": instagram_account_id,
+                "mediaId": media_id,
+                "insights": insights,
+                "webhookTimestamp": webhook_timestamp,
+                **({"storyData": story_data} if story_data else {})
+            }
+        )
+        response.raise_for_status()
+        return response.json()
+    except Exception as e:
+        logger.error(f"Error storing story insights: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        if should_close:
+            await client.aclose()
+
+async def get_instagram_post_by_media_id(
+    user_id: str,
+    media_id: str,
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """Get Instagram post by media ID."""
+    should_close = client is None
+    if client is None:
+        client = httpx.AsyncClient()
+    
+    try:
+        response = await client.post(
+            f"{CONVEX_HTTP_URL}/getInstagramPostByMediaId",
+            json={
+                "userId": user_id,
+                "mediaId": media_id,
+            }
+        )
+        response.raise_for_status()
+        return response.json()
+    except Exception as e:
+        logger.error(f"Error getting post by media ID: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        if should_close:
+            await client.aclose()
+
+async def update_instagram_post_comments(
+    user_id: str,
+    media_id: str,
+    new_comment: Dict[str, Any],
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """Update Instagram post with new comment from webhook."""
+    should_close = client is None
+    if client is None:
+        client = httpx.AsyncClient()
+    
+    try:
+        response = await client.post(
+            f"{CONVEX_HTTP_URL}/updateInstagramPostComments",
+            json={
+                "userId": user_id,
+                "mediaId": media_id,
+                "newComment": new_comment,
+            }
+        )
+        response.raise_for_status()
+        return response.json()
+    except Exception as e:
+        logger.error(f"Error updating post comments: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        if should_close:
+            await client.aclose()
+
+async def get_instagram_story_insights(
+    user_id: str,
+    instagram_account_id: Optional[str] = None,
+    media_id: Optional[str] = None,
+    limit: Optional[int] = None,
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """Get Instagram story insights from Convex."""
+    should_close = client is None
+    if client is None:
+        client = httpx.AsyncClient()
+    
+    try:
+        payload = {"userId": user_id}
+        if instagram_account_id:
+            payload["instagramAccountId"] = instagram_account_id
+        if media_id:
+            payload["mediaId"] = media_id
+        if limit:
+            payload["limit"] = limit
+        
+        response = await client.post(
+            f"{CONVEX_HTTP_URL}/getInstagramStoryInsights",
+            json=payload
+        )
+        response.raise_for_status()
+        result = response.json()
+        return {"success": True, "data": result}
+    except Exception as e:
+        logger.error(f"Error getting story insights: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        if should_close:
+            await client.aclose()
+
+async def get_webhook_engagement_summary(
+    user_id: str,
+    instagram_account_id: str,
+    days: Optional[int] = None,
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """Get engagement summary from webhook data."""
+    should_close = client is None
+    if client is None:
+        client = httpx.AsyncClient()
+    
+    try:
+        payload = {
+            "userId": user_id,
+            "instagramAccountId": instagram_account_id
+        }
+        if days:
+            payload["days"] = days
+        
+        response = await client.post(
+            f"{CONVEX_HTTP_URL}/getWebhookEngagementSummary",
+            json=payload
+        )
+        response.raise_for_status()
+        result = response.json()
+        return {"success": True, "data": result}
+    except Exception as e:
+        logger.error(f"Error getting engagement summary: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        if should_close:
+            await client.aclose()

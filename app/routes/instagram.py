@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request, HTTPException, status, Body
+from fastapi import APIRouter, Request, HTTPException, status, Body, Query
 from typing import Dict, Any, Optional, List
 from pydantic import BaseModel, Field
 from app.instagram_toolkit.fetch_media_data import fetch_media_data
@@ -16,8 +16,12 @@ from app.convex_toolkit.api.insta_convex import (
     update_instagram_token,
     get_instagram_tokens,
     get_instagram_account,
+    get_instagram_accounts,
     store_instagram_tracker_analysis,
-    store_instagram_post_analysis
+    store_instagram_post_analysis,
+    get_webhook_subscription,
+    get_webhook_engagement_summary,
+    get_instagram_story_insights
 )
 import logging
 import asyncio
@@ -28,6 +32,11 @@ from app.agents.instagram.runner import analyze_post, user_analytics
 from app.utility.json_to_markdown import clean_instagram_post_insights, clean_instagram_activity_insights
 from app.utility.instagram_auth import create_instagram_auth_url
 from app.instagram_toolkit.unified_fetch import unified_instagram_fetch
+from app.instagram_toolkit.webhook_manager import (
+    subscribe_to_webhooks,
+    unsubscribe_from_webhooks,
+    get_webhook_subscription_status
+)
 
 router = APIRouter(
     tags=["Instagram"],
@@ -801,4 +810,365 @@ async def get_account_insights(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Internal server error: {str(e)}"
+        )
+
+@router.post("/webhook/subscribe", response_model=Dict[str, Any])
+async def subscribe_instagram_webhooks(
+    request: Request,
+    webhook_fields: List[str] = Body(..., description="List of webhook fields to subscribe to")
+):
+    """
+    Subscribe to Instagram webhooks for the authenticated user.
+    
+    Available fields: comments, live_comments, mentions, message_echoes, 
+    message_reactions, messages, messaging_handover, messaging_optins,
+    messaging_postbacks, messaging_referral, messaging_seen, standby
+    """
+    try:
+        # Get authenticated user_id from middleware
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
+        
+        logger.info(f"Subscribing to Instagram webhooks for user {user_id} with fields: {webhook_fields}")
+        
+        # Get Instagram tokens and account info
+        tokens_response = await get_instagram_tokens(user_id)
+        if not tokens_response.get("success"):
+            logger.error(f"Failed to get Instagram tokens for user {user_id}")
+            return JSONResponse(
+                status_code=401,
+                content={"status": "error", "error": "Failed to get Instagram access token"}
+            )
+        
+        access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
+        if not access_token:
+            return JSONResponse(
+                status_code=401,
+                content={"status": "error", "error": "No Instagram access token found"}
+            )
+
+        # Get Instagram account data
+        account_response = await get_instagram_account(user_id)
+        if not account_response.get("success"):
+            return JSONResponse(
+                status_code=400,
+                content={"status": "error", "error": "Failed to get Instagram account data"}
+            )
+
+        instagram_account_id = account_response.get("data", {}).get("account", {}).get("instagramAccountId")
+        if not instagram_account_id:
+            return JSONResponse(
+                status_code=400,
+                content={"status": "error", "error": "No Instagram account ID found"}
+            )
+
+        # Subscribe to webhooks
+        result = await subscribe_to_webhooks(
+            user_id=user_id,
+            instagram_account_id=instagram_account_id,
+            access_token=access_token,
+            fields=webhook_fields
+        )
+        
+        if result.get("success"):
+            return {
+                "status": "success",
+                "message": result.get("message"),
+                "subscribed_fields": result.get("subscribed_fields")
+            }
+        else:
+            return JSONResponse(
+                status_code=400,
+                content={"status": "error", "error": result.get("error")}
+            )
+            
+    except Exception as e:
+        logger.exception(f"Error subscribing to Instagram webhooks: {str(e)}")
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+
+@router.post("/webhook/unsubscribe", response_model=Dict[str, Any])
+async def unsubscribe_instagram_webhooks(request: Request):
+    """
+    Unsubscribe from all Instagram webhooks for the authenticated user.
+    """
+    try:
+        # Get authenticated user_id from middleware
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
+        
+        logger.info(f"Unsubscribing from Instagram webhooks for user {user_id}")
+        
+        # Get Instagram tokens and account info
+        tokens_response = await get_instagram_tokens(user_id)
+        if not tokens_response.get("success"):
+            return JSONResponse(
+                status_code=401,
+                content={"status": "error", "error": "Failed to get Instagram access token"}
+            )
+        
+        access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
+        if not access_token:
+            return JSONResponse(
+                status_code=401,
+                content={"status": "error", "error": "No Instagram access token found"}
+            )
+
+        # Get Instagram account data
+        account_response = await get_instagram_account(user_id)
+        if not account_response.get("success"):
+            return JSONResponse(
+                status_code=400,
+                content={"status": "error", "error": "Failed to get Instagram account data"}
+            )
+
+        instagram_account_id = account_response.get("data", {}).get("account", {}).get("instagramAccountId")
+        if not instagram_account_id:
+            return JSONResponse(
+                status_code=400,
+                content={"status": "error", "error": "No Instagram account ID found"}
+            )
+
+        # Unsubscribe from webhooks
+        result = await unsubscribe_from_webhooks(
+            user_id=user_id,
+            instagram_account_id=instagram_account_id,
+            access_token=access_token
+        )
+        
+        if result.get("success"):
+            return {
+                "status": "success",
+                "message": result.get("message")
+            }
+        else:
+            return JSONResponse(
+                status_code=400,
+                content={"status": "error", "error": result.get("error")}
+            )
+            
+    except Exception as e:
+        logger.exception(f"Error unsubscribing from Instagram webhooks: {str(e)}")
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+
+@router.get("/webhook/status", response_model=Dict[str, Any])
+async def get_instagram_webhook_status(request: Request):
+    """
+    Get the current Instagram webhook subscription status for the authenticated user.
+    """
+    try:
+        # Get authenticated user_id from middleware
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
+        
+        logger.info(f"Getting Instagram webhook status for user {user_id}")
+        
+        # Get Instagram account data
+        account_response = await get_instagram_account(user_id)
+        if not account_response.get("success"):
+            return JSONResponse(
+                status_code=400,
+                content={"status": "error", "error": "Failed to get Instagram account data"}
+            )
+
+        instagram_account_id = account_response.get("data", {}).get("account", {}).get("instagramAccountId")
+        if not instagram_account_id:
+            return JSONResponse(
+                status_code=400,
+                content={"status": "error", "error": "No Instagram account ID found"}
+            )
+
+        # Get subscription status from Convex
+        convex_subscription = await get_webhook_subscription(user_id, instagram_account_id)
+        
+        # Also get status from Instagram API if we have a token
+        instagram_api_status = None
+        try:
+            tokens_response = await get_instagram_tokens(user_id)
+            if tokens_response.get("success"):
+                access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
+                if access_token:
+                    api_result = await get_webhook_subscription_status(instagram_account_id, access_token)
+                    if api_result.get("success"):
+                        instagram_api_status = api_result.get("data")
+        except Exception as e:
+            logger.warning(f"Could not get Instagram API webhook status: {e}")
+        
+        return {
+            "status": "success",
+            "convex_subscription": convex_subscription.get("data"),
+            "instagram_api_status": instagram_api_status
+        }
+            
+    except Exception as e:
+        logger.exception(f"Error getting Instagram webhook status: {str(e)}")
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+
+@router.get("/webhook/engagement-summary", response_model=Dict[str, Any])
+async def get_instagram_webhook_engagement_summary(
+    request: Request,
+    days: int = Query(7, description="Number of days to look back for engagement data")
+):
+    """
+    Get engagement summary from Instagram webhook data including comments, messages, and story insights.
+    """
+    try:
+        # Get authenticated user_id from middleware
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
+        
+        # Get user's Instagram accounts
+        accounts_result = await get_instagram_accounts(user_id)
+        if not accounts_result.get("success") or not accounts_result.get("data"):
+            return JSONResponse(
+                status_code=404,
+                content={"success": False, "error": "No Instagram accounts found"}
+            )
+        
+        # Use the first account (or you could accept account_id as parameter)
+        instagram_account_id = accounts_result["data"][0]["instagramAccountId"]
+        
+        # Get engagement summary
+        summary_result = await get_webhook_engagement_summary(
+            user_id=user_id,
+            instagram_account_id=instagram_account_id,
+            days=days
+        )
+        
+        if summary_result.get("success"):
+            return {
+                "success": True,
+                "data": summary_result["data"],
+                "message": f"Retrieved engagement summary for {days} days"
+            }
+        else:
+            return JSONResponse(
+                status_code=500,
+                content={"success": False, "error": summary_result.get("error", "Failed to get engagement summary")}
+            )
+            
+    except Exception as e:
+        logger.exception(f"Error getting webhook engagement summary: {e}")
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "error": str(e)}
+        )
+
+@router.get("/story-insights", response_model=Dict[str, Any])
+async def get_instagram_story_insights_endpoint(
+    request: Request,
+    media_id: Optional[str] = Query(None, description="Specific story media ID"),
+    limit: int = Query(20, description="Number of insights to retrieve")
+):
+    """
+    Get Instagram story insights from webhook data.
+    """
+    try:
+        # Get authenticated user_id from middleware
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
+        
+        # Get user's Instagram accounts
+        accounts_result = await get_instagram_accounts(user_id)
+        if not accounts_result.get("success") or not accounts_result.get("data"):
+            return JSONResponse(
+                status_code=404,
+                content={"success": False, "error": "No Instagram accounts found"}
+            )
+        
+        instagram_account_id = accounts_result["data"][0]["instagramAccountId"]
+        
+        # Get story insights
+        insights_result = await get_instagram_story_insights(
+            user_id=user_id,
+            instagram_account_id=instagram_account_id,
+            media_id=media_id,
+            limit=limit
+        )
+        
+        if insights_result.get("success"):
+            return {
+                "success": True,
+                "data": insights_result["data"],
+                "message": f"Retrieved {len(insights_result['data'])} story insights"
+            }
+        else:
+            return JSONResponse(
+                status_code=500,
+                content={"success": False, "error": insights_result.get("error", "Failed to get story insights")}
+            )
+            
+    except Exception as e:
+        logger.exception(f"Error getting story insights: {e}")
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "error": str(e)}
+        )
+
+@router.get("/posts/recent-comments", response_model=Dict[str, Any])
+async def get_posts_with_recent_comments(
+    request: Request,
+    limit: int = Query(10, description="Number of posts to retrieve")
+):
+    """
+    Get Instagram posts with recent comment activity from webhooks.
+    """
+    try:
+        # Get authenticated user_id from middleware
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
+        
+        # Get user's Instagram accounts
+        accounts_result = await get_instagram_accounts(user_id)
+        if not accounts_result.get("success") or not accounts_result.get("data"):
+            return JSONResponse(
+                status_code=404,
+                content={"success": False, "error": "No Instagram accounts found"}
+            )
+        
+        instagram_account_id = accounts_result["data"][0]["instagramAccountId"]
+        
+        # Get posts with recent comments (this would be a new Convex query)
+        from app.convex_toolkit.api.insta_convex import get_instagram_posts_by_user_id
+        posts_result = await get_instagram_posts_by_user_id(
+            user_id=user_id,
+            limit=limit
+        )
+        
+        if posts_result.get("success"):
+            # Filter posts that have comments and sort by recent activity
+            posts_with_comments = []
+            for post in posts_result["data"]:
+                if post.get("data", {}).get("comments_count", 0) > 0:
+                    comments = post.get("data", {}).get("comments", [])
+                    if comments:
+                        # Add most recent comment timestamp
+                        most_recent = max(c.get("timestamp", 0) for c in comments)
+                        post["mostRecentCommentTime"] = most_recent
+                        posts_with_comments.append(post)
+            
+            # Sort by most recent comment activity
+            posts_with_comments.sort(key=lambda x: x.get("mostRecentCommentTime", 0), reverse=True)
+            
+            return {
+                "success": True,
+                "data": posts_with_comments[:limit],
+                "message": f"Retrieved {len(posts_with_comments)} posts with recent comments"
+            }
+        else:
+            return JSONResponse(
+                status_code=500,
+                content={"success": False, "error": posts_result.get("error", "Failed to get posts")}
+            )
+            
+    except Exception as e:
+        logger.exception(f"Error getting posts with recent comments: {e}")
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "error": str(e)}
         )
