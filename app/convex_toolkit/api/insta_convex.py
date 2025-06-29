@@ -695,7 +695,7 @@ async def store_instagram_webhook_event(
     
     try:
         response = await client.post(
-            f"{CONVEX_HTTP_URL}/storeInstagramWebhookEvent",
+            f"{CONVEX_HTTP_URL}/api/instagram/webhook/event",
             json={
                 "userId": user_id,
                 "instagramAccountId": instagram_account_id,
@@ -707,7 +707,7 @@ async def store_instagram_webhook_event(
         response.raise_for_status()
         return response.json()
     except Exception as e:
-        logger.error(f"Error storing Instagram webhook event: {e}")
+        logger.error(f"Error storing webhook event: {e}")
         return {"success": False, "error": str(e)}
     finally:
         if should_close:
@@ -723,15 +723,14 @@ async def get_instagram_account_by_instagram_id(
         client = httpx.AsyncClient()
     
     try:
-        response = await client.post(
-            f"{CONVEX_HTTP_URL}/getInstagramAccountByInstagramId",
-            json={"instagramAccountId": instagram_account_id}
+        response = await client.get(
+            f"{CONVEX_HTTP_URL}/api/instagram/account/{instagram_account_id}"
         )
         response.raise_for_status()
         result = response.json()
         
-        if result:
-            return {"success": True, "data": result}
+        if result.get("success") and result.get("account"):
+            return {"success": True, "data": result["account"]}
         else:
             return {"success": False, "error": "Account not found"}
     except Exception as e:
@@ -819,7 +818,7 @@ async def store_instagram_story_insights(
             webhook_timestamp = int(time.time() * 1000)
         
         response = await client.post(
-            f"{CONVEX_HTTP_URL}/storeInstagramStoryInsights",
+            f"{CONVEX_HTTP_URL}/api/instagram/story/insights",
             json={
                 "userId": user_id,
                 "instagramAccountId": instagram_account_id,
@@ -849,12 +848,9 @@ async def get_instagram_post_by_media_id(
         client = httpx.AsyncClient()
     
     try:
-        response = await client.post(
-            f"{CONVEX_HTTP_URL}/getInstagramPostByMediaId",
-            json={
-                "userId": user_id,
-                "mediaId": media_id,
-            }
+        response = await client.get(
+            f"{CONVEX_HTTP_URL}/api/instagram/post/media/{media_id}",
+            params={"userId": user_id}
         )
         response.raise_for_status()
         return response.json()
@@ -878,7 +874,7 @@ async def update_instagram_post_comments(
     
     try:
         response = await client.post(
-            f"{CONVEX_HTTP_URL}/updateInstagramPostComments",
+            f"{CONVEX_HTTP_URL}/api/instagram/post/comments/update",
             json={
                 "userId": user_id,
                 "mediaId": media_id,
