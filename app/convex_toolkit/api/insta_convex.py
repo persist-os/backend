@@ -961,3 +961,69 @@ async def get_webhook_engagement_summary(
     finally:
         if should_close:
             await client.aclose()
+
+async def get_instagram_accounts(user_id: str) -> Dict[str, Any]:
+    """
+    Get all Instagram accounts for a user.
+    
+    Args:
+        user_id: Convex user ID
+        
+    Returns:
+        Response containing the Instagram accounts if successful
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    try:
+        response = await call_convex_api(f"api/users/{user_id}/instagram/accounts", method="GET", args=None)
+        if response.get("success"):
+            accounts = response.get("data", {}).get("accounts", [])
+            if not accounts:
+                logger.warning("No Instagram accounts found for user %s", user_id)
+                return {"success": False, "error": {"message": "No Instagram accounts found", "user_id": user_id}}
+            return {"success": True, "data": accounts}
+        logger.error("Error from Convex: %s", response.get("message"))
+        return {"success": False, "error": {"message": response.get("message"), "user_id": user_id}}
+    except Exception as e:
+        logger.error(f"Error fetching Instagram accounts for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
+async def get_instagram_posts_by_user_id(
+    user_id: str,
+    limit: Optional[int] = None,
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """
+    Get Instagram posts for a user with optional limit.
+    
+    Args:
+        user_id: Convex user ID
+        limit: Optional limit on number of posts to return
+        client: Optional httpx client for reuse
+        
+    Returns:
+        Response containing the Instagram posts if successful
+    """
+    should_close = client is None
+    if client is None:
+        client = httpx.AsyncClient()
+    
+    try:
+        payload = {"userId": user_id}
+        if limit:
+            payload["limit"] = limit
+        
+        response = await client.post(
+            f"{CONVEX_HTTP_URL}/getInstagramPostsByUserId",
+            json=payload
+        )
+        response.raise_for_status()
+        result = response.json()
+        return {"success": True, "data": result}
+    except Exception as e:
+        logger.error(f"Error getting posts by user ID: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        if should_close:
+            await client.aclose()

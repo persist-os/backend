@@ -21,7 +21,8 @@ from app.convex_toolkit.api.insta_convex import (
     store_instagram_post_analysis,
     get_webhook_subscription,
     get_webhook_engagement_summary,
-    get_instagram_story_insights
+    get_instagram_story_insights,
+    get_instagram_posts_by_user_id
 )
 import logging
 import asyncio
@@ -1134,7 +1135,6 @@ async def get_posts_with_recent_comments(
         instagram_account_id = accounts_result["data"][0]["instagramAccountId"]
         
         # Get posts with recent comments (this would be a new Convex query)
-        from app.convex_toolkit.api.insta_convex import get_instagram_posts_by_user_id
         posts_result = await get_instagram_posts_by_user_id(
             user_id=user_id,
             limit=limit
