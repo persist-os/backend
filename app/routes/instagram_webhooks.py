@@ -57,14 +57,32 @@ async def verify_webhook(
     Webhook verification endpoint for Instagram.
     This endpoint is called by Meta to verify the webhook URL.
     """
+    # ADDED: Log webhook verification request
+    logger.info("=" * 60)
+    logger.info("🔍 INSTAGRAM WEBHOOK VERIFICATION REQUEST")
+    logger.info("=" * 60)
+    logger.info(f"📋 VERIFICATION PARAMETERS:")
+    logger.info(f"  - hub.mode: {hub_mode}")
+    logger.info(f"  - hub.verify_token: {hub_verify_token}")
+    logger.info(f"  - hub.challenge: {hub_challenge}")
+    logger.info(f"🌐 REQUEST URL: {request.url}")
+    logger.info(f"👤 CLIENT HOST: {request.client.host if request.client else 'unknown'}")
+    logger.info(f"📱 USER AGENT: {request.headers.get('user-agent', 'unknown')}")
+    logger.info("=" * 60)
+    
     logger.info(f"Webhook verification request: mode={hub_mode}, token={hub_verify_token}")
     
     # Verify the mode and token
     if hub_mode == "subscribe" and hub_verify_token == WEBHOOK_VERIFY_TOKEN:
-        logger.info("Webhook verification successful")
+        logger.info("✅ WEBHOOK VERIFICATION SUCCESSFUL")
+        logger.info(f"📤 RETURNING CHALLENGE: {hub_challenge}")
+        logger.info("=" * 60)
         return PlainTextResponse(hub_challenge)
     else:
-        logger.warning(f"Webhook verification failed: mode={hub_mode}, token={hub_verify_token}")
+        logger.warning("❌ WEBHOOK VERIFICATION FAILED")
+        logger.warning(f"  - Expected mode: 'subscribe', got: '{hub_mode}'")
+        logger.warning(f"  - Expected token: '{WEBHOOK_VERIFY_TOKEN}', got: '{hub_verify_token}'")
+        logger.warning("=" * 60)
         raise HTTPException(status_code=403, detail="Forbidden")
 
 @router.post("/instagram/webhook")
@@ -77,6 +95,22 @@ async def handle_webhook(request: Request):
         # Get the raw body and signature
         body = await request.body()
         signature = request.headers.get("X-Hub-Signature-256", "")
+        
+        # ADDED: Log complete raw webhook request
+        logger.info("=" * 80)
+        logger.info("🔔 INSTAGRAM WEBHOOK - COMPLETE RAW REQUEST")
+        logger.info("=" * 80)
+        
+        # Log all headers exactly as received
+        logger.info("📋 ALL REQUEST HEADERS:")
+        for header_name, header_value in request.headers.items():
+            logger.info(f"{header_name}: {header_value}")
+        
+        # Log the complete raw body without any truncation
+        raw_body_str = body.decode('utf-8', errors='ignore')
+        logger.info("📄 COMPLETE RAW BODY:")
+        logger.info(raw_body_str)
+        logger.info("=" * 80)
         
         logger.info(f"Received webhook: signature={signature}, body_size={len(body)}")
         
