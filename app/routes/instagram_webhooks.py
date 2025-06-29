@@ -148,17 +148,24 @@ async def process_webhook_payload(payload: Dict[str, Any]):
             changes = entry.get("changes", [])
             
             logger.info(f"Processing entry for account {instagram_account_id} with {len(changes)} changes")
+            logger.info(f"Looking up user for Instagram account ID: {instagram_account_id}")
             
             # Find the user associated with this Instagram account
             user_data = await get_instagram_account_by_instagram_id(instagram_account_id)
+            logger.info(f"Account lookup result: {user_data}")
+            
             if not user_data or not user_data.get("success"):
                 logger.warning(f"No user found for Instagram account {instagram_account_id}")
+                logger.warning(f"User data response: {user_data}")
                 continue
             
             user_id = user_data.get("data", {}).get("userId")
             if not user_id:
                 logger.warning(f"No userId found for Instagram account {instagram_account_id}")
+                logger.warning(f"User data structure: {user_data}")
                 continue
+            
+            logger.info(f"Found user {user_id} for Instagram account {instagram_account_id}")
             
             # Process each change
             for change in changes:
@@ -219,31 +226,34 @@ async def handle_comment_event(user_id: str, instagram_account_id: str, value: D
     Handle new comment events.
     """
     try:
-        # Comment event structure:
+        # Comment event structure from actual webhook:
         # {
-        #   "media_id": "media_id",
-        #   "comment_id": "comment_id", 
-        #   "text": "comment text",
         #   "from": {
-        #     "id": "user_id",
-        #     "username": "username"
-        #   }
+        #     "username": "username",
+        #     "self_ig_scoped_id": "user_id"
+        #   },
+        #   "media": {
+        #     "id": "media_id",
+        #     "media_product_type": "FEED"
+        #   },
+        #   "id": "comment_id",
+        #   "text": "comment text"
         # }
         
-        media_id = value.get("media_id")
-        comment_id = value.get("comment_id")
+        logger.info(f"Processing comment event for user {user_id}, account {instagram_account_id}")
+        logger.info(f"Comment event value: {value}")
+        
+        media_id = value.get("media", {}).get("id")
+        comment_id = value.get("id")
         text = value.get("text", "")
         from_user = value.get("from", {})
         
-        logger.info(f"New comment on media {media_id}: {text[:50]}...")
+        logger.info(f"Extracted data - media_id: {media_id}, comment_id: {comment_id}, text: {text[:50]}...")
+        logger.info(f"From user data: {from_user}")
         
-        # You can implement logic here to:
-        # 1. Fetch the full post data if needed
-        # 2. Update the post's comment count
-        # 3. Store the new comment in the post's comments array
-        # 4. Trigger notifications
-        # 5. Run sentiment analysis on the comment
-        # 6. Auto-moderate inappropriate comments
+        if not media_id or not comment_id:
+            logger.error(f"Missing required fields in comment event: media_id={media_id}, comment_id={comment_id}")
+            return
         
         # Example: Update post with new comment
         await update_post_with_new_comment(
@@ -254,7 +264,7 @@ async def handle_comment_event(user_id: str, instagram_account_id: str, value: D
                 "text": text,
                 "timestamp": int(time.time() * 1000),
                 "username": from_user.get("username", ""),
-                "from_user_id": from_user.get("id", "")
+                "from_user_id": from_user.get("self_ig_scoped_id", "")
             }
         )
         
@@ -358,21 +368,30 @@ async def update_post_with_new_comment(
     Update a post with a new comment from webhook.
     """
     try:
+        logger.info(f"Updating post with new comment - user_id: {user_id}, media_id: {media_id}")
+        logger.info(f"Comment data: {comment_data}")
+        
         # Find the post by media_id
         from app.convex_toolkit.api.insta_convex import get_instagram_post_by_media_id, update_instagram_post_comments
         
         # Get the post
+        logger.info(f"Looking up post by media_id: {media_id} for user: {user_id}")
         post_result = await get_instagram_post_by_media_id(user_id, media_id)
+        logger.info(f"Post lookup result: {post_result}")
+        
         if not post_result.get("success"):
             logger.warning(f"Post not found for media_id {media_id}, user {user_id}")
+            logger.warning(f"Post lookup response: {post_result}")
             return
         
         # Update the post with new comment
-        await update_instagram_post_comments(
+        logger.info(f"Updating post with new comment: {comment_data}")
+        update_result = await update_instagram_post_comments(
             user_id=user_id,
             media_id=media_id,
             new_comment=comment_data
         )
+        logger.info(f"Update result: {update_result}")
         
         logger.info(f"Updated post {media_id} with new comment")
         
