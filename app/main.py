@@ -9,7 +9,7 @@ import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
 
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_batch_analysis, instagram_oauth_callback, instagram_delete, markdown, platform_metadata, prompt_playground, ambient_insights, content_hub
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_batch_analysis, instagram_oauth_callback, instagram_delete, instagram_webhooks, markdown, platform_metadata, prompt_playground, ambient_insights, content_hub
 from app.routes import smart_notes_inline, onboarding
 
 from app.subscription import endpoints as subscription_endpoints
@@ -172,6 +172,7 @@ app.include_router(instagram.background_router)  # Background tasks - no prefix 
 app.include_router(instagram_batch_analysis.background_router)  # Batch analysis background tasks
 app.include_router(instagram_oauth_callback.router)  # Auth endpoints - no prefix (/instagram/oauth/callback)
 app.include_router(instagram_delete.router)  # Webhook endpoints - no prefix (/instagram/delete, /instagram/deauthorize)
+app.include_router(instagram_webhooks.router)  # Instagram webhook endpoints - no prefix (/instagram/webhook)
 
 # Social media - YouTube
 app.include_router(youtube.router)

@@ -1,0 +1,380 @@
+from fastapi import APIRouter, Request, HTTPException, status, Query, Body
+from fastapi.responses import PlainTextResponse, JSONResponse
+import logging
+import hmac
+import hashlib
+import json
+import os
+from typing import Dict, Any, Optional
+from app.convex_toolkit.api.insta_convex import (
+    store_instagram_webhook_event,
+    get_instagram_account_by_instagram_id,
+    store_instagram_post,
+    store_unified_instagram_posts,
+    get_instagram_post_by_media_id,
+    update_instagram_post_comments,
+    store_instagram_story_insights
+)
+import time
+
+router = APIRouter(tags=["Instagram Webhooks"])
+logger = logging.getLogger(__name__)
+
+# Get Instagram App Secret from environment
+INSTAGRAM_APP_SECRET = os.getenv("INSTAGRAM_APP_SECRET")
+WEBHOOK_VERIFY_TOKEN = os.getenv("INSTAGRAM_WEBHOOK_VERIFY_TOKEN", "your_verify_token_here")
+
+def verify_webhook_signature(payload: bytes, signature: str) -> bool:
+    """
+    Verify the webhook signature using Instagram App Secret.
+    """
+    if not INSTAGRAM_APP_SECRET:
+        logger.error("INSTAGRAM_APP_SECRET not configured")
+        return False
+    
+    # Remove 'sha256=' prefix if present
+    if signature.startswith('sha256='):
+        signature = signature[7:]
+    
+    # Calculate expected signature
+    expected_signature = hmac.new(
+        INSTAGRAM_APP_SECRET.encode(),
+        payload,
+        hashlib.sha256
+    ).hexdigest()
+    
+    # Compare signatures
+    return hmac.compare_digest(signature, expected_signature)
+
+@router.get("/instagram/webhook")
+async def verify_webhook(
+    request: Request,
+    hub_mode: str = Query(..., alias="hub.mode"),
+    hub_verify_token: str = Query(..., alias="hub.verify_token"), 
+    hub_challenge: str = Query(..., alias="hub.challenge")
+):
+    """
+    Webhook verification endpoint for Instagram.
+    This endpoint is called by Meta to verify the webhook URL.
+    """
+    logger.info(f"Webhook verification request: mode={hub_mode}, token={hub_verify_token}")
+    
+    # Verify the mode and token
+    if hub_mode == "subscribe" and hub_verify_token == WEBHOOK_VERIFY_TOKEN:
+        logger.info("Webhook verification successful")
+        return PlainTextResponse(hub_challenge)
+    else:
+        logger.warning(f"Webhook verification failed: mode={hub_mode}, token={hub_verify_token}")
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+@router.post("/instagram/webhook")
+async def handle_webhook(request: Request):
+    """
+    Handle Instagram webhook events.
+    This endpoint receives real-time notifications from Instagram.
+    """
+    try:
+        # Get the raw body and signature
+        body = await request.body()
+        signature = request.headers.get("X-Hub-Signature-256", "")
+        
+        logger.info(f"Received webhook: signature={signature}, body_size={len(body)}")
+        
+        # Verify the signature
+        if not verify_webhook_signature(body, signature):
+            logger.error("Webhook signature verification failed")
+            return JSONResponse(
+                status_code=401,
+                content={"error": "Invalid signature"}
+            )
+        
+        # Parse the JSON payload
+        try:
+            payload = json.loads(body.decode('utf-8'))
+        except json.JSONDecodeError as e:
+            logger.error(f"Failed to parse webhook JSON: {e}")
+            return JSONResponse(
+                status_code=400,
+                content={"error": "Invalid JSON"}
+            )
+        
+        logger.info(f"Webhook payload: {json.dumps(payload, indent=2)}")
+        
+        # Process the webhook payload
+        await process_webhook_payload(payload)
+        
+        # Return success response
+        return JSONResponse(content={"status": "success"})
+        
+    except Exception as e:
+        logger.exception(f"Error processing webhook: {e}")
+        return JSONResponse(
+            status_code=500,
+            content={"error": "Internal server error"}
+        )
+
+async def process_webhook_payload(payload: Dict[str, Any]):
+    """
+    Process the Instagram webhook payload and handle different event types.
+    """
+    try:
+        # Instagram webhooks have this structure:
+        # {
+        #   "object": "instagram",
+        #   "entry": [
+        #     {
+        #       "id": "instagram_account_id",
+        #       "time": timestamp,
+        #       "changes": [
+        #         {
+        #           "field": "comments",
+        #           "value": {...}
+        #         }
+        #       ]
+        #     }
+        #   ]
+        # }
+        
+        if payload.get("object") != "instagram":
+            logger.warning(f"Unexpected webhook object type: {payload.get('object')}")
+            return
+        
+        entries = payload.get("entry", [])
+        logger.info(f"Processing {len(entries)} webhook entries")
+        
+        for entry in entries:
+            instagram_account_id = entry.get("id")
+            timestamp = entry.get("time")
+            changes = entry.get("changes", [])
+            
+            logger.info(f"Processing entry for account {instagram_account_id} with {len(changes)} changes")
+            
+            # Find the user associated with this Instagram account
+            user_data = await get_instagram_account_by_instagram_id(instagram_account_id)
+            if not user_data or not user_data.get("success"):
+                logger.warning(f"No user found for Instagram account {instagram_account_id}")
+                continue
+            
+            user_id = user_data.get("data", {}).get("userId")
+            if not user_id:
+                logger.warning(f"No userId found for Instagram account {instagram_account_id}")
+                continue
+            
+            # Process each change
+            for change in changes:
+                await process_webhook_change(
+                    user_id=user_id,
+                    instagram_account_id=instagram_account_id,
+                    change=change,
+                    timestamp=timestamp
+                )
+                
+    except Exception as e:
+        logger.exception(f"Error processing webhook payload: {e}")
+        raise
+
+async def process_webhook_change(
+    user_id: str,
+    instagram_account_id: str,
+    change: Dict[str, Any],
+    timestamp: int
+):
+    """
+    Process individual webhook change events.
+    """
+    try:
+        field = change.get("field")
+        value = change.get("value", {})
+        
+        logger.info(f"Processing webhook change: field={field}, user={user_id}")
+        
+        # Store the raw webhook event
+        await store_instagram_webhook_event(
+            user_id=user_id,
+            instagram_account_id=instagram_account_id,
+            event_type=field,
+            event_data=value,
+            timestamp=timestamp
+        )
+        
+        # Handle specific event types
+        if field == "comments":
+            await handle_comment_event(user_id, instagram_account_id, value)
+        elif field == "mentions":
+            await handle_mention_event(user_id, instagram_account_id, value)
+        elif field == "messages":
+            await handle_message_event(user_id, instagram_account_id, value)
+        elif field == "live_comments":
+            await handle_live_comment_event(user_id, instagram_account_id, value)
+        elif field == "story_insights":
+            await handle_story_insights_event(user_id, instagram_account_id, value)
+        else:
+            logger.info(f"Unhandled webhook field: {field}")
+            
+    except Exception as e:
+        logger.exception(f"Error processing webhook change: {e}")
+
+async def handle_comment_event(user_id: str, instagram_account_id: str, value: Dict[str, Any]):
+    """
+    Handle new comment events.
+    """
+    try:
+        # Comment event structure:
+        # {
+        #   "media_id": "media_id",
+        #   "comment_id": "comment_id", 
+        #   "text": "comment text",
+        #   "from": {
+        #     "id": "user_id",
+        #     "username": "username"
+        #   }
+        # }
+        
+        media_id = value.get("media_id")
+        comment_id = value.get("comment_id")
+        text = value.get("text", "")
+        from_user = value.get("from", {})
+        
+        logger.info(f"New comment on media {media_id}: {text[:50]}...")
+        
+        # You can implement logic here to:
+        # 1. Fetch the full post data if needed
+        # 2. Update the post's comment count
+        # 3. Store the new comment in the post's comments array
+        # 4. Trigger notifications
+        # 5. Run sentiment analysis on the comment
+        # 6. Auto-moderate inappropriate comments
+        
+        # Example: Update post with new comment
+        await update_post_with_new_comment(
+            user_id=user_id,
+            media_id=media_id,
+            comment_data={
+                "id": comment_id,
+                "text": text,
+                "timestamp": int(time.time() * 1000),
+                "username": from_user.get("username", ""),
+                "from_user_id": from_user.get("id", "")
+            }
+        )
+        
+        logger.info(f"Comment from @{from_user.get('username')}: {text}")
+        
+    except Exception as e:
+        logger.exception(f"Error handling comment event: {e}")
+
+async def handle_mention_event(user_id: str, instagram_account_id: str, value: Dict[str, Any]):
+    """
+    Handle mention events (when someone mentions your account).
+    """
+    try:
+        # Mention events are included in comment notifications
+        logger.info(f"Mention event for user {user_id}: {value}")
+        
+        # You can implement logic here to:
+        # 1. Track mentions across posts
+        # 2. Send notifications for new mentions
+        # 3. Analyze mention sentiment
+        # 4. Create mention reports
+        
+    except Exception as e:
+        logger.exception(f"Error handling mention event: {e}")
+
+async def handle_message_event(user_id: str, instagram_account_id: str, value: Dict[str, Any]):
+    """
+    Handle direct message events.
+    """
+    try:
+        logger.info(f"Message event for user {user_id}: {value}")
+        
+        # You can implement logic here to:
+        # 1. Store the message
+        # 2. Trigger auto-responses
+        # 3. Notify the user
+        # 4. Route to customer service
+        
+    except Exception as e:
+        logger.exception(f"Error handling message event: {e}")
+
+async def handle_live_comment_event(user_id: str, instagram_account_id: str, value: Dict[str, Any]):
+    """
+    Handle live comment events (comments during live broadcasts).
+    """
+    try:
+        logger.info(f"Live comment event for user {user_id}: {value}")
+        
+    except Exception as e:
+        logger.exception(f"Error handling live comment event: {e}")
+
+async def handle_story_insights_event(user_id: str, instagram_account_id: str, value: Dict[str, Any]):
+    """
+    Handle story insights events (when story metrics become available).
+    """
+    try:
+        # Story insights event structure:
+        # {
+        #   "media_id": "story_media_id",
+        #   "impressions": 1234,
+        #   "reach": 1000,
+        #   "replies": 5,
+        #   "taps_forward": 50,
+        #   "taps_back": 10,
+        #   "exits": 25
+        # }
+        
+        media_id = value.get("media_id")
+        impressions = value.get("impressions", 0)
+        reach = value.get("reach", 0)
+        replies = value.get("replies", 0)
+        
+        logger.info(f"Story insights for media {media_id}: impressions={impressions}, reach={reach}, replies={replies}")
+        
+        # Store story insights
+        await store_instagram_story_insights(
+            user_id=user_id,
+            instagram_account_id=instagram_account_id,
+            media_id=media_id,
+            insights=value
+        )
+        
+        # You can implement logic here to:
+        # 1. Update story data with insights
+        # 2. Trigger analytics updates
+        # 3. Send performance notifications
+        # 4. Update dashboard metrics
+        # 5. Compare with previous story performance
+        
+        logger.info(f"Processed story insights for media {media_id}")
+        
+    except Exception as e:
+        logger.exception(f"Error handling story insights event: {e}")
+
+async def update_post_with_new_comment(
+    user_id: str,
+    media_id: str,
+    comment_data: Dict[str, Any]
+) -> None:
+    """
+    Update a post with a new comment from webhook.
+    """
+    try:
+        # Find the post by media_id
+        from app.convex_toolkit.api.insta_convex import get_instagram_post_by_media_id, update_instagram_post_comments
+        
+        # Get the post
+        post_result = await get_instagram_post_by_media_id(user_id, media_id)
+        if not post_result.get("success"):
+            logger.warning(f"Post not found for media_id {media_id}, user {user_id}")
+            return
+        
+        # Update the post with new comment
+        await update_instagram_post_comments(
+            user_id=user_id,
+            media_id=media_id,
+            new_comment=comment_data
+        )
+        
+        logger.info(f"Updated post {media_id} with new comment")
+        
+    except Exception as e:
+        logger.exception(f"Error updating post with new comment: {e}") 

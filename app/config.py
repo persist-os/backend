@@ -29,6 +29,12 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 # Global frontend URL
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
 
+# Instagram Configuration
+INSTAGRAM_CLIENT_ID = os.getenv("INSTAGRAM_CLIENT_ID")
+INSTAGRAM_CLIENT_SECRET = os.getenv("INSTAGRAM_CLIENT_SECRET")
+INSTAGRAM_APP_SECRET = os.getenv("INSTAGRAM_APP_SECRET")  # For webhook signature verification
+INSTAGRAM_WEBHOOK_VERIFY_TOKEN = os.getenv("INSTAGRAM_WEBHOOK_VERIFY_TOKEN", "your_verify_token_here")
+
 def set_up():
     """Loads environment variables from .env and returns them as a tuple."""
     load_dotenv()
@@ -40,8 +46,6 @@ def set_up():
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
     IS_CLOUD_RUN = os.getenv("K_SERVICE") is not None  # K_SERVICE is set in Cloud Run
 
-    INSTAGRAM_CLIENT_ID = os.getenv("INSTAGRAM_CLIENT_ID")
-    INSTAGRAM_CLIENT_SECRET = os.getenv("INSTAGRAM_CLIENT_SECRET")
     INSTAGRAM_REDIRECT_URI = os.getenv("INSTAGRAM_REDIRECT_URI")
     GMAIL_REDIRECT_URI = os.getenv("GMAIL_REDIRECT_URI")
     CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")

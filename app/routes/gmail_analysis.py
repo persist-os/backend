@@ -114,7 +114,7 @@ class GmailInsightsRequest(BaseModel):
     """Request model for Gmail account insights."""
     user_id: str = Field(..., description="The ID of the user requesting the analysis.")
     gmail_account_id: str = Field(..., description="The Gmail account ID (email) to analyze.")
-    max_threads: Optional[int] = Field(50, description="Maximum number of threads to analyze. Defaults to 50.")
+    max_threads: Optional[int] = Field(5, description="Maximum number of threads to analyze. Hard limit: 20 threads.")
     max_messages: Optional[int] = Field(100, description="Maximum number of messages to analyze. Defaults to 100.")
     include_spam_analysis: Optional[bool] = Field(True, description="Whether to include spam analysis.")
     force_refresh: Optional[bool] = Field(False, description="Force refresh analysis.")
@@ -176,10 +176,14 @@ async def get_gmail_account_insights(request: GmailInsightsRequest):
     try:
         logger.info(f"Enqueueing Gmail account insights for user {request.user_id}, email {request.gmail_account_id}")
         
+        # Enforce hard limit of 20 threads
+        max_threads = request.max_threads or 5
+        max_threads = min(max_threads, 20)
+        
         # Prepare analysis parameters
         analysis_params = {
             "gmail_account_id": request.gmail_account_id,
-            "max_threads": request.max_threads,
+            "max_threads": max_threads,
             "max_messages": request.max_messages,
             "include_spam_analysis": request.include_spam_analysis,
             "force_refresh": request.force_refresh,
@@ -360,13 +364,22 @@ async def run_gmail_batch_analysis(request: GmailInsightsRequest) -> Dict[str, A
     try:
         logger.info(f"🔍 Gmail insights request started - user: {request.user_id}, email: {request.gmail_account_id}")
         
+        # HARD LIMIT: Enforce maximum of 20 threads
+        max_threads = request.max_threads or 5
+        # Ensure valid integer and enforce hard limit
+        if not isinstance(max_threads, int) or max_threads < 1:
+            max_threads = 5
+        
+        # HARD LIMIT: Never allow more than 20 threads
+        max_threads = min(max_threads, 20)
+        
         # Use the working Gmail threads endpoint
-        logger.info(f"🔄 Fetching Gmail threads for user {request.user_id}")
-        threads = await get_gmail_threads(request.user_id, request.max_threads)
+        logger.info(f"🔄 Fetching Gmail threads for user {request.user_id} (limit: {max_threads})")
+        threads = await get_gmail_threads(request.user_id, max_threads)
         logger.info(f"📧 Fetched {len(threads)} Gmail threads for analysis")
         
         # Analyze the Gmail data and generate insights
-        insights = await analyze_gmail_data(request.user_id, request.gmail_account_id, threads, request.max_threads)
+        insights = await analyze_gmail_data(request.user_id, request.gmail_account_id, threads, max_threads)
         logger.info(f"💡 Generated {len(insights)} insights")
         
         # Debug: Log the insight titles
@@ -391,7 +404,7 @@ async def run_gmail_batch_analysis(request: GmailInsightsRequest) -> Dict[str, A
             platform="gmail",
             insights_array=insights,
             analyzed_count=len(insights),
-            requested_count=request.max_threads,
+            requested_count=max_threads,
             total_available=len(threads),
             task_id=f"gmail-batch-{request.user_id}",
             optimizations=optimizations

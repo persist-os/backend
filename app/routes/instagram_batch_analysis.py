@@ -37,7 +37,7 @@ logger.setLevel(logging.INFO)
 class BatchAnalysisRequest(BaseModel):
     user_id: str = Field(..., description="The ID of the user requesting the analysis.")
     instagram_account_id: str = Field(..., description="The Instagram account ID to analyze.")
-    max_posts: Optional[int] = Field(50, description="Maximum number of posts to analyze.")
+    max_posts: Optional[int] = Field(5, description="Maximum number of posts to analyze. Hard limit: 20 posts.")
     include_stories: Optional[bool] = Field(True, description="Whether to include stories in the analysis.")
     include_comments: Optional[bool] = Field(True, description="Whether to include comments in the analysis.")
     force_refresh: Optional[bool] = Field(False, description="Force refresh all post analyses.")
@@ -88,11 +88,14 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
         
         logger.info(f"Found {len(posts_data)} total posts in database")
         
-        # FIXED: Limit to max_posts but never exceed available posts
-        requested_max = request.max_posts or 50
-        # Ensure we have valid integer values for slicing
+        # HARD LIMIT: Enforce maximum of 20 posts
+        requested_max = request.max_posts or 5
+        # Ensure we have valid integer values for slicing and enforce hard limit
         if not isinstance(requested_max, int) or requested_max < 1:
-            requested_max = 50
+            requested_max = 5
+        
+        # HARD LIMIT: Never allow more than 20 posts
+        requested_max = min(requested_max, 20)
         
         actual_max_posts = min(requested_max, len(posts_data))
         
@@ -120,8 +123,9 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
             post_id = post.get('postId', f'unknown_post_{i}')
             logger.info(f"Processing post {i+1}/{len(posts_to_process)}: {post_id}")
             
-            # Update progress (individual post analysis uses 0-80%)
+            # Update progress based on posts requested (individual post analysis uses 0-80%)
             if update_callback:
+                # Calculate progress based on the number of posts requested (posts_to_process), not total media count
                 progress = int((i / len(posts_to_process)) * 80)
                 await update_callback(progress)
             
@@ -175,15 +179,15 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
                 except Exception as e:
                     logger.error(f"Error analyzing post {post_id}: {str(e)}")
                     skipped_count += 1
-                    continue
         
+                    continue
         if not analyses_list:
             logger.error("No posts could be analyzed (analyses_list is empty)")
             return {"status": "error", "error": "No posts could be analyzed"}
         
         logger.info(f"Prepared {len(analyses_list)} analyses (existing: {existing_count}, created: {created_count}, skipped: {skipped_count})")
         
-        # Update progress to 85%
+        # Update progress to 85% - individual post analysis complete
         if update_callback:
             await update_callback(85)
         
@@ -243,7 +247,7 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
                 
             return {"status": "error", "error": error_msg}
         
-        # Update progress to 95%
+        # Update progress to 95% - batch analysis complete, preparing response
         if update_callback:
             await update_callback(95)
         
@@ -263,7 +267,7 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
             platform="instagram",
             insights_array=insights_array,
             analyzed_count=len(analyses_list),
-            requested_count=request.max_posts,
+            requested_count=requested_max,  # Use actual requested count after hard limit enforcement
             total_available=existing_count + created_count,
             task_id=f"instagram-batch-{request.user_id}",
             optimizations=optimizations
@@ -300,9 +304,13 @@ async def batch_analyze_instagram_posts(request: BatchAnalysisRequest, request_o
     try:
         logger.info(f"Enqueueing batch analysis for user {request.user_id}")
         
+        # Enforce hard limit of 20 posts
+        max_posts = request.max_posts or 5
+        max_posts = min(max_posts, 20)
+        
         analysis_params = {
             "instagram_account_id": request.instagram_account_id,
-            "max_posts": request.max_posts,
+            "max_posts": max_posts,
             "include_stories": request.include_stories,
             "include_comments": request.include_comments,
             "force_refresh": request.force_refresh
@@ -378,11 +386,11 @@ async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             progress=0
         )
         
-        # Create request from parameters
+        # Create request from parameters (max_posts already enforced in enqueue function)
         batch_request = BatchAnalysisRequest(
             user_id=user_id,
             instagram_account_id=analysis_params["instagram_account_id"],
-            max_posts=analysis_params.get("max_posts", 50),
+            max_posts=analysis_params.get("max_posts", 5),  # Fallback to 5 (matching new default)
             include_stories=analysis_params.get("include_stories", True),
             include_comments=analysis_params.get("include_comments", True),
             force_refresh=analysis_params.get("force_refresh", False)
