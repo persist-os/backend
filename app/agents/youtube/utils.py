@@ -3,8 +3,9 @@ Utility functions for the YouTube agent.
 
 Includes helpers for extracting video IDs from URLs and loading agent prompt templates.
 """
+import os
 from urllib.parse import urlparse, parse_qs
-from typing import Optional
+from typing import Optional, Dict
 
 def get_video_id_from_url(url: str) -> Optional[str]:
     """
@@ -35,3 +36,24 @@ def get_video_id_from_url(url: str) -> Optional[str]:
     except Exception:
         pass
     return None
+
+
+def load_youtube_prompts() -> Dict[str, str]:
+    """
+    Loads the YouTube agent's prompt description and instructions from the prompts/youtube directory.
+    Returns a dict with 'description' and 'instructions' keys. Handles missing files gracefully.
+    """
+    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    prompts_dir = os.path.join(base_dir, "prompts", "youtube")
+    result = {"description": "", "instructions": ""}
+    try:
+        with open(os.path.join(prompts_dir, "description.txt"), "r", encoding="utf-8") as f:
+            result["description"] = f.read().strip()
+    except Exception:
+        result["description"] = ""
+    try:
+        with open(os.path.join(prompts_dir, "instructions.txt"), "r", encoding="utf-8") as f:
+            result["instructions"] = f.read().strip()
+    except Exception:
+        result["instructions"] = ""
+    return result

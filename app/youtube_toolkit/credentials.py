@@ -8,11 +8,12 @@ from google.auth.transport.requests import Request
 from agno.utils.log import logger
 from app.convex_toolkit.api.youtube_convex import get_youtube_token, store_youtube_token
 from app.utility.google_credentials import get_credentials as get_gcloud_credentials
-import os
+from app.config import YOUTUBE_SCOPES
 
 def rebuild_google_credentials(creds_dict):
     """
     Rebuild a google.oauth2.credentials.Credentials object from a dictionary of token data.
+    Always use YOUTUBE_SCOPES from config.py for the scopes argument.
     """
     return Credentials(
         token=creds_dict["access_token"],
@@ -20,17 +21,17 @@ def rebuild_google_credentials(creds_dict):
         token_uri="https://oauth2.googleapis.com/token",
         client_id=os.environ.get("GOOGLE_CLIENT_ID"),
         client_secret=os.environ.get("GOOGLE_CLIENT_SECRET"),
-        scopes=creds_dict["scope"].split() if isinstance(creds_dict["scope"], str) else creds_dict["scope"]
+        scopes=YOUTUBE_SCOPES
     )
 
 
-def get_youtube_credentials(user_id: str) -> Credentials:
+async def get_youtube_credentials(user_id: str) -> Credentials:
     """
-    Retrieves authenticated YouTube API credentials for a given user. Fetches OAuth tokens stored in Convex for the specified user_id and constructs a google.oauth2.credentials.Credentials object. If the access token is missing or invalid but a refresh token is available, attempts to refresh and persist the new token.
+    Async: Retrieves authenticated YouTube API credentials for a given user. Fetches OAuth tokens stored in Convex for the specified user_id and constructs a google.oauth2.credentials.Credentials object. If the access token is missing or invalid but a refresh token is available, attempts to refresh and persist the new token.
     """
     logger.info(f"Attempting to get YouTube token for user {user_id} from Convex.")
     try:
-        token_response = get_youtube_token(user_id)
+        token_response = await get_youtube_token(user_id)
     except Exception as e:
         logger.error(f"Exception occurred during get_youtube_token call for user {user_id}: {e}", exc_info=True)
         raise ValueError(f"Failed to call YouTube token endpoint for user {user_id}: {e}") from e
@@ -63,10 +64,6 @@ def get_youtube_credentials(user_id: str) -> Credentials:
     # Use environment variables for OAuth client info, fallback to get_credentials if needed
     client_id = os.environ.get("GOOGLE_CLIENT_ID")
     client_secret = os.environ.get("GOOGLE_CLIENT_SECRET")
-    scopes = [
-        "https://www.googleapis.com/auth/youtube.force-ssl",
-        "https://www.googleapis.com/auth/yt-analytics.readonly"
-    ]
     if not client_id or not client_secret:
         try:
             # Try to get from service account (if your system supports this for OAuth2 clients)
@@ -85,7 +82,7 @@ def get_youtube_credentials(user_id: str) -> Credentials:
         token_uri="https://oauth2.googleapis.com/token",
         client_id=client_id,
         client_secret=client_secret,
-        scopes=scopes
+        scopes=YOUTUBE_SCOPES
     )
 
     # If access_token is missing or expired, try to refresh
@@ -96,8 +93,18 @@ def get_youtube_credentials(user_id: str) -> Credentials:
             raise ValueError(f"No refresh token available for user {user_id}.")
         try:
             request = Request()
+            # Ensure correct scopes are set before refresh
+            credentials = Credentials(
+                token=access_token,
+                refresh_token=refresh_token,
+                token_uri="https://oauth2.googleapis.com/token",
+                client_id=client_id,
+                client_secret=client_secret,
+                scopes=YOUTUBE_SCOPES
+            )
+            logger.info(f"Refreshing YouTube token for user {user_id} with scopes: {YOUTUBE_SCOPES}")
             credentials.refresh(request)
-            logger.info(f"Successfully refreshed access token for user {user_id}.")
+            logger.info(f"Successfully refreshed access token for user {user_id}. New scopes: {credentials.scopes}")
             # Persist the new access token (and refresh token if rotated) to Convex
             if youtube_id and username:
                 save_resp = store_youtube_token(

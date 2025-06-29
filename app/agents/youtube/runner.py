@@ -7,7 +7,6 @@ import time
 import json
 from typing import Dict, Any
 from app.agents.youtube.agent import youtube_agent
-from app.agents.youtube.fetch import fetch_youtube_data
 from app.agents.youtube.utils import get_video_id_from_url
 from app.convex_toolkit.api.youtube_analysis import store_video_analysis
 from app.convex_toolkit.api.youtube_analysis import get_video_analysis, get_all_video_analyses
@@ -50,8 +49,7 @@ async def run_youtube_agent(video_url: str, user_id: str) -> Dict[str, Any]:
         if not convex_response or not convex_response.get('success') or not convex_response.get('data') or not convex_response['data'].get('video'):
             return {"error": "Could not fetch stored YouTube video data from Convex.", "video_url": video_url, "user_id": user_id}
         video_data = convex_response['data']['video']
-        # Expecting video_data to have the same structure as what fetch_youtube_data would return
-        # If not, adapt the following lines accordingly
+        # video_data is expected to match the structure required by the agent and downstream consumers
         data = {
             "public_stats": video_data.get("public_stats", {}),
             "analytics": video_data.get("analytics", {}),

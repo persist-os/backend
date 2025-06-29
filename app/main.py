@@ -13,6 +13,7 @@ from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, 
 from app.routes import smart_notes_inline, onboarding
 
 from app.subscription import endpoints as subscription_endpoints
+from app.routes.youtube_refresh import router as youtube_refresh_router
 from app.docs_config import setup_docs
 from contextlib import asynccontextmanager
 import httpx
@@ -181,6 +182,7 @@ app.include_router(youtube_batch_analysis.router, prefix="/api/v1", tags=["Youtu
 app.include_router(youtube_batch_analysis.background_router)  # YouTube batch analysis background tasks
 app.include_router(youtube_channel_insights.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_oauth_callback.router)
+app.include_router(youtube_refresh_router, prefix="/api/v1", tags=["Youtube"])
 
 # Social media - Gmail
 app.include_router(gmail.router)
