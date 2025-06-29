@@ -11,8 +11,6 @@ from app.convex_toolkit.api.insta_convex import (
     get_instagram_account_by_instagram_id,
     store_instagram_post,
     store_unified_instagram_posts,
-    get_instagram_post_by_media_id,
-    update_instagram_post_comments,
     store_instagram_story_insights,
     append_comment_to_instagram_post
 )

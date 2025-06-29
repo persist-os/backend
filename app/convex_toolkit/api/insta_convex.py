@@ -837,59 +837,6 @@ async def store_instagram_story_insights(
         if should_close:
             await client.aclose()
 
-async def get_instagram_post_by_media_id(
-    user_id: str,
-    media_id: str,
-    client: Optional[httpx.AsyncClient] = None
-) -> Dict[str, Any]:
-    """Get Instagram post by media ID."""
-    should_close = client is None
-    if client is None:
-        client = httpx.AsyncClient()
-    
-    try:
-        response = await client.get(
-            f"{CONVEX_HTTP_URL}/api/instagram/post/media/{media_id}",
-            params={"userId": user_id}
-        )
-        response.raise_for_status()
-        return response.json()
-    except Exception as e:
-        logger.error(f"Error getting post by media ID: {e}")
-        return {"success": False, "error": str(e)}
-    finally:
-        if should_close:
-            await client.aclose()
-
-async def update_instagram_post_comments(
-    user_id: str,
-    media_id: str,
-    new_comment: Dict[str, Any],
-    client: Optional[httpx.AsyncClient] = None
-) -> Dict[str, Any]:
-    """Update Instagram post with new comment from webhook."""
-    should_close = client is None
-    if client is None:
-        client = httpx.AsyncClient()
-    
-    try:
-        response = await client.post(
-            f"{CONVEX_HTTP_URL}/api/instagram/post/comments/update",
-            json={
-                "userId": user_id,
-                "mediaId": media_id,
-                "newComment": new_comment,
-            }
-        )
-        response.raise_for_status()
-        return response.json()
-    except Exception as e:
-        logger.error(f"Error updating post comments: {e}")
-        return {"success": False, "error": str(e)}
-    finally:
-        if should_close:
-            await client.aclose()
-
 async def get_instagram_story_insights(
     user_id: str,
     instagram_account_id: Optional[str] = None,
