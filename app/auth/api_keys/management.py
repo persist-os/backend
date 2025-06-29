@@ -7,7 +7,7 @@ from app.convex_toolkit.api.api_keys import insert_api_key, get_user_api_keys, d
 
 logger = logging.getLogger(__name__)
 
-async def generate_api_key(user_id: str, scopes: Optional[List[str]] = None, rate_tier: str = "standard") -> Dict[str, Any]:
+async def generate_api_key(user_id: str, scopes: Optional[List[str]] = None, rate_tier: str = "standard", client_type: str = "web") -> Dict[str, Any]:
     """
     Generates a new API key for the specified user and stores it in Convex.
     
@@ -65,7 +65,8 @@ async def generate_api_key(user_id: str, scopes: Optional[List[str]] = None, rat
             key_hash=key_hash, 
             key_id=key_id, 
             scopes=scopes, 
-            rate_tier=rate_tier
+            rate_tier=rate_tier,
+            client_type=client_type
         )
         
         # Return the data (this is the only time the raw key will be available)

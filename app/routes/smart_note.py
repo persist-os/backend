@@ -63,26 +63,40 @@ async def generate_and_save_note_metadata(
             "type": note_type_value,
             "titleGenerated": True,
             "typeGenerated": True,
+            "content": request_data.note_content,
         }
         
         logger.debug(f"Calling 'update_note' toolkit function with payload: {updates_payload}")
         
-        # Call the Convex toolkit function
+        # Call the Convex toolkit function (upsert logic)
         result = await update_note(
-            note_id=request_data.note_id,
+            note_id=request_data.note_id if request_data.note_id else None,
             user_id=user_id,
             updates=updates_payload
         )
         
         if not result.get("success"):
-            error_msg = result.get("error", "Failed to update note in database.")
-            logger.error(f"Failed to update note {request_data.note_id} in Convex: {error_msg}")
+            error_msg = result.get("error", "Failed to update or create note in database.")
+            logger.error(f"Failed to update or create note {request_data.note_id} in Convex: {error_msg}")
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=error_msg)
 
-        logger.info(f"Successfully updated note {request_data.note_id} with new metadata.")
+        # Use the noteId returned from Convex (handles both update and create)
+        returned_note_id = None
+        if result.get("note") and result["note"].get("_id"):
+            returned_note_id = result["note"]["_id"]
+        elif result.get("data") and result["data"].get("note") and result["data"]["note"].get("_id"):
+            returned_note_id = result["data"]["note"]["_id"]
+        elif result.get("noteId"):
+            returned_note_id = result["noteId"]
+        elif request_data.note_id:
+            returned_note_id = request_data.note_id
+        else:
+            logger.error(f"No note_id found in Convex response: {result}")
+
+        logger.info(f"Successfully upserted note {returned_note_id} with new metadata.")
 
         return NoteMetadataResponse(
-            note_id=request_data.note_id,
+            note_id=returned_note_id,
             title=metadata.title,
             tags=metadata.tags,
             note_type=note_type_value

@@ -25,6 +25,14 @@ class ApiKeyRequest(BaseModel):
         default="standard",
         description="Rate limiting tier (standard, premium, unlimited)"
     )
+    clientType: str = Field(
+        default="web",
+        description="Client type for the API key (web, extension)"
+    )
+    userId: Optional[str] = Field(
+        default=None,
+        description="User ID (for extension requests)"
+    )
 
 # Routes
 @router.post("/", response_model=ApiKeyResponse)
@@ -68,7 +76,8 @@ async def create_api_key(
     result = await auth_service.generate_key(
         user_id=user_id,
         scopes=request.scopes,
-        rate_tier=request.rate_tier
+        rate_tier=request.rate_tier,
+        client_type=request.clientType
     )
     
     if not result["success"]:
