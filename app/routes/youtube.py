@@ -27,6 +27,7 @@ logger.setLevel(logging.INFO)
 
 class TaskPayload(BaseModel):
     user_id: str = Field(..., description="User ID must be a valid identifier, not 'string'")
+    refresh: bool = Field(default=False, description="Set to True if this is a refresh (not first pull)")
     
     @property
     def is_valid_user_id(self) -> bool:
@@ -40,6 +41,8 @@ from app.convex_toolkit.api.youtube_convex import store_youtube_all_data
 async def collect_youtube_data(payload: TaskPayload, request: Request):
     """
     Fetches the YouTube channel profile and ALL channel videos for the user, and stores all data in Convex.
+    If payload.refresh is True, this is a refresh and captions will NOT be fetched.
+    If payload.refresh is False or not provided, this is a first pull and captions will be fetched.
     """
     toolkit = ConvexToolkit()
     try:
@@ -71,39 +74,48 @@ async def collect_youtube_data(payload: TaskPayload, request: Request):
         if 'token' in tokens:
             tokens = tokens['token']
             logger.info(f"Extracted 'token' subfield from Convex response: {tokens}")
-        # Normalize Convex keys (camelCase) to expected snake_case
-        normalized_tokens = {
-            'access_token': tokens.get('access_token') or tokens.get('accessToken'),
-            'refresh_token': tokens.get('refresh_token') or tokens.get('refreshToken'),
-            'expiry_date': tokens.get('expiry_date') or tokens.get('expiryDate'),
-            'scope': tokens.get('scope', ''),
-            'token_type': tokens.get('token_type') or tokens.get('tokenType', 'Bearer'),
-        }
-        if not normalized_tokens['access_token'] or not normalized_tokens['refresh_token']:
-            logger.error(f"Token data missing required keys: {normalized_tokens}")
-            return {"status": "error", "error": "Youtube token data missing required fields from Convex. User may need to re-authorize Gmail access."}
-        # Create credentials from tokens
-        logger.info(f"Creating credentials from tokens for user_id={payload.user_id}")
-        creds = get_credentials_from_tokens(
-            access_token=normalized_tokens['access_token'],
-            refresh_token=normalized_tokens['refresh_token']
-        )
+        # Use the same credential logic as youtube_refresh.py
+        from app.youtube_toolkit.credentials import get_youtube_credentials
+        creds = await get_youtube_credentials(payload.user_id)
         logger.info(f"Fetching YouTube data for user_id: {payload.user_id}")
         youtube_channel = fetch_youtube_profile(creds)
-        if not youtube_channel:
+        if not youtube_channel or not isinstance(youtube_channel, dict):
+            logger.error(f"No channel data found or channel data is not a dict for user_id={payload.user_id}: {youtube_channel}")
             return {"status": "error", "error": "No channel data found"}
-        youtube_videos = fetch_all_channel_videos(creds, payload.user_id, max_results=None)
+        # Only fetch captions on first pull, not on refresh
+        is_refresh = bool(payload.refresh)
+        include_captions = not is_refresh
+        youtube_videos = fetch_all_channel_videos(
+            creds,
+            payload.user_id,
+            max_results=None,
+            include_captions=include_captions,
+            include_comments=True,
+            is_refresh=is_refresh
+        )
         if isinstance(youtube_videos, str) and youtube_videos.startswith("Error"):
+            logger.error(f"Error fetching YouTube videos for user_id={payload.user_id}: {youtube_videos}")
             return {"status": "error", "error": youtube_videos}
+        # Unwrap if fetch_all_channel_videos returns a dict with 'videos' key
+        if isinstance(youtube_videos, dict) and 'videos' in youtube_videos:
+            logger.info(f"Unwrapping 'videos' key from fetch_all_channel_videos result for user_id={payload.user_id}")
+            youtube_videos = youtube_videos['videos']
+        if not youtube_videos or not isinstance(youtube_videos, list):
+            logger.error(f"No videos data found or videos data is not a list for user_id={payload.user_id}: {youtube_videos}")
+            return {"status": "error", "error": "No videos data found"}
         logger.info(f"Storing YouTube data for user_id: {payload.user_id}")
+        logger.info(f"[collect_youtube_data] Payload to Convex: user_id={payload.user_id}, channel_data keys={list(youtube_channel.keys()) if isinstance(youtube_channel, dict) else 'N/A'}, videos_data count={len(youtube_videos) if isinstance(youtube_videos, list) else 'N/A'}")
         # Store all data in Convex via toolkit
         store_result_str = await store_youtube_all_data(payload.user_id, youtube_channel, youtube_videos)
+        logger.info(f"[collect_youtube_data] Convex response: {store_result_str}")
         store_result = json.loads(store_result_str) if isinstance(store_result_str, str) else store_result_str
         if not store_result.get('success', True):
-            return {"status": "error", "error": f"Failed to store YouTube data: {store_result.get('error')}"}
+            error_msg = store_result.get('error') or "Unknown error from Convex"
+            logger.error(f"Failed to store YouTube data for user_id={payload.user_id}: {error_msg}")
+            return {"status": "error", "error": f"Failed to store YouTube data: {error_msg}"}
         logger.info(f"Successfully stored YouTube data for user_id: {payload.user_id}")
         return {"status": "complete"}
     except Exception as e:
-        logger.error(f"Error in collect_youtube_data for user_id {payload.user_id}: {str(e)}")
+        logger.error(f"Error in collect_youtube_data for user_id {payload.user_id}: {str(e)}", exc_info=True)
         return {"status": "error", "error": str(e)}
 

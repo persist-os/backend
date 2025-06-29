@@ -45,7 +45,7 @@ async def store_youtube_video_data(
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
-        
+
 async def store_youtube_all_data(
     user_id: str,
     channel_data: dict,
@@ -74,9 +74,13 @@ async def store_youtube_all_data(
     try:
         path = f"api/users/{user_id}/youtube/full_profile"
         response = await call_convex_api(path, method="POST", args=args)
+        logging.info(f"Convex storage response for user {user_id}: {response}")
+        if not response.get("success", True):
+            logging.error(f"Convex storage error for user {user_id}: {response}")
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
+        logging.error(error_msg)
         return format_api_response(False, error=error_msg)
 
 
@@ -193,6 +197,7 @@ async def get_youtube_token(
 
     try:
         # Call the Convex API using the correct HTTP endpoint path
+        response = await call_convex_api(path, method="GET", args=None)
         response = await call_convex_api(path, method="GET", args=None)
         return response
 

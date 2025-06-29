@@ -8,7 +8,7 @@ from app.youtube_toolkit.credentials import get_youtube_credentials
 from app.youtube_toolkit.comments import fetch_comments
 from app.youtube_toolkit.captions import fetch_captions
 from app.youtube_toolkit.analytics import fetch_video_analytics, fetch_public_video_stats
-from app.youtube_toolkit.channel import fetch_all_channel_videos
+from app.youtube_toolkit.channel import fetch_all_channel_videos, _format_video_data
 from app.agents.youtube.utils import get_video_id_from_url
 
 class YoutubeToolkit(Toolkit):
@@ -30,21 +30,28 @@ class YoutubeToolkit(Toolkit):
         super().__init__(name="youtube_toolkit")
         self._credentials_cache = {}  # user_id -> Credentials
         self.register(self.get_comments)
-        self.register(self.test_toolkit)
         self.register(self.get_captions)
         self.register(self.get_video_analytics)
         self.register(self.get_public_video_stats)
         self.register(self.fetch_all_channel_videos)
 
-    def fetch_all_channel_videos(self, user_id: str, max_results: int = 50):
+    def fetch_all_channel_videos(self, user_id: str, max_results: int = 50, include_captions: bool = True, include_comments: bool = True, is_refresh: bool = False):
         """
-        Return all video URLs for a user's channel using their credentials.
-        Returns a list of URLs or an error string.
+        Return all video data for a user's channel using their credentials with quota optimization.
+        Returns a dict with videos list and quota usage info.
         """
         credentials = self._get_cached_credentials(user_id)
         if not credentials:
-            return f"Error: No credentials found for user {user_id}"
-        return fetch_all_channel_videos(credentials, user_id, max_results)
+            return {"error": f"No credentials found for user {user_id}"}
+        result = fetch_all_channel_videos(
+            credentials,
+            user_id,
+            max_results,
+            include_captions=include_captions,
+            include_comments=include_comments,
+            is_refresh=is_refresh
+        )
+        return result
 
     def _get_cached_credentials(self, user_id: str):
         if user_id in self._credentials_cache:
@@ -68,14 +75,12 @@ class YoutubeToolkit(Toolkit):
         credentials = self._get_cached_credentials(user_id)
         return fetch_captions(credentials, video_id, url)
 
-
     def get_video_analytics(self, url: str, user_id: str) -> str:
         video_id = get_video_id_from_url(url)
         if not video_id:
             return "Error: Invalid YouTube URL provided."
         credentials = self._get_cached_credentials(user_id)
         return fetch_video_analytics(credentials, video_id, url, user_id)
-
 
     def get_public_video_stats(self, url: str, user_id: str) -> str:
         video_id = get_video_id_from_url(url)
@@ -84,142 +89,63 @@ class YoutubeToolkit(Toolkit):
         credentials = self._get_cached_credentials(user_id)
         return fetch_public_video_stats(credentials, video_id, url)
 
-    def test_toolkit(self, user_id: str) -> Dict[str, Any]:
+    def get_video_metadata_and_comments(self, video_id: str, user_id: str, credentials) -> dict:
         """
-        Runs a series of tests against the toolkit's public methods.
-
-        Uses a predefined test video URL and the provided user_id to call
-        get_comments, get_captions, get_public_video_stats, and get_video_analytics.
-        Logs results and returns a summary dictionary.
-
-        Args:
-            user_id: The Convex user ID with linked YouTube credentials to use for testing.
-
-        Returns:
-            A dictionary containing the test results, including overall status
-            and details for each function call.
+        Fetch metadata and comments for a single video (never captions), using the minimal quota cost.
+        Only try once; if a 401 or token error occurs, refresh credentials and try once more, then stop.
         """
-        # Consider making the test URL configurable or using multiple URLs
-        test_url = "https://www.youtube.com/watch?v=hWpUNxVcpWk"
-        logger.info(f"Starting YouTube toolkit test for user: {user_id} with URL: {test_url}")
-
-        results = {
-            "user_id": user_id,
-            "test_url": test_url,
-            "status": "error", # Default to error until success is proven
-            "details": {}
-        }
-        success_count = 0
-        test_count = 0
-
-        # --- Test get_comments ---
-        test_count += 1
+        from googleapiclient.discovery import build
+        import google.auth.exceptions
+        video_url = f"https://www.youtube.com/watch?v={video_id}"
+        def fetch_video(creds):
+            youtube = build("youtube", "v3", credentials=creds)
+            request = youtube.videos().list(
+                part="snippet,statistics,contentDetails,status",
+                id=video_id
+            )
+            return request.execute()
         try:
-            logger.info("Testing get_comments...")
-            comments_str = self.get_comments(test_url, user_id, max_results=5)
-            if "Error fetching comments:" in comments_str:
-                 raise RuntimeError(comments_str) # Treat returned errors as exceptions here
-            results["details"]["get_comments"] = {"status": "success", "output_preview": comments_str[:200] + "..."}
-            logger.info("get_comments test successful.")
-            success_count += 1
+            response = fetch_video(credentials)
         except Exception as e:
-            error_msg = f"get_comments failed: {str(e)}"
-            results["details"]["get_comments"] = {"status": "error", "message": error_msg}
-            logger.error(error_msg)
-
-        # --- Test get_captions ---
-        test_count += 1
-        try:
-            logger.info("Testing get_captions...")
-            captions_str = self.get_captions(test_url, user_id)
-            if "Error fetching captions:" in captions_str or "No captions found" in captions_str or "Captions are disabled" in captions_str:
-                 # Treat known non-error but non-success states appropriately
-                 if "No captions found" in captions_str or "Captions are disabled" in captions_str:
-                     results["details"]["get_captions"] = {"status": "warning", "message": captions_str, "output_preview": ""}
-                     logger.warning(f"get_captions test completed: {captions_str}")
-                 else: # Actual error
-                     raise RuntimeError(captions_str)
+            # If it's a 401 or token error, try refreshing credentials and retry once
+            if hasattr(e, 'resp') and getattr(e.resp, 'status', None) == 401:
+                try:
+                    # Refresh credentials
+                    import asyncio
+                    if asyncio.iscoroutinefunction(get_youtube_credentials):
+                        new_creds = asyncio.get_event_loop().run_until_complete(get_youtube_credentials(user_id))
+                    else:
+                        new_creds = get_youtube_credentials(user_id)
+                    response = fetch_video(new_creds)
+                    credentials = new_creds
+                except Exception as e2:
+                    return {"error": f"YouTube API error after refresh: {str(e2)}"}
             else:
-                results["details"]["get_captions"] = {"status": "success", "output_preview": captions_str[:200] + "..."}
-                logger.info("get_captions test successful.")
-                success_count += 1
-        except Exception as e:
-            error_msg = f"get_captions failed: {str(e)}"
-            results["details"]["get_captions"] = {"status": "error", "message": error_msg}
-            logger.error(error_msg)
-
-        # --- Test get_public_video_stats ---
-        test_count += 1
-        try:
-            logger.info("Testing get_public_video_stats...")
-            stats_str = self.get_public_video_stats(test_url, user_id)
-            if "Error fetching public video stats:" in stats_str or "Error: Video not found" in stats_str:
-                 raise RuntimeError(stats_str)
-            results["details"]["get_public_video_stats"] = {"status": "success", "output": stats_str}
-            logger.info("get_public_video_stats test successful.")
-            success_count += 1
-        except Exception as e:
-            error_msg = f"get_public_video_stats failed: {str(e)}"
-            results["details"]["get_public_video_stats"] = {"status": "error", "message": error_msg}
-            logger.error(error_msg)
-
-        # --- Test get_video_analytics ---
-        test_count += 1
-        try:
-            logger.info("Testing get_video_analytics (may require ownership/permissions)...")
-            analytics_str = self.get_video_analytics(test_url, user_id)
-            # Check for expected non-success messages (permissions, no data) vs actual errors
-            if "Error fetching analytics:" in analytics_str or "No analytics data found" in analytics_str:
-                 status = "warning"
-                 message = "Analytics API returned expected non-success message (likely permission/ownership issue or no data)."
-                 logger.warning(f"get_video_analytics test completed: {message} Output: {analytics_str}")
-                 # Don't increment success_count for warnings, but don't mark as outright error unless it's unexpected
-            else:
-                 status = "success"
-                 message = "Analytics data retrieved successfully."
-                 logger.info("get_video_analytics test successful.")
-                 success_count += 1 # Count actual success
-            results["details"]["get_video_analytics"] = {"status": status, "message": message, "output": analytics_str}
-
-        except Exception as e:
-            # This catches errors during the call itself (e.g., credential failure)
-            error_msg = f"get_video_analytics failed: {str(e)}"
-            results["details"]["get_video_analytics"] = {"status": "error", "message": error_msg}
-            logger.error(error_msg)
-
-        # --- Test fetch_all_channel_videos ---
-        test_count += 1
-        try:
-            logger.info("Testing fetch_all_channel_videos...")
-            videos_result = self.fetch_all_channel_videos(user_id)
-            if isinstance(videos_result, str) and videos_result.startswith("Error"):
-                raise RuntimeError(videos_result)
-            if not isinstance(videos_result, list):
-                raise RuntimeError(f"Unexpected result type: {type(videos_result)}")
-            if videos_result and not all(url.startswith("https://www.youtube.com/watch?v=") for url in videos_result):
-                raise RuntimeError("Returned list does not contain valid YouTube video URLs.")
-            results["details"]["fetch_all_channel_videos"] = {"status": "success", "output": videos_result}
-            logger.info("fetch_all_channel_videos test successful.")
-            success_count += 1
-        except Exception as e:
-            error_msg = f"fetch_all_channel_videos failed: {str(e)}"
-            results["details"]["fetch_all_channel_videos"] = {"status": "error", "message": error_msg}
-            logger.error(error_msg)
-
-
-        # Determine overall status
-        if success_count == test_count:
-            results["status"] = "success"
-        elif success_count > 0 or any(d.get("status") == "warning" for d in results["details"].values()):
-             # Consider partial success if at least one worked OR if there were only warnings/successes
-             results["status"] = "partial"
+                return {"error": f"YouTube API error: {str(e)}"}
+        items = response.get("items", [])
+        if not items:
+            return {"error": f"Video not found: {video_id}"}
+        video_data = _format_video_data(items[0])
+        # Fetch comments using toolkit logic (if available)
+        logger.info(f"[YouTubeToolkit] Fetching comments for video_id={video_id}, user_id={user_id}")
+        video_url = f"https://www.youtube.com/watch?v={video_id}"
+        comments = self.get_comments(video_url, user_id, credentials)
+        if isinstance(comments, dict):
+            logger.info(f"[YouTubeToolkit] Comments fetch result for video_id={video_id}, user_id={user_id}: status={comments.get('status')}, message={comments.get('message', '')}")
         else:
-            results["status"] = "error" # Only errors occurred
-
-        logger.info(f"YouTube toolkit test completed. Overall status: {results['status']} ({success_count}/{test_count} successful, {len(results['details']) - success_count - list(results['details'].values()).count({'status': 'error'})} warnings)")
-
-        return results
-
+            logger.warning(f"[YouTubeToolkit] Comments fetch returned non-dict for video_id={video_id}, user_id={user_id}: {comments}")
+        if isinstance(comments, str):
+            logger.error(f"[YouTubeToolkit] Comments fetch error for video_id={video_id}, user_id={user_id}: {comments}")
+            comments = {
+                "status": "error",
+                "message": comments,
+                "comments": [],
+                "top_level_comments": 0,
+                "total_comments": 0,
+                "video_url": video_url
+            }
+        video_data["comments"] = comments
+        return video_data
 
 if __name__ == "__main__":
     # Hardcoded user ID for simplified testing via direct script execution
@@ -246,7 +172,6 @@ if __name__ == "__main__":
         if "output_preview" in detail and detail["output_preview"]:
             print(f"    Output Preview: {detail['output_preview']}")
         if "output" in detail and detail["output"]:
-             # Indent multi-line output for clarity
              output_lines = detail['output'].splitlines()
              print(f"    Output:")
              for line in output_lines:
