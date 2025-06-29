@@ -436,6 +436,17 @@ Please help them understand and work with this Instagram post content. Consider 
                     print(f"  - Statistics: {statistics}")
                     print(f"  - Analysis: {analysis[:100] if analysis else 'none'}...")
                     
+                    # Defensive extraction for channel
+                    if isinstance(channel, dict):
+                        channel_title = channel.get('title', 'Unknown')
+                        channel_id = channel.get('id', 'Unknown ID')
+                    elif isinstance(channel, str):
+                        channel_title = channel
+                        channel_id = 'Unknown ID'
+                    else:
+                        channel_title = 'Unknown'
+                        channel_id = 'Unknown ID'
+
                     # Format YouTube data for the agent
                     youtube_context = {
                         'video_id': video_id,
@@ -458,7 +469,7 @@ I'm discussing this YouTube video with the user:
 **Title:** {youtube_context['title']}
 **Description:** {youtube_context['description']}
 **Published:** {published_at}
-**Channel:** {channel.get('title', 'Unknown')} ({channel.get('id', 'Unknown ID')})
+**Channel:** {channel_title} ({channel_id})
 
 **Performance Statistics:**
 {json.dumps(statistics, indent=2)}
@@ -495,7 +506,8 @@ Please help them understand and work with this YouTube video content. Consider t
                     result['metadata']['platform_context'] = 'youtube'
                     result['metadata']['content_id'] = video_id
                     result['metadata']['title'] = youtube_context['title']
-                    result['metadata']['channel'] = channel.get('title', 'Unknown')
+                    result['metadata']['channel'] = channel_title
+                    result['metadata']['channel_id'] = channel_id
                     result['metadata']['has_full_data'] = convex_data is not None
                     result['metadata']['comments_count'] = len(comments) if comments else 0
                     
