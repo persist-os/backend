@@ -13,7 +13,8 @@ from app.convex_toolkit.api.insta_convex import (
     store_unified_instagram_posts,
     get_instagram_post_by_media_id,
     update_instagram_post_comments,
-    store_instagram_story_insights
+    store_instagram_story_insights,
+    append_comment_to_instagram_post
 )
 import time
 
@@ -267,7 +268,7 @@ async def handle_comment_event(user_id: str, instagram_account_id: str, value: D
         #     "self_ig_scoped_id": "user_id"
         #   },
         #   "media": {
-        #     "id": "media_id",
+        #     "id": "media_id",  # This is the POST ID we need to find
         #     "media_product_type": "FEED"
         #   },
         #   "id": "comment_id",
@@ -277,7 +278,7 @@ async def handle_comment_event(user_id: str, instagram_account_id: str, value: D
         logger.info(f"Processing comment event for user {user_id}, account {instagram_account_id}")
         logger.info(f"Comment event value: {value}")
         
-        media_id = value.get("media", {}).get("id")
+        media_id = value.get("media", {}).get("id")  # This is the post ID to find
         comment_id = value.get("id")
         text = value.get("text", "")
         from_user = value.get("from", {})
@@ -289,9 +290,8 @@ async def handle_comment_event(user_id: str, instagram_account_id: str, value: D
             logger.error(f"Missing required fields in comment event: media_id={media_id}, comment_id={comment_id}")
             return
         
-        # Example: Update post with new comment
-        await update_post_with_new_comment(
-            user_id=user_id,
+        # Call the updated function to append comment to post using only media_id
+        await append_comment_to_post(
             media_id=media_id,
             comment_data={
                 "id": comment_id,
@@ -306,6 +306,31 @@ async def handle_comment_event(user_id: str, instagram_account_id: str, value: D
         
     except Exception as e:
         logger.exception(f"Error handling comment event: {e}")
+
+async def append_comment_to_post(
+    media_id: str,
+    comment_data: Dict[str, Any]
+) -> None:
+    """
+    Append a new comment to a post using only the media ID.
+    """
+    try:
+        logger.info(f"Appending comment to post with media_id: {media_id}")
+        logger.info(f"Comment data: {comment_data}")
+        
+        # Call the Convex function to update post with new comment
+        result = await append_comment_to_instagram_post(
+            media_id=media_id,
+            new_comment=comment_data
+        )
+        
+        if result.get("success"):
+            logger.info(f"Successfully appended comment to post {media_id}")
+        else:
+            logger.error(f"Failed to append comment to post {media_id}: {result.get('error')}")
+        
+    except Exception as e:
+        logger.exception(f"Error appending comment to post: {e}")
 
 async def handle_mention_event(user_id: str, instagram_account_id: str, value: Dict[str, Any]):
     """
@@ -391,43 +416,4 @@ async def handle_story_insights_event(user_id: str, instagram_account_id: str, v
         logger.info(f"Processed story insights for media {media_id}")
         
     except Exception as e:
-        logger.exception(f"Error handling story insights event: {e}")
-
-async def update_post_with_new_comment(
-    user_id: str,
-    media_id: str,
-    comment_data: Dict[str, Any]
-) -> None:
-    """
-    Update a post with a new comment from webhook.
-    """
-    try:
-        logger.info(f"Updating post with new comment - user_id: {user_id}, media_id: {media_id}")
-        logger.info(f"Comment data: {comment_data}")
-        
-        # Find the post by media_id
-        from app.convex_toolkit.api.insta_convex import get_instagram_post_by_media_id, update_instagram_post_comments
-        
-        # Get the post
-        logger.info(f"Looking up post by media_id: {media_id} for user: {user_id}")
-        post_result = await get_instagram_post_by_media_id(user_id, media_id)
-        logger.info(f"Post lookup result: {post_result}")
-        
-        if not post_result.get("success"):
-            logger.warning(f"Post not found for media_id {media_id}, user {user_id}")
-            logger.warning(f"Post lookup response: {post_result}")
-            return
-        
-        # Update the post with new comment
-        logger.info(f"Updating post with new comment: {comment_data}")
-        update_result = await update_instagram_post_comments(
-            user_id=user_id,
-            media_id=media_id,
-            new_comment=comment_data
-        )
-        logger.info(f"Update result: {update_result}")
-        
-        logger.info(f"Updated post {media_id} with new comment")
-        
-    except Exception as e:
-        logger.exception(f"Error updating post with new comment: {e}") 
+        logger.exception(f"Error handling story insights event: {e}") 
