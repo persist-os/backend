@@ -1,5 +1,6 @@
 import httpx
 import logging
+import json
 from typing import Dict, Any, List, Optional
 from app.config import INSTAGRAM_CLIENT_ID, INSTAGRAM_CLIENT_SECRET
 from app.convex_toolkit.api.insta_convex import store_webhook_subscription
@@ -51,13 +52,25 @@ async def subscribe_to_webhooks(
         client = httpx.AsyncClient()
     
     try:
+        # ADDED: Log webhook subscription request
+        logger.info("=" * 70)
+        logger.info("🔔 INSTAGRAM WEBHOOK SUBSCRIPTION REQUEST")
+        logger.info("=" * 70)
+        logger.info(f"👤 USER ID: {user_id}")
+        logger.info(f"📱 INSTAGRAM ACCOUNT ID: {instagram_account_id}")
+        logger.info(f"🔑 ACCESS TOKEN: {access_token[:10]}..." if len(access_token) > 10 else "***")
+        logger.info(f"📋 REQUESTED FIELDS: {fields}")
+        
         # Default fields if none provided - include story insights
         if fields is None:
             fields = ["comments", "messages", "story_insights"]
+            logger.info(f"📋 USING DEFAULT FIELDS: {fields}")
         
         # Validate fields
         invalid_fields = [f for f in fields if f not in AVAILABLE_WEBHOOK_FIELDS]
         if invalid_fields:
+            logger.error(f"❌ INVALID WEBHOOK FIELDS: {invalid_fields}")
+            logger.error(f"📋 AVAILABLE FIELDS: {AVAILABLE_WEBHOOK_FIELDS}")
             return {
                 "success": False,
                 "error": f"Invalid webhook fields: {invalid_fields}. Available fields: {AVAILABLE_WEBHOOK_FIELDS}"
@@ -71,23 +84,38 @@ async def subscribe_to_webhooks(
             "access_token": access_token
         }
         
+        logger.info(f"🌐 SUBSCRIPTION URL: {subscription_url}")
+        logger.info(f"📤 REQUEST PARAMS: {params}")
         logger.info(f"Subscribing to Instagram webhooks for account {instagram_account_id} with fields: {fields}")
         
         response = await client.post(subscription_url, params=params)
+        
+        # ADDED: Log response details
+        logger.info(f"📥 RESPONSE STATUS: {response.status_code}")
+        logger.info(f"📥 RESPONSE HEADERS: {dict(response.headers)}")
+        
         response.raise_for_status()
         
         result = response.json()
+        logger.info(f"📋 RESPONSE BODY: {json.dumps(result, indent=2)}")
         logger.info(f"Webhook subscription response: {result}")
         
         if result.get("success"):
+            logger.info("✅ INSTAGRAM API SUBSCRIPTION SUCCESSFUL")
+            
             # Store subscription status in Convex
-            await store_webhook_subscription(
+            logger.info("💾 STORING SUBSCRIPTION IN CONVEX...")
+            convex_result = await store_webhook_subscription(
                 user_id=user_id,
                 instagram_account_id=instagram_account_id,
                 subscribed_fields=fields,
                 subscription_status="active",
                 client=client
             )
+            logger.info(f"💾 CONVEX STORAGE RESULT: {convex_result}")
+            
+            logger.info("✅ WEBHOOK SUBSCRIPTION COMPLETED SUCCESSFULLY")
+            logger.info("=" * 70)
             
             return {
                 "success": True,
@@ -95,6 +123,8 @@ async def subscribe_to_webhooks(
                 "message": f"Successfully subscribed to webhooks: {', '.join(fields)}"
             }
         else:
+            logger.error(f"❌ INSTAGRAM API RETURNED ERROR: {result}")
+            logger.info("=" * 70)
             return {
                 "success": False,
                 "error": f"Instagram API returned error: {result}"
@@ -102,11 +132,15 @@ async def subscribe_to_webhooks(
             
     except httpx.HTTPStatusError as e:
         error_msg = f"HTTP error subscribing to webhooks: {e.response.status_code} - {e.response.text}"
-        logger.error(error_msg)
+        logger.error(f"❌ HTTP ERROR: {error_msg}")
+        logger.error(f"📥 RESPONSE STATUS: {e.response.status_code}")
+        logger.error(f"📥 RESPONSE TEXT: {e.response.text}")
+        logger.info("=" * 70)
         return {"success": False, "error": error_msg}
     except Exception as e:
         error_msg = f"Error subscribing to webhooks: {str(e)}"
-        logger.error(error_msg)
+        logger.error(f"❌ EXCEPTION: {error_msg}")
+        logger.info("=" * 70)
         return {"success": False, "error": error_msg}
     finally:
         if should_close:
