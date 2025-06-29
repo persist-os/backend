@@ -16,6 +16,7 @@ from app.convex_toolkit.api.insta_convex import (
     update_instagram_token,
     get_instagram_tokens,
     get_instagram_account,
+    get_instagram_accounts,
     store_instagram_tracker_analysis,
     store_instagram_post_analysis,
     get_webhook_subscription,
@@ -1014,8 +1015,10 @@ async def get_instagram_webhook_engagement_summary(
     Get engagement summary from Instagram webhook data including comments, messages, and story insights.
     """
     try:
-        user_data = await get_user_data_from_request(request)
-        user_id = user_data["user_id"]
+        # Get authenticated user_id from middleware
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
         
         # Get user's Instagram accounts
         accounts_result = await get_instagram_accounts(user_id)
@@ -1064,8 +1067,10 @@ async def get_instagram_story_insights_endpoint(
     Get Instagram story insights from webhook data.
     """
     try:
-        user_data = await get_user_data_from_request(request)
-        user_id = user_data["user_id"]
+        # Get authenticated user_id from middleware
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
         
         # Get user's Instagram accounts
         accounts_result = await get_instagram_accounts(user_id)
@@ -1113,8 +1118,10 @@ async def get_posts_with_recent_comments(
     Get Instagram posts with recent comment activity from webhooks.
     """
     try:
-        user_data = await get_user_data_from_request(request)
-        user_id = user_data["user_id"]
+        # Get authenticated user_id from middleware
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
         
         # Get user's Instagram accounts
         accounts_result = await get_instagram_accounts(user_id)
