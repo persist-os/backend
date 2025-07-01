@@ -5,6 +5,7 @@ import base64
 import json
 from typing import Dict, Any, Optional
 from app.instagram_toolkit.instagram_api import exchange_code_for_token
+from app.instagram_toolkit.webhook_manager import subscribe_to_webhooks
 from app.utility.task_enqueue import enqueue_task
 from app.utility.collision_detection import check_instagram_collision, CollisionDetectionError
 from app.config import (
@@ -101,7 +102,27 @@ async def instagram_oauth_callback(
                 redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?error=account_already_connected&platform=instagram&message={error_message}&tab=integrations"
                 return RedirectResponse(url=redirect_url, status_code=302)
             
-            # 3. Enqueue background task for data collection
+            # 3. Subscribe to Instagram webhooks
+            logger.info(f"Subscribing to Instagram webhooks for user_id={user_id}, account_id={user_instagram_id}")
+            try:
+                webhook_result = await subscribe_to_webhooks(
+                    user_id=user_id,
+                    instagram_account_id=user_instagram_id,
+                    access_token=access_token,
+                    fields=["comments", "messages", "story_insights"]  # Default fields for Business Login
+                )
+                
+                if webhook_result.get("success"):
+                    logger.info(f"Successfully subscribed to webhooks for user_id={user_id}: {webhook_result.get('subscribed_fields')}")
+                else:
+                    logger.warning(f"Webhook subscription failed for user_id={user_id}: {webhook_result.get('error')}")
+                    # Don't fail the OAuth process if webhook subscription fails, just log it
+                    
+            except Exception as webhook_error:
+                logger.exception(f"Error subscribing to webhooks for user_id={user_id}: {webhook_error}")
+                # Don't fail the OAuth process if webhook subscription fails, just log it
+            
+            # 4. Enqueue background task for data collection
             logger.info(f"Enqueuing Instagram background task for user_id={user_id}")
 
             enqueue_result = enqueue_task(
@@ -118,7 +139,7 @@ async def instagram_oauth_callback(
             if task_name:
                 logger.info(f"Successfully enqueued Instagram task: {task_name}")
             
-            # 4. Redirect to frontend /settings integrations tab on success
+            # 5. Redirect to frontend /settings integrations tab on success
             redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=instagram_connected&tab=integrations"
             return RedirectResponse(url=redirect_url, status_code=302)
 

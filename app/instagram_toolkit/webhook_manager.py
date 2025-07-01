@@ -8,7 +8,7 @@ from app.convex_toolkit.api.insta_convex import store_webhook_subscription
 logger = logging.getLogger(__name__)
 
 # Instagram Graph API base URL
-INSTAGRAM_GRAPH_URL = "https://graph.instagram.com/v21.0"
+INSTAGRAM_GRAPH_URL = "https://graph.instagram.com/v23.0"
 
 # Available webhook fields for Business Login for Instagram
 AVAILABLE_WEBHOOK_FIELDS = [
