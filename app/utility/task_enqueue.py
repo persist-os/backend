@@ -15,7 +15,7 @@ def enqueue_task(user_id: str, platform: str, token_data: dict = None):
         client = tasks_v2.CloudTasksClient()
 
         project = GOOGLE_PROJECT_ID
-        location = GOOGLE_LOCATION
+        location = "us-central1"
         queue = f"{platform}-profile-queue"
     
         backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
