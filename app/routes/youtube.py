@@ -88,7 +88,7 @@ async def collect_youtube_data(payload: TaskPayload, request: Request):
         youtube_videos = fetch_all_channel_videos(
             creds,
             payload.user_id,
-            max_results=None,
+            max_results=10,
             include_captions=include_captions,
             include_comments=True,
             is_refresh=is_refresh
