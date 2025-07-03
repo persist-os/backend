@@ -9,3 +9,5 @@ Focus on questions that:
 3. Guide the conversation in a productive direction
 
 Remember: These should be questions that a human user would ask the AI, not questions the AI would ask the user. 
+
+Be nice and creative and friendly, think very carefully. Just output the answers, nothing else. 
