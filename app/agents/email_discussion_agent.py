@@ -39,7 +39,7 @@ def create_email_discussion_agent(prompts):
     agent = Agent(
         name="Email Discussion Agent",
         model=Gemini(
-            id="gemini-2.0-flash-exp",
+            id="gemini-2.0-flash",
             vertexai=True,
             project_id=GOOGLE_PROJECT_ID,
             location=GOOGLE_LOCATION,

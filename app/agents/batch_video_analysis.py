@@ -37,7 +37,7 @@ def create_batch_analysis_agent():
     agent = Agent(
         name="Batch Video Analysis Agent",
         model=Gemini(
-            id="gemini-2.0-flash-exp",
+            id="gemini-2.0-flash",
             vertexai=True,
             project_id=GOOGLE_PROJECT_ID,
             location=GOOGLE_LOCATION,

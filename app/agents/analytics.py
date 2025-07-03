@@ -96,7 +96,7 @@ def create_analytics_agents(analytics_context):
     # Create the engagement agent
     engagement_agent = Agent(
         model=Gemini(
-            id="gemini-2.0-flash-exp",
+            id="gemini-2.0-flash",
             vertexai=True,
             project_id=GOOGLE_PROJECT_ID,
             location=GOOGLE_LOCATION,
@@ -118,7 +118,7 @@ def create_analytics_agents(analytics_context):
     growth_strategy_agent = Agent(
         # Reuse the same client and credentials if appropriate
         model=Gemini(
-            id="gemini-2.0-flash-exp",
+            id="gemini-2.0-flash",
             vertexai=True,
             project_id=GOOGLE_PROJECT_ID,
             location=GOOGLE_LOCATION,

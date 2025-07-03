@@ -31,7 +31,7 @@ TEAM_INSTRUCTIONS = load_prompt("smart_note_team/instructions")
 
 # Explicitly set Gemini as the Team's model for routing
 team_gemini_model = Gemini(
-    id="gemini-2.0-flash-exp",
+    id="gemini-2.0-flash",
     vertexai=True,
     project_id=GOOGLE_PROJECT_ID,
     location=GOOGLE_LOCATION,
