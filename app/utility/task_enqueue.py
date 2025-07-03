@@ -118,7 +118,7 @@ def enqueue_batch_analysis_task(
         task_id = f"{platform}-batch-{user_id}-{uuid.uuid4().hex[:8]}"
         
         project = GOOGLE_PROJECT_ID
-        location = GOOGLE_LOCATION
+        location = "us-central1"
         queue = f"{platform}-batch-analysis-queue"
     
         backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
