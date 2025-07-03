@@ -41,7 +41,7 @@ if logger.isEnabledFor(logging.DEBUG):
 idea_agent = Agent(
     name="Smart Note Ideas Agent",
     model=Gemini(
-        id="gemini-2.0-flash-exp",
+        id="gemini-2.0-flash",
         vertexai=True,
         project_id=GOOGLE_PROJECT_ID,
         location=GOOGLE_LOCATION,

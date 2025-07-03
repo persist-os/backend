@@ -27,7 +27,7 @@ def create_playground_agent(description: str, instructions: str) -> Agent:
     base_agent = Agent(
         name="Prompt Playground Agent",
         model=Gemini(
-            id="gemini-2.0-flash-exp",
+            id="gemini-2.0-flash",
             vertexai=True,
             project_id=GOOGLE_PROJECT_ID,
             location=GOOGLE_LOCATION,

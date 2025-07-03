@@ -61,7 +61,7 @@ def create_gmail_agent(prompts):
     agent = Agent(
         name="Gmail Agent",
         model=Gemini(
-            id="gemini-2.0-flash-exp",
+            id="gemini-2.0-flash",
             vertexai=True,
             project_id=GOOGLE_PROJECT_ID,
             location=GOOGLE_LOCATION,

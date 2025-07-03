@@ -52,7 +52,7 @@ def create_batch_analysis_agent() -> Agent:
     agent = Agent(
         name="YouTube Batch Analysis Agent",
         model=Gemini(
-            id="gemini-2.0-flash-exp",
+            id="gemini-2.0-flash",
             vertexai=True,
             project_id=GOOGLE_PROJECT_ID,
             location=GOOGLE_LOCATION,
