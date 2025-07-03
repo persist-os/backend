@@ -14,6 +14,7 @@ from app.routes import smart_notes_inline, onboarding
 
 from app.subscription import endpoints as subscription_endpoints
 from app.routes.youtube_refresh import router as youtube_refresh_router
+from app.routes.gmail_refresh import router as gmail_refresh_router
 from app.docs_config import setup_docs
 from contextlib import asynccontextmanager
 import httpx
@@ -189,6 +190,7 @@ app.include_router(gmail.router)
 app.include_router(gmail_analysis.router, prefix="/api/v1", tags=["Gmail"])
 app.include_router(gmail_analysis.background_router)  # Gmail batch analysis background tasks
 app.include_router(gmail_oauth_callback.router)
+app.include_router(gmail_refresh_router, prefix="/api/v1", tags=["Gmail"])
 
 # API
 app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
