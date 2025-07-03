@@ -35,7 +35,7 @@ class YoutubeToolkit(Toolkit):
         self.register(self.get_public_video_stats)
         self.register(self.fetch_all_channel_videos)
 
-    def fetch_all_channel_videos(self, user_id: str, max_results: int = 50, include_captions: bool = True, include_comments: bool = True, is_refresh: bool = False):
+    def fetch_all_channel_videos(self, user_id: str, max_results: int = 10, include_captions: bool = True, include_comments: bool = True, is_refresh: bool = False):
         """
         Return all video data for a user's channel using their credentials with quota optimization.
         Returns a dict with videos list and quota usage info.

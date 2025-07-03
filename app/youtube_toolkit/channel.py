@@ -76,7 +76,7 @@ def _format_video_data(video: dict) -> dict:
         'status': video['status']
     }
 
-def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 50, include_captions: bool = True, include_comments: bool = True, comments_per_video: int = 30, is_refresh: bool = False, existing_videos: dict = None) -> dict:
+def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 10, include_captions: bool = True, include_comments: bool = True, comments_per_video: int = 30, is_refresh: bool = False, existing_videos: dict = None) -> dict:
     """
     Fetch all videos for a channel using playlistItems.list for quota efficiency.
     Captions are fetched ONLY on the very first fetch (when a video is not already present in storage), and never again on refresh or update.
