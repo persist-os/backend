@@ -7,7 +7,7 @@ from app.convex_toolkit.api.api_keys import insert_api_key, get_user_api_keys, d
 
 logger = logging.getLogger(__name__)
 
-async def generate_api_key(user_id: str, scopes: Optional[List[str]] = None, rate_tier: str = "standard", client_type: str = "web") -> Dict[str, Any]:
+async def generate_api_key(user_id: str, scopes: Optional[List[str]] = None, rate_tier: str = "standard") -> Dict[str, Any]:
     """
     Generates a new API key for the specified user and stores it in Convex.
     
@@ -59,35 +59,13 @@ async def generate_api_key(user_id: str, scopes: Optional[List[str]] = None, rat
             logger.warning(f"Invalid rate tier '{rate_tier}' for user {user_id}, using 'standard'")
             rate_tier = "standard"
             
-        # 🔒 SINGLE SESSION ENFORCEMENT: Delete all existing API keys for this user
-        # This prevents account sharing by ensuring only one active session per user
-        try:
-            logger.info(f"🔒 Enforcing single session - deleting all existing API keys for user {user_id}")
-            existing_keys = await get_user_api_keys(user_id=user_id)
-            if existing_keys and len(existing_keys) > 0:
-                for existing_key in existing_keys:
-                    if 'key_id' in existing_key:
-                        deletion_success = await delete_api_key(key_id=existing_key['key_id'], user_id=user_id)
-                        if deletion_success:
-                            logger.info(f"✅ Deleted existing API key {existing_key['key_id']} for user {user_id}")
-                        else:
-                            logger.warning(f"⚠️ Failed to delete existing API key {existing_key['key_id']} for user {user_id}")
-                logger.info(f"🔒 Single session enforcement complete - deleted {len(existing_keys)} existing keys for user {user_id}")
-            else:
-                logger.info(f"🔒 No existing API keys found for user {user_id} - proceeding with new key creation")
-        except Exception as delete_error:
-            # Don't fail the entire operation if deletion fails - log and continue
-            logger.error(f"⚠️ Error during single session enforcement for user {user_id}: {delete_error}")
-            logger.info(f"Continuing with new API key creation despite deletion error")
-            
         # Store in Convex
         await insert_api_key(
             user_id=user_id, 
             key_hash=key_hash, 
             key_id=key_id, 
             scopes=scopes, 
-            rate_tier=rate_tier,
-            client_type=client_type
+            rate_tier=rate_tier
         )
         
         # Return the data (this is the only time the raw key will be available)
