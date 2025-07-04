@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 from fastapi import HTTPException
 from app.config import CONVEX_HTTP_URL
 import logging
+import socket
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -71,6 +72,13 @@ async def insert_api_key(user_id: str, key_hash: str, key_id: Optional[str] = No
         payload["rate_tier"] = rate_tier
 
     try:
+        logger.info(f"[APIKEY] Attempting to POST to Convex: url={url}, payload={payload}")
+        try:
+            convex_host = url.split('/')[2]
+            convex_ip = socket.gethostbyname(convex_host)
+            logger.info(f"[APIKEY] Convex host {convex_host} resolves to {convex_ip}")
+        except Exception as dns_exc:
+            logger.warning(f"[APIKEY] Could not resolve Convex host: {dns_exc}")
         async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as client:
             response = await client.post(
                 url,
@@ -85,8 +93,8 @@ async def insert_api_key(user_id: str, key_hash: str, key_id: Optional[str] = No
                 # Log unexpected success codes, but don't raise an error
                 logger.warning(f"Convex insert API key route for user {user_id} returned unexpected status: {response.status_code}")
 
-    except httpx.TimeoutException:
-        logger.error(f"Timeout calling Convex route {CONVEX_API_KEY_INSERT_ENDPOINT} for user {user_id}")
+    except httpx.TimeoutException as timeout_exc:
+        logger.error(f"[APIKEY] Timeout calling Convex route {CONVEX_API_KEY_INSERT_ENDPOINT} for user {user_id}. Possible VPC/NAT/firewall issue. Exception: {timeout_exc}")
         raise HTTPException(status_code=504, detail="Request to Convex timed out.")
     except httpx.HTTPStatusError as exc:
         status_code = 500
@@ -107,8 +115,7 @@ async def insert_api_key(user_id: str, key_hash: str, key_id: Optional[str] = No
         logger.error(f"HTTP error calling Convex route {CONVEX_API_KEY_INSERT_ENDPOINT} for user {user_id}: {status_code} - Response: {exc.response.text if exc.response else 'N/A'}")
         raise HTTPException(status_code=status_code, detail=detail)
     except httpx.RequestError as exc:
-        # Catch other request errors (e.g., connection refused)
-        logger.error(f"Request error calling Convex route {CONVEX_API_KEY_INSERT_ENDPOINT} for user {user_id}: {exc}")
+        logger.error(f"[APIKEY] Request error calling Convex route {CONVEX_API_KEY_INSERT_ENDPOINT} for user {user_id}: {exc}. This may indicate a VPC, NAT, or firewall misconfiguration. Exception type: {type(exc)}")
         raise HTTPException(status_code=503, detail=f"Unable to connect to Convex: {exc}")
     except Exception as e:
         logger.exception(f"Unexpected error calling Convex route {CONVEX_API_KEY_INSERT_ENDPOINT} for user {user_id}") # Use logger.exception to include stack trace
