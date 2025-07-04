@@ -94,9 +94,11 @@ origins = [
     "http://localhost:3000", "http://127.0.0.1:3000",
     "http://localhost:8000", "http://127.0.0.1:8000",
     "https://content-backend-216038426364.us-central1.run.app",
-    "http://content-backend-216038426364.us-central1.run.app",
-    "content-backend-216038426364.us-central1.run.app",
-    "https://backend.hicontent.co", "http://backend.hicontent.co", "backend.hicontent.co",
+    "https://content-backend-216038426364.us-west1.run.app",
+    "https://content-backend-216038426364.us-east1.run.app",
+    "https://backend.hicontent.co", 
+    "http://backend.hicontent.co", 
+    "backend.hicontent.co",
     "https://www.heycontent.co", "http://www.heycontent.co",
     # Allow all origins in development mode for easier testing
     #"*"
