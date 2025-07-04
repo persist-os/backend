@@ -27,10 +27,11 @@ CONVEX_API_KEY_INSERT_ENDPOINT = "/api/api-keys"
 CONVEX_API_KEY_VALIDATE_ENDPOINT = "/api/api-keys/validate"
 CONVEX_API_KEY_USER_KEYS_ENDPOINT = "/api/api-keys/user" 
 CONVEX_API_KEY_DELETE_ENDPOINT = "/api/api-keys/delete"
-DEFAULT_TIMEOUT = 30.0  # Default timeout for HTTP requests in seconds
+DEFAULT_TIMEOUT = 30.0  # Default timeout for HTTP requests in second
 
 async def insert_api_key(user_id: str, key_hash: str, key_id: Optional[str] = None, 
-                         scopes: Optional[List[str]] = None, rate_tier: Optional[str] = None) -> None:
+                         scopes: Optional[List[str]] = None, rate_tier: Optional[str] = None, 
+                         client_type: str = "web") -> None:
     """
     Calls the Convex HTTP action endpoint to store a new API key hash.
 
@@ -59,7 +60,7 @@ async def insert_api_key(user_id: str, key_hash: str, key_id: Optional[str] = No
     headers = {"Content-Type": "application/json"}
 
     # Create payload with all available parameters
-    payload = {"user_id": user_id, "key_hash": key_hash}
+    payload = {"user_id": user_id, "key_hash": key_hash, "clientType": client_type}
     
     # Add optional parameters if provided
     if key_id:
