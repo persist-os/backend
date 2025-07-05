@@ -185,21 +185,22 @@ async def chat_with_agent(
                 print(f"  - Content context keys: {list(request.content_context.keys())}")
                 
                 try:
-                    # Extract Gmail context data from the cleaned Zustand store format
-                    convex_data = request.content_context.get('convex_data')
-                    gmail_data = convex_data or request.content_context.get('content', {})
+                    # Extract Gmail context data from Convex
+                    convex_data = request.content_context.get('convex_data', {})
+                    gmail_data = convex_data.get('data', {})  # Gmail content is in the 'data' field
                     
-                    # Extract key information from cleaned data structure
+                    # Extract key information
                     thread_id = request.content_context.get('contentId', '')
-                    subject = gmail_data.get('subject', '') if convex_data else gmail_data.get('subject', '')
-                    snippet = gmail_data.get('snippet', '') if convex_data else gmail_data.get('snippet', '')
-                    from_sender = gmail_data.get('messages', [{}])[0].get('from', '') if convex_data and gmail_data.get('messages') else gmail_data.get('from', '')
-                    message_count = len(gmail_data.get('messages', [])) if convex_data else gmail_data.get('messageCount', 1)
+                    subject = gmail_data.get('subject', '')
+                    snippet = gmail_data.get('snippet', '')
+                    messages = gmail_data.get('messages', [])
+                    from_sender = messages[0].get('from', '') if messages else gmail_data.get('from', '')
+                    message_count = len(messages)
                     
                     # Build messages summary from cleaned data
                     messages_summary = []
-                    if convex_data and gmail_data.get('messages'):
-                        for i, msg in enumerate(gmail_data['messages']):
+                    if messages:  # Use the messages variable we extracted above
+                        for i, msg in enumerate(messages):
                             messages_summary.append(f"Message {i+1}:")
                             messages_summary.append(f"  From: {msg.get('from', 'Unknown')}")
                             messages_summary.append(f"  To: {msg.get('to', 'Unknown')}")
@@ -226,12 +227,7 @@ Messages:
 
 Please help me discuss this Gmail thread. You can analyze the content, suggest responses, or help me understand the conversation flow."""
                     
-                    print(f"[chat_with_agent] 🔍 [GMAIL DEBUG] Context message created:")
-                    print(f"  - Thread ID: {thread_id}")
-                    print(f"  - Subject: {subject}")
-                    print(f"  - From: {from_sender}")
-                    print(f"  - Message Count: {message_count}")
-                    print(f"  - Messages Summary Length: {len(messages_summary)}")
+                    print(f"[chat_with_agent] 🔍 [GMAIL DEBUG] Extracted: subject='{subject}', from='{from_sender}', messages={message_count}")
                     
                     # Use the general chat agent with Gmail context
                     result = await chat_agent.process_message(
