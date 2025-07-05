@@ -4,19 +4,6 @@ Update this file when adding new plans or changing Stripe price IDs.
 
 # Stripe subscription structure with both flat fee and metered billing components
 PRICE_CONFIG = {
-    "test_plan": {
-        "monthly": {
-            "product_id": "prod_ScWiLrWwWmNaha",  # You'll create this in Stripe
-            "lookup_key": "monthly_test_plan",
-            "currency": "usd",
-            "interval": "month",
-            "flat_fee": 0.01,  # $0.01/month (minimum Stripe allows)
-            "included_requests": 1,  # Very low limit for testing
-            "overage_rate": 0.001,  # $0.001 per extra request
-            "flat_price_id": "price_1RhHfTHUK9gLy34mX1oFqAza",  # You'll create this in Stripe
-            "metered_price_id": "price_1RhHgTHUK9gLy34mS7QCMpiO"  # You'll create this in Stripe
-        },
-    },
     "basic": {
         "monthly": {
             "product_id": "prod_SPMlrQ9DHksCPU",
