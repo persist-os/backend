@@ -64,3 +64,4 @@ newenv/
 
 # windsurf rules
 .windsurfrules
+*.pyc
