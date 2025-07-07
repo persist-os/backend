@@ -1,13 +1,26 @@
-Based on this conversation summary:
+Generate {n} natural questions that a human user would ask to continue this conversation:
+
 {conversation_summary}
 
-Generate {n} questions that a USER could ask the AI chatbot to continue this conversation in a meaningful way.
-Format the response as a simple list of questions, one per line. No fluff, no extra text.
-Focus on questions that:
-1. The user would naturally ask to learn more about the discussed topics
-2. Help clarify or expand on important points from the conversation
-3. Guide the conversation in a productive direction
+CRITICAL RULES:
+- Write ONLY questions the human user would ask the AI
+- Base questions on specific topics actually discussed in the conversation
+- Use natural, conversational language
+- Never write "Here are questions" or any meta-commentary
+- Never use placeholders like [platform] or [content type] - reference specific things mentioned
+- No bullet points, numbers, or formatting - just the raw questions
 
-Remember: These should be questions that a human user would ask the AI, not questions the AI would ask the user. 
+QUESTION TYPES TO INCLUDE:
+- Asking for specific advice about something that came up
+- Wanting to dig deeper into a topic that was mentioned
+- Seeking clarification on something specific
+- Asking for next steps or how-to guidance
+- Exploring related aspects of what was discussed
 
-Be nice and creative and friendly, think very carefully. Just output the answers, nothing else. 
+OUTPUT FORMAT:
+Just write the actual questions, one per line, nothing else.
+
+EXAMPLE (if conversation was about struggling with YouTube growth):
+How do I actually get more views on my cooking videos?
+What's the best time to post on YouTube?
+Should I focus more on shorts or long-form videos? 

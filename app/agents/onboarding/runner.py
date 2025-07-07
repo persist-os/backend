@@ -12,10 +12,11 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Dict, List, Any, Optional, Union
 from pydantic import BaseModel
+from fastapi import HTTPException, status
 
 from app.agents.onboarding.persona_helpers import PersonaHelper
 from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
-from app.agents.onboarding.onboarding_agent import onboarding_agent
+# Agent import removed - now using structured approach directly
 from app.agents.onboarding.suggestion_helpers import SuggestionHelper
 from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
 
@@ -132,38 +133,32 @@ class OnboardingManager:
         return all(self.required_fields.values())
     
     async def _generate_agent_response(self, session: OnboardingSession, existing_context: Optional[str] = None) -> str:
-        """Generate response from the onboarding agent."""
-        # Format messages with proper role markers
-        formatted_messages = []
+        """Generate response from the onboarding agent using structured approach."""
+        from app.agents.onboarding.onboarding_agent import generate_onboarding_response
+        
+        # Convert session messages to structured format
+        messages = []
         for msg in session.messages:
-            # Format system messages differently to ensure they're properly interpreted
-            if msg.role == MessageRole.SYSTEM:
-                formatted_messages.append(f"SYSTEM: {msg.content}")
-            else:
-                formatted_messages.append(f"{msg.role.upper()}: {msg.content}")
+            messages.append({
+                "role": msg.role.value,
+                "content": msg.content
+            })
         
-        # Join all messages with newlines
-        conversation_text = "\n".join(formatted_messages)
-        
+        # Add existing context as a system-level user message if present
         if existing_context:
-            conversation_text = f"{existing_context}\n\n{conversation_text}"
+            messages.insert(0, {"role": "user", "content": existing_context})
         
-        logger.info(f"Generating agent response with {len(session.messages)} messages")
+        logger.info(f"Generating structured response with {len(messages)} messages")
         if session.metadata.get("is_update_mode"):
             logger.info("This is an update session with existing persona context")
         
+        # Use the new structured approach
         response = await asyncio.get_event_loop().run_in_executor(
             None,
-            lambda: onboarding_agent.run(conversation_text)
+            lambda: generate_onboarding_response(messages)
         )
         
-        if hasattr(response, 'get_content_as_string'):
-            return response.get_content_as_string()
-        elif hasattr(response, 'content'):
-            return str(response.content)
-        elif hasattr(response, 'output'):
-            return str(response.output)
-        return str(response)
+        return response
     
     async def _handle_persona_generation(self, session: OnboardingSession, is_update: bool = False, existing_context: Optional[str] = None) -> Dict[str, Any]:
         """Handle persona generation and saving."""
