@@ -70,7 +70,7 @@ class SuggestionManager:
             if response:
                 # Split the response into lines and clean up
                 suggestions = [
-                    line.strip('- ').strip()
+                    line.strip('- ').strip().strip('"\'')
                     for line in response.get_content_as_string().split('\n')
                     if line.strip()
                 ]
@@ -142,7 +142,7 @@ class SuggestionManager:
             if response:
                 # Split the response into lines and clean up
                 suggestions = [
-                    line.strip()
+                    line.strip().strip('"\'')
                     for line in response.get_content_as_string().split('\n')
                     if line.strip()
                 ]

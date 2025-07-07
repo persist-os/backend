@@ -7,13 +7,15 @@ Generates cross-platform remix insights by analyzing user data from Instagram, Y
 import logging
 from typing import List, Optional, Dict, Any
 import json
+import traceback
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from agno.agent import Agent
 from agno.models.google import Gemini
 from app.utility.util_functions import load_prompt
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.agents.gemini_flash_utils import get_gemini_flash_client
+from app.utility.json_to_markdown import json_to_markdown
 
 # Convex Toolkit functions
 from app.convex_toolkit.api.content_hub_convex import (
@@ -67,7 +69,7 @@ def load_prompts() -> Dict[str, str]:
     return prompts
 
 
-def create_agent(prompts: Dict[str, str], context: Dict[str, Any]) -> Agent:
+def create_agent(prompts: Dict[str, str]) -> Agent:
     client = get_gemini_flash_client()
     model = Gemini(
         id="gemini-2.0-flash",
@@ -81,7 +83,6 @@ def create_agent(prompts: Dict[str, str], context: Dict[str, Any]) -> Agent:
         model=model,
         instructions=prompts['instructions'],
         description=prompts['description'],
-        context=context,
         response_model=CrossPlatformInsight,
         parse_response=True,
         debug_mode=True
@@ -193,12 +194,11 @@ async def generate_content_hub_insight(request: ContentHubRequest) -> CrossPlatf
     try:
         platform_data = await _get_platform_data(request.user_id)
         
-        platform_data_json = json.dumps(platform_data, default=str)
+        # Convert platform_data to markdown for agent context
+        platform_data_markdown = json_to_markdown(platform_data, title="Content Hub Data")
         
         prompts = load_prompts()
-        context = {"user_id": request.user_id, "platform_data": platform_data}
-        
-        agent = create_agent(prompts, context)
+        agent = create_agent(prompts)
         
         # Check if minimum platforms are connected before proceeding
         if not platform_data.get("minimum_platforms_met", False):
@@ -208,37 +208,64 @@ async def generate_content_hub_insight(request: ContentHubRequest) -> CrossPlatf
                 error=platform_data.get("error", "Need at least 2 platforms connected to generate content hub insights")
             )
         
+        # Explicitly instruct the model to output JSON, and provide the schema
+        schema_str = (
+            '{\n'
+            '  "remix_insight": string,\n'
+            '  "youtube_hook": string,\n'
+            '  "youtube_format": string,\n'
+            '  "youtube_cta": string,\n'
+            '  "instagram_hook": string,\n'
+            '  "instagram_format": string,\n'
+            '  "instagram_cta": string,\n'
+            '  "gmail_hook": string,\n'
+            '  "gmail_format": string,\n'
+            '  "gmail_cta": string,\n'
+            '  "smartnote_summary": string,\n'
+            '  "conversation_starter": string\n'
+            '}'
+        )
+        
         user_message = (
-            f"=== BEGIN ENHANCED PLATFORM DATA JSON ===\n{platform_data_json}\n=== END ENHANCED PLATFORM DATA JSON ===\n\n"
+            f"=== BEGIN ENHANCED PLATFORM DATA MARKDOWN ===\n{platform_data_markdown}\n=== END ENHANCED PLATFORM DATA MARKDOWN ===\n\n"
             "CONTEXT: You are analyzing data for a CONTENT CREATOR who wants to maximize their reach and engagement "
             "across platforms. Your insights will help them:\n"
             "• Identify high-performing content themes that can be repurposed strategically\n"
             "• Create platform-specific content that feels native to each audience\n"
             "• Build stronger audience relationships through cross-platform storytelling\n"
             "• Discover monetization and collaboration opportunities\n\n"
-            
             "PLATFORM DATA BREAKDOWN:\n"
             "• INSTAGRAM: Recent posts with engagement metrics, audience reactions, and content themes\n"
             "• YOUTUBE: Recent videos with performance data, viewer behavior, and channel insights\n"
             "• GMAIL: Email communication patterns, professional interactions, and collaboration signals\n\n"
-            
             "TASK: Generate ONE strategic cross-platform remix insight that:\n"
             "1. IDENTIFIES a specific content theme, format, or audience behavior pattern from the data\n"
             "2. EXPLAINS why this pattern represents a growth or monetization opportunity\n"
             "3. PROVIDES three platform-specific action plans that leverage this insight\n\n"
-            
             "For each platform action plan, ensure:\n"
             "• HOOK: Creates immediate interest and feels native to the platform\n"
             "• FORMAT: Matches platform best practices and audience expectations\n"
             "• CTA: Drives meaningful engagement, follows, or business outcomes\n\n"
-            
             f"FOCUS: Prioritize insights for the {len(platform_data.get('connected_platforms', []))} connected platforms: "
             f"{', '.join(platform_data.get('connected_platforms', []))}. "
             "Base your recommendations on actual performance data, engagement patterns, and content themes "
-            "present in the data - avoid generic advice."
+            "present in the data - avoid generic advice.\n\n"
+            "IMPORTANT: You will receive context as markdown, but your response MUST be a valid JSON object matching the following schema. Do NOT include any explanation, markdown, or text outside the JSON. Respond ONLY with the JSON object.\n"
+            f"SCHEMA:\n{schema_str}\n"
         )
         
-        response = agent.run(user_message)
+        try:
+            logger.info(f"Agent user_message: {user_message[:1000]}... [truncated]")
+            response = agent.run(user_message)
+        except Exception as e:
+            logger.error(f"Exception during agent.run: {e}")
+            logger.error(f"User message that caused error: {user_message[:1000]}... [truncated]")
+            logger.error(traceback.format_exc())
+            return CrossPlatformInsightResponse(
+                status="error",
+                insight=None,
+                error=f"Exception during agent.run: {e}"
+            )
         
         if hasattr(response, 'text'):
             response_text = response.text
@@ -247,8 +274,25 @@ async def generate_content_hub_insight(request: ContentHubRequest) -> CrossPlatf
         else:
             response_text = str(response)
         
-        # Parse the response as CrossPlatformInsight
-        insight = CrossPlatformInsight.parse_raw(response_text)
+        logger.info(f"Agent response text: {response_text}")
+        
+        # Try to parse the response as JSON
+        try:
+            insight = CrossPlatformInsight.parse_raw(response_text)
+        except ValidationError as ve:
+            logger.error(f"Validation error parsing agent response: {ve}")
+            return CrossPlatformInsightResponse(
+                status="error",
+                insight=None,
+                error=f"Validation error parsing agent response: {ve}"
+            )
+        except Exception as e:
+            logger.error(f"Error parsing agent response as JSON: {e}")
+            return CrossPlatformInsightResponse(
+                status="error",
+                insight=None,
+                error=f"Error parsing agent response as JSON: {e}"
+            )
         
         return CrossPlatformInsightResponse(
             status="success",
@@ -257,6 +301,7 @@ async def generate_content_hub_insight(request: ContentHubRequest) -> CrossPlatf
         
     except Exception as e:
         logger.error(f"Error generating content hub insight: {str(e)}")
+        logger.error(traceback.format_exc())
         return CrossPlatformInsightResponse(
             status="error",
             insight=None,

@@ -97,7 +97,7 @@ class SuggestionHelper:
         for i, s in enumerate(suggestions):
             if s and s.strip():
                 # Just return the cleaned string, no dict wrapping
-                formatted.append(s.strip())
+                formatted.append(s.strip().strip('"\''))
                 logger.debug(f"  {i+1}. {s[:100]}{'...' if len(s) > 100 else ''}")
             else:
                 logger.warning(f"[SuggestionHelper] Empty or whitespace-only suggestion at index {i}")

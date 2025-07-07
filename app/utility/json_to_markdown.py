@@ -134,28 +134,18 @@ class MarkdownConverter:
         else:
             return str(value)
     
-    def _format_number(self, num: Union[int, float]) -> str:
-        """Format numbers with appropriate units and formatting."""
-        if isinstance(num, float) and num.is_integer():
+    def _format_number(self, num):
+        if isinstance(num, list):
+            num = len(num)
+        try:
             num = int(num)
-        
-        # Handle timestamps
-        if isinstance(num, int) and len(str(num)) >= 10:
-            try:
-                # Try to parse as Unix timestamp (seconds or milliseconds)
-                timestamp = num if num < 1e12 else num / 1000
-                dt = datetime.fromtimestamp(timestamp)
-                return dt.strftime("%Y-%m-%d %H:%M:%S")
-            except (ValueError, OSError):
-                pass
-        
-        # Format large numbers with units
-        if num >= 1_000_000:
-            return f"{num / 1_000_000:.1f}M"
-        elif num >= 1_000:
-            return f"{num / 1_000:.1f}K"
-        else:
+        except (ValueError, TypeError):
             return str(num)
+        if num >= 1_000_000:
+            return f"{num/1_000_000:.1f}M"
+        if num >= 1_000:
+            return f"{num/1_000:.1f}K"
+        return str(num)
     
     def _format_string(self, text: str) -> str:
         """Format strings with length limits and cleanup."""
@@ -278,6 +268,24 @@ class MarkdownConverter:
         
         if 'bio' in data:
             parts.append(f"**📖 Bio:** {self._format_string(data['bio'])}")
+        
+        # NEW: Output details for each post if present
+        if 'posts' in data and isinstance(data['posts'], list) and data['posts']:
+            parts.append("### Posts")
+            for i, post in enumerate(data['posts'][:self.max_list_items], 1):
+                if isinstance(post, dict):
+                    post_lines = []
+                    if 'caption' in post:
+                        post_lines.append(f"**🖼️ Caption:** {self._format_string(post['caption'])}")
+                    if 'published_at' in post:
+                        post_lines.append(f"**📅 Published:** {self._format_string(post['published_at'])}")
+                    if 'likes' in post:
+                        post_lines.append(f"**❤️ Likes:** {self._format_number(post['likes'])}")
+                    if 'comments' in post:
+                        post_lines.append(f"**💬 Comments:** {self._format_number(post['comments'])}")
+                    if 'media_url' in post:
+                        post_lines.append(f"**Media:** [Link]({post['media_url']})")
+                    parts.append(f"{i}. " + ' | '.join(post_lines))
         
         return "\n".join(parts)
     
