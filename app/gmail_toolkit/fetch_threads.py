@@ -8,6 +8,8 @@ from agno.utils.log import logger
 from app.gmail_toolkit.credentials import get_gmail_credentials
 from app.gmail_toolkit.clean_threads import clean_threads, get_cleaning_stats
 import base64
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 
 def extract_body(payload):
     # Try the main body
@@ -30,13 +32,14 @@ def extract_body(payload):
 
 async def fetch_threads(
     user_id: str,
-    max_results: int = 100, # Subject to change
+    max_results: int = 100, 
     label_ids: Optional[List[str]] = None,
     query: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Fetch threads for a user using the Gmail API.
     Returns a list of threads with thread_id, message_count, and messages (id, subject, from, snippet, label_ids, body, etc.).
+    Now fetches thread details in parallel for speed, using a new service per thread for thread safety.
     """
     try:
         credentials = await get_gmail_credentials(user_id)
@@ -48,9 +51,11 @@ async def fetch_threads(
             q=query
         )
         response = request.execute()
-        threads = []
-        for thread in response.get('threads', []):
-            thread_id = thread['id']
+        thread_ids = [thread['id'] for thread in response.get('threads', [])]
+
+        def fetch_thread_sync(credentials, thread_id):
+            from googleapiclient.discovery import build
+            service = build('gmail', 'v1', credentials=credentials)
             thread_data = service.users().threads().get(
                 userId='me',
                 id=thread_id,
@@ -73,8 +78,15 @@ async def fetch_threads(
                     "payload": payload,
                 })
             thread_data["messages"] = enriched_messages
-            threads.append(thread_data)
-        
+            return thread_data
+
+        loop = asyncio.get_event_loop()
+        threads = []
+        if thread_ids:
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                tasks = [loop.run_in_executor(executor, fetch_thread_sync, credentials, thread_id) for thread_id in thread_ids]
+                threads = await asyncio.gather(*tasks)
+
         # Clean the threads before returning them
         logger.info(f"Cleaning {len(threads)} threads for user {user_id}")
         cleaned_threads = clean_threads(threads)
