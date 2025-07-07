@@ -149,3 +149,21 @@ def transform_creator_data(response: Union[str, Dict[str, Any]]) -> Optional[Dic
     except Exception as e:
         print(f"Error transforming creator data: {str(e)}")
         return None
+
+def extract_agent_output(result):
+    """
+    Robustly extract the main content from an agent.run response, handling RunResponse, .output, .content, or fallback to str.
+    Mirrors PlaygroundAgentWrapper logic.
+    """
+    try:
+        from agno.run.response import RunResponse
+    except ImportError:
+        RunResponse = None
+
+    if RunResponse and isinstance(result, RunResponse):
+        return getattr(result, 'content', getattr(result, 'output', str(result)))
+    if hasattr(result, 'output'):
+        return result.output
+    if hasattr(result, 'content'):
+        return result.content
+    return str(result)
