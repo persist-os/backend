@@ -5,14 +5,10 @@ import asyncio
 import os
 import logging
 from datetime import datetime, timedelta, timezone
-from app.agents.instagram.instagram_user import instagram_user_agent
-from app.agents.instagram.instagram_comments import instagram_comments_agent
-from app.agents.instagram.instagram_media import instagram_media_agent
+
 from app.agents.instagram.instagram_activity import analyze_instagram_activity
 from app.instagram_toolkit.fetch_stories import fetch_stories
-from app.instagram_toolkit.fetch_user_data import fetch_user_data
 from app.instagram_toolkit.fetch_media_data import fetch_media_data
-from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
 from app.convex_toolkit.api.insta_convex import (
     get_instagram_post,
     get_instagram_tokens,
@@ -43,41 +39,6 @@ def format_time_ago(timedelta: timedelta) -> str:
             return f"{hours} hours ago"
         minutes = timedelta.seconds // 60
         return f"{minutes} minutes ago" if minutes > 0 else "just now"
-
-async def run_agent(agent_type: str, access_token: str, media_id: str = None) -> Dict[str, Any]:
-    """
-    Runs the specified Instagram agent with the given data and access token.
-    Args:
-        agent_type: The type of agent to run ("user", "comments", "media")
-        access_token: The user's Instagram access token
-        media_id: Optional media ID for comments/media agents
-    Returns:
-        Analysis result as a dictionary
-    """
-    try:
-        if agent_type == "user":
-            user_data = await fetch_user_data(access_token)
-            media_data = await fetch_media_data(access_token)
-            agent_input = f"""Analyze the Instagram user based on the provided data.\nUser Data: {user_data}\nPlease perform a comprehensive analysis following the JSON format specified in your instructions."""
-            analysis_result = instagram_user_agent.run(agent_input, stream=False)
-        elif agent_type == "comments":
-            if media_id == "ig_comments.txt":
-                from app.instagram_toolkit.load_comments import load_comments_from_file
-                comments = load_comments_from_file("app/agents/ig_comments.txt")
-                agent_input = f"""Analyze the Instagram comments based on the provided data.\nComments: {comments}\n\nPlease perform a comprehensive analysis following the JSON format specified in your instructions."""
-            else:
-                comments = await fetch_post_comments(media_id, access_token)
-                agent_input = f"""Analyze the Instagram comments based on the provided data.\nComments: {comments}\n\nPlease perform a comprehensive analysis following the JSON format specified in your instructions."""
-            analysis_result = instagram_comments_agent.run(agent_input, stream=False)
-        elif agent_type == "media":
-            media_data = await fetch_media_data(access_token)
-            agent_input = f"""Analyze the Instagram media data based on the provided data.\nMedia Data: {media_data}\n\nPlease perform a comprehensive analysis following the JSON format specified in your instructions."""
-            analysis_result = instagram_media_agent.run(agent_input, stream=False)
-        else:
-            return {"error": f"Invalid agent type: {agent_type}"}
-        return analysis_result.content
-    except Exception as e:
-        return {"error": f"Agent execution failed: {str(e)}"}
 
 async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
     """
@@ -117,7 +78,20 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
         
         # Run the analysis through the instagram_post_agent
         from app.agents.instagram.instagram_post import analyze_instagram_post
-        analysis = await analyze_instagram_post(post_data=post_data, media_type=media_type)
+        
+        # Fetch persona data for personalized analysis
+        persona_data = None
+        try:
+            from app.convex_toolkit.api.persona_convex import get_persona_convex
+            persona_data = await get_persona_convex(user_id)
+            if persona_data:
+                logger.info(f"Fetched persona data for user {user_id}")
+            else:
+                logger.info(f"No persona data found for user {user_id}")
+        except Exception as e:
+            logger.warning(f"Failed to fetch persona data: {str(e)}")
+        
+        analysis = await analyze_instagram_post(post_data=post_data, media_type=media_type, persona_data=persona_data)
         
         # Return the analysis results
         return {
