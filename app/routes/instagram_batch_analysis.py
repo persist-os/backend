@@ -22,7 +22,6 @@ from app.convex_toolkit.api.insta_convex import (
     get_all_instagram_posts,
     store_instagram_post_analysis,
     store_instagram_batch_analysis,
-    get_instagram_batch_analysis,
     update_instagram_batch_analysis_status
 )
 from app.agents.instagram.batch_analysis import analyze_post_batch

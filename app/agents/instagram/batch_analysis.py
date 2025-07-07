@@ -5,67 +5,11 @@ This module contains the core functionality for analyzing multiple Instagram pos
 and generating insights about content performance, trends, and optimization opportunities.
 """
 
-from typing import Dict, Any, List, Optional
-from pydantic import BaseModel, Field
-from agno.agent import Agent
-from agno.models.google import Gemini
-from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
-from app.agents.gemini_flash_utils import get_gemini_flash_client
-from app.utility import load_prompt
+from typing import Dict, Any, List
+from app.models.instagram_models import BatchAnalysisResponse
+from .utils.agent_utils import create_instagram_agent, get_agent_response_content
+from .utils import create_fallback_insight, parse_insight_data
 
-# Initialize Gemini client
-client = get_gemini_flash_client()
-
-class RelatedItem(BaseModel):
-    """A single related item with label and value."""
-    label: str = Field(..., description="The label for this item")
-    value: str = Field(..., description="The value for this item")
-
-class InsightCardData(BaseModel):
-    """Data structure for insight cards in the UI."""
-    platform: str = Field(default="instagram", description="The platform this insight is for")
-    title: str = Field(..., description="The main title of the insight")
-    impact: str = Field(..., description="The impact level of the insight (e.g., 'Impact: high')")
-    highlightColor: str = Field(default="bg-heycontent-light-yellow", description="Background color for the insight card")
-    whyNow: List[str] = Field(..., description="List of reasons why this insight is relevant now")
-    actionSteps: List[str] = Field(..., description="List of actionable steps to implement the insight")
-    expectedOutcome: str = Field(..., description="The expected outcome of implementing the action steps")
-    outcomeColor: str = Field(default="bg-heycontent-light-green", description="Background color for the outcome section")
-    sourceDetails: List[str] = Field(..., description="List of details about the source of the insight")
-    relatedItems: List[RelatedItem] = Field(default=[], description="List of related items with labels and values")
-
-class BatchAnalysisResponse(BaseModel):
-    """Response model for batch analysis containing insights in card format."""
-    insights: List[InsightCardData] = Field(..., description="List of insights formatted for the UI cards")
-
-def create_batch_analysis_agent() -> Agent:
-    """
-    Create and configure the batch analysis agent.
-    
-    Returns:
-        Agent: Configured agent for batch Instagram post analysis
-    """
-    # Load prompts
-    prompts = load_prompt("batch_instagram_analysis/instructions")
-    
-    # Create the agent
-    agent = Agent(
-        name="Instagram Batch Analysis Agent",
-        model=Gemini(
-            id="gemini-2.5-flash",
-            vertexai=True,
-            project_id=GOOGLE_PROJECT_ID,
-            location=GOOGLE_LOCATION,
-            client=client
-        ),
-        description=prompts,
-        instructions=prompts,
-        response_model=BatchAnalysisResponse,
-        parse_response=True,
-        debug_mode=True
-    )
-    
-    return agent
 
 def analyze_post_batch(analyses: List[Dict[str, Any]]) -> BatchAnalysisResponse:
     """
@@ -77,7 +21,14 @@ def analyze_post_batch(analyses: List[Dict[str, Any]]) -> BatchAnalysisResponse:
     Returns:
         BatchAnalysisResponse containing insights formatted for UI cards
     """
-    agent = create_batch_analysis_agent()
+    # Create agent using shared utility
+    agent = create_instagram_agent(
+        name="Instagram Batch Analysis Agent",
+        prompt_key="batch_instagram_analysis",
+        response_model=BatchAnalysisResponse,
+        parse_response=True,
+        debug_mode=True
+    )
     
     # Run the agent with the analyses
     result = agent.run(
@@ -85,172 +36,47 @@ def analyze_post_batch(analyses: List[Dict[str, Any]]) -> BatchAnalysisResponse:
         stream=False
     )
     
-    # Handle different return types from the agent
-    if hasattr(result, 'content'):
-        agent_result = result.content
-    else:
-        agent_result = result
+    # Get response content and parse
+    agent_result = get_agent_response_content(result)
+    return parse_agent_response(agent_result, len(analyses))
+
+
+def parse_agent_response(agent_result: Any, analyses_count: int) -> BatchAnalysisResponse:
+    """
+    Parse the agent response and return a BatchAnalysisResponse.
     
-    # Check if the result is a string (parsing failed)
-    if isinstance(agent_result, str):
-        # Try to parse the string as JSON or create a fallback response
-        import json
-        try:
-            # Try to parse as JSON first
-            parsed_data = json.loads(agent_result)
-            if isinstance(parsed_data, dict) and 'insights' in parsed_data:
-                # Convert the parsed data to BatchAnalysisResponse
-                insights_list = []
-                for insight_data in parsed_data['insights']:
-                    if isinstance(insight_data, dict):
-                        # Ensure all required fields are present
-                        insight_data.setdefault('platform', 'instagram')
-                        insight_data.setdefault('highlightColor', 'bg-heycontent-light-yellow')
-                        insight_data.setdefault('outcomeColor', 'bg-heycontent-light-green')
-                        insight_data.setdefault('relatedItems', [])
-                        insight_data.setdefault('whyNow', [])
-                        insight_data.setdefault('actionSteps', [])
-                        insight_data.setdefault('sourceDetails', [])
-                        insight_data.setdefault('expectedOutcome', 'Improved content performance and engagement')
-                        
-                        # Convert relatedItems to RelatedItem objects
-                        related_items = []
-                        for item in insight_data.get('relatedItems', []):
-                            if isinstance(item, dict):
-                                related_items.append(RelatedItem(
-                                    label=item.get('label', ''),
-                                    value=item.get('value', '')
-                                ))
-                        
-                        insights_list.append(InsightCardData(
-                            platform=insight_data.get('platform', 'instagram'),
-                            title=insight_data.get('title', 'Content Insight'),
-                            impact=insight_data.get('impact', 'Impact: medium'),
-                            highlightColor=insight_data.get('highlightColor', 'bg-heycontent-light-yellow'),
-                            whyNow=insight_data.get('whyNow', []),
-                            actionSteps=insight_data.get('actionSteps', []),
-                            expectedOutcome=insight_data.get('expectedOutcome', 'Improved content performance and engagement'),
-                            outcomeColor=insight_data.get('outcomeColor', 'bg-heycontent-light-green'),
-                            sourceDetails=insight_data.get('sourceDetails', []),
-                            relatedItems=related_items
-                        ))
-                
-                return BatchAnalysisResponse(insights=insights_list)
-            else:
-                # Create a fallback response with a generic insight
-                fallback_insight = InsightCardData(
-                    platform="instagram",
-                    title="Content Analysis Complete",
-                    impact="Impact: medium",
-                    highlightColor="bg-heycontent-light-yellow",
-                    whyNow=["Analysis of your Instagram content has been completed"],
-                    actionSteps=["Review the individual post analyses for specific recommendations"],
-                    expectedOutcome="Better understanding of your content performance",
-                    outcomeColor="bg-heycontent-light-green",
-                    sourceDetails=["Based on analysis of your Instagram posts"],
-                    relatedItems=[RelatedItem(label="Posts Analyzed", value=str(len(analyses)))]
-                )
-                return BatchAnalysisResponse(insights=[fallback_insight])
-        except (json.JSONDecodeError, KeyError, TypeError):
-            # If JSON parsing fails, create a fallback response
-            fallback_insight = InsightCardData(
-                platform="instagram",
-                title="Content Analysis Complete",
-                impact="Impact: medium",
-                highlightColor="bg-heycontent-light-yellow",
-                whyNow=["Analysis of your Instagram content has been completed"],
-                actionSteps=["Review the individual post analyses for specific recommendations"],
-                expectedOutcome="Better understanding of your content performance",
-                outcomeColor="bg-heycontent-light-green",
-                sourceDetails=["Based on analysis of your Instagram posts"],
-                relatedItems=[RelatedItem(label="Posts Analyzed", value=str(len(analyses)))]
-            )
-            return BatchAnalysisResponse(insights=[fallback_insight])
-    
+    Args:
+        agent_result: Raw result from the agent
+        analyses_count: Number of analyses that were processed
+        
+    Returns:
+        BatchAnalysisResponse: Parsed response or fallback
+    """
     # If it's already a BatchAnalysisResponse object, return it
     if isinstance(agent_result, BatchAnalysisResponse):
         return agent_result
     
+    # If it's a string, try to parse it as JSON
+    if isinstance(agent_result, str):
+        from .utils.agent_utils import extract_json_from_response
+        parsed_data = extract_json_from_response(agent_result)
+        if parsed_data and 'insights' in parsed_data:
+            insights_list = [
+                parse_insight_data(insight_data) 
+                for insight_data in parsed_data['insights'] 
+                if isinstance(insight_data, dict)
+            ]
+            return BatchAnalysisResponse(insights=insights_list)
+        return BatchAnalysisResponse(insights=[create_fallback_insight(analyses_count)])
+    
     # If it's a dict, try to convert it
-    if isinstance(agent_result, dict):
-        try:
-            if 'insights' in agent_result:
-                insights_list = []
-                for insight_data in agent_result['insights']:
-                    if isinstance(insight_data, dict):
-                        # Ensure all required fields are present
-                        insight_data.setdefault('platform', 'instagram')
-                        insight_data.setdefault('highlightColor', 'bg-heycontent-light-yellow')
-                        insight_data.setdefault('outcomeColor', 'bg-heycontent-light-green')
-                        insight_data.setdefault('relatedItems', [])
-                        insight_data.setdefault('whyNow', [])
-                        insight_data.setdefault('actionSteps', [])
-                        insight_data.setdefault('sourceDetails', [])
-                        insight_data.setdefault('expectedOutcome', 'Improved content performance and engagement')
-                        
-                        # Convert relatedItems to RelatedItem objects
-                        related_items = []
-                        for item in insight_data.get('relatedItems', []):
-                            if isinstance(item, dict):
-                                related_items.append(RelatedItem(
-                                    label=item.get('label', ''),
-                                    value=item.get('value', '')
-                                ))
-                        
-                        insights_list.append(InsightCardData(
-                            platform=insight_data.get('platform', 'instagram'),
-                            title=insight_data.get('title', 'Content Insight'),
-                            impact=insight_data.get('impact', 'Impact: medium'),
-                            highlightColor=insight_data.get('highlightColor', 'bg-heycontent-light-yellow'),
-                            whyNow=insight_data.get('whyNow', []),
-                            actionSteps=insight_data.get('actionSteps', []),
-                            expectedOutcome=insight_data.get('expectedOutcome', 'Improved content performance and engagement'),
-                            outcomeColor=insight_data.get('outcomeColor', 'bg-heycontent-light-green'),
-                            sourceDetails=insight_data.get('sourceDetails', []),
-                            relatedItems=related_items
-                        ))
-                
-                return BatchAnalysisResponse(insights=insights_list)
-        except Exception:
-            pass
+    if isinstance(agent_result, dict) and 'insights' in agent_result:
+        insights_list = [
+            parse_insight_data(insight_data) 
+            for insight_data in agent_result['insights'] 
+            if isinstance(insight_data, dict)
+        ]
+        return BatchAnalysisResponse(insights=insights_list)
     
     # Final fallback
-    fallback_insight = InsightCardData(
-        platform="instagram",
-        title="Content Analysis Complete",
-        impact="Impact: medium",
-        highlightColor="bg-heycontent-light-yellow",
-        whyNow=["Analysis of your Instagram content has been completed"],
-        actionSteps=["Review the individual post analyses for specific recommendations"],
-        expectedOutcome="Better understanding of your content performance",
-        outcomeColor="bg-heycontent-light-green",
-        sourceDetails=["Based on analysis of your Instagram posts"],
-        relatedItems=[RelatedItem(label="Posts Analyzed", value=str(len(analyses)))]
-    )
-    return BatchAnalysisResponse(insights=[fallback_insight])
-
-def format_insights_for_display(insights: BatchAnalysisResponse) -> List[Dict[str, Any]]:
-    """
-    Format insights for display as a direct array (frontend standard format).
-    
-    Args:
-        insights: BatchAnalysisResponse containing the insights
-        
-    Returns:
-        List of insights ready for UI display (direct array format)
-    """
-    return [
-        {
-            "platform": insight.platform,
-            "title": insight.title,
-            "impact": insight.impact,
-            "highlightColor": insight.highlightColor,
-            "whyNow": insight.whyNow,
-            "actionSteps": insight.actionSteps,
-            "expectedOutcome": insight.expectedOutcome,
-            "outcomeColor": insight.outcomeColor,
-            "sourceDetails": insight.sourceDetails,
-            "relatedItems": [{"label": item.label, "value": item.value} for item in insight.relatedItems]
-        }
-        for insight in insights.insights
-    ] 
+    return BatchAnalysisResponse(insights=[create_fallback_insight(analyses_count)]) 
