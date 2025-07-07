@@ -29,6 +29,7 @@ from app.config import CONVEX_HTTP_URL
 from app.agents.gmail.gmail_batch_analysis_agent import create_gmail_batch_agent, GmailBatchInsight
 import asyncio
 from app.utility.util_functions import extract_agent_output
+from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
 
@@ -156,17 +157,6 @@ class GmailAnalyzeRequest(BaseModel):
 class GmailRefreshRequest(BaseModel):
     thread_id: str = Field(..., description="The Gmail thread ID to refresh")
     email_id: Optional[str] = Field(None, description="The Gmail message ID to refresh (optional)")
-
-class BatchSpamFlagRequest(BaseModel):
-    user_id: str = Field(..., description="The ID of the user")
-    batch_size: int = Field(25, description="Number of threads to process")
-    mode: str = Field("thread", description="Mode: 'thread' or 'message'")
-
-class BatchSpamFlagResponse(BaseModel):
-    status: str
-    flagged: List[Dict[str, Any]]
-    totalFlagged: int
-    nextBatchAvailable: bool
 
 @router.post("/account-insights", response_model=Dict[str, Any])
 async def get_gmail_account_insights(request: GmailInsightsRequest):
@@ -549,7 +539,7 @@ async def analyze_gmail_data(user_id: str, email: str, threads: list, max_thread
                 "relatedItems": []
             }]
 
-        # Limit threads based on analysis depth
+        # Limit threads based on analysis depth and max_threads
         limited_threads = threads[:max_threads]
         logger.info(f"📊 Analyzing {len(limited_threads)} threads (limited from {len(threads)} total)")
 
@@ -558,7 +548,10 @@ async def analyze_gmail_data(user_id: str, email: str, threads: list, max_thread
             'instructions': load_prompt("gmail_batch/instructions"),
             'description': load_prompt("gmail_batch/description"),
         }
-        context = {"user_id": user_id, "gmail_account_id": email, "threads": limited_threads}
+
+        # Fetch user info and inject into context
+        user_info = await get_user_info(user_id)
+        context = {"user_id": user_id, "gmail_account_id": email, "threads": limited_threads, "user_info": user_info}
         agent = create_gmail_batch_agent(prompts, context)
 
         # Compose the user message for the agent
@@ -569,6 +562,8 @@ async def analyze_gmail_data(user_id: str, email: str, threads: list, max_thread
             "Analyze these Gmail threads for high-value, actionable business opportunities, partnerships, and urgent matters. "
             "Return a JSON array of GmailBatchInsight objects as specified in the prompt."
         )
+        # Inject user info into the message for the agent
+        user_message = format_user_info(user_message, user_info)
 
         response = await asyncio.to_thread(agent.run, user_message)
         output = extract_agent_output(response)
@@ -743,181 +738,4 @@ async def refresh_gmail_thread(
         return {"status": "success", "convex": result, "thread": thread}
     except Exception as e:
         logger.exception("Error refreshing Gmail thread")
-        raise HTTPException(status_code=500, detail=f"Gmail refresh failed: {str(e)}")
-
-@router.post("/batch-spam-flag", response_model=BatchSpamFlagResponse)
-async def batch_spam_flag(request: BatchSpamFlagRequest):
-    """
-    Batch flag Gmail threads as spam using Gemini. Only flags, does not confirm as spam.
-    """
-    try:
-        toolkit = ConvexToolkit()
-        # Fetch up to batch_size unreviewed threads from Convex
-        threads_response = await toolkit.get_unreviewed_gmail_threads(request.user_id, request.batch_size)
-        threads = threads_response if isinstance(threads_response, list) else threads_response.get("data") or threads_response.get("result") or []
-        if not threads:
-            return BatchSpamFlagResponse(status="success", flagged=[], totalFlagged=0, nextBatchAvailable=False)
-
-        # Prepare Gemini prompt and agent
-        prompts = load_gmail_prompts()
-        agent = create_gmail_agent(prompts)
-        flagged = []
-        for thread in threads:
-            # Compose a prompt for Gemini
-            subject = thread.get("subject", "")
-            sender = thread.get("from", "")
-            snippet = thread.get("snippet", "")
-            prompt = f"Classify this email thread as spam or not spam.\nSubject: {subject}\nFrom: {sender}\nSnippet: {snippet}\nRespond with 'spam' or 'not spam' and a confidence score between 0 and 1."
-            result = agent.model.generate_content(prompt)
-            # Parse Gemini response
-            import re
-            match = re.search(r"(spam|not spam)[^\d]*(\d*\.?\d+)", result.text, re.IGNORECASE)
-            if match:
-                label = match.group(1).lower()
-                score = float(match.group(2))
-            else:
-                label = "not spam"
-                score = 0.0
-            if label == "spam" and score >= 0.7:
-                # Update Convex with spamStatus='flagged'
-                await toolkit.update_gmail_thread_spam_status(
-                    user_id=request.user_id,
-                    thread_id=thread.get("threadId"),
-                    spam_status="flagged",
-                    spam_score=score,
-                    reviewed_by_user=False,
-                    reviewed_at=None
-                )
-                thread["spamStatus"] = "flagged"
-                thread["spamScore"] = score
-                flagged.append(thread)
-        nextBatchAvailable = len(threads) == request.batch_size
-        return BatchSpamFlagResponse(
-            status="success",
-            flagged=flagged,
-            totalFlagged=len(flagged),
-            nextBatchAvailable=nextBatchAvailable
-        )
-    except Exception as e:
-        logger.exception("Error in batch spam flag")
-        raise HTTPException(status_code=500, detail=f"Batch spam flag failed: {str(e)}")
-
-@router.get("/debug/{user_id}")
-async def debug_gmail_data(user_id: str):
-    """
-    Debug endpoint to check what Gmail data exists for a user.
-    """
-    try:
-        debug_info = {
-            "user_id": user_id,
-            "convex_http_url": CONVEX_HTTP_URL,
-            "endpoints_tested": [],
-            "results": {}
-        }
-        
-        # Test the working Gmail threads endpoint
-        debug_info["endpoints_tested"].append(f"GET /api/users/{user_id}/gmail/threads")
-        try:
-            threads = await get_gmail_threads(user_id)
-            debug_info["results"]["gmail_threads"] = {
-                "success": True,
-                "type": type(threads).__name__,
-                "length": len(threads) if isinstance(threads, list) else "N/A",
-                "data_preview": str(threads)[:200] if threads else "Empty/None",
-                "sample_thread": threads[0] if threads and len(threads) > 0 else None
-            }
-        except Exception as e:
-            debug_info["results"]["gmail_threads"] = {
-                "success": False,
-                "error": str(e),
-                "error_type": type(e).__name__
-            }
-        
-        return {
-            "status": "debug_complete",
-            "debug_info": debug_info
-        }
-        
-    except Exception as e:
-        return {
-            "status": "debug_error",
-            "error": str(e),
-            "user_id": user_id
-        }
-
-@router.post("/account-insights-local", response_model=Dict[str, Any])
-async def get_gmail_account_insights_local(request: GmailInsightsRequest):
-    """
-    Local synchronous Gmail account insights for testing.
-    
-    This endpoint runs the analysis synchronously without background tasks
-    for easier local development and testing.
-    
-    Returns:
-        Dict containing the analysis results in the new universal format
-    """
-    try:
-        print(f"🧪 LOCAL_TEST: === SYNCHRONOUS GMAIL BATCH ANALYSIS ===")
-        print(f"🧪 LOCAL_TEST: User ID: {request.user_id}")
-        print(f"🧪 LOCAL_TEST: Gmail Account ID: {request.gmail_account_id}")
-        print(f"🧪 LOCAL_TEST: Max threads: {request.max_threads}")
-        logger.info(f"Running synchronous Gmail batch analysis for user {request.user_id}")
-        
-        # Generate a test task ID for consistency
-        import uuid
-        task_id = f"gmail-local-{uuid.uuid4().hex[:8]}"
-        print(f"🧪 LOCAL_TEST: Generated task ID: {task_id}")
-        
-        # Run the batch analysis directly
-        print(f"🧪 LOCAL_TEST: Starting batch analysis...")
-        result = await run_gmail_batch_analysis(request)
-        print(f"🧪 LOCAL_TEST: Batch analysis completed with status: {result.get('status')}")
-        
-        if result.get("status") == "success":
-            print(f"🧪 LOCAL_TEST: Success! Data keys: {list(result.get('data', {}).keys())}")
-            
-            # Store the results in Convex for consistency
-            try:
-                print(f"🧪 LOCAL_TEST: Storing results in Convex...")
-                from app.convex_toolkit.api.gmail_convex import store_gmail_batch_analysis
-                await store_gmail_batch_analysis(
-                    user_id=request.user_id,
-                    gmail_account_id=request.gmail_account_id,
-                    insights=result.get("data")
-                )
-                print(f"🧪 LOCAL_TEST: Results stored successfully in Convex")
-            except Exception as store_error:
-                print(f"🧪 LOCAL_TEST: WARNING - Failed to store in Convex: {str(store_error)}")
-                # Don't fail the entire request if storage fails
-            
-            # Return the data directly for immediate testing
-            return {
-                "status": "success",
-                "task_id": task_id,
-                "data": result.get("data"),
-                "message": "Analysis completed synchronously (local test mode)"
-            }
-        else:
-            error_msg = result.get("error", "Unknown error occurred")
-            print(f"🧪 LOCAL_TEST: Analysis failed: {error_msg}")
-            
-            return {
-                "status": "error",
-                "task_id": task_id,
-                "error": error_msg,
-                "message": "Analysis failed (local test mode)"
-            }
-        
-    except Exception as e:
-        error_msg = f"Exception in local Gmail batch analysis: {str(e)}"
-        print(f"🧪 LOCAL_TEST: EXCEPTION: {error_msg}")
-        logger.exception(error_msg)
-        
-        return JSONResponse(
-            status_code=500,
-            content={
-                "status": "error",
-                "error": str(e),
-                "message": "Analysis failed with exception (local test mode)"
-            }
-        ) 
+        raise HTTPException(status_code=500, detail=f"Gmail refresh failed: {str(e)}") 
