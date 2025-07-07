@@ -7,8 +7,8 @@ and generating insights about content performance, trends, and optimization oppo
 
 from typing import Dict, Any, List
 from app.models.instagram_models import BatchAnalysisResponse
-from .utils.agent_utils import create_instagram_agent, get_agent_response_content
-from .utils import create_fallback_insight, parse_insight_data
+from .utils.agent_utils import create_instagram_agent, get_agent_response_content, extract_json_from_response
+from .utils.response_parser import create_fallback_insight, parse_insight_data
 
 
 def analyze_post_batch(analyses: List[Dict[str, Any]]) -> BatchAnalysisResponse:
@@ -58,7 +58,6 @@ def parse_agent_response(agent_result: Any, analyses_count: int) -> BatchAnalysi
     
     # If it's a string, try to parse it as JSON
     if isinstance(agent_result, str):
-        from .utils.agent_utils import extract_json_from_response
         parsed_data = extract_json_from_response(agent_result)
         if parsed_data and 'insights' in parsed_data:
             insights_list = [
