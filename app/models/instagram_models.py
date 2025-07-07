@@ -185,3 +185,28 @@ Posting Frequency
 Content Distribution
 {chr(10).join([f"• {item}" for item in distribution])}
 """
+
+# Batch Analysis Models
+class RelatedItem(BaseModel):
+    """A single related item with label and value."""
+    label: str = Field(..., description="The label for this item")
+    value: str = Field(..., description="The value for this item")
+
+
+class InsightCardData(BaseModel):
+    """Data structure for insight cards in the UI."""
+    platform: str = Field(default="instagram", description="The platform this insight is for")
+    title: str = Field(..., description="The main title of the insight")
+    impact: str = Field(..., description="The impact level of the insight (e.g., 'Impact: high')")
+    highlightColor: str = Field(default="bg-heycontent-light-yellow", description="Background color for the insight card")
+    whyNow: List[str] = Field(..., description="List of reasons why this insight is relevant now")
+    actionSteps: List[str] = Field(..., description="List of actionable steps to implement the insight")
+    expectedOutcome: str = Field(..., description="The expected outcome of implementing the action steps")
+    outcomeColor: str = Field(default="bg-heycontent-light-green", description="Background color for the outcome section")
+    sourceDetails: List[str] = Field(..., description="List of details about the source of the insight")
+    relatedItems: List[RelatedItem] = Field(default=[], description="List of related items with labels and values")
+
+
+class BatchAnalysisResponse(BaseModel):
+    """Response model for batch analysis containing insights in card format."""
+    insights: List[InsightCardData] = Field(..., description="List of insights formatted for the UI cards")
