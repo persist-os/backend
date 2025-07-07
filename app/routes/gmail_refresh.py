@@ -8,6 +8,7 @@ from app.convex_toolkit.api.gmail_profile import store_all_gmail_data
 from googleapiclient.discovery import build
 from app.utility.gmail_ai_filter import filter_relevant_gmail_messages_with_gemini
 from app.agents.chat_engine.user_info_fetcher import get_user_info
+import os
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
 
@@ -34,7 +35,8 @@ async def refresh_gmail_batch(request: Request):
         if 'emailAddress' in account and 'email' not in account:
             account['email'] = account['emailAddress']
         # 3. Fetch latest threads (limit to 50 for better processing)
-        threads = await fetch_threads(user_id, max_results=50)
+        max_threads = int(os.environ.get("GMAIL_BATCH_MAX_THREADS", 200))
+        threads = await fetch_threads(user_id, max_results=max_threads)
         # 4. Flatten all messages from threads
         all_messages = []
         for thread in threads:
