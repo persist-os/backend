@@ -124,7 +124,7 @@ class PersonaHelper:
     
     @staticmethod
     def _parse_persona_data(persona_data: str) -> Dict[str, Any]:
-        """Parse and validate raw persona data from the agent."""
+        """Parse and validate raw persona data from the agent, filling missing fields with defaults."""
         try:
             # Clean up common JSON formatting issues
             if isinstance(persona_data, str):
@@ -134,11 +134,40 @@ class PersonaHelper:
                 if persona_data.endswith('```'):
                     persona_data = persona_data[:-3]  # Remove trailing ```
                 persona_data = json.loads(persona_data)
-            
+
+            # Fill missing or empty fields with defaults
+            required_fields = {
+                'current_name': '',
+                'current_description': '',
+                'experience_level': 'Beginner',
+                'content_formats': [],
+                'content_tone': '',
+                'content_voice': '',
+                'content_pillars': [],
+                'unique_value': '',
+                'future_name': '',
+                'future_description': '',
+                'goals': [],
+                'desired_impact': '',
+                'primary_topics': [],
+                'secondary_topics': [],
+                'tone_descriptors': [],
+                'style_descriptors': [],
+                'audience_type': '',
+                'engagement_style': [],
+            }
+            autofilled = []
+            for key, default in required_fields.items():
+                if key not in persona_data or persona_data[key] in [None, '', [], {}]:
+                    persona_data[key] = default
+                    autofilled.append(key)
+            if autofilled:
+                logger.warning(f"Persona data missing or empty for fields: {autofilled}. Auto-filled with defaults.")
+
             # Validate against our PersonaModel
             persona = PersonaModel(**persona_data)
             return persona.dict()
-            
+
         except json.JSONDecodeError as e:
             logger.error(f"Invalid JSON in persona data: {persona_data}")
             raise ValueError("Invalid persona data format")

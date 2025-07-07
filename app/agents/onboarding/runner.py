@@ -17,7 +17,7 @@ from app.agents.onboarding.persona_helpers import PersonaHelper
 from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
 from app.agents.onboarding.onboarding_agent import onboarding_agent
 from app.agents.onboarding.suggestion_helpers import SuggestionHelper
-from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
+from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_user_conversations
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +172,6 @@ class OnboardingManager:
             for msg in session.messages
             if msg.role in [MessageRole.USER, MessageRole.ASSISTANT]
         )
-        
         persona_result = await PersonaHelper.generate_persona(
             conversation, session.user_id, is_update=is_update, existing_context=existing_context
         )
@@ -188,26 +187,46 @@ class OnboardingManager:
         # Generate agent response
         agent_message = await self._generate_agent_response(session, existing_context)
         session.messages.append(Message(role=MessageRole.ASSISTANT, content=agent_message))
-        
-        # Save to Convex
+
+        from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
+        current_timestamp = int(datetime.now(timezone.utc).timestamp() * 1000)
+
         if not session.convex_conversation_id:
             # Create a new conversation in Convex for the first message exchange
             first_user_message = session.messages[0].content
             title = f"Persona Onboarding: {first_user_message[:30]}..."
             messages_to_save = [
-                {"role": "user", "content": first_user_message, "timestamp": int(session.messages[0].timestamp.timestamp() * 1000)},
-                {"role": "assistant", "content": agent_message, "timestamp": int(datetime.now(timezone.utc).timestamp() * 1000)}
+                {"role": "user", "content": first_user_message, "timestamp": current_timestamp},
+                {"role": "assistant", "content": agent_message, "timestamp": current_timestamp + 1}
             ]
             convex_result = await create_conversation(session.user_id, title, messages_to_save)
-            if convex_result and convex_result.get("success"):
-                session.convex_conversation_id = convex_result.get("data")
+            conversation_id = None
+            if convex_result and isinstance(convex_result, dict):
+                if convex_result.get("success") and convex_result.get("data"):
+                    conversation_id = convex_result["data"]
+                elif "conversationId" in convex_result:
+                    conversation_id = convex_result["conversationId"]
+                elif "_id" in convex_result:
+                    conversation_id = convex_result["_id"]
+            if not conversation_id:
+                logger.error(f"Failed to get conversation ID from Convex response: {convex_result}")
+            session.convex_conversation_id = conversation_id
         else:
-            # Add new messages to the existing conversation
-            user_message_obj = session.messages[-2]
-            ai_message_obj = session.messages[-1]
-            await add_message_to_conversation(session.user_id, session.convex_conversation_id, {"role": "user", "content": user_message_obj.content, "timestamp": int(user_message_obj.timestamp.timestamp() * 1000)})
-            await add_message_to_conversation(session.user_id, session.convex_conversation_id, {"role": "assistant", "content": ai_message_obj.content, "timestamp": int(ai_message_obj.timestamp.timestamp() * 1000)})
-        
+            # Add user and assistant messages to the existing conversation
+            if len(session.messages) >= 2:
+                user_message_obj = {
+                    "role": "user",
+                    "content": session.messages[-2].content,
+                    "timestamp": current_timestamp
+                }
+                ai_message_obj = {
+                    "role": "assistant",
+                    "content": session.messages[-1].content,
+                    "timestamp": current_timestamp + 1
+                }
+                await add_message_to_conversation(session.user_id, session.convex_conversation_id, user_message_obj)
+                await add_message_to_conversation(session.user_id, session.convex_conversation_id, ai_message_obj)
+
         # Get memory key and manager
         memory = self.suggestion_helper.suggestion_manager.memory
         memory_key = memory.get_key(session.user_id, session.session_id)
@@ -257,6 +276,21 @@ class OnboardingManager:
             # Store is_update flag in session metadata for debugging
             session = await self.get_or_create_session(user_id, session_id)
             session.metadata["is_update_mode"] = is_update
+
+            # --- Hydrate session.messages with full chat history if empty and conversation exists ---
+            if not session.messages and session.convex_conversation_id:
+                conversations_result = await get_user_conversations(user_id)
+                if conversations_result.get("success"):
+                    conversations = conversations_result.get("conversations", [])
+                    # Find the conversation by id
+                    for conv in conversations:
+                        if conv.get("_id") == session.convex_conversation_id and "messages" in conv:
+                            for msg in conv["messages"]:
+                                role = MessageRole.USER if msg.get("role") == "user" else MessageRole.ASSISTANT
+                                session.messages.append(Message(role=role, content=msg.get("content", "")))
+                            break
+            # --- End hydrate ---
+
             session.messages.append(Message(role=MessageRole.USER, content=message))
             self._update_session_metadata(session, message)
             
