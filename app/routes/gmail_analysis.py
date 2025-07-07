@@ -27,6 +27,7 @@ from app.utility.google_credentials import get_credentials
 from app.utility.task_enqueue import enqueue_batch_analysis_task
 from app.config import CONVEX_HTTP_URL
 from app.agents.gmail.gmail_batch_analysis_agent import create_gmail_batch_agent, GmailBatchInsight
+import asyncio
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
 
@@ -568,7 +569,7 @@ async def analyze_gmail_data(user_id: str, email: str, threads: list, max_thread
             "Return a JSON array of GmailBatchInsight objects as specified in the prompt."
         )
 
-        response = agent.run(user_message)
+        response = await asyncio.to_thread(agent.run, user_message)
         # The agent returns a list of GmailBatchInsight objects (parsed)
         if isinstance(response, list):
             return [insight.dict() if hasattr(insight, 'dict') else dict(insight) for insight in response]
@@ -618,7 +619,7 @@ async def analyze_inbox(request: InboxAnalysisRequest = Body(...)):
             raise HTTPException(status_code=500, detail=f"Failed to fetch emails: {emails[0]['error'] if emails and 'error' in emails[0] else 'Unknown error'}")
         prompts = load_gmail_prompts()
         agent = create_gmail_agent(prompts)
-        result = agent.run(
+        result = await asyncio.to_thread(agent.run,
             f"Analyze these emails and provide a summary and suggested actions: {emails}",
             stream=False,
         )
@@ -646,7 +647,7 @@ async def analyze_gmail_thread(request: GmailAnalyzeRequest):
             messages = thread.get("messages", [])
         prompts = load_gmail_prompts()
         agent = create_gmail_agent(prompts)
-        result = agent.run(
+        result = await asyncio.to_thread(agent.run,
             f"Analyze this Gmail thread and provide a summary, urgency, and suggested actions: {messages}",
             stream=False,
         )

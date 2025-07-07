@@ -8,20 +8,26 @@ import os
 import logging
 import re
 import asyncio
+from app.utility.util_functions import load_prompt
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-PROMPT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "prompts", "gmail")
-
+PROMPT_TYPE = "gmail"  # Use the prompt type for util_functions
 CONCURRENCY_LIMIT = 2  # Max number of concurrent Gemini calls
 
-async def load_gmail_prompt(filename: str) -> str:
-    path = os.path.join(PROMPT_DIR, filename)
-    async def _read():
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read().strip()
-    return await _read()
+def load_gmail_prompt(filename: str) -> str:
+    """
+    Load a Gmail prompt file using util_functions.load_prompt.
+    Args:
+        filename (str): Name of the prompt file (with or without .txt)
+    Returns:
+        str: The contents of the prompt file
+    """
+    # Remove .txt if present
+    if filename.endswith(".txt"):
+        filename = filename[:-4]
+    return load_prompt(f"{PROMPT_TYPE}/{filename}")
 
 def batch_list(lst, n):
     for i in range(0, len(lst), n):
@@ -77,11 +83,9 @@ async def filter_relevant_gmail_messages_with_gemini(messages: List[Dict], perso
     """
     # Only filter out emails with literally no content worth analyzing
     filtered_messages = [m for m in messages if has_minimal_content(m)]
-    # Load prompt description and instructions
-    with open(os.path.join(PROMPT_DIR, "description.txt"), "r", encoding="utf-8") as f:
-        description = f.read().strip()
-    with open(os.path.join(PROMPT_DIR, "instructions.txt"), "r", encoding="utf-8") as f:
-        instructions = f.read().strip()
+    # Load prompt description and instructions using the new loader
+    description = load_gmail_prompt("description")
+    instructions = load_gmail_prompt("instructions")
     client = get_gemini_flash_client()
     agent = Agent(
         model=Gemini(
