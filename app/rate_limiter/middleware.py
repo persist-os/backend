@@ -214,7 +214,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/youtube/full-profile-collect",
             "/youtube/batch-analyze-task",   # Background task endpoint
             "/gmail/full-profile-collect",
-            "/gmail/batch-analyze-task",     # Background task endpoint
+            "/gmail/batch-refresh",     # Background task endpoint
             "/gmail/oauth/callback",
             "/api/v1/subscription",
             "/subscription",
