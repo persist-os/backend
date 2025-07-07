@@ -61,12 +61,13 @@ def clean_response_data(data: Dict[str, Any]) -> Dict[str, Any]:
     
     return cleaned
 
-async def analyze_instagram_post(post_data: Dict[str, Any], media_type: str = None) -> MediaDataAnalysis:
+async def analyze_instagram_post(post_data: Dict[str, Any], media_type: Optional[str] = None, persona_data: Optional[Dict[str, Any]] = None) -> MediaDataAnalysis:
     """
     Analyze an Instagram post using the Gemini model.
     Args:
         post_data: Dictionary containing all post information (caption, comments, insights, etc.)
         media_type: The media type of the post (optional, for prompt clarity)
+        persona_data: User's persona data for personalized analysis (optional)
     Returns:
         MediaDataAnalysis: Analysis of the Instagram post
     """
@@ -75,6 +76,8 @@ async def analyze_instagram_post(post_data: Dict[str, Any], media_type: str = No
 
 Post Data: {json.dumps(post_data, indent=2)}
 Media Type: {media_type}
+
+{f"Creator Persona: {json.dumps(persona_data, indent=2)}" if persona_data else ""}
 
 Please provide your analysis in JSON format with these required fields:
 - content_type: Type of content (e.g., "image", "video", "carousel")
@@ -96,8 +99,6 @@ Format the response as a clean JSON object without markdown formatting and witho
         response_text = None
         if hasattr(response, 'content'):
             response_text = response.content
-        elif hasattr(response, 'data'):
-            response_text = response.data
         else:
             response_text = str(response)
         
@@ -131,7 +132,10 @@ Format the response as a clean JSON object without markdown formatting and witho
             response_data = response_text
         
         # Clean the response data to remove additionalProperties
-        cleaned_data = clean_response_data(response_data)
+        if isinstance(response_data, dict):
+            cleaned_data = clean_response_data(response_data)
+        else:
+            cleaned_data = {}
         
         # Ensure all required fields are present with proper defaults
         default_data = {

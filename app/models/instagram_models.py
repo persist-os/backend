@@ -37,32 +37,38 @@ class MediaDataAnalysis(BaseModel):
     }
 
     def format_for_display(self) -> str:
-        """Format the analysis for easy reading."""
+        """Format the analysis for easy reading with content creator focus."""
+        # Format performance metrics
+        metrics = []
+        if self.engagement_metrics:
+            for key, value in self.engagement_metrics.items():
+                if value:
+                    metrics.append(f"• {key.replace('_', ' ').title()}: {value}")
+        
+        # Format performance insights
+        insights = "\n".join([f"• {insight}" for insight in self.performance_insights])
+        
+        # Format recommendations
+        recommendations = "\n".join([f"• {rec}" for rec in self.recommendations])
+        
         # Format content themes
         themes = "\n".join([f"• {theme}" for theme in self.content_themes])
         
-        # Format engagement patterns with clear sections
+        # Format engagement patterns
         patterns = []
         for k, v in self.engagement_patterns.items():
-            patterns.append(f"{k.title()}:")
-            # Split long descriptions into multiple lines
-            if isinstance(v, str):
-                sentences = v.split(". ")
-                for sentence in sentences:
-                    if sentence.strip():
-                        patterns.append(f"  • {sentence.strip()}.")
-            else:
-                patterns.append(f"  • {v}")
-            patterns.append("")  # Add blank line between sections
+            if v:
+                patterns.append(f"• {k.replace('_', ' ').title()}: {v}")
         
         # Format key phrases and hashtags
         phrases = []
         hashtags = []
+        mentions = []
         for phrase in self.key_phrases:
             if phrase.startswith("#"):
                 hashtags.append(phrase)
             elif phrase.startswith("@"):
-                phrases.append(f"{phrase} (mention)")
+                mentions.append(phrase)
             else:
                 phrases.append(f'"{phrase}"')
         
@@ -80,23 +86,38 @@ class MediaDataAnalysis(BaseModel):
         if current_paragraph:  # Add any remaining sentences
             formatted_summary.append(". ".join(current_paragraph) + ".")
         
-        # Combine all sections
-        return f"""
-Content Themes
-{themes}
-
-Engagement Patterns
-{chr(10).join(patterns)}
-
-Key Phrases
-{chr(10).join([f"• {p}" for p in phrases])}
-
-Hashtags:
-{", ".join(hashtags)}
-
-Summary
-{chr(10).join(formatted_summary)}
-"""
+        # Combine all sections with clear headers
+        sections = []
+        
+        if metrics:
+            sections.append(f"📊 Performance Metrics\n{chr(10).join(metrics)}")
+        
+        if insights:
+            sections.append(f"💡 Key Insights\n{insights}")
+        
+        if recommendations:
+            sections.append(f"🚀 Action Steps\n{recommendations}")
+        
+        if themes:
+            sections.append(f"🎯 Content Themes\n{themes}")
+        
+        if patterns:
+            sections.append(f"📈 Engagement Patterns\n{chr(10).join(patterns)}")
+        
+        if phrases or hashtags or mentions:
+            content_elements = []
+            if phrases:
+                content_elements.append(f"Key Phrases: {', '.join(phrases)}")
+            if mentions:
+                content_elements.append(f"Mentions: {', '.join(mentions)}")
+            if hashtags:
+                content_elements.append(f"Hashtags: {', '.join(hashtags)}")
+            sections.append(f"🏷️ Content Elements\n{chr(10).join(content_elements)}")
+        
+        if formatted_summary:
+            sections.append(f"📝 Summary\n{chr(10).join(formatted_summary)}")
+        
+        return f"\n{chr(10).join(sections)}\n"
 
 class MediaDistribution(BaseModel):
     """Model for media type distribution percentages"""

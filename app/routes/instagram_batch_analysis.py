@@ -153,7 +153,20 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
                 try:
                     logger.info(f"Calling AI agent to analyze post {post_id}")
                     from app.agents.instagram.instagram_post import analyze_instagram_post
-                    analysis = await analyze_instagram_post(post_data=post_data)
+                    
+                    # Fetch persona data for personalized analysis
+                    persona_data = None
+                    try:
+                        from app.convex_toolkit.api.persona_convex import get_persona_convex
+                        persona_data = await get_persona_convex(request.user_id)
+                        if persona_data:
+                            logger.info(f"Fetched persona data for user {request.user_id}")
+                        else:
+                            logger.info(f"No persona data found for user {request.user_id}")
+                    except Exception as e:
+                        logger.warning(f"Failed to fetch persona data: {str(e)}")
+                    
+                    analysis = await analyze_instagram_post(post_data=post_data, persona_data=persona_data)
                     if analysis:
                         logger.info(f"AI analysis successful for post {post_id}, storing in Convex...")
                         try:
