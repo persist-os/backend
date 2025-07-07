@@ -21,6 +21,7 @@ COPY . .
 # Set environment variables
 ENV PYTHONPATH=/app
 ENV PORT=8080
+ENV GMAIL_BATCH_MAX_THREADS=200
 
 # Create a directory for credentials
 RUN mkdir -p /app/credentials

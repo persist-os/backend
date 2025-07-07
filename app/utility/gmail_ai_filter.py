@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 PROMPT_TYPE = "gmail"  # Use the prompt type for util_functions
-CONCURRENCY_LIMIT = 2  # Max number of concurrent Gemini calls
+CONCURRENCY_LIMIT = 5  # Max number of concurrent Gemini calls
 
 def load_gmail_prompt(filename: str) -> str:
     """
@@ -108,7 +108,7 @@ async def filter_relevant_gmail_messages_with_gemini(messages: List[Dict], perso
             persona_str = str(persona)
     semaphore = asyncio.Semaphore(CONCURRENCY_LIMIT)
     relevant_message_ids = set()
-    batches = list(batch_list(filtered_messages, 50))
+    batches = list(batch_list(filtered_messages, 30))
 
     async def process_batch(batch_msgs, batch_num):
         formatted = format_messages_for_gemini(batch_msgs)
