@@ -28,6 +28,7 @@ from app.utility.task_enqueue import enqueue_batch_analysis_task
 from app.config import CONVEX_HTTP_URL
 from app.agents.gmail.gmail_batch_analysis_agent import create_gmail_batch_agent, GmailBatchInsight
 import asyncio
+from app.utility.util_functions import extract_agent_output
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
 
@@ -570,13 +571,48 @@ async def analyze_gmail_data(user_id: str, email: str, threads: list, max_thread
         )
 
         response = await asyncio.to_thread(agent.run, user_message)
-        # The agent returns a list of GmailBatchInsight objects (parsed)
+        output = extract_agent_output(response)
+        response = output
+        # Robust normalization: always return a list of dicts
         if isinstance(response, list):
             return [insight.dict() if hasattr(insight, 'dict') else dict(insight) for insight in response]
         elif hasattr(response, 'dict'):
             return [response.dict()]
+        elif hasattr(response, 'content'):
+            # Try to parse .content as JSON or dict/list
+            import json
+            try:
+                content = response.content
+                if isinstance(content, (list, dict)):
+                    # If it's a list, wrap dicts if needed
+                    if isinstance(content, list):
+                        return [item.dict() if hasattr(item, 'dict') else dict(item) for item in content]
+                    else:
+                        return [content] if isinstance(content, dict) else [dict(content)]
+                # Try to parse as JSON string
+                parsed = json.loads(content)
+                if isinstance(parsed, list):
+                    return [item if isinstance(item, dict) else dict(item) for item in parsed]
+                elif isinstance(parsed, dict):
+                    return [parsed]
+            except Exception:
+                return [{"raw_content": str(response.content)}]
+        elif isinstance(response, dict):
+            return [response]
+        elif isinstance(response, str):
+            # Try to parse as JSON
+            import json
+            try:
+                parsed = json.loads(response)
+                if isinstance(parsed, list):
+                    return [item if isinstance(item, dict) else dict(item) for item in parsed]
+                elif isinstance(parsed, dict):
+                    return [parsed]
+            except Exception:
+                return [{"raw_response": response}]
         else:
-            return response
+            # Fallback: wrap in a list as a dict
+            return [{"raw_response": str(response)}]
 
     except Exception as e:
         logger.error(f"❌ Error in Gmail strategic analysis for user {user_id}: {str(e)}")
