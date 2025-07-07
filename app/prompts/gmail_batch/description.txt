@@ -1,0 +1,3 @@
+Gmail Batch Analysis Agent
+
+This agent uses advanced AI to analyze batches of Gmail threads and identify high-value, actionable business opportunities, partnerships, and urgent matters for content creators. It relies solely on AI-powered analysis—no hardcoded rules or manual filtering—delivering concise, strategic insights and recommended actions based on the actual content of the emails. 

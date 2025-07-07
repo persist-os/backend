@@ -106,12 +106,12 @@ def extract_date(message: Dict[str, Any]) -> int:
 def normalize_gmail_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """
     Normalize a Gmail message to match the Convex schema, storing all user-visible fields only in the 'data' field.
-    Returns None if the email should be filtered out for content analysis.
+    Returns None if the email is missing required fields.
     
     Args:
         message: Raw Gmail message dictionary
     Returns:
-        Optional[Dict]: Normalized message with all required fields, or None if filtered out
+        Optional[Dict]: Normalized message with all required fields, or None if missing required fields
     """
     try:
         def get_header(headers, name):
@@ -185,20 +185,6 @@ def normalize_gmail_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]
         snippet_value = extract_snippet_with_fallback(message)
         label_ids = message.get("labelIds", [])
 
-        # FILTER AT ENTRY LEVEL: Check if email is useful for content analysis
-        is_useful, filter_reason = is_email_useful_for_content_analysis(
-            subject_value, from_value, snippet_value, label_ids
-        )
-        
-        if not is_useful:
-            logger.info(f"Filtering out email at entry level: {filter_reason}", extra={
-                "message_id": message.get("id", "unknown"),
-                "subject": subject_value[:50] + "..." if len(subject_value) > 50 else subject_value,
-                "sender": from_value[:30] + "..." if len(from_value) > 30 else from_value,
-                "filter_reason": filter_reason
-            })
-            return None  # Return None to indicate this email should not be stored
-
         normalized = {
             "id": message.get("id", ""),
             "messageId": message.get("id", ""),
@@ -223,13 +209,25 @@ def normalize_gmail_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]
                 "threadId": message.get("threadId", "")
             }
         }
-        
-        logger.debug(f"Email passed filtering and will be stored", extra={
+
+        # Only validate required fields, no content-based filtering
+        is_valid, error_msg = validate_message({
+            "id": normalized["id"],
+            "threadId": normalized["threadId"],
+            "snippet": normalized["data"]["snippet"],
+            "subject": normalized["data"]["subject"],
+            "from": normalized["data"]["from"]
+        })
+        if not is_valid:
+            logger.warning(f"Skipping invalid message {message.get('id', 'unknown')}: {error_msg}")
+            return None
+
+        logger.debug(f"Email passed required field validation and will be stored", extra={
             "message_id": message.get("id", "unknown"),
             "subject": subject_value[:50] + "..." if len(subject_value) > 50 else subject_value,
             "sender": from_value[:30] + "..." if len(from_value) > 30 else from_value
         })
-        
+
         return normalized
     except Exception as e:
         logger.error(f"Error normalizing message: {str(e)}", exc_info=True)
@@ -283,133 +281,3 @@ def link_messages_to_threads(messages: List[Dict[str, Any]],
     except Exception as e:
         logger.error(f"Error linking messages to threads: {str(e)}", exc_info=True)
         return threads
-
-def is_email_useful_for_content_analysis(subject: str, sender: str, snippet: str, label_ids: List[str] = None) -> Tuple[bool, str]:
-    """
-    Determine if an email is useful for content analysis based on subject, sender, snippet, and labels.
-    
-    Args:
-        subject: Email subject line
-        sender: Email sender
-        snippet: Email snippet/preview
-        label_ids: List of Gmail label IDs
-        
-    Returns:
-        Tuple[bool, str]: (is_useful, reason_if_filtered)
-    """
-    try:
-        # Normalize strings for checking
-        normalized_subject = (subject or '').strip().lower()
-        normalized_sender = (sender or '').strip().lower()
-        normalized_snippet = (snippet or '').strip().lower()
-        label_ids = label_ids or []
-        
-        # 1. Check Gmail labels - filter out spam, promotions, etc.
-        spam_labels = ['SPAM', 'TRASH', 'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES']
-        if any(label in label_ids for label in spam_labels):
-            return False, f"Filtered by Gmail labels: {[l for l in spam_labels if l in label_ids]}"
-        
-        # 2. Check if email has no meaningful content
-        has_no_subject = (not normalized_subject or 
-                         normalized_subject in ['no subject', '(no subject)', 'untitled'] or
-                         len(normalized_subject) <= 3)
-        
-        has_unknown_sender = (not normalized_sender or 
-                             normalized_sender in ['unknown sender', 'unknown', 'no-reply', 'noreply'] or
-                             len(normalized_sender) <= 3)
-        
-        has_no_snippet = (not normalized_snippet or 
-                         normalized_snippet in ['no preview available', 'no content', ''] or
-                         len(normalized_snippet) < 20)
-        
-        # Filter if email has no subject AND unknown sender AND no snippet
-        if has_no_subject and has_unknown_sender and has_no_snippet:
-            return False, "No meaningful content (no subject, unknown sender, no snippet)"
-        
-        # Filter if email has no subject AND no snippet (even with known sender)
-        if has_no_subject and has_no_snippet:
-            return False, "No meaningful content (no subject and no snippet)"
-        
-        # 3. Check for spam/promotional patterns
-        spam_patterns = [
-            # Unsubscribe and marketing
-            'unsubscribe', 'click here', 'limited time offer', 'act now', 'buy now',
-            'free trial', 'special offer', 'discount', 'sale ends', 'expires soon',
-            'newsletter', 'promotional', 'marketing', 'advertisement', 'promo',
-            
-            # No-reply addresses
-            'no-reply', 'noreply', 'donotreply', 'do-not-reply', 'auto-reply',
-            
-            # Common spam phrases
-            'congratulations', 'you have won', 'claim your', 'exclusive deal',
-            'limited time', 'hurry up', 'don\'t miss out', 'final notice',
-            
-            # Automated notifications that are usually not useful for content analysis
-            'automated message', 'system notification', 'delivery failure',
-            'out of office', 'vacation reply', 'auto-generated'
-        ]
-        
-        # Check subject and snippet for spam patterns
-        spam_in_subject = any(pattern in normalized_subject for pattern in spam_patterns)
-        spam_in_sender = any(pattern in normalized_sender for pattern in spam_patterns)
-        spam_in_snippet = any(pattern in normalized_snippet for pattern in spam_patterns)
-        
-        if spam_in_subject or spam_in_sender or spam_in_snippet:
-            matched_patterns = []
-            if spam_in_subject:
-                matched_patterns.extend([p for p in spam_patterns if p in normalized_subject])
-            if spam_in_sender:
-                matched_patterns.extend([p for p in spam_patterns if p in normalized_sender])
-            if spam_in_snippet:
-                matched_patterns.extend([p for p in spam_patterns if p in normalized_snippet])
-            return False, f"Spam/promotional patterns detected: {list(set(matched_patterns))[:3]}"
-        
-        # 4. Check for automated/system emails that lack meaningful content
-        automated_patterns = [
-            'notification', 'alert', 'reminder', 'confirmation', 'receipt', 
-            'invoice', 'billing', 'payment', 'security', 'password', 'login', 
-            'account', 'verification', 'activate', 'welcome to', 'thank you for'
-        ]
-        
-        automated_in_subject = any(pattern in normalized_subject for pattern in automated_patterns)
-        automated_in_snippet = any(pattern in normalized_snippet for pattern in automated_patterns)
-        
-        # Only filter automated emails if they also lack meaningful content
-        if (automated_in_subject or automated_in_snippet) and (has_no_subject or has_no_snippet):
-            matched_patterns = []
-            if automated_in_subject:
-                matched_patterns.extend([p for p in automated_patterns if p in normalized_subject])
-            if automated_in_snippet:
-                matched_patterns.extend([p for p in automated_patterns if p in normalized_snippet])
-            return False, f"Automated email with insufficient content: {list(set(matched_patterns))[:2]}"
-        
-        # 5. Quality thresholds - ensure minimum content quality
-        has_minimum_quality = (
-            (len(normalized_subject) > 3 and normalized_subject not in ['no subject', '(no subject)']) or
-            (len(normalized_snippet) > 20 and normalized_snippet not in ['no preview available', 'no content'])
-        ) and (
-            len(normalized_sender) > 3 and normalized_sender not in ['unknown sender', 'unknown']
-        )
-        
-        if not has_minimum_quality:
-            return False, "Below minimum quality threshold"
-        
-        # 6. Check for newsletter/bulk email patterns in sender
-        bulk_sender_patterns = [
-            'newsletter', 'news@', 'updates@', 'info@', 'support@', 'hello@',
-            'team@', 'contact@', 'help@', 'service@', 'admin@', 'system@'
-        ]
-        
-        is_bulk_sender = any(pattern in normalized_sender for pattern in bulk_sender_patterns)
-        
-        # Only filter bulk senders if the content is also promotional/low-value
-        if is_bulk_sender and (spam_in_subject or spam_in_snippet or has_no_snippet):
-            return False, "Bulk sender with low-value content"
-        
-        # Email passed all filters - it's useful for content analysis
-        return True, "Passed all quality filters"
-        
-    except Exception as e:
-        logger.error(f"Error in email filtering: {str(e)}", exc_info=True)
-        # On error, err on the side of inclusion
-        return True, f"Error in filtering (included): {str(e)}"

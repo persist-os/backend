@@ -3,18 +3,22 @@ from fastapi.responses import JSONResponse
 import logging
 from app.gmail_toolkit.fetch_threads import fetch_threads
 from app.gmail_toolkit.credentials import get_gmail_credentials
+from app.gmail_toolkit.gmail_labeling import filter_unprocessed_messages, mark_messages_as_processed
 from app.convex_toolkit.api.gmail_profile import store_all_gmail_data
 from googleapiclient.discovery import build
+from app.utility.gmail_ai_filter import filter_relevant_gmail_messages_with_gemini
+from app.agents.chat_engine.user_info_fetcher import get_user_info
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+
 @router.post("/batch-refresh")
 async def refresh_gmail_batch(request: Request):
     """
-    Fetches the user's Gmail profile and latest threads, then stores them in Convex.
+    Fetches the user's Gmail profile and latest threads, then stores only relevant emails (as judged by Gemini) in Convex.
     Returns a status dict with counts and storage result.
     """
     try:
@@ -29,13 +33,50 @@ async def refresh_gmail_batch(request: Request):
         account = service.users().getProfile(userId='me').execute()
         if 'emailAddress' in account and 'email' not in account:
             account['email'] = account['emailAddress']
-        # 3. Fetch latest threads (limit to 20)
+        # 3. Fetch latest threads (limit to 50 for better processing)
         threads = await fetch_threads(user_id, max_results=50)
-        # 4. Store in Convex
-        result = await store_all_gmail_data(user_id, account, [], threads)
+        # 4. Flatten all messages from threads
+        all_messages = []
+        for thread in threads:
+            all_messages.extend(thread.get("messages", []))
+        
+        # 4.5. Filter out already processed messages
+        unprocessed_messages = await filter_unprocessed_messages(service, all_messages)
+        logger.info(f"Filtered {len(all_messages)} messages -> {len(unprocessed_messages)} unprocessed")
+        
+        # 5. Fetch persona for this user
+        user_info = await get_user_info(user_id)
+        persona = user_info.get("persona") if user_info else None
+        
+        # 6. Use Gemini AI filter utility to get relevant message IDs (persona-aware)
+        relevant_message_ids = await filter_relevant_gmail_messages_with_gemini(unprocessed_messages, persona=persona)
+        # 7. Filter threads/messages to only include relevant ones
+        filtered_threads = []
+        filtered_messages = []
+        for thread in threads:
+            relevant_msgs = [m for m in thread.get("messages", []) if m["id"] in relevant_message_ids]
+            if relevant_msgs:
+                # Only keep relevant messages in the thread
+                thread_copy = dict(thread)
+                thread_copy["messages"] = relevant_msgs
+                filtered_threads.append(thread_copy)
+                filtered_messages.extend(relevant_msgs)
+        
+        # 8. Store only relevant messages/threads
+        result = await store_all_gmail_data(user_id, account, filtered_messages, filtered_threads)
+        
+        # 9. Mark processed messages with Gmail label
+        all_processed_ids = [msg["id"] for msg in unprocessed_messages]
+        if all_processed_ids:
+            await mark_messages_as_processed(service, all_processed_ids)
+            logger.info(f"Marked {len(all_processed_ids)} messages as processed")
         return {
             "status": "success",
             "threads_fetched": len(threads),
+            "total_messages": len(all_messages),
+            "unprocessed_messages": len(unprocessed_messages),
+            "relevant_threads": len(filtered_threads),
+            "relevant_messages": len(filtered_messages),
             "account_email": account.get('email'),
             "convex_result": result
         }
