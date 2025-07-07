@@ -188,16 +188,16 @@ class OnboardingManager:
         agent_message = await self._generate_agent_response(session, existing_context)
         session.messages.append(Message(role=MessageRole.ASSISTANT, content=agent_message))
 
-        from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
-        current_timestamp = int(datetime.now(timezone.utc).timestamp() * 1000)
-
+        # Save to Convex
         if not session.convex_conversation_id:
             # Create a new conversation in Convex for the first message exchange
             first_user_message = session.messages[0].content
+            user_msg_time = int(session.messages[0].timestamp.timestamp() * 1000)
+            assistant_msg_time = int(datetime.now(timezone.utc).timestamp() * 1000)
             title = f"Persona Onboarding: {first_user_message[:30]}..."
             messages_to_save = [
-                {"role": "user", "content": first_user_message, "timestamp": current_timestamp},
-                {"role": "assistant", "content": agent_message, "timestamp": current_timestamp + 1}
+                {"role": "user", "content": first_user_message, "timestamp": user_msg_time},
+                {"role": "assistant", "content": agent_message, "timestamp": assistant_msg_time}
             ]
             convex_result = await create_conversation(session.user_id, title, messages_to_save)
             conversation_id = None
@@ -217,12 +217,12 @@ class OnboardingManager:
                 user_message_obj = {
                     "role": "user",
                     "content": session.messages[-2].content,
-                    "timestamp": current_timestamp
+                    "timestamp": int(session.messages[-2].timestamp.timestamp() * 1000)
                 }
                 ai_message_obj = {
                     "role": "assistant",
                     "content": session.messages[-1].content,
-                    "timestamp": current_timestamp + 1
+                    "timestamp": int(session.messages[-1].timestamp.timestamp() * 1000)
                 }
                 await add_message_to_conversation(session.user_id, session.convex_conversation_id, user_message_obj)
                 await add_message_to_conversation(session.user_id, session.convex_conversation_id, ai_message_obj)
@@ -287,7 +287,14 @@ class OnboardingManager:
                         if conv.get("_id") == session.convex_conversation_id and "messages" in conv:
                             for msg in conv["messages"]:
                                 role = MessageRole.USER if msg.get("role") == "user" else MessageRole.ASSISTANT
-                                session.messages.append(Message(role=role, content=msg.get("content", "")))
+                                content = msg.get("content", "")
+                                timestamp = msg.get("timestamp", None)
+                                if timestamp is not None:
+                                    dt = datetime.fromtimestamp(timestamp / 1000, tz=timezone.utc)
+                                else:
+                                    dt = datetime.now(timezone.utc)
+                                session.messages.append(Message(role=role, content=content))
+                                session.messages[-1].timestamp = dt
                             break
             # --- End hydrate ---
 
