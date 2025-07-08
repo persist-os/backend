@@ -23,7 +23,6 @@ import httpx
 import uuid
 from datetime import datetime
 from app.utility.util_functions import load_prompt
-from app.utility.google_credentials import get_credentials
 from app.utility.task_enqueue import enqueue_batch_analysis_task
 from app.config import CONVEX_HTTP_URL
 from app.agents.gmail.gmail_batch_analysis_agent import create_gmail_batch_agent, GmailBatchInsight
@@ -40,8 +39,6 @@ background_router = APIRouter(
 )
 
 logger = logging.getLogger(__name__)
-
-gmail_toolkit = GmailToolkit()
 
 # Use the correct Convex HTTP endpoints that actually exist
 async def get_gmail_threads(user_id: str, limit: Optional[int] = None) -> List[Dict[str, Any]]:
@@ -638,104 +635,3 @@ async def analyze_gmail_data(user_id: str, email: str, threads: list, max_thread
                 {"label": "Action Required", "value": "Retry"}
             ]
         }]
-
-@router.post("/analyze-inbox", response_model=InboxAnalysis)
-async def analyze_inbox(request: InboxAnalysisRequest = Body(...)):
-    """
-    Analyze a user's Gmail inbox using the agentic workflow.
-    """
-    try:
-        emails = await gmail_toolkit.get_emails(user_id=request.user_id, max_results=request.max_results)
-        if not emails or (isinstance(emails, list) and 'error' in emails[0]):
-            raise HTTPException(status_code=500, detail=f"Failed to fetch emails: {emails[0]['error'] if emails and 'error' in emails[0] else 'Unknown error'}")
-        prompts = load_gmail_prompts()
-        agent = create_gmail_agent(prompts)
-        result = await asyncio.to_thread(agent.run,
-            f"Analyze these emails and provide a summary and suggested actions: {emails}",
-            stream=False,
-        )
-        if hasattr(result, 'content'):
-            return result.content
-        return result
-    except Exception as e:
-        logger.exception("Error analyzing inbox")
-        raise HTTPException(status_code=500, detail=f"Gmail agent analysis failed: {str(e)}")
-
-@router.post("/analyze", response_model=Dict[str, Any])
-async def analyze_gmail_thread(request: GmailAnalyzeRequest):
-    """
-    Analyze a specific Gmail thread (or message) using the AI agent.
-    """
-    try:
-        thread = await gmail_toolkit.get_thread(user_id=request.user_id, thread_id=request.thread_id)
-        if not thread:
-            raise HTTPException(status_code=404, detail="Thread not found")
-        if request.email_id:
-            messages = [msg for msg in thread.get("messages", []) if msg.get("id") == request.email_id]
-            if not messages:
-                raise HTTPException(status_code=404, detail="Message not found in thread")
-        else:
-            messages = thread.get("messages", [])
-        prompts = load_gmail_prompts()
-        agent = create_gmail_agent(prompts)
-        result = await asyncio.to_thread(agent.run,
-            f"Analyze this Gmail thread and provide a summary, urgency, and suggested actions: {messages}",
-            stream=False,
-        )
-        return {"status": "success", "analysis": result}
-    except Exception as e:
-        logger.exception("Error analyzing Gmail thread")
-        raise HTTPException(status_code=500, detail=f"Gmail agent analysis failed: {str(e)}")
-
-@router.post("/refresh", response_model=Dict[str, Any])
-async def refresh_gmail_thread(
-    refresh_request: GmailRefreshRequest,
-    request: Request
-):
-    """
-    Refreshes (fetches and stores) the latest Gmail thread/message data for a given user.
-    """
-    try:
-        # Get authenticated user_id from middleware
-        user_id = getattr(request.state, "user_id", None)
-        if not user_id:
-            raise HTTPException(status_code=401, detail="Authentication required")
-        thread = await gmail_toolkit.get_thread(user_id=user_id, thread_id=refresh_request.thread_id)
-        if not thread:
-            raise HTTPException(status_code=404, detail="Thread not found")
-        if refresh_request.email_id:
-            messages = [msg for msg in thread.get("messages", []) if msg.get("id") == refresh_request.email_id]
-            if not messages:
-                raise HTTPException(status_code=404, detail="Message not found in thread")
-        else:
-            messages = thread.get("messages", [])
-        # Extract email
-        email = None
-        if thread.get("messages"):
-            for msg in thread["messages"]:
-                headers = msg.get("payload", {}).get("headers", [])
-                for h in headers:
-                    if h.get("name", "").lower() == "from":
-                        email = h.get("value")
-                        break
-                if email:
-                    break
-        if not email:
-            logger.warning("Could not extract email from thread, using fallback.")
-            email = "unknown@example.com"
-
-        result = await store_gmail_thread(
-            user_id=user_id,
-            email=email,
-            thread_id=refresh_request.thread_id,
-            snippet=thread.get("snippet"),
-            historyId=thread.get("historyId"),
-            labelIds=thread.get("labelIds"),
-            message_count=len(thread.get("messages", [])),
-            messages=thread.get("messages"),
-            threadData=thread,
-        )
-        return {"status": "success", "convex": result, "thread": thread}
-    except Exception as e:
-        logger.exception("Error refreshing Gmail thread")
-        raise HTTPException(status_code=500, detail=f"Gmail refresh failed: {str(e)}") 
