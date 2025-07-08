@@ -5,6 +5,7 @@ from googleapiclient.discovery import build
 logger = logging.getLogger(__name__)
 
 PROCESSED_LABEL_NAME = "ProcessedByHeyContent"
+SIGNIFICANT_LABEL_NAME = "HeyContent-Significant"
 
 async def ensure_processed_label_exists(service) -> str:
     """
@@ -159,4 +160,57 @@ async def mark_messages_as_processed(service, message_ids: List[str]) -> bool:
         
     except Exception as e:
         logger.error(f"Error marking messages as processed: {e}")
+        return False
+
+async def ensure_significant_label_exists(service) -> str:
+    """
+    Ensures the HeyContent-Significant label exists in the user's Gmail account.
+    Returns the label ID.
+    """
+    try:
+        labels_result = service.users().labels().list(userId='me').execute()
+        labels = labels_result.get('labels', [])
+        for label in labels:
+            if label['name'] == SIGNIFICANT_LABEL_NAME:
+                logger.info(f"Label '{SIGNIFICANT_LABEL_NAME}' already exists with ID: {label['id']}")
+                return label['id']
+        label_object = {
+            'name': SIGNIFICANT_LABEL_NAME,
+            'messageListVisibility': 'show',
+            'labelListVisibility': 'labelShow',
+            'type': 'user'
+        }
+        created_label = service.users().labels().create(
+            userId='me',
+            body=label_object
+        ).execute()
+        logger.info(f"Created label '{SIGNIFICANT_LABEL_NAME}' with ID: {created_label['id']}")
+        return created_label['id']
+    except Exception as e:
+        logger.error(f"Error managing significant label: {e}")
+        raise
+
+async def add_significant_label_to_messages(service, message_ids: List[str], label_id: str) -> bool:
+    """
+    Adds the significant label to a list of message IDs.
+    Returns True if successful, False otherwise.
+    """
+    if not message_ids:
+        return True
+    try:
+        batch_size = 100
+        for i in range(0, len(message_ids), batch_size):
+            batch = message_ids[i:i + batch_size]
+            service.users().messages().batchModify(
+                userId='me',
+                body={
+                    'ids': batch,
+                    'addLabelIds': [label_id]
+                }
+            ).execute()
+            logger.info(f"Added significant label to {len(batch)} messages")
+        logger.info(f"Successfully labeled {len(message_ids)} messages as significant")
+        return True
+    except Exception as e:
+        logger.error(f"Error adding significant label to messages: {e}")
         return False
