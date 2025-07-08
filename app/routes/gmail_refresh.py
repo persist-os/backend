@@ -64,29 +64,32 @@ async def refresh_gmail_batch(request: Request):
         # 4.5. Filter out already processed messages
         unprocessed_messages = await filter_unprocessed_messages(service, all_messages)
         logger.info(f"Filtered {len(all_messages)} messages -> {len(unprocessed_messages)} unprocessed")
-        
+
+        # Build a set of IDs for unprocessed messages
+        unprocessed_message_ids = set(msg["id"] for msg in unprocessed_messages)
+
         # 5. Fetch persona for this user
         user_info = await get_user_info(user_id)
         persona = user_info.get("persona") if user_info else None
-        
+
         # 6. Use Gemini AI filter utility to get relevant message IDs (persona-aware)
         relevant_message_ids = await filter_relevant_gmail_messages_with_gemini(unprocessed_messages, persona=persona)
-        # 7. Filter threads/messages to only include relevant ones
+
+        # 7. For any thread that contains a relevant new message, include the entire thread for storage
         filtered_threads = []
         filtered_messages = []
         for thread in threads:
-            relevant_msgs = [m for m in thread.get("messages", []) if m["id"] in relevant_message_ids]
-            if relevant_msgs:
-                # Only keep relevant messages in the thread
-                thread_copy = dict(thread)
-                thread_copy["messages"] = relevant_msgs
-                filtered_threads.append(thread_copy)
-                filtered_messages.extend(relevant_msgs)
-        
-        # 8. Store only relevant messages/threads
+            thread_message_ids = set(m["id"] for m in thread.get("messages", []))
+            # If any message in this thread is both unprocessed and relevant, include the whole thread
+            if thread_message_ids & set(relevant_message_ids):
+                filtered_threads.append(thread)
+                # Only add relevant messages from this thread
+                filtered_messages.extend([m for m in thread.get("messages", []) if m["id"] in relevant_message_ids])
+
+        # 8. Store all relevant messages and full threads for preservation
         result = await store_all_gmail_data(user_id, account, filtered_messages, filtered_threads)
-        
-        # 9. Mark processed messages with Gmail label
+
+        # 9. Mark only the new (unprocessed) messages as processed
         all_processed_ids = [msg["id"] for msg in unprocessed_messages]
         if all_processed_ids:
             await mark_messages_as_processed(service, all_processed_ids)
