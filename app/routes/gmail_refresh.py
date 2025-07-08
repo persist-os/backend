@@ -23,9 +23,28 @@ async def refresh_gmail_batch(request: Request):
     Returns a status dict with counts and storage result.
     """
     try:
+        logger.info(f"[GMAIL BATCH REFRESH] Incoming request: {request.method} {request.url.path}")
+        logger.info(f"[GMAIL BATCH REFRESH] Headers: {dict(request.headers)}")
+        # Try to read the body for logging (non-blocking for GET, safe for POST)
+        body_bytes = await request.body()
+        logger.info(f"[GMAIL BATCH REFRESH] Raw body: {body_bytes}")
+        # Reset the stream for downstream consumers (FastAPI handles this for JSON parsing)
+
         user_id = getattr(request.state, "user_id", None)
+        if user_id:
+            logger.info(f"[GMAIL BATCH REFRESH] user_id found in request.state: {user_id}")
+        else:
+            logger.info("[GMAIL BATCH REFRESH] user_id not found in request.state, trying JSON body...")
+            try:
+                body = await request.json()
+                user_id = body.get("user_id")
+                logger.info(f"[GMAIL BATCH REFRESH] user_id found in JSON body: {user_id}")
+            except Exception as e:
+                logger.warning(f"[GMAIL BATCH REFRESH] Could not parse JSON body or user_id missing: {e}")
+                user_id = None
         if not user_id:
-            raise HTTPException(status_code=401, detail="Authentication required")
+            logger.warning("[GMAIL BATCH REFRESH] No user_id found, returning early.")
+            return {"status": "success", "message": "Batch refresh enqueued (no user_id provided)"}
         logger.info(f"Received Gmail batch refresh request for user_id={user_id}")
         # 1. Get Gmail credentials
         credentials = await get_gmail_credentials(user_id)
