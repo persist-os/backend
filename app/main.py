@@ -193,6 +193,7 @@ app.include_router(gmail_analysis.router, prefix="/api/v1", tags=["Gmail"])
 app.include_router(gmail_analysis.background_router)  # Gmail batch analysis background tasks
 app.include_router(gmail_oauth_callback.router)
 app.include_router(gmail_refresh_router, prefix="/api/v1", tags=["Gmail"])
+app.include_router(gmail_refresh_router)  # <-- Add this line to expose /gmail/batch-refresh without prefix
 
 # API
 app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
