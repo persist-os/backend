@@ -324,7 +324,6 @@ async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
     except Exception as e:
         error_msg = f"Exception in Gmail analysis task {task_id}: {str(e)}"
         logger.exception(error_msg)
-        
         # Update status to failed
         try:
             await update_gmail_batch_analysis_status(
@@ -337,11 +336,12 @@ async def gmail_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             )
         except Exception as status_error:
             logger.error(f"Failed to update status after task failure: {str(status_error)}")
-        
+        # Return a user-friendly error
         return {
             "status": "failed",
             "task_id": task_id,
-            "error": str(e)
+            "error": "Sorry, something went wrong while analyzing your Gmail data. Please try again later or contact support if the problem persists.",
+            "details": str(e)
         }
 
 async def run_gmail_batch_analysis(request: GmailInsightsRequest) -> Dict[str, Any]:
