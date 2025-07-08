@@ -567,9 +567,9 @@ async def analyze_gmail_data(user_id: str, email: str, threads: list, max_thread
         response = output
         # Robust normalization: always return a list of dicts
         if isinstance(response, list):
-            return [insight.dict() if hasattr(insight, 'dict') else dict(insight) for insight in response]
+            insights = [insight.dict() if hasattr(insight, 'dict') else dict(insight) for insight in response]
         elif hasattr(response, 'dict'):
-            return [response.dict()]
+            insights = [response.dict()]
         elif hasattr(response, 'content'):
             # Try to parse .content as JSON or dict/list
             import json
@@ -578,33 +578,92 @@ async def analyze_gmail_data(user_id: str, email: str, threads: list, max_thread
                 if isinstance(content, (list, dict)):
                     # If it's a list, wrap dicts if needed
                     if isinstance(content, list):
-                        return [item.dict() if hasattr(item, 'dict') else dict(item) for item in content]
+                        insights = [item.dict() if hasattr(item, 'dict') else dict(item) for item in content]
                     else:
-                        return [content] if isinstance(content, dict) else [dict(content)]
-                # Try to parse as JSON string
-                parsed = json.loads(content)
-                if isinstance(parsed, list):
-                    return [item if isinstance(item, dict) else dict(item) for item in parsed]
-                elif isinstance(parsed, dict):
-                    return [parsed]
+                        insights = [content] if isinstance(content, dict) else [dict(content)]
+                else:
+                    # Try to parse as JSON string
+                    parsed = json.loads(content)
+                    if isinstance(parsed, list):
+                        insights = [item if isinstance(item, dict) else dict(item) for item in parsed]
+                    elif isinstance(parsed, dict):
+                        insights = [parsed]
+                    else:
+                        insights = [{"raw_content": str(response.content)}]
             except Exception:
-                return [{"raw_content": str(response.content)}]
+                insights = [{"raw_content": str(response.content)}]
         elif isinstance(response, dict):
-            return [response]
+            insights = [response]
         elif isinstance(response, str):
             # Try to parse as JSON
             import json
             try:
                 parsed = json.loads(response)
                 if isinstance(parsed, list):
-                    return [item if isinstance(item, dict) else dict(item) for item in parsed]
+                    insights = [item if isinstance(item, dict) else dict(item) for item in parsed]
                 elif isinstance(parsed, dict):
-                    return [parsed]
+                    insights = [parsed]
+                else:
+                    insights = [{"raw_response": response}]
             except Exception:
-                return [{"raw_response": response}]
+                insights = [{"raw_response": response}]
         else:
             # Fallback: wrap in a list as a dict
-            return [{"raw_response": str(response)}]
+            insights = [{"raw_response": str(response)}]
+
+        # --- PATCH: Enrich relatedItems with subject/date from threads ---
+        # Build lookup tables for threadId/messageId to subject/date
+        thread_lookup = {}
+        message_lookup = {}
+        for thread in limited_threads:
+            # Thread-level
+            thread_id = thread.get('id') or thread.get('threadId')
+            thread_subject = None
+            thread_date = None
+            # Try to get subject/date from thread-level or first message
+            if 'data' in thread:
+                data = thread['data']
+                if isinstance(data, dict):
+                    thread_subject = data.get('subject')
+                    thread_date = data.get('date')
+                    # If not present, try first message
+                    messages = data.get('messages')
+                    if isinstance(messages, list) and messages:
+                        first_msg = messages[0]
+                        if not thread_subject:
+                            thread_subject = first_msg.get('subject')
+                        if not thread_date:
+                            thread_date = first_msg.get('date')
+                        # Build message lookup
+                        for msg in messages:
+                            msg_id = msg.get('id') or msg.get('messageId')
+                            if msg_id:
+                                message_lookup[msg_id] = {
+                                    'subject': msg.get('subject'),
+                                    'date': msg.get('date')
+                                }
+            if thread_id:
+                thread_lookup[thread_id] = {
+                    'subject': thread_subject,
+                    'date': thread_date
+                }
+
+        # Patch each insight's relatedItems
+        for insight in insights:
+            if 'relatedItems' in insight and isinstance(insight['relatedItems'], list):
+                for item in insight['relatedItems']:
+                    # Try threadId first
+                    thread_id = item.get('threadId') or item.get('thread_id')
+                    message_id = item.get('messageId') or item.get('message_id')
+                    if thread_id and thread_id in thread_lookup:
+                        item['subject'] = thread_lookup[thread_id]['subject']
+                        item['date'] = thread_lookup[thread_id]['date']
+                    elif message_id and message_id in message_lookup:
+                        item['subject'] = message_lookup[message_id]['subject']
+                        item['date'] = message_lookup[message_id]['date']
+        # --- END PATCH ---
+
+        return insights
 
     except Exception as e:
         logger.error(f"❌ Error in Gmail strategic analysis for user {user_id}: {str(e)}")
