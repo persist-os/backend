@@ -216,6 +216,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/gmail/full-profile-collect",
             "/gmail/batch-refresh",     # Background task endpoint
             "/gmail/oauth/callback",
+            "/gmail/batch-analyze-task",  # Gmail batch analysis background endpoint
             "/api/v1/subscription",
             "/subscription",
             "/api/v1/subscription/webhook",
