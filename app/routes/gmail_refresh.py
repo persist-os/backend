@@ -3,7 +3,7 @@ from fastapi.responses import JSONResponse
 import logging
 from app.gmail_toolkit.fetch_threads import fetch_threads
 from app.gmail_toolkit.credentials import get_gmail_credentials
-from app.gmail_toolkit.gmail_labeling import filter_unprocessed_messages, mark_messages_as_processed
+from app.gmail_toolkit.gmail_labeling import filter_unprocessed_messages, mark_messages_as_processed, ensure_significant_label_exists, add_significant_label_to_messages
 from app.convex_toolkit.api.gmail_profile import store_all_gmail_data
 from googleapiclient.discovery import build
 from app.utility.gmail_ai_filter import filter_relevant_gmail_messages_with_gemini
@@ -94,6 +94,13 @@ async def refresh_gmail_batch(request: Request):
         if all_processed_ids:
             await mark_messages_as_processed(service, all_processed_ids)
             logger.info(f"Marked {len(all_processed_ids)} messages as processed")
+
+        # Add HeyContent-Significant label to all relevant messages
+        if relevant_message_ids:
+            significant_label_id = await ensure_significant_label_exists(service)
+            await add_significant_label_to_messages(service, list(relevant_message_ids), significant_label_id)
+            logger.info(f"Added HeyContent-Significant label to {len(relevant_message_ids)} relevant messages")
+
         return {
             "status": "success",
             "threads_fetched": len(threads),
