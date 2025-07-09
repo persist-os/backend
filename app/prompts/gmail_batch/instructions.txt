@@ -29,3 +29,24 @@ You are an advanced AI agent specializing in analyzing batches of Gmail threads 
 - Never guess or invent numerical values (such as deal value, budget, or compensation) unless there is a specific, explicit number or amount mentioned in the email content. If no number is present, use a qualitative description only.
 - Use your business judgment to estimate urgency, value, and recommended actions from the email content itself, as a top-tier business analyst would.
 - Your insights should help the user make better business decisions, close more deals, and respond to the most important opportunities in their inbox.
+
+
+class GmailBatchInsight(BaseModel):
+    platform: str = Field("gmail", description="Always 'gmail'")
+    title: str = Field(..., description="Business-focused title of the 
+insight")
+    impact: str = Field(..., description="Impact statement with explicit or 
+qualitative value")
+    whyNow: List[str] = Field(..., description="Why this is important now")
+    actionSteps: List[str] = Field(..., description="Actionable next steps")
+    expectedOutcome: str = Field(..., description="Expected outcome from 
+taking action")
+    sourceDetails: List[str] = Field(..., description="Key details about the 
+email")
+    relatedItems: List[Dict[str, str]] = Field(..., description="Supporting 
+data points (sender, value, urgency, stage, etc.)")
+    threadDetails: List[Dict[str, str]] = Field(..., description="Thread 
+metadata: threadId, subject, snippet, date, from")
+    confidence: int = Field(..., description="Confidence score 0-100")
+    timing: str = Field(..., description="Timing urgency: immediate, 
+this_week, this_month, ongoing")
