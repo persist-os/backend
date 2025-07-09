@@ -28,6 +28,7 @@ class GmailBatchInsight(BaseModel):
     confidence: int = Field(..., description="Confidence score 0-100")
     timing: str = Field(..., description="Timing urgency: immediate, this_week, this_month, ongoing")
 
+
 def create_gmail_batch_agent(prompts: Dict[str, str], context: Dict[str, Any]):
     client = get_gemini_flash_client()
     model = Gemini(
@@ -46,7 +47,7 @@ def create_gmail_batch_agent(prompts: Dict[str, str], context: Dict[str, Any]):
         ),
         description=prompts['description'],
         context=context,
-        response_model=List[GmailBatchInsight],
+        response_model=list,  # Use plain list for a flat array of insights
         parse_response=True,
         debug_mode=True
     ) 
