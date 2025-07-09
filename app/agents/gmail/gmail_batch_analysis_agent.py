@@ -40,10 +40,13 @@ def create_gmail_batch_agent(prompts: Dict[str, str], context: Dict[str, Any]):
     return Agent(
         name="Gmail Batch Analysis Agent",
         model=model,
-        instructions=prompts['instructions'],
+        instructions=(
+            prompts['instructions'] +
+            "\n\nFor each email thread provided, generate a separate GmailBatchInsight object (unless the thread is truly irrelevant). Your output MUST be a JSON array of insights, with one insight per relevant email thread. If no threads are relevant, return a single fallback insight as described above."
+        ),
         description=prompts['description'],
         context=context,
-        response_model=GmailBatchInsight,
+        response_model=List[GmailBatchInsight],
         parse_response=True,
         debug_mode=True
     ) 
