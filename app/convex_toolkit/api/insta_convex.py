@@ -11,7 +11,9 @@ logger = logging.getLogger(__name__)
 async def store_unified_instagram_posts(
     user_id: str,
     instagram_account_id: str,
-    posts: List[Dict[str, Any]]
+    posts: List[Dict[str, Any]],
+    use_queue: bool = False,
+    move_to_main: bool = True
 ) -> Dict[str, Any]:
     """
     Store unified Instagram posts with embedded insights and comments in one call.
@@ -21,6 +23,7 @@ async def store_unified_instagram_posts(
         user_id: Convex user ID
         instagram_account_id: Instagram account ID
         posts: List of unified post dictionaries with insights and comments
+        use_queue: If True, uses the queue system (for initial fetches). If False, stores directly to main table.
         
     Returns:
         Response from Convex
@@ -38,7 +41,9 @@ async def store_unified_instagram_posts(
             args={
                 "userId": user_id,
                 "instagramAccountId": instagram_account_id,
-                "posts": posts
+                "posts": posts,
+                "useQueue": use_queue,
+                "moveToMain": move_to_main
             }
         )
         
@@ -63,7 +68,7 @@ async def delete_instagram_data(user_id: str) -> Dict[str, Any]:
         return {"error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
     
     try:
-        response = await call_convex_api(f"instagram/{user_id}/delete", method="POST", args=None)
+        response = await call_convex_api(f"instagram/{user_id}/delete", method="POST", args={})
         if response.get("success"):
             return response.get("data", {})
         logger.error("Error from Convex: %s", response.get("message"))
@@ -128,7 +133,7 @@ async def get_instagram_tokens(user_id: str) -> Dict[str, Any]:
         return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     try:
-        response = await call_convex_api(f"api/users/{user_id}/instagram/tokens", method="GET", args=None)
+        response = await call_convex_api(f"api/users/{user_id}/instagram/tokens", method="GET", args={})
         if response.get("success"):
             tokens = response.get("data", {}).get("tokens", {})
             if not tokens:
@@ -156,7 +161,7 @@ async def get_instagram_account(user_id: str) -> Dict[str, Any]:
 
     try:
         # Call the Convex query to get Instagram account
-        response = await call_convex_api(f"api/users/{user_id}/instagram/account", method="GET", args=None)
+        response = await call_convex_api(f"api/users/{user_id}/instagram/account", method="GET", args={})
         logger.info(f"[insta_convex.py] Convex response received for user {user_id}")
         
         if response.get("success"):
@@ -229,11 +234,11 @@ async def store_instagram_profile_data(
     user_id: str,
     instagram_id: str,
     profile_data: dict,
-    username: str = None,
-    token_data: dict = None,
-    profile_insights: dict = None,
-    created_at: int = None,
-    updated_at: int = None,
+    username: Optional[str] = None,
+    token_data: Optional[dict] = None,
+    profile_insights: Optional[dict] = None,
+    created_at: Optional[int] = None,
+    updated_at: Optional[int] = None,
 ) -> dict:
     """
     Store Instagram profile data in Convex database (consolidated API).
@@ -401,7 +406,7 @@ async def get_all_instagram_posts(user_id: str) -> Dict[str, Any]:
         return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     try:
-        response = await call_convex_api(f"api/users/{user_id}/instagram/posts/all", method="GET", args=None)
+        response = await call_convex_api(f"api/users/{user_id}/instagram/posts/all", method="GET", args={})
         if response.get("success"):
             return {"success": True, "data": response.get("data", [])}
         logger.error("Error from Convex: %s", response.get("message"))
@@ -426,7 +431,7 @@ async def get_instagram_post(user_id: str, post_id: str) -> Dict[str, Any]:
         return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     try:
-        response = await call_convex_api(f"api/users/{user_id}/instagram/post/{post_id}", method="GET", args=None)
+        response = await call_convex_api(f"api/users/{user_id}/instagram/post/{post_id}", method="GET", args={})
         # Debug: Log the raw HTTP response from Convex
         import json as _json
         import logging as _logging
@@ -594,7 +599,7 @@ async def get_instagram_batch_analysis(
         response = await call_convex_api(
             f"/api/instagram/batch_analysis?userId={user_id}&instagramAccountId={instagram_account_id}",
             method="GET",
-            args=None
+            args={}
         )
         
         if response.get("success"):
@@ -649,7 +654,7 @@ async def update_instagram_batch_analysis_status(
     if completed_at is not None:
         status_data["completed_at"] = completed_at
     if progress is not None:
-        status_data["progress"] = progress
+        status_data["progress"] = str(progress)
     if error is not None:
         status_data["error"] = error
 
@@ -889,7 +894,7 @@ async def get_webhook_engagement_summary(
             "instagramAccountId": instagram_account_id
         }
         if days:
-            payload["days"] = days
+            payload["days"] = str(days)
         
         response = await client.post(
             f"{CONVEX_HTTP_URL}/getWebhookEngagementSummary",
@@ -919,7 +924,7 @@ async def get_instagram_accounts(user_id: str) -> Dict[str, Any]:
         return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     try:
-        response = await call_convex_api(f"api/users/{user_id}/instagram/accounts", method="GET", args=None)
+        response = await call_convex_api(f"api/users/{user_id}/instagram/accounts", method="GET", args={})
         if response.get("success"):
             accounts = response.get("data", {}).get("accounts", [])
             if not accounts:
@@ -970,6 +975,102 @@ async def get_instagram_posts_by_user_id(
     finally:
         if should_close:
             await client.aclose()
+
+async def update_instagram_account_pagination(
+    user_id: str,
+    instagram_account_id: str,
+    next_url: Optional[str],
+    has_more_posts: bool,
+    total_posts_fetched: int
+) -> Dict[str, Any]:
+    """
+    Update Instagram account pagination information in the instagramAccounts table.
+    This function updates the pagination state for lazy loading functionality.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        next_url: Instagram's next URL for pagination (can be None if no more posts)
+        has_more_posts: Boolean indicating if there are more posts to fetch
+        total_posts_fetched: Total number of posts fetched so far
+        
+    Returns:
+        Response indicating success or failure
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    try:
+        # Call the Convex mutation to update account pagination
+        response = await call_convex_api(
+            "api/instagram/pagination/update",
+            method="POST",
+            args={
+                "userId": user_id,
+                "instagramAccountId": instagram_account_id,
+                "nextUrl": next_url,
+                "hasMorePosts": has_more_posts,
+                "totalPostsFetched": total_posts_fetched,
+            }
+        )
+        
+        if response.get("success"):
+            logger.info(f"Successfully updated pagination for user {user_id}, account {instagram_account_id}")
+            return {"success": True, "data": response.get("data", {})}
+        else:
+            error_msg = response.get("message", "Unknown error from Convex")
+            logger.error(f"Failed to update pagination: {error_msg}")
+            return {"success": False, "error": {"message": error_msg, "user_id": user_id}}
+            
+    except Exception as e:
+        logger.error(f"Error updating Instagram account pagination for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
+
+async def get_instagram_queue_status(
+    user_id: str,
+    instagram_account_id: str
+) -> Dict[str, Any]:
+    """
+    Get Instagram queue status (number of posts in queue) from Convex.
+    This function wraps the Convex query with proper error handling and logging.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        
+    Returns:
+        Response containing queue status with queueCount
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    try:
+        logger.info(f"[get_instagram_queue_status] Fetching queue status for user {user_id}, account {instagram_account_id}")
+        
+        # Call the Convex query to get queue status
+        response = await call_convex_api(
+            "api/instagram/queue/status",
+            method="POST",
+            args={
+                "userId": user_id,
+                "instagramAccountId": instagram_account_id
+            }
+        )
+        
+        if response.get("success"):
+            convex_data = response.get("data", {})
+            queue_count = convex_data.get("queueCount", 0)
+            logger.info(f"[get_instagram_queue_status] Successfully fetched queue status: {queue_count} posts in queue")
+            return {"success": True, "data": {"queueCount": queue_count}}
+        else:
+            error_msg = response.get("message", "Unknown error from Convex")
+            logger.error(f"[get_instagram_queue_status] Failed to fetch queue status: {error_msg}")
+            return {"success": False, "error": {"message": error_msg, "user_id": user_id}}
+            
+    except Exception as e:
+        logger.error(f"[get_instagram_queue_status] Exception while fetching queue status for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
 
 async def append_comment_to_instagram_post(
     media_id: str,
