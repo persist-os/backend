@@ -20,7 +20,7 @@ async def fetch_ig_data(endpoint: str, params: Dict[str, Any], access_token: str
         The JSON response from the API as a dictionary.
     """
     if not access_token:
-        raise RuntimeError("Access token must be provided to fetch_ig_data!")
+        raise RuntimeError("We need your Instagram access token to fetch your amazing content! Let's reconnect your account and get you back to creating.")
     params["access_token"] = access_token
     
     # Log the request (without the access token for security)
@@ -46,7 +46,7 @@ async def fetch_ig_data(endpoint: str, params: Dict[str, Any], access_token: str
                 
                 # Raise an exception with detailed error information
                 raise httpx.HTTPStatusError(
-                    message=error_msg,
+                    message="Your Instagram data is taking a moment to load. Thanks for your patience—great content is worth waiting for!",
                     request=response.request,
                     response=response
                 )
@@ -61,4 +61,4 @@ async def fetch_ig_data(endpoint: str, params: Dict[str, Any], access_token: str
     except Exception as e:
         # Log and re-raise other exceptions
         logger.error(f"Error in Instagram API request to {endpoint}: {str(e)}")
-        raise e
+        raise RuntimeError("Your Instagram data is taking a moment to load. Thanks for your patience—great content is worth waiting for!")

@@ -53,7 +53,7 @@ async def unified_media_fetch(
         if not media_response or not isinstance(media_response, dict):
             return {
                 "success": False,
-                "error": "Failed to fetch media: Invalid response format"
+                "error": "Your Instagram data is taking a moment to load. Thanks for your patience—great content is worth waiting for!"
             }
         
         posts_data = media_response.get("data", [])
@@ -65,7 +65,7 @@ async def unified_media_fetch(
         if not posts_data:
             return {
                 "success": True,
-                "message": "No posts found",
+                "message": "No Instagram posts found yet—but that just means you're ahead of the curve! Keep creating amazing content and we'll be here when you're ready to analyze it.",
                 "processed": 0
             }
         
