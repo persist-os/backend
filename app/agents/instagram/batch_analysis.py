@@ -78,4 +78,31 @@ def parse_agent_response(agent_result: Any, analyses_count: int) -> BatchAnalysi
         return BatchAnalysisResponse(insights=insights_list)
     
     # Final fallback
-    return BatchAnalysisResponse(insights=[create_fallback_insight(analyses_count)]) 
+    return BatchAnalysisResponse(insights=[create_fallback_insight(analyses_count)])
+
+
+def format_insights_for_display(insights: BatchAnalysisResponse) -> List[Dict[str, Any]]:
+    """
+    Format insights for display as a direct array (frontend standard format).
+    
+    Args:
+        insights: BatchAnalysisResponse containing the insights
+        
+    Returns:
+        List of insights ready for UI display (direct array format)
+    """
+    return [
+        {
+            "platform": insight.platform,
+            "title": insight.title,
+            "impact": insight.impact,
+            "highlightColor": insight.highlightColor,
+            "whyNow": insight.whyNow,
+            "actionSteps": insight.actionSteps,
+            "expectedOutcome": insight.expectedOutcome,
+            "outcomeColor": insight.outcomeColor,
+            "sourceDetails": insight.sourceDetails,
+            "relatedItems": [{"label": item.label, "value": item.value} for item in insight.relatedItems]
+        }
+        for insight in insights.insights
+    ] 

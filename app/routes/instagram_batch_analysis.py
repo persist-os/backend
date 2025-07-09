@@ -70,7 +70,7 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
         posts_data = posts_response.get("data", [])
         if not posts_data:
             logger.warning("No Instagram posts found in database")
-            return {"status": "error", "error": "No Instagram posts found. Please refresh your posts first."}
+            return {"status": "error", "error": "We didn't spot any Instagram posts yet. No worries—this just means you're ahead of the curve! Keep creating amazing content and we'll be here when you're ready for insights! ✨"}
         
         # Handle case where posts_data might be wrapped in additional structure
         if isinstance(posts_data, dict) and "data" in posts_data:
@@ -78,12 +78,12 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
         elif isinstance(posts_data, dict) and not isinstance(posts_data, list):
             logger.error(f"posts_data is a dict but not the expected format: {list(posts_data.keys())}")
             # If it's a dict with other keys, it might be an error response or unexpected format
-            return {"status": "error", "error": f"Invalid posts data structure - got dict with keys: {list(posts_data.keys())}"}
+            return {"status": "error", "error": "Oops! Our Instagram data got a little mixed up. No biggie—our small but mighty dev team is on it! Thanks for your patience! 🚀"}
         
         # Ensure posts_data is a list to avoid slice errors
         if not isinstance(posts_data, list):
             logger.error(f"posts_data is still not a list after processing: {type(posts_data)}")
-            return {"status": "error", "error": f"Invalid posts data structure - expected list, got {type(posts_data)}"}
+            return {"status": "error", "error": "Our Instagram data is taking a creative detour! Thanks for your patience while we get everything back on track! ✨"}
         
         logger.info(f"Found {len(posts_data)} total posts in database")
         
@@ -103,7 +103,7 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
             posts_to_process = list(posts_data[:actual_max_posts])
         except (TypeError, ValueError) as e:
             logger.error(f"Failed to slice posts_data: {str(e)}")
-            return {"status": "error", "error": f"Failed to process posts data: {str(e)}"}
+            return {"status": "error", "error": "Your Instagram posts are being a bit shy today! No worries—we'll get them sorted out and ready for analysis! 🎨"}
         
         logger.info(f"Processing {len(posts_to_process)} posts (requested max: {requested_max}, available: {len(posts_data)})")
         
@@ -195,7 +195,7 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
                     continue
         if not analyses_list:
             logger.error("No posts could be analyzed (analyses_list is empty)")
-            return {"status": "error", "error": "No posts could be analyzed"}
+            return {"status": "error", "error": "Your Instagram content is being a bit mysterious today! No worries—sometimes our AI needs a moment to work its magic. Keep creating amazing content! ✨"}
         
         logger.info(f"Prepared {len(analyses_list)} analyses (existing: {existing_count}, created: {created_count}, skipped: {skipped_count})")
         
@@ -212,7 +212,7 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
             
             if not batch_insights:
                 logger.error("Batch analysis agent returned no insights")
-                return {"status": "error", "error": "Failed to generate batch insights"}
+                return {"status": "error", "error": "Our AI is taking a creative coffee break! ☕ Sometimes great insights need a moment to brew. Thanks for your patience—your insights will be worth the wait! ✨"}
             
             # Debug logging for the response
             logger.info(f"Batch analysis agent returned type: {type(batch_insights)}")
@@ -251,11 +251,11 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
             
             # Provide more specific error messages based on the exception type
             if "validation" in str(e).lower() or "pydantic" in str(e).lower():
-                error_msg = f"Data validation error in batch analysis: {str(e)}"
+                error_msg = "Your Instagram data is being a bit creative with its format! No worries—our team is on it and we'll get everything sorted out! 🎨"
             elif "agent" in str(e).lower():
-                error_msg = f"AI agent error: {str(e)}"
+                error_msg = "Our AI is having a moment of creative inspiration! Sometimes the best insights need a little extra time to develop. Thanks for your patience! ✨"
             else:
-                error_msg = f"Batch analysis failed: {str(e)}"
+                error_msg = "Your Instagram insights are brewing! ☕ Sometimes our AI needs a moment to work its magic. Keep creating amazing content—your insights will be worth the wait! 🚀"
                 
             return {"status": "error", "error": error_msg}
         
@@ -307,7 +307,7 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
         import traceback
         logger.error(f"Full traceback: {traceback.format_exc()}")
         logger.error(f"Error in batch analysis: {str(e)}")
-        return {"status": "error", "error": str(e)}
+        return {"status": "error", "error": "Your Instagram insights are brewing! ☕ Sometimes our AI needs a moment to work its magic. Keep creating amazing content—your insights will be worth the wait! 🚀"}
 
 @router.post("/batch-analyze", response_model=Dict[str, Any])
 async def batch_analyze_instagram_posts(request: BatchAnalysisRequest, request_obj: Request):
@@ -338,7 +338,7 @@ async def batch_analyze_instagram_posts(request: BatchAnalysisRequest, request_o
             logger.error(f"Failed to enqueue: {enqueue_result.get('error')}")
             return JSONResponse(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"status": "error", "error": f"Failed to enqueue: {enqueue_result.get('error')}"}
+                content={"status": "error", "error": "Your Instagram analysis is taking a creative detour! No worries—our team is on it and we'll get everything sorted out! 🚀"}
             )
         
         task_id = enqueue_result["task_id"]
@@ -372,7 +372,7 @@ async def batch_analyze_instagram_posts(request: BatchAnalysisRequest, request_o
         logger.error(f"Error enqueueing batch analysis: {str(e)}")
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"status": "error", "error": str(e)}
+            content={"status": "error", "error": "Oops! Even the best creators hit a snag sometimes. Thanks for being awesome and sticking with us. Your insights will be worth the wait! ✨"}
         )
 
 
@@ -468,7 +468,7 @@ async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             logger.warning(f"WARNING - Failed to update status to 'failed': {str(status_update_error)}")
             pass
         logger.info(f"=== BACKGROUND TASK FAILED WITH EXCEPTION ===")
-        return {"status": "failed", "task_id": task_id, "error": str(e)}
+        return {"status": "failed", "task_id": task_id, "error": "Your Instagram insights are brewing! ☕ Sometimes our AI needs a moment to work its magic. Keep creating amazing content—your insights will be worth the wait! 🚀"}
 
 @router.post("/reset-stuck-status")
 async def reset_stuck_instagram_status(
@@ -486,8 +486,8 @@ async def reset_stuck_instagram_status(
             completed_at=datetime.utcnow().isoformat(),
             error="Status reset due to stuck processing state"
         )
-        return {"status": "success", "message": "Instagram batch analysis status has been reset"}
+        return {"status": "success", "message": "Your Instagram analysis status has been refreshed! Ready to unlock those amazing insights! ✨"}
     except Exception as e:
         logger.error(f"Error resetting status: {str(e)}")
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+        return JSONResponse(status_code=500, content={"status": "error", "error": "Oops! Even the best creators hit a snag sometimes. Thanks for being awesome and sticking with us! ✨"})
 

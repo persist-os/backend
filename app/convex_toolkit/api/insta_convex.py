@@ -644,7 +644,7 @@ async def update_instagram_batch_analysis_status(
         return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     # Prepare status update data
-    status_data = {
+    status_data: Dict[str, Any] = {
         "status": status,
         "task_id": task_id
     }
@@ -654,7 +654,7 @@ async def update_instagram_batch_analysis_status(
     if completed_at is not None:
         status_data["completed_at"] = completed_at
     if progress is not None:
-        status_data["progress"] = str(progress)
+        status_data["progress"] = float(progress)
     if error is not None:
         status_data["error"] = error
 
