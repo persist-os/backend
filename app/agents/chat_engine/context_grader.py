@@ -7,8 +7,6 @@ Uses LLM to evaluate and filter content for more targeted chat responses.
 
 import json
 import asyncio
-import os
-from datetime import datetime
 from typing import List, Dict, Any
 from app.agents.chat_engine.agent_factory import create_agent
 
@@ -56,57 +54,6 @@ class ContextGrader:
     
     def __init__(self):
         self.relevance_threshold = 0.6
-        self.log_file = "grader_log.txt"
-        
-    def _log_grading_operation(self, query: str, item: Dict[str, Any], result: Dict[str, Any], raw_response: str = ""):
-        """Log grading operation to file"""
-        try:
-            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            
-            log_entry = {
-                "timestamp": timestamp,
-                "query": query,
-                "input_content": {
-                    "title": item.get("title", ""),
-                    "content_type": item.get("contentType", ""),
-                    "content_preview": item.get("content", "")[:200] + "..." if len(item.get("content", "")) > 200 else item.get("content", ""),
-                    "score": item.get("score", 0.0),
-                    "item_id": item.get("_id", "unknown")
-                },
-                "grading_result": result
-            }
-            
-            full_content = item.get("content", "")
-            
-            # Write to log file
-            with open(self.log_file, "a", encoding="utf-8") as f:
-                f.write(f"\n{'='*80}\n")
-                f.write(f"GRADING OPERATION - {timestamp}\n")
-                f.write(f"{'='*80}\n")
-                f.write(f"Query: {query}\n")
-                f.write(f"Content ID: {item.get('_id', 'unknown')}\n")
-                f.write(f"Content Type: {item.get('contentType', '')}\n")
-                f.write(f"Content Title: {item.get('title', '')}\n")
-                f.write(f"Vector Score: {item.get('score', 0.0)}\n")
-                f.write(f"Content Length: {len(full_content)} characters\n")
-                f.write(f"\n--- FULL CONTENT ---\n")
-                f.write(f"{full_content}\n")
-                f.write(f"--- END CONTENT ---\n")
-                if raw_response:
-                    f.write(f"\n--- RAW LLM RESPONSE ---\n")
-                    f.write(f"{raw_response}\n")
-                    f.write(f"--- END RAW RESPONSE ---\n")
-                f.write(f"\nGRADING RESULT:\n")
-                f.write(f"Relevance Score: {result.get('relevance_score', 0.0)}\n")
-                f.write(f"Is Relevant: {result.get('is_relevant', False)}\n")
-                f.write(f"Reason: {result.get('reason', '')}\n")
-                f.write(f"Status: {'✅ RELEVANT' if result.get('is_relevant', False) else '❌ NOT RELEVANT'}\n")
-                f.write(f"{'='*80}\n\n")
-                
-            print(f"[ContextGrader] Logged grading operation to {self.log_file}")
-            
-        except Exception as e:
-            print(f"[ContextGrader] Error logging grading operation: {str(e)}")
         
     def grade_single_item(self, query: str, item: Dict[str, Any]) -> Dict[str, Any]:
         """Grade a single content item for relevance"""
@@ -256,9 +203,6 @@ class ContextGrader:
                     "reason": f"Unexpected parsing error: {str(parsing_error)}"
                 }
             
-            # Log the grading operation with raw response
-            self._log_grading_operation(query, item, result, response_content)
-            
             return result
                     
         except Exception as e:
@@ -270,27 +214,11 @@ class ContextGrader:
                 "reason": f"Grading failed: {str(e)}"
             }
             
-            # Log the failed grading operation
-            self._log_grading_operation(query, item, result, "")
-            
             return result
 
     async def grade_context_relevance(self, query: str, vector_results: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Grade vector search results for relevance to the query"""
         if not vector_results:
-            # Log empty results
-            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            try:
-                with open(self.log_file, "a", encoding="utf-8") as f:
-                    f.write(f"\n{'='*80}\n")
-                    f.write(f"EMPTY GRADING BATCH - {timestamp}\n")
-                    f.write(f"{'='*80}\n")
-                    f.write(f"Query: {query}\n")
-                    f.write(f"Result: No vector search results to grade\n")
-                    f.write(f"{'='*80}\n\n")
-            except Exception as e:
-                print(f"[ContextGrader] Error logging empty results: {str(e)}")
-            
             return {
                 "relevant_context": [],
                 "grading_summary": {
@@ -300,18 +228,7 @@ class ContextGrader:
                 }
             }
         
-        # Log the start of batch grading
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        try:
-            with open(self.log_file, "a", encoding="utf-8") as f:
-                f.write(f"\n{'='*100}\n")
-                f.write(f"BATCH GRADING STARTED - {timestamp}\n")
-                f.write(f"{'='*100}\n")
-                f.write(f"Query: {query}\n")
-                f.write(f"Total items to grade: {len(vector_results)}\n")
-                f.write(f"{'='*100}\n")
-        except Exception as e:
-            print(f"[ContextGrader] Error logging batch start: {str(e)}")
+        print(f"[ContextGrader] Starting batch grading for {len(vector_results)} items")
         
         relevant_items = []
         
@@ -339,20 +256,7 @@ class ContextGrader:
         total_score = sum(g["relevance_score"] for g in grading_results)
         confidence_score = total_score / len(grading_results) if grading_results else 0.0
         
-        # Log the batch summary
-        try:
-            with open(self.log_file, "a", encoding="utf-8") as f:
-                f.write(f"\n{'='*100}\n")
-                f.write(f"BATCH GRADING SUMMARY - {timestamp}\n")
-                f.write(f"{'='*100}\n")
-                f.write(f"Query: {query}\n")
-                f.write(f"Total items processed: {len(vector_results)}\n")
-                f.write(f"Relevant items found: {len(relevant_items)}\n")
-                f.write(f"Overall confidence score: {confidence_score:.2f}\n")
-                f.write(f"Success rate: {len(relevant_items)}/{len(vector_results)} ({len(relevant_items)/len(vector_results)*100:.1f}%)\n")
-                f.write(f"{'='*100}\n\n")
-        except Exception as e:
-            print(f"[ContextGrader] Error logging batch summary: {str(e)}")
+        print(f"[ContextGrader] Batch grading complete: {len(relevant_items)}/{len(vector_results)} items relevant")
         
         return {
             "relevant_context": relevant_items,
