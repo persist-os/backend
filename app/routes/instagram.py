@@ -27,6 +27,7 @@ from app.convex_toolkit.api.insta_convex import (
 import logging
 import asyncio
 import json
+import time
 from fastapi.responses import JSONResponse
 from app.agents.instagram.batch_analysis import analyze_post_batch
 from app.agents.instagram.runner import analyze_post, user_analytics
@@ -38,6 +39,8 @@ from app.instagram_toolkit.webhook_manager import (
     unsubscribe_from_webhooks,
     get_webhook_subscription_status
 )
+from app.config import CONVEX_HTTP_URL
+import httpx
 
 router = APIRouter(
     tags=["Instagram"],
@@ -99,7 +102,7 @@ async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
             logger.error(f"[/instagram/auth-url] Missing userId in request: {request}")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="userId is required"
+                detail="We need your user ID to connect your Instagram account. Thanks for being here—let's get you set up!"
             )
         # Generate Instagram auth URL
         auth_url = create_instagram_auth_url(user_id)
@@ -112,7 +115,7 @@ async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
         logger.exception(f"[/instagram/auth-url] Error generating Instagram auth URL. Request: {request} Exception: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
+            detail="Oops! Something unexpected happened while setting up your Instagram connection. Thanks for your patience—our team is on it! Keep creating amazing content!"
         )
 
 @background_router.post("/instagram/full-profile-collect")
@@ -132,7 +135,7 @@ async def collect_instagram_data(payload: TaskPayload):
         token_result = token_data.get("token_result", {})
 
         if not access_token or not instagram_id:
-            return {"status": "error", "error": "Missing required token data in payload"}
+            return {"status": "error", "error": "We couldn't find your Instagram connection details. No worries—let's reconnect and get you back to creating! Your content journey is worth it."}
 
         # Fetch Instagram profile data (user info and media)
         logger.info(f"Fetching Instagram profile data for user_id={user_id}")
@@ -171,15 +174,15 @@ async def collect_instagram_data(payload: TaskPayload):
             user_id=user_id,
             access_token=access_token,
             instagram_account_id=instagram_id,
-            username=profile_data.get("username"),
-            limit=None,  # Fetch all posts
-            expires_at=expires_at,
+            username=profile_data.get("username") or "",
+            limit=25,  # Fetch initial 25 posts
+            expires_at=expires_at or 0,
             scope=scope
         )
         
         if not unified_result.get('success'):
             logger.error(f"Failed to fetch unified Instagram data: {unified_result.get('error')}")
-            return {"status": "error", "error": f"Failed to fetch unified data: {unified_result.get('error')}"}
+            return {"status": "error", "error": "Your Instagram data is taking a little longer than expected to load. Thanks for your patience—great things take time! Keep creating while we work on this."}
         
         logger.info(f"Successfully completed unified Instagram fetch for user_id={user_id}")
         logger.info(f"Posts processed: {unified_result.get('posts_processed', 0)}")
@@ -212,7 +215,7 @@ async def refresh_instagram_post(
         # Get authenticated user_id from middleware or request
         user_id = getattr(request.state, "user_id", None)
         if not user_id:
-            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
+            return JSONResponse(status_code=401, content={"status": "error", "error": "We need to know it's you to keep your content safe! Please log in again and let's get back to creating amazing things together."})
         
         logger.info(f"Refreshing Instagram post {refresh_request.post_id} for user {user_id}")
         
@@ -222,7 +225,7 @@ async def refresh_instagram_post(
             logger.error(f"Failed to get Instagram tokens for user {user_id}: {tokens_response.get('error')}")
             return JSONResponse(
                 status_code=401,
-                content={"status": "error", "error": "Failed to get Instagram access token"}
+                content={"status": "error", "error": "Your Instagram connection needs a quick refresh! No worries—this happens to the best of us. Let's reconnect and get you back to creating."}
             )
         
         access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
@@ -230,7 +233,7 @@ async def refresh_instagram_post(
             logger.error(f"No access token found for user {user_id}")
             return JSONResponse(
                 status_code=401,
-                content={"status": "error", "error": "No Instagram access token found"}
+                content={"status": "error", "error": "Your Instagram connection got a little lost! Let's reconnect and get you back to sharing your amazing content with the world."}
             )
 
         # Get Instagram account data to extract the account ID
@@ -241,7 +244,7 @@ async def refresh_instagram_post(
             logger.error(f"Failed to get Instagram account for user {user_id}: {account_response.get('error')}")
             return JSONResponse(
                 status_code=400,
-                content={"status": "error", "error": "Failed to get Instagram account data"}
+                content={"status": "error", "error": "We're having trouble finding your Instagram account details. No worries—let's reconnect and get you back to creating amazing content!"}
             )
 
         instagram_account_id = account_response.get("data", {}).get("account", {}).get("instagramAccountId")
@@ -251,7 +254,7 @@ async def refresh_instagram_post(
             logger.error(f"No Instagram account ID found for user {user_id}")
             return JSONResponse(
                 status_code=400,
-                content={"status": "error", "error": "No Instagram account ID found"}
+                content={"status": "error", "error": "We couldn't find your Instagram account ID. Let's reconnect your account and get you back to creating amazing content!"}
             )
 
         # Use the unified approach to fetch post with insights and comments
@@ -269,7 +272,7 @@ async def refresh_instagram_post(
             logger.error(f"Error fetching Instagram post {refresh_request.post_id}: {media_data['error']}")
             return JSONResponse(
                 status_code=500,
-                content={"status": "error", "error": f"Failed to fetch post data: {media_data['error']}"}
+                content={"status": "error", "error": "Your Instagram post is taking a moment to load. Thanks for your patience—great content is worth waiting for!"}
             )
 
         # Create unified post structure
@@ -313,7 +316,7 @@ async def refresh_instagram_post(
             logger.error(f"Failed to store unified Instagram post: {store_result.get('error', {}).get('message')}")
             return JSONResponse(
                 status_code=500,
-                content={"status": "error", "error": f"Failed to store post: {store_result.get('error', {}).get('message')}"}
+                content={"status": "error", "error": "We're having a moment saving your Instagram post. No worries—your content is safe! Try refreshing and let's get back to creating."}
             )
 
         logger.info(f"Successfully refreshed Instagram post {refresh_request.post_id} for user {user_id}")
@@ -325,7 +328,7 @@ async def refresh_instagram_post(
         }
     except Exception as e:
         logger.error(f"Error refreshing Instagram post {refresh_request.post_id}: {str(e)}")
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+        return JSONResponse(status_code=500, content={"status": "error", "error": "Oops! Something unexpected happened while refreshing your Instagram post. Thanks for your patience—our team is on it! Keep creating amazing content."})
 
 @router.post("/refresh-posts-and-analysis")
 async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
@@ -351,7 +354,7 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
         logger.error(f"No Instagram account ID provided for user {user_id}")
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
-            content={"status": "error", "error": "Instagram account ID is required"}
+            content={"status": "error", "error": "We need your Instagram account ID to help you analyze your content. Let's reconnect your account and get you back to creating amazing things!"}
         )
 
     try:
@@ -363,7 +366,7 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
             logger.error(f"Failed to get Instagram tokens for user {user_id}: {tokens_response.get('error')}")
             return JSONResponse(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                content={"status": "error", "error": "Failed to get Instagram tokens"}
+                content={"status": "error", "error": "Your Instagram connection needs a quick refresh! No worries—this happens to the best of us. Let's reconnect and get you back to creating."}
             )
         
         access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
@@ -371,7 +374,7 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
             logger.error(f"No access token found for user {user_id}")
             return JSONResponse(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                content={"status": "error", "error": "No Instagram access token found"}
+                content={"status": "error", "error": "Your Instagram connection got a little lost! Let's reconnect and get you back to sharing your amazing content with the world."}
             )
 
         # Step 1: Fetch fresh media data from Instagram API
@@ -382,7 +385,7 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
             logger.error(f"Error fetching Instagram media: {media_data['error']}")
             return JSONResponse(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"status": "error", "error": f"Failed to fetch Instagram media: {media_data['error']}"}
+                content={"status": "error", "error": "Your Instagram posts are taking a moment to load. Thanks for your patience—great content is worth waiting for!"}
             )
         
         posts = media_data.get("data", [])
@@ -392,32 +395,32 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
             logger.warning(f"No Instagram posts found for user {user_id}")
             return JSONResponse(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                content={"status": "error", "error": "No Instagram posts found"}
+                content={"status": "error", "error": "No Instagram posts found yet—but that just means you're ahead of the curve! Keep creating amazing content and we'll be here when you're ready to analyze it."}
             )
 
-        # Step 2: Use unified media fetch to get posts with insights and comments
-        logger.info(f"Processing {len(posts)} posts with unified media fetch for user {user_id}")
+        # Step 2: Use refresh function to get posts with insights and comments (no queue)
+        logger.info(f"Processing {len(posts)} posts with refresh function for user {user_id}")
         
-        # Import the unified media fetch function
-        from app.instagram_toolkit.unified_media_fetch import unified_media_fetch
+        # Import the refresh function
+        from app.instagram_toolkit.refresh_instagram import refresh_instagram
         
-        # Use the unified media fetch function which handles insights and comments
-        media_result = await unified_media_fetch(
+        # Use the refresh function which handles insights and comments without queue
+        refresh_result = await refresh_instagram(
             user_id=user_id,
             access_token=access_token,
             instagram_account_id=instagram_id,
             limit=len(posts)  # Process all posts
         )
         
-        if not media_result.get('success'):
-            logger.error(f"Failed to fetch unified media data: {media_result.get('error')}")
+        if not refresh_result.get('success'):
+            logger.error(f"Failed to refresh Instagram data: {refresh_result.get('error')}")
             return JSONResponse(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"status": "error", "error": f"Failed to fetch unified media data: {media_result.get('error')}"}
+                content={"status": "error", "error": "Your Instagram data is taking a little longer than expected to load. Thanks for your patience—great things take time! Keep creating while we work on this."}
             )
         
-        processed_count = media_result.get('processed', 0)
-        logger.info(f"Successfully processed {processed_count} posts with unified media fetch for user {user_id}")
+        processed_count = refresh_result.get('processed', 0)
+        logger.info(f"Successfully processed {processed_count} posts with refresh function for user {user_id}")
 
         # Step 3: Process posts data into activity data for analysis
         logger.info(f"Processing {len(posts)} posts into activity data for user {user_id}")
@@ -572,7 +575,7 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
             logger.error(f"Instagram activity analysis failed for user {user_id}")
             return JSONResponse(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"status": "error", "error": "Failed to generate activity analysis"}
+                content={"status": "error", "error": "Your Instagram analysis is taking a moment to process. Thanks for your patience—great insights are worth waiting for! Keep creating while we work on this."}
             )
         
         logger.info(f"Successfully generated activity analysis for user {user_id}")
@@ -595,14 +598,14 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
             "status": "success",
             "data": analysis_result,
             "posts_refreshed": processed_count,
-            "message": f"Successfully refreshed {processed_count} posts with insights and comments using media fetch, and generated fresh analysis"
+            "message": f"Successfully refreshed {processed_count} posts with insights and comments using refresh function, and generated fresh analysis"
         }
 
     except Exception as e:
         logger.exception(f"Error during Instagram posts refresh and analysis: {str(e)}")
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"status": "error", "error": str(e)}
+            content={"status": "error", "error": "Oops! Something unexpected happened while refreshing your Instagram posts. Thanks for your patience—our team is on it! Keep creating amazing content."}
         )
 
 @router.post("/analyze", response_model=Dict[str, Any])
@@ -637,20 +640,23 @@ async def analyze_instagram_post_endpoint(
             logger.error(f"Error analyzing post {request.post_id}: {analysis['error']}")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=analysis['error']
+                detail="Your Instagram post analysis is taking a moment to process. Thanks for your patience—great insights are worth waiting for! Keep creating while we work on this."
             )
         
         # Extract and convert the MediaDataAnalysis model to dictionary
         analysis_model = analysis.get('analysis')
-        if hasattr(analysis_model, 'model_dump'):
-            # Convert Pydantic model to dictionary
-            analysis_data = analysis_model.model_dump()
-        elif hasattr(analysis_model, 'dict'):
-            # Fallback for older Pydantic versions
-            analysis_data = analysis_model.dict()
+        if analysis_model is not None:
+            if hasattr(analysis_model, 'model_dump'):
+                # Convert Pydantic model to dictionary
+                analysis_data = analysis_model.model_dump()
+            elif hasattr(analysis_model, 'dict'):
+                # Fallback for older Pydantic versions
+                analysis_data = analysis_model.dict()
+            else:
+                # If it's already a dict or other type
+                analysis_data = analysis_model if isinstance(analysis_model, dict) else {}
         else:
-            # If it's already a dict or other type
-            analysis_data = analysis_model if isinstance(analysis_model, dict) else {}
+            analysis_data = {}
         
         logger.info(f"DEBUG: Request format: {request.format}")
         
@@ -679,7 +685,7 @@ async def analyze_instagram_post_endpoint(
         logger.exception(f"Unexpected error analyzing Instagram post {request.post_id}: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Internal server error: {str(e)}"
+            detail="Oops! Something unexpected happened while analyzing your Instagram post. Thanks for your patience—our team is on it! Keep creating amazing content."
         )
 
 @router.post("/analytics", response_model=Dict[str, Any])
@@ -703,7 +709,7 @@ async def get_instagram_analytics(request: AnalyticsRequest = Body(...)):
             logger.error(f"Error analyzing user {request.user_id}: {analysis['error']}")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=analysis['error']
+                detail="Your Instagram analytics are taking a moment to process. Thanks for your patience—great insights are worth waiting for! Keep creating while we work on this."
             )
         
         # Extract the analysis data (should already be a dict from user_analytics)
@@ -735,7 +741,7 @@ async def get_instagram_analytics(request: AnalyticsRequest = Body(...)):
         logger.exception(f"Unexpected error analyzing Instagram user {request.user_id}: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Internal server error: {str(e)}"
+            detail="Oops! Something unexpected happened while analyzing your Instagram analytics. Thanks for your patience—our team is on it! Keep creating amazing content."
         )
 
 @router.post("/account-insights", response_model=Dict[str, Any])
@@ -765,13 +771,13 @@ async def get_account_insights(
         if not request.user_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="user_id is required for insights generation"
+                detail="We need your user ID to generate insights for your Instagram content. Thanks for being here—let's get you set up!"
             )
         
         if not request.instagram_account_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="instagram_account_id is required for insights generation. Please connect your Instagram account first."
+                detail="We need your Instagram account connected to generate insights for your amazing content. Let's connect your account and get you back to creating!"
             )
         
         logger.info(f"Generating insights for Instagram account {request.instagram_account_id} (user: {request.user_id})")
@@ -810,7 +816,7 @@ async def get_account_insights(
         logger.exception(f"Unexpected error generating Instagram account insights: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Internal server error: {str(e)}"
+            detail="Oops! Something unexpected happened while generating your Instagram insights. Thanks for your patience—our team is on it! Keep creating amazing content."
         )
 
 @router.post("/webhook/subscribe", response_model=Dict[str, Any])
@@ -829,7 +835,7 @@ async def subscribe_instagram_webhooks(
         # Get authenticated user_id from middleware
         user_id = getattr(request.state, "user_id", None)
         if not user_id:
-            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
+            return JSONResponse(status_code=401, content={"status": "error", "error": "We need to know it's you to keep your content safe! Please log in again and let's get back to creating amazing things together."})
         
         logger.info(f"Subscribing to Instagram webhooks for user {user_id} with fields: {webhook_fields}")
         
@@ -839,7 +845,7 @@ async def subscribe_instagram_webhooks(
             logger.error(f"Failed to get Instagram tokens for user {user_id}")
             return JSONResponse(
                 status_code=401,
-                content={"status": "error", "error": "Failed to get Instagram access token"}
+                content={"status": "error", "error": "Your Instagram connection needs a quick refresh! No worries—this happens to the best of us. Let's reconnect and get you back to creating."}
             )
         
         access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
@@ -886,7 +892,7 @@ async def subscribe_instagram_webhooks(
             
     except Exception as e:
         logger.exception(f"Error subscribing to Instagram webhooks: {str(e)}")
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+        return JSONResponse(status_code=500, content={"status": "error", "error": "Oops! Something unexpected happened while setting up your Instagram webhooks. Thanks for your patience—our team is on it! Keep creating amazing content."})
 
 @router.post("/webhook/unsubscribe", response_model=Dict[str, Any])
 async def unsubscribe_instagram_webhooks(request: Request):
@@ -897,7 +903,7 @@ async def unsubscribe_instagram_webhooks(request: Request):
         # Get authenticated user_id from middleware
         user_id = getattr(request.state, "user_id", None)
         if not user_id:
-            return JSONResponse(status_code=401, content={"status": "error", "error": "Authentication required"})
+            return JSONResponse(status_code=401, content={"status": "error", "error": "We need to know it's you to keep your content safe! Please log in again and let's get back to creating amazing things together."})
         
         logger.info(f"Unsubscribing from Instagram webhooks for user {user_id}")
         
@@ -906,7 +912,7 @@ async def unsubscribe_instagram_webhooks(request: Request):
         if not tokens_response.get("success"):
             return JSONResponse(
                 status_code=401,
-                content={"status": "error", "error": "Failed to get Instagram access token"}
+                content={"status": "error", "error": "Your Instagram connection needs a quick refresh! No worries—this happens to the best of us. Let's reconnect and get you back to creating."}
             )
         
         access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
@@ -951,7 +957,7 @@ async def unsubscribe_instagram_webhooks(request: Request):
             
     except Exception as e:
         logger.exception(f"Error unsubscribing from Instagram webhooks: {str(e)}")
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+        return JSONResponse(status_code=500, content={"status": "error", "error": "Oops! Something unexpected happened while unsubscribing from Instagram webhooks. Thanks for your patience—our team is on it! Keep creating amazing content."})
 
 @router.get("/webhook/status", response_model=Dict[str, Any])
 async def get_instagram_webhook_status(request: Request):
@@ -1005,7 +1011,7 @@ async def get_instagram_webhook_status(request: Request):
             
     except Exception as e:
         logger.exception(f"Error getting Instagram webhook status: {str(e)}")
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+        return JSONResponse(status_code=500, content={"status": "error", "error": "Oops! Something unexpected happened while checking your Instagram webhook status. Thanks for your patience—our team is on it! Keep creating amazing content."})
 
 @router.get("/webhook/engagement-summary", response_model=Dict[str, Any])
 async def get_instagram_webhook_engagement_summary(
@@ -1048,14 +1054,14 @@ async def get_instagram_webhook_engagement_summary(
         else:
             return JSONResponse(
                 status_code=500,
-                content={"success": False, "error": summary_result.get("error", "Failed to get engagement summary")}
+                content={"success": False, "error": "Your Instagram engagement summary is taking a moment to load. Thanks for your patience—great insights are worth waiting for!"}
             )
             
     except Exception as e:
         logger.exception(f"Error getting webhook engagement summary: {e}")
         return JSONResponse(
             status_code=500,
-            content={"success": False, "error": str(e)}
+            content={"success": False, "error": "Oops! Something unexpected happened while getting your Instagram engagement summary. Thanks for your patience—our team is on it! Keep creating amazing content."}
         )
 
 @router.get("/story-insights", response_model=Dict[str, Any])
@@ -1100,14 +1106,14 @@ async def get_instagram_story_insights_endpoint(
         else:
             return JSONResponse(
                 status_code=500,
-                content={"success": False, "error": insights_result.get("error", "Failed to get story insights")}
+                content={"success": False, "error": "Your Instagram story insights are taking a moment to load. Thanks for your patience—great insights are worth waiting for!"}
             )
             
     except Exception as e:
         logger.exception(f"Error getting story insights: {e}")
         return JSONResponse(
             status_code=500,
-            content={"success": False, "error": str(e)}
+            content={"success": False, "error": "Oops! Something unexpected happened while getting your Instagram story insights. Thanks for your patience—our team is on it! Keep creating amazing content."}
         )
 
 @router.get("/posts/recent-comments", response_model=Dict[str, Any])
@@ -1163,12 +1169,305 @@ async def get_posts_with_recent_comments(
         else:
             return JSONResponse(
                 status_code=500,
-                content={"success": False, "error": posts_result.get("error", "Failed to get posts")}
+                content={"success": False, "error": "Your Instagram posts are taking a moment to load. Thanks for your patience—great content is worth waiting for!"}
             )
             
     except Exception as e:
         logger.exception(f"Error getting posts with recent comments: {e}")
         return JSONResponse(
             status_code=500,
-            content={"success": False, "error": str(e)}
+            content={"success": False, "error": "Oops! Something unexpected happened while getting your Instagram posts with recent comments. Thanks for your patience—our team is on it! Keep creating amazing content."}
+        )
+
+@router.post("/fetch-next-page")
+async def fetch_next_instagram_page(request: Request):
+    """
+    Fetch next page of Instagram posts using the next URL for lazy loading.
+    This endpoint is called when user clicks "Load More" in the frontend.
+    """
+    try:
+        body = await request.json()
+        user_id = body.get("userId")
+        instagram_account_id = body.get("instagramAccountId")
+        
+        if not user_id or not instagram_account_id:
+            return JSONResponse(
+                status_code=400,
+                content={"success": False, "error": "We need your user ID and Instagram account to load more posts. Thanks for being here—let's get you set up!"}
+            )
+        
+        # Get pagination info from Convex first
+        async with httpx.AsyncClient() as client:
+            response = await client.get(
+                f"{CONVEX_HTTP_URL}/api/instagram/pagination/{user_id}/{instagram_account_id}"
+            )
+            if response.status_code == 200:
+                response_data = response.json()
+                pagination_data = response_data.get("data")
+            else:
+                pagination_data = None
+        
+        # Always move posts from queue to main, even if no nextUrl
+        # Only fetch new posts if nextUrl is present
+        next_url = pagination_data.get("nextUrl") if pagination_data else None
+        
+        logger.info(f"[fetch_next_instagram_page] Starting fetch for user {user_id}, account {instagram_account_id}")
+        
+        # Get access token for this account
+        logger.info(f"[fetch_next_instagram_page] Getting account data from Convex...")
+        async with httpx.AsyncClient() as client:
+            response = await client.get(
+                f"{CONVEX_HTTP_URL}/api/users/{user_id}/instagram/account"
+            )
+            if response.status_code == 200:
+                response_data = response.json()
+                logger.info(f"[fetch_next_instagram_page] Raw Convex response: {response_data}")
+                # Try both direct and nested 'data' keys
+                account_data = response_data.get("data") or response_data
+                logger.info(f"[fetch_next_instagram_page] Parsed account_data: {account_data}")
+            else:
+                account_data = {}
+                logger.warning(f"[fetch_next_instagram_page] Failed to get account data: {response.status_code}")
+        
+        # Robustly extract access token - handle both direct and nested structures
+        access_token = None
+        if account_data:
+            # Try direct token access
+            if "token" in account_data and "accessToken" in account_data["token"]:
+                access_token = account_data["token"]["accessToken"]
+            # Try nested account.token access
+            elif "account" in account_data and "token" in account_data["account"] and "accessToken" in account_data["account"]["token"]:
+                access_token = account_data["account"]["token"]["accessToken"]
+        if not access_token:
+            logger.error(f"[fetch_next_instagram_page] No access token found in account data: {account_data}")
+            return JSONResponse(
+                status_code=404,
+                content={"success": False, "error": "Your Instagram connection got a little lost! Let's reconnect and get you back to sharing your amazing content with the world."}
+            )
+        logger.info(f"[fetch_next_instagram_page] Access token retrieved successfully")
+        
+        # Step 1: Move posts from queue to main table (ALWAYS do this)
+        logger.info(f"[fetch_next_instagram_page] Moving posts from queue to main table...")
+        
+        # Call the move queue mutation directly
+        async with httpx.AsyncClient() as client:
+            move_response = await client.post(
+                f"{CONVEX_HTTP_URL}/api/instagram/move-queue-to-main",
+                json={
+                    "userId": user_id,
+                    "instagramAccountId": instagram_account_id
+                }
+            )
+            
+            if move_response.status_code == 200:
+                move_data = move_response.json()
+                moved_count = move_data.get("data", {}).get("movedCount", 0)
+                logger.info(f"[fetch_next_instagram_page] Moved {moved_count} posts from queue to main table")
+            else:
+                logger.warning(f"[fetch_next_instagram_page] Failed to move queue posts: {move_response.status_code}")
+                moved_count = 0
+        
+        # Step 2: Fetch new posts only if nextUrl exists
+        posts_data = []
+        paging_info = {}
+        
+        if next_url:
+            logger.info(f"[fetch_next_instagram_page] Fetching next page from Instagram...")
+            from app.instagram_toolkit.fetch_media_data import fetch_instagram_posts_with_next_url
+            
+            response_data = await fetch_instagram_posts_with_next_url(next_url)
+            posts_data = response_data.get("data", [])
+            paging_info = response_data.get("paging", {})
+            
+            logger.info(f"[fetch_next_instagram_page] Fetched {len(posts_data)} posts from next page")
+        else:
+            logger.info(f"[fetch_next_instagram_page] No next URL available, skipping fetch of new posts")
+        
+        # Step 3: Prepare posts for queue (only if we fetched new posts)
+        posts_for_queue = []
+        if posts_data:
+            for post in posts_data:
+                # Determine media type
+                media_type = post.get("media_type", "IMAGE")
+                if media_type == "VIDEO" and "/reel/" in post.get("permalink", ""):
+                    media_type = "REELS"
+                
+                posts_for_queue.append({
+                    "postId": post["id"],
+                    "mediaType": media_type,
+                    "data": post,
+                    "analysis": None,
+                    "analysisMarkdown": None,
+                })
+        
+        from app.convex_toolkit.api.insta_convex import store_unified_instagram_posts
+        
+        # Step 4: Convert new posts to unified format and add to queue (only if we have new posts)
+        unified_posts = []
+        if posts_data:
+            for post in posts_data:
+                # Convert Instagram timestamp to Unix timestamp
+                timestamp = post.get("timestamp")
+                if isinstance(timestamp, str):
+                    # Parse ISO 8601 timestamp to Unix timestamp
+                    from datetime import datetime
+                    try:
+                        dt = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+                        unix_timestamp = int(dt.timestamp() * 1000)  # Convert to milliseconds
+                    except ValueError:
+                        unix_timestamp = int(time.time() * 1000)
+                elif isinstance(timestamp, (int, float)):
+                    unix_timestamp = int(timestamp * 1000) if timestamp < 1e12 else int(timestamp)
+                else:
+                    unix_timestamp = int(time.time() * 1000)
+                
+                # Create unified post structure
+                unified_post = {
+                    "id": post.get("id", ""),
+                    "caption": post.get("caption", ""),
+                    "media_type": post.get("media_type", "IMAGE").upper(),  # Ensure uppercase to match union
+                    "media_url": post.get("media_url", ""),
+                    "permalink": post.get("permalink", ""),
+                    "timestamp": unix_timestamp,  # Use converted Unix timestamp
+                    "username": post.get("username", ""),
+                    "like_count": post.get("like_count"),
+                    "comments_count": post.get("comments_count"),
+                    "thumbnail_url": post.get("thumbnail_url"),
+                    "children": post.get("children", {}).get("data") if post.get("children") else None
+                }
+                unified_posts.append(unified_post)
+            
+            # Add new posts to queue
+            logger.info(f"[fetch_next_instagram_page] Adding {len(unified_posts)} new posts to queue...")
+            store_result = await store_unified_instagram_posts(
+                user_id=user_id,
+                instagram_account_id=instagram_account_id,
+                posts=unified_posts,
+                use_queue=True,  # Add to queue
+                move_to_main=False  # Don't move to main yet
+            )
+        else:
+            store_result = {"success": True, "data": {"processed": 0, "queueIds": []}}
+        
+        # Log the store result to debug
+        logger.info(f"[fetch_next_instagram_page] Store result: {store_result}")
+        if store_result.get("success"):
+            data = store_result.get("data", {})
+            logger.info(f"[fetch_next_instagram_page] Store data: {data}")
+            processed = data.get("processed", 0)
+            queue_ids = data.get("queueIds", [])
+            logger.info(f"[fetch_next_instagram_page] Processed: {processed}, Queue IDs: {len(queue_ids) if queue_ids else 0}")
+        else:
+            logger.error(f"[fetch_next_instagram_page] Failed to store posts: {store_result.get('error')}")
+
+        # --- FIXED LOGIC STARTS HERE ---
+        # Get the actual count of posts in the main table
+        logger.info(f"[fetch_next_instagram_page] Getting actual count of posts in main table...")
+        async with httpx.AsyncClient() as client:
+            main_posts_response = await client.get(
+                f"{CONVEX_HTTP_URL}/api/users/{user_id}/instagram/posts/all"
+            )
+            
+            if main_posts_response.status_code == 200:
+                main_posts_data = main_posts_response.json()
+                main_posts = main_posts_data.get("data", [])
+                actual_main_count = len(main_posts)
+                logger.info(f"[fetch_next_instagram_page] Actual posts in main table: {actual_main_count}")
+            else:
+                logger.warning(f"[fetch_next_instagram_page] Failed to get main posts count: {main_posts_response.status_code}")
+                actual_main_count = 0
+        
+        # Calculate new total: actual main count + newly fetched posts
+        new_total = actual_main_count + len(posts_data)
+        logger.info(f"[fetch_next_instagram_page] New total: {actual_main_count} (main) + {len(posts_data)} (new) = {new_total}")
+
+        # Check if the queue is now empty (after move)
+        # We'll fetch the queue count from Convex using the dedicated function
+        from app.convex_toolkit.api.insta_convex import get_instagram_queue_status
+        
+        # Add retry logic with delay to ensure posts are committed to database
+        queue_count = 0
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                # Add a small delay on retries to allow for database commit
+                if attempt > 0:
+                    await asyncio.sleep(0.5 * attempt)  # Progressive delay: 0.5s, 1s, 1.5s
+                
+                queue_status_result = await get_instagram_queue_status(user_id, instagram_account_id)
+                if queue_status_result.get("success"):
+                    queue_count = queue_status_result.get("data", {}).get("queueCount", 0)
+                    logger.info(f"[fetch_next_instagram_page] Queue status (attempt {attempt + 1}): {queue_count} posts in queue")
+                    
+                    # If we got a non-zero count, we can break early
+                    if queue_count > 0:
+                        break
+                else:
+                    logger.error(f"[fetch_next_instagram_page] Failed to get queue status (attempt {attempt + 1}): {queue_status_result.get('error')}")
+            except Exception as e:
+                logger.error(f"[fetch_next_instagram_page] Exception getting queue status (attempt {attempt + 1}): {str(e)}")
+        
+        if queue_count == 0 and max_retries > 1:
+            logger.warning(f"[fetch_next_instagram_page] Queue count is 0 after {max_retries} attempts - posts may not have been committed yet")
+
+        # Determine if there are more posts:
+        has_next_url = bool(paging_info.get("next"))
+        fetched_posts = len(posts_data) > 0
+
+        # Debug logging for queue and pagination logic
+        logger.info(f"[fetch_next_instagram_page] DEBUG - has_next_url: {has_next_url}")
+        logger.info(f"[fetch_next_instagram_page] DEBUG - fetched_posts: {fetched_posts} (len: {len(posts_data)})")
+        logger.info(f"[fetch_next_instagram_page] DEBUG - queue_count: {queue_count}")
+        logger.info(f"[fetch_next_instagram_page] DEBUG - moved_count: {moved_count}")
+        logger.info(f"[fetch_next_instagram_page] DEBUG - new_total: {new_total}")
+        logger.info(f"[fetch_next_instagram_page] DEBUG - actual_main_count: {actual_main_count}")
+
+        # FIXED LOGIC: Show "Load More" button if there are posts in queue OR if there's a next URL
+        if queue_count > 0 or has_next_url:
+            has_more = True
+            logger.info(f"[fetch_next_instagram_page] Setting has_more=True (queue_count: {queue_count}, has_next_url: {has_next_url})")
+        else:
+            has_more = False
+            logger.info(f"[fetch_next_instagram_page] Setting has_more=False (no posts in queue and no next URL)")
+
+        # Update pagination in instagramAccounts table using the dedicated function
+        from app.convex_toolkit.api.insta_convex import update_instagram_account_pagination
+        pagination_result = await update_instagram_account_pagination(
+            user_id=user_id,
+            instagram_account_id=instagram_account_id,
+            next_url=paging_info.get("next"),
+            has_more_posts=has_more,
+            total_posts_fetched=new_total
+        )
+        if pagination_result.get("success"):
+            logger.info(f"[fetch_next_instagram_page] Successfully updated pagination for user {user_id}")
+            logger.info(f"[fetch_next_instagram_page] Updated pagination - has_more: {has_more}, total_posts_fetched: {new_total}")
+        else:
+            logger.error(f"[fetch_next_instagram_page] Failed to update pagination: {pagination_result.get('error')}")
+            logger.error(f"[fetch_next_instagram_page] Pagination update failed - has_more: {has_more}, total_posts_fetched: {new_total}")
+        # --- FIXED LOGIC ENDS HERE ---
+
+        processed_count = store_result.get("data", {}).get("processed", 0)
+        logger.info(f"[fetch_next_instagram_page] Successfully processed {len(posts_data)} posts")
+        
+        return JSONResponse(
+            content={
+                "success": True,
+                "message": "Next page fetched successfully",
+                "posts_queued": len(posts_data),
+                "posts_moved": moved_count,
+                "has_more": has_more,
+                "total_posts_fetched": new_total
+            }
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"[fetch_next_instagram_page] Exception occurred: {str(e)}")
+        import traceback
+        logger.error(f"[fetch_next_instagram_page] Full traceback: {traceback.format_exc()}")
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "error": "Your Instagram posts are taking a moment to load. Thanks for your patience—great content is worth waiting for!"}
         )

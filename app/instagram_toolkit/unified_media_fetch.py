@@ -53,7 +53,7 @@ async def unified_media_fetch(
         if not media_response or not isinstance(media_response, dict):
             return {
                 "success": False,
-                "error": "Failed to fetch media: Invalid response format"
+                "error": "Your Instagram data is taking a moment to load. Thanks for your patience—great content is worth waiting for!"
             }
         
         posts_data = media_response.get("data", [])
@@ -65,7 +65,7 @@ async def unified_media_fetch(
         if not posts_data:
             return {
                 "success": True,
-                "message": "No posts found",
+                "message": "No Instagram posts found yet—but that just means you're ahead of the curve! Keep creating amazing content and we'll be here when you're ready to analyze it.",
                 "processed": 0
             }
         
@@ -96,13 +96,13 @@ async def unified_media_fetch(
                     # Process insights
                     if isinstance(insights_data, Exception):
                         logger.warning(f"Failed to fetch insights for post {post_id}: {insights_data}")
-                    elif insights_data and not insights_data.get("error"):
+                    elif insights_data and isinstance(insights_data, dict) and not insights_data.get("error"):
                         unified_post["insights"] = format_insights_data(insights_data)
                     
                     # Process comments
                     if isinstance(comments_response, Exception):
                         logger.warning(f"Failed to fetch comments for post {post_id}: {comments_response}")
-                    elif comments_response and not comments_response.get("error"):
+                    elif comments_response and isinstance(comments_response, dict) and not comments_response.get("error"):
                         comments_data = comments_response.get("data", [])
                         unified_post["comments"] = format_comments_data(comments_data)
                 
@@ -134,10 +134,12 @@ async def unified_media_fetch(
         # Step 3: Store all unified posts in one call
         logger.info(f"Storing {len(unified_posts)} unified posts...")
         
+        # For initial fetches, use the queue system
         store_response = await store_unified_instagram_posts(
             user_id=user_id,
             instagram_account_id=instagram_account_id,
-            posts=unified_posts
+            posts=unified_posts,
+            use_queue=True  # Use queue for initial fetches
         )
         
         if store_response.get("success"):
@@ -147,12 +149,100 @@ async def unified_media_fetch(
             processed = len([r for r in results if r.get("status") in ["created", "updated"]])
             errors = len([r for r in results if r.get("status") == "error"])
             
+            # Step 4: Store pagination information
+            logger.info("Storing pagination information...")
+            paging_info = media_response.get("paging", {})
+            next_url = paging_info.get("next")
+            has_more = bool(next_url)
+            
+            # Update account pagination info using the dedicated function
+            try:
+                from app.convex_toolkit.api.insta_convex import update_instagram_account_pagination
+                
+                pagination_result = await update_instagram_account_pagination(
+                    user_id=user_id,
+                    instagram_account_id=instagram_account_id,
+                    next_url=next_url,
+                    has_more_posts=has_more,
+                    total_posts_fetched=len(posts_data)
+                )
+                
+                if pagination_result.get("success"):
+                    logger.info(f"Pagination info stored: hasMore={has_more}, totalFetched={len(posts_data)}")
+                else:
+                    logger.warning(f"Failed to store pagination info: {pagination_result.get('error')}")
+            except Exception as e:
+                logger.warning(f"Failed to store pagination info: {e}")
+                # Don't fail the entire operation if pagination storage fails
+            
+            # Step 5: If there are more posts, fetch next batch to queue
+            if has_more and next_url:
+                logger.info(f"Fetching next batch to queue using next URL...")
+                
+                try:
+                    # Fetch next batch using the next URL
+                    from .fetch_media_data import fetch_instagram_posts_with_next_url
+                    
+                    next_response = await fetch_instagram_posts_with_next_url(next_url)
+                    next_posts_data = next_response.get("data", [])
+                    next_paging_info = next_response.get("paging", {})
+                    
+                    if next_posts_data:
+                        logger.info(f"Fetched {len(next_posts_data)} posts for queue")
+                        
+                        # Process next batch posts (simplified - no insights/comments for performance)
+                        next_unified_posts = []
+                        for post in next_posts_data:
+                            unified_post = create_unified_post_structure(post)
+                            next_unified_posts.append(unified_post)
+                        
+                        # Store next batch in queue ONLY (don't move to main yet)
+                        next_store_response = await store_unified_instagram_posts(
+                            user_id=user_id,
+                            instagram_account_id=instagram_account_id,
+                            posts=next_unified_posts,
+                            use_queue=True,  # Store in queue
+                            move_to_main=False  # Don't move to main yet
+                        )
+                        
+                        if next_store_response.get("success"):
+                            logger.info(f"Successfully stored {len(next_posts_data)} posts in queue")
+                            
+                            # Update pagination with next batch info
+                            next_has_more = "next" in next_paging_info
+                            next_next_url = next_paging_info.get("next")
+                            
+                            next_pagination_result = await update_instagram_account_pagination(
+                                user_id=user_id,
+                                instagram_account_id=instagram_account_id,
+                                next_url=next_next_url,
+                                has_more_posts=next_has_more,
+                                total_posts_fetched=len(posts_data) + len(next_posts_data)
+                            )
+                            
+                            if next_pagination_result.get("success"):
+                                logger.info(f"Queue pagination updated: hasMore={next_has_more}, totalFetched={len(posts_data) + len(next_posts_data)}")
+                                has_more = next_has_more
+                                next_url = next_next_url
+                            else:
+                                logger.warning(f"Failed to update queue pagination: {next_pagination_result.get('error')}")
+                        else:
+                            logger.warning(f"Failed to store posts in queue: {next_store_response.get('error')}")
+                    else:
+                        logger.info("No additional posts available for queue")
+                        
+                except Exception as e:
+                    logger.warning(f"Failed to fetch posts for queue: {e}")
+                    # Don't fail the entire operation if queue fetch fails
+            
             return {
                 "success": True,
                 "message": f"Successfully processed {processed} posts",
                 "processed": processed,
                 "errors": errors,
-                "total_fetched": len(posts_data)
+                "total_fetched": len(posts_data),
+                "has_more_posts": has_more,
+                "next_url": next_url
             }
         else:
             return {
