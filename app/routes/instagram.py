@@ -398,29 +398,29 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
                 content={"status": "error", "error": "No Instagram posts found yet—but that just means you're ahead of the curve! Keep creating amazing content and we'll be here when you're ready to analyze it."}
             )
 
-        # Step 2: Use unified media fetch to get posts with insights and comments
-        logger.info(f"Processing {len(posts)} posts with unified media fetch for user {user_id}")
+        # Step 2: Use refresh function to get posts with insights and comments (no queue)
+        logger.info(f"Processing {len(posts)} posts with refresh function for user {user_id}")
         
-        # Import the unified media fetch function
-        from app.instagram_toolkit.unified_media_fetch import unified_media_fetch
+        # Import the refresh function
+        from app.instagram_toolkit.refresh_instagram import refresh_instagram
         
-        # Use the unified media fetch function which handles insights and comments
-        media_result = await unified_media_fetch(
+        # Use the refresh function which handles insights and comments without queue
+        refresh_result = await refresh_instagram(
             user_id=user_id,
             access_token=access_token,
             instagram_account_id=instagram_id,
             limit=len(posts)  # Process all posts
         )
         
-        if not media_result.get('success'):
-            logger.error(f"Failed to fetch unified media data: {media_result.get('error')}")
+        if not refresh_result.get('success'):
+            logger.error(f"Failed to refresh Instagram data: {refresh_result.get('error')}")
             return JSONResponse(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 content={"status": "error", "error": "Your Instagram data is taking a little longer than expected to load. Thanks for your patience—great things take time! Keep creating while we work on this."}
             )
         
-        processed_count = media_result.get('processed', 0)
-        logger.info(f"Successfully processed {processed_count} posts with unified media fetch for user {user_id}")
+        processed_count = refresh_result.get('processed', 0)
+        logger.info(f"Successfully processed {processed_count} posts with refresh function for user {user_id}")
 
         # Step 3: Process posts data into activity data for analysis
         logger.info(f"Processing {len(posts)} posts into activity data for user {user_id}")
@@ -598,7 +598,7 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
             "status": "success",
             "data": analysis_result,
             "posts_refreshed": processed_count,
-            "message": f"Successfully refreshed {processed_count} posts with insights and comments using media fetch, and generated fresh analysis"
+            "message": f"Successfully refreshed {processed_count} posts with insights and comments using refresh function, and generated fresh analysis"
         }
 
     except Exception as e:

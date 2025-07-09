@@ -35,7 +35,7 @@ async def fetch_post_comments(media_id: str, access_token: str) -> Dict[str, Any
         # Fetch comments from Instagram Graph API
         endpoint = f"{media_id}/comments"
         params = {
-            "fields": "id,text,timestamp,username,replies{id,text,username,timestamp}"
+            "fields": "id,text,timestamp,username,like_count,replies{id,text,username,timestamp,like_count}"
         }
         
         comments_data = await fetch_ig_data(endpoint, params, access_token)
