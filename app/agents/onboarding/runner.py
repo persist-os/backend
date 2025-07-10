@@ -66,14 +66,6 @@ class OnboardingManager:
     
     def __init__(self):
         self.sessions: Dict[str, OnboardingSession] = {}
-        self.required_fields = {
-            'experience': False,
-            'formats': False,
-            'topics': False,
-            'tone': False,
-            'goals': False,
-            'audience': False
-        }
         self.suggestion_helper = SuggestionHelper()
     
     async def get_or_create_session(self, user_id: str, session_id: Optional[str] = None) -> OnboardingSession:
@@ -91,8 +83,16 @@ class OnboardingManager:
         is_update_session = session_id and session_id.startswith("update_")
         
         session = OnboardingSession(user_id, new_session_id)
+        required_fields = {
+            'experience': False,
+            'formats': False,
+            'topics': False,
+            'tone': False,
+            'goals': False,
+            'audience': False
+        }
         session.metadata = {
-            "covered_fields": {k: False for k in self.required_fields},
+            "covered_fields": {k: False for k in required_fields},
             "created_at": datetime.now(timezone.utc).isoformat(),
             "user_id": user_id,
             "is_update_mode": is_update_session
@@ -103,21 +103,22 @@ class OnboardingManager:
     def _update_session_metadata(self, session: OnboardingSession, message: str) -> None:
         """Update session metadata based on conversation context."""
         message_lower = message.lower()
+        covered_fields = session.metadata.get('covered_fields', {})
         
         if any(term in message_lower for term in ['experience', 'been creating', 'started', 'years', 'months']):
-            self.required_fields['experience'] = True
+            covered_fields['experience'] = True
         if any(term in message_lower for term in ['video', 'blog', 'podcast', 'tiktok', 'instagram', 'youtube']):
-            self.required_fields['formats'] = True
+            covered_fields['formats'] = True
         if any(term in message_lower for term in ['topic', 'niche', 'content about', 'create about']):
-            self.required_fields['topics'] = True
+            covered_fields['topics'] = True
         if any(term in message_lower for term in ['tone', 'voice', 'style']):
-            self.required_fields['tone'] = True
+            covered_fields['tone'] = True
         if any(term in message_lower for term in ['goal', 'objective', 'want to achieve']):
-            self.required_fields['goals'] = True
+            covered_fields['goals'] = True
         if any(term in message_lower for term in ['audience', 'viewers', 'readers', 'followers']):
-            self.required_fields['audience'] = True
+            covered_fields['audience'] = True
             
-        session.metadata['covered_fields'] = {k: v for k, v in self.required_fields.items()}
+        session.metadata['covered_fields'] = covered_fields
     
     def _is_onboarding_complete(self, session: OnboardingSession) -> bool:
         """Check if all required fields have been covered."""
@@ -130,7 +131,8 @@ class OnboardingManager:
         if last_user_msg and any(keyword in last_user_msg.content.lower() for keyword in completion_keywords):
             return True
             
-        return all(self.required_fields.values())
+        covered_fields = session.metadata.get('covered_fields', {})
+        return all(covered_fields.values())
     
     async def _generate_agent_response(self, session: OnboardingSession, existing_context: Optional[str] = None) -> str:
         """Generate response from the onboarding agent using structured approach."""
