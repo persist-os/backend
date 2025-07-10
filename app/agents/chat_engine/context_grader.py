@@ -9,77 +9,56 @@ import json
 import asyncio
 from typing import List, Dict, Any
 from app.agents.chat_engine.agent_factory import create_agent
-
-# Grading prompt template
-GRADING_PROMPT = """
-You are an expert content relevance evaluator. Your job is to determine if a piece of content is relevant to a user's query.
-
-=== USER QUERY ===
-{query}
-
-=== CONTENT TO EVALUATE ===
-Title: {title}
-Content Type: {content_type}
-Content:
-{content}
-
-=== EVALUATION INSTRUCTIONS ===
-1. Carefully read the USER QUERY above
-2. Analyze the CONTENT TO EVALUATE 
-3. Rate relevance on a scale of 0.0 to 1.0 (where 1.0 = highly relevant, 0.0 = not relevant)
-4. Only mark content as relevant if it has a score of 0.6 or higher
-5. Be strict - content must directly help answer the user's query
-6. Focus on the actual content, not just keywords in the title
-
-=== RESPONSE FORMAT ===
-You MUST respond with ONLY valid JSON in this EXACT format with curly braces:
-
-{{
-  "relevance_score": 0.0,
-  "is_relevant": false,
-  "reason": "Brief explanation of why this content is or isn't relevant to the query"
-}}
-
-CRITICAL: 
-- Start with {{ and end with }}
-- Use exactly this format
-- No additional text before or after the JSON
-- Score 0.6+ = relevant (is_relevant: true)
-- Score below 0.6 = not relevant (is_relevant: false)
-- Be precise and strict in your evaluation
-"""
+from app.utility import load_prompts
 
 class ContextGrader:
     """Handles grading of vector search results for relevance"""
     
     def __init__(self):
         self.relevance_threshold = 0.6
+        # Load prompts for context grading
+        self.prompts = load_prompts(type="context_grader")
         
-    def grade_single_item(self, query: str, item: Dict[str, Any]) -> Dict[str, Any]:
-        """Grade a single content item for relevance"""
+    def grade_bulk_items(self, query: str, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Grade multiple content items for relevance in a single LLM request"""
         try:
             # Create agent for grading using the factory
             agent = create_agent(
                 user_id="context_grader",
-                session_id=f"grading_{hash(query)}_{item.get('_id', 'unknown')}"
+                session_id=f"bulk_grading_{hash(query)}_{len(items)}"
             )
             
-            # Get full content (remove truncation to let LLM see everything)
-            full_content = item.get("content", "")
+            # Format content items for the prompt
+            content_items_formatted = []
+            for i, item in enumerate(items):
+                item_id = f"item_{i+1}"
+                full_content = item.get("content", "")
+                content_items_formatted.append(f"""
+--- {item_id} ---
+Title: {item.get('title', '')}
+Content Type: {item.get('contentType', '')}
+Content:
+{full_content}
+""")
             
-            # Format the prompt with clear sections
-            prompt = GRADING_PROMPT.format(
-                query=query,
-                title=item.get("title", ""),
-                content_type=item.get("contentType", ""),
-                content=full_content
-            )
+            content_items_text = "\n".join(content_items_formatted)
             
-            print(f"[ContextGrader] Processing item: {item.get('_id', 'unknown')[:20]}... (content length: {len(full_content)} chars)")
+            # Create the full prompt with query and content items
+            full_prompt = f"""
+=== USER QUERY ===
+{query}
+
+=== CONTENT ITEMS TO EVALUATE ===
+{content_items_text}
+
+{self.prompts['instructions']}
+"""
+            
+            print(f"[ContextGrader] Processing {len(items)} items in bulk (total content length: {len(content_items_text)} chars)")
             
             # Generate grading response using the agent
             response = agent.run(
-                message=prompt,
+                message=full_prompt,
                 stream=False,
                 add_to_memory=False
             )
@@ -89,7 +68,7 @@ class ContextGrader:
             
             print(f"[ContextGrader] Raw LLM response: {response_content[:200]}...")
             
-            # Try to parse JSON response with better error handling
+            # Parse the bulk response
             try:
                 # Clean the response - remove any markdown formatting and whitespace
                 cleaned_response = response_content.strip()
@@ -111,110 +90,86 @@ class ContextGrader:
                 
                 if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
                     json_str = cleaned_response[start_idx:end_idx + 1]
-                    
-                    # Additional cleaning for common issues
                     json_str = json_str.strip()
-                    
-                    print(f"[ContextGrader] Attempting to parse JSON: {json_str[:100]}...")
-                    
-                elif start_idx == -1 and end_idx == -1:
-                    # Check if this looks like JSON fields without braces
-                    if '"relevance_score"' in cleaned_response and '"is_relevant"' in cleaned_response and '"reason"' in cleaned_response:
-                        print(f"[ContextGrader] JSON missing braces, attempting to fix...")
-                        json_str = '{' + cleaned_response + '}'
-                        print(f"[ContextGrader] Fixed JSON: {json_str[:100]}...")
-                    else:
-                        print(f"[ContextGrader] No valid JSON braces found and doesn't look like JSON fields")
-                        raise ValueError("No JSON object found in response")
-                
-                elif start_idx == -1 and end_idx != -1:
-                    # Missing opening brace
-                    print(f"[ContextGrader] Missing opening brace, attempting to fix...")
-                    json_str = '{' + cleaned_response
-                    print(f"[ContextGrader] Fixed JSON: {json_str[:100]}...")
-                
-                elif start_idx != -1 and end_idx == -1:
-                    # Missing closing brace
-                    print(f"[ContextGrader] Missing closing brace, attempting to fix...")
-                    json_str = cleaned_response + '}'
-                    print(f"[ContextGrader] Fixed JSON: {json_str[:100]}...")
-                
+                    print(f"[ContextGrader] Attempting to parse bulk JSON: {json_str[:100]}...")
                 else:
-                    print(f"[ContextGrader] Invalid JSON structure")
-                    raise ValueError("Invalid JSON structure in response")
+                    print(f"[ContextGrader] No valid JSON braces found in bulk response")
+                    raise ValueError("No JSON object found in bulk response")
                 
-                # Try to parse the JSON
+                # Parse the JSON
                 result = json.loads(json_str)
                 
                 # Validate required fields
-                if not all(key in result for key in ['relevance_score', 'is_relevant', 'reason']):
-                    print(f"[ContextGrader] JSON missing required fields: {list(result.keys())}")
-                    raise ValueError("Missing required fields in JSON response")
+                if 'evaluations' not in result:
+                    print(f"[ContextGrader] Bulk JSON missing 'evaluations' field: {list(result.keys())}")
+                    raise ValueError("Missing 'evaluations' field in bulk JSON response")
                 
-                # Ensure correct data types
-                result['relevance_score'] = float(result['relevance_score'])
-                result['is_relevant'] = bool(result['is_relevant'])
-                result['reason'] = str(result['reason'])
+                evaluations = result['evaluations']
+                if not isinstance(evaluations, list):
+                    raise ValueError("'evaluations' field must be a list")
                 
-                print(f"[ContextGrader] Successfully parsed JSON: score={result['relevance_score']}, relevant={result['is_relevant']}")
+                # Validate each evaluation
+                processed_results = []
+                for i, evaluation in enumerate(evaluations):
+                    if not all(key in evaluation for key in ['item_id', 'relevance_score', 'is_relevant', 'reason']):
+                        print(f"[ContextGrader] Evaluation {i} missing required fields: {list(evaluation.keys())}")
+                        # Create fallback evaluation
+                        processed_results.append({
+                            "relevance_score": 0.0,
+                            "is_relevant": False,
+                            "reason": f"Missing required fields in evaluation {i}"
+                        })
+                    else:
+                        # Ensure correct data types
+                        processed_results.append({
+                            "relevance_score": float(evaluation['relevance_score']),
+                            "is_relevant": bool(evaluation['is_relevant']),
+                            "reason": str(evaluation['reason'])
+                        })
+                
+                print(f"[ContextGrader] Successfully parsed bulk JSON: {len(processed_results)} evaluations")
+                return processed_results
                     
             except (json.JSONDecodeError, ValueError, KeyError) as e:
-                print(f"[ContextGrader] JSON parsing failed: {str(e)}")
+                print(f"[ContextGrader] Bulk JSON parsing failed: {str(e)}")
                 print(f"[ContextGrader] Cleaned response for debugging: '{cleaned_response}'")
                 print(f"[ContextGrader] Full raw response: '{response_content}'")
                 
-                # Enhanced fallback analysis
-                response_text = response_content.lower()
-                
-                # Look for explicit relevance indicators
-                if any(phrase in response_text for phrase in ['highly relevant', 'very relevant', 'definitely relevant']):
-                    result = {
-                        "relevance_score": 0.8,
-                        "is_relevant": True,
-                        "reason": "Content appears highly relevant based on response keywords"
-                    }
-                elif any(phrase in response_text for phrase in ['relevant', 'related', 'helpful']):
-                    result = {
-                        "relevance_score": 0.6,
-                        "is_relevant": True,
-                        "reason": "Content appears relevant based on response keywords"
-                    }
-                elif any(phrase in response_text for phrase in ['not relevant', 'irrelevant', 'unrelated']):
-                    result = {
-                        "relevance_score": 0.2,
-                        "is_relevant": False,
-                        "reason": "Content appears not relevant based on response keywords"
-                    }
-                else:
-                    # Conservative fallback - mark as not relevant if we can't determine
-                    result = {
+                # Fallback: create default evaluations for all items
+                fallback_results = []
+                for i in range(len(items)):
+                    fallback_results.append({
                         "relevance_score": 0.3,
                         "is_relevant": False,
-                        "reason": f"Could not parse response properly: {str(e)}"
-                    }
+                        "reason": f"Bulk parsing failed: {str(e)}"
+                    })
                 
-                print(f"[ContextGrader] Using fallback result: {result}")
+                print(f"[ContextGrader] Using fallback results for all {len(items)} items")
+                return fallback_results
             
             except Exception as parsing_error:
-                print(f"[ContextGrader] Unexpected parsing error: {str(parsing_error)}")
-                result = {
-                    "relevance_score": 0.0,
-                    "is_relevant": False,
-                    "reason": f"Unexpected parsing error: {str(parsing_error)}"
-                }
-            
-            return result
+                print(f"[ContextGrader] Unexpected bulk parsing error: {str(parsing_error)}")
+                # Fallback: create default evaluations for all items
+                fallback_results = []
+                for i in range(len(items)):
+                    fallback_results.append({
+                        "relevance_score": 0.0,
+                        "is_relevant": False,
+                        "reason": f"Unexpected bulk parsing error: {str(parsing_error)}"
+                    })
+                return fallback_results
                     
         except Exception as e:
-            print(f"[ContextGrader] Error grading item: {str(e)}")
-            # Fallback: consider it not relevant if grading fails
-            result = {
-                "relevance_score": 0.0,
-                "is_relevant": False,
-                "reason": f"Grading failed: {str(e)}"
-            }
-            
-            return result
+            print(f"[ContextGrader] Error in bulk grading: {str(e)}")
+            # Fallback: create default evaluations for all items
+            fallback_results = []
+            for i in range(len(items)):
+                fallback_results.append({
+                    "relevance_score": 0.0,
+                    "is_relevant": False,
+                    "reason": f"Bulk grading failed: {str(e)}"
+                })
+            return fallback_results
 
     async def grade_context_relevance(self, query: str, vector_results: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Grade vector search results for relevance to the query"""
@@ -228,20 +183,13 @@ class ContextGrader:
                 }
             }
         
-        print(f"[ContextGrader] Starting batch grading for {len(vector_results)} items")
+        print(f"[ContextGrader] Starting bulk grading for {len(vector_results)} items")
         
-        relevant_items = []
-        
-        # Create grading tasks for all items using asyncio.to_thread for parallelism
-        grading_tasks = [
-            asyncio.to_thread(self.grade_single_item, query, item) 
-            for item in vector_results
-        ]
-        
-        # Process all gradings in parallel
-        grading_results = await asyncio.gather(*grading_tasks)
+        # Use bulk grading instead of individual grading
+        grading_results = await asyncio.to_thread(self.grade_bulk_items, query, vector_results)
         
         # Filter relevant items
+        relevant_items = []
         for i, grading in enumerate(grading_results):
             if grading["is_relevant"]:
                 item = vector_results[i].copy()
@@ -256,7 +204,7 @@ class ContextGrader:
         total_score = sum(g["relevance_score"] for g in grading_results)
         confidence_score = total_score / len(grading_results) if grading_results else 0.0
         
-        print(f"[ContextGrader] Batch grading complete: {len(relevant_items)}/{len(vector_results)} items relevant")
+        print(f"[ContextGrader] Bulk grading complete: {len(relevant_items)}/{len(vector_results)} items relevant")
         
         return {
             "relevant_context": relevant_items,
