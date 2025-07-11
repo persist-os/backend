@@ -29,9 +29,18 @@ def load_gmail_prompt(filename: str) -> str:
         filename = filename[:-4]
     return load_prompt(f"{PROMPT_TYPE}/{filename}")
 
-def batch_list(lst, n):
-    for i in range(0, len(lst), n):
-        yield lst[i:i + n]
+def has_minimal_content(message: Dict) -> bool:
+    """
+    Check if message has minimal content worth analyzing.
+    Only filters out completely empty messages.
+    """
+    subject = message.get("subject", "").strip()
+    snippet = message.get("snippet", "").strip()
+    body = message.get("body", "").strip()
+    from_field = message.get("from", "").strip()
+    
+    # Only filter if ALL fields are empty
+    return bool(subject or snippet or body or from_field)
 
 def format_messages_for_gemini(messages: List[Dict]) -> List[Dict]:
     return [
@@ -46,46 +55,54 @@ def format_messages_for_gemini(messages: List[Dict]) -> List[Dict]:
         for m in messages
     ]
 
-def _extract_json_array(text: str) -> str:
+def batch_list(items: List, batch_size: int):
     """
-    Extracts a JSON array from a string that may be wrapped in Markdown code block (```json ... ``` or ``` ... ```).
-    Returns the cleaned JSON string.
+    Split a list into batches of specified size.
     """
-    match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
+    for i in range(0, len(items), batch_size):
+        yield items[i:i + batch_size]
+
+def _extract_json_array(response_text: str) -> str:
+    """
+    Extract JSON array from Gemini response, handling various formats.
+    """
+    # Remove markdown code blocks if present
+    response_text = re.sub(r'```(?:json)?\s*', '', response_text)
+    response_text = re.sub(r'```\s*$', '', response_text)
+    
+    # Find JSON array pattern
+    json_pattern = r'\[.*?\]'
+    match = re.search(json_pattern, response_text, re.DOTALL)
+    
     if match:
-        logger.warning("[GMAIL AI FILTER] Gemini response contained a Markdown code block. Stripping for JSON parsing.")
-        return match.group(1).strip()
-    return text.strip()
+        return match.group(0)
+    
+    # If no array found, try to clean up the response
+    cleaned = response_text.strip()
+    if cleaned.startswith('[') and cleaned.endswith(']'):
+        return cleaned
+    
+    # Last resort: wrap in array if it looks like comma-separated values
+    if ',' in cleaned and not cleaned.startswith('['):
+        return f'[{cleaned}]'
+    
+    return cleaned
 
-def has_minimal_content(email):
-    """Only filter out emails that literally have no content worth analyzing."""
-    subject = email.get("subject", "").strip()
-    body = email.get("body", "").strip()
-    snippet = email.get("snippet", "").strip()
-    from_addr = email.get("from", "").strip()
-    
-    # Must have a from address
-    if not from_addr:
-        return False
-    
-    # Must have some content to analyze
-    if not subject and not body and not snippet:
-        return False
-    
-    return True
-
-async def filter_relevant_gmail_messages_with_gemini(messages: List[Dict], persona: dict = None) -> Set[str]:
+async def filter_relevant_gmail_messages_with_gemini(messages: List[Dict], persona: dict = None) -> Dict[str, str]:
     """
-    Given a list of Gmail message dicts and an optional persona, returns a set of message IDs marked as relevant by Gemini.
-    Persona is injected into the prompt for strict, creator-specific filtering.
+    Given a list of Gmail message dicts and an optional persona, returns a dict mapping message IDs to categories.
+    Categories: partnership, media, business, community, none
+    Persona is injected into the prompt for strict, creator-specific classification.
     Logs all key steps for debugging.
     Optimized to process batches in parallel with a concurrency limit.
     """
     # Only filter out emails with literally no content worth analyzing
     filtered_messages = [m for m in messages if has_minimal_content(m)]
+    
     # Load prompt description and instructions using the new loader
     description = load_gmail_prompt("description")
     instructions = load_gmail_prompt("instructions")
+    
     client = get_gemini_flash_client()
     agent = Agent(
         model=Gemini(
@@ -99,6 +116,7 @@ async def filter_relevant_gmail_messages_with_gemini(messages: List[Dict], perso
         description=description,
         add_datetime_to_instructions=True,
     )
+    
     # Persona string for prompt
     persona_str = ""
     if persona:
@@ -106,25 +124,33 @@ async def filter_relevant_gmail_messages_with_gemini(messages: List[Dict], perso
             persona_str = json.dumps(persona, ensure_ascii=False, indent=2)
         else:
             persona_str = str(persona)
+    
     semaphore = asyncio.Semaphore(CONCURRENCY_LIMIT)
-    relevant_message_ids = set()
+    message_categories = {}
     batches = list(batch_list(filtered_messages, 30))
 
     async def process_batch(batch_msgs, batch_num):
         formatted = format_messages_for_gemini(batch_msgs)
-        logger.info(f"[GMAIL AI FILTER][BATCH {batch_num}] Input size: {len(formatted)}")
-        logger.info(f"[GMAIL AI FILTER][BATCH {batch_num}] Subjects: {[m['subject'] for m in formatted]}")
-        # Concise, creator-focused prompt
+        logger.info(f"[GMAIL AI CLASSIFIER][BATCH {batch_num}] Input size: {len(formatted)}")
+        logger.info(f"[GMAIL AI CLASSIFIER][BATCH {batch_num}] Subjects: {[m['subject'] for m in formatted]}")
+        
+        # Updated prompt for category classification
         prompt = (
-            f"You are an AI assistant for a creator. Only flag emails that are directly actionable, urgent, or represent a unique opportunity for this creator's business, collaborations, or critical personal matters. "
-            "Be extremely strict: ignore newsletters, promotions, marketing, sales, generic updates, and anything not requiring a direct, personal response. "
-            "Err on the side of marking emails as NOT relevant. Most emails should be marked NOT relevant. "
+            f"You are an AI assistant for a creator. Classify each email into one of these categories: "
+            "partnership (brand collaborations, sponsorships), media (press, interviews, speaking), "
+            "business (consulting, networking), community (fan engagement, creator connections), "
+            "or none (newsletters, promotions, automated messages). "
+            "Be extremely strict: only classify as partnership/media/business/community if the email is clearly valuable and actionable. "
+            "Most emails should be classified as 'none'. "
             f"Creator Persona: {persona_str}\n"
             "Here is a list of emails (as JSON):\n"
             f"{json.dumps([{k: m[k] for k in ('subject','from','snippet','date','id')} for m in formatted], ensure_ascii=False, indent=2)}\n\n"
-            "Respond ONLY with a JSON array of booleans, no explanation. Each boolean must correspond to the email at the same index in the input list."
+            "Respond ONLY with a JSON array of category strings, no explanation. Each category must correspond to the email at the same index in the input list. "
+            "Valid categories: 'partnership', 'media', 'business', 'community', 'none'"
         )
-        logger.info(f"[GMAIL AI FILTER][BATCH {batch_num}] Prompt to Gemini (truncated): {prompt[:500]} ...")
+        
+        logger.info(f"[GMAIL AI CLASSIFIER][BATCH {batch_num}] Prompt to Gemini (truncated): {prompt[:500]} ...")
+        
         async with semaphore:
             try:
                 response = await asyncio.to_thread(agent.run, prompt)
@@ -134,33 +160,54 @@ async def filter_relevant_gmail_messages_with_gemini(messages: List[Dict], perso
                     response_text = response.get_content_as_string()
                 else:
                     response_text = str(response)
-                logger.info(f"[GMAIL AI FILTER][BATCH {batch_num}] Raw Gemini response: {response_text}")
+                
+                logger.info(f"[GMAIL AI CLASSIFIER][BATCH {batch_num}] Raw Gemini response: {response_text}")
+                
                 cleaned_response = _extract_json_array(response_text)
-                logger.info(f"[GMAIL AI FILTER][BATCH {batch_num}] Cleaned Gemini response: {cleaned_response}")
+                logger.info(f"[GMAIL AI CLASSIFIER][BATCH {batch_num}] Cleaned Gemini response: {cleaned_response}")
+                
                 try:
                     result = json.loads(cleaned_response)
-                    logger.info(f"[GMAIL AI FILTER][BATCH {batch_num}] Parsed Gemini result: {result}")
-                    batch_relevant_ids = []
+                    logger.info(f"[GMAIL AI CLASSIFIER][BATCH {batch_num}] Parsed Gemini result: {result}")
+                    
+                    batch_categories = {}
                     if isinstance(result, list):
-                        for msg, is_relevant in zip(formatted, result):
-                            if (isinstance(is_relevant, bool) and is_relevant) or (isinstance(is_relevant, str) and is_relevant.lower() == "true"):
-                                batch_relevant_ids.append(msg["id"])
-                        logger.info(f"[GMAIL AI FILTER][BATCH {batch_num}] Relevant message IDs for this batch: {batch_relevant_ids}")
-                        return batch_relevant_ids
+                        for msg, category in zip(formatted, result):
+                            if isinstance(category, str) and category in ['partnership', 'media', 'business', 'community', 'none']:
+                                batch_categories[msg["id"]] = category
+                            else:
+                                # Default to 'none' for invalid categories
+                                batch_categories[msg["id"]] = 'none'
+                                logger.warning(f"[GMAIL AI CLASSIFIER][BATCH {batch_num}] Invalid category '{category}' for message {msg['id']}, defaulting to 'none'")
+                        
+                        logger.info(f"[GMAIL AI CLASSIFIER][BATCH {batch_num}] Category mapping for this batch: {batch_categories}")
+                        return batch_categories
                     else:
-                        logger.warning(f"[GMAIL AI FILTER][BATCH {batch_num}] Gemini result is not a list: {type(result)}")
-                        return []
+                        logger.warning(f"[GMAIL AI CLASSIFIER][BATCH {batch_num}] Gemini result is not a list: {type(result)}")
+                        return {}
+                        
                 except Exception as e:
-                    logger.error(f"[GMAIL AI FILTER][BATCH {batch_num}] Failed to parse Gemini response: {e}. Cleaned response: {cleaned_response}")
-                    return []
+                    logger.error(f"[GMAIL AI CLASSIFIER][BATCH {batch_num}] Failed to parse Gemini response: {e}. Cleaned response: {cleaned_response}")
+                    return {}
+                    
             except Exception as e:
-                logger.error(f"[GMAIL AI FILTER][BATCH {batch_num}] Exception during Gemini call: {e}")
-                return []
+                logger.error(f"[GMAIL AI CLASSIFIER][BATCH {batch_num}] Exception during Gemini call: {e}")
+                return {}
 
     # Launch all batch tasks in parallel (with concurrency limit)
     tasks = [process_batch(batch, i+1) for i, batch in enumerate(batches)]
     all_results = await asyncio.gather(*tasks)
-    for batch_ids in all_results:
-        relevant_message_ids.update(batch_ids)
-    logger.info(f"[GMAIL AI FILTER] FINAL relevant message IDs: {sorted(list(relevant_message_ids))}")
-    return relevant_message_ids 
+    
+    for batch_categories in all_results:
+        message_categories.update(batch_categories)
+    
+    logger.info(f"[GMAIL AI CLASSIFIER] FINAL category mapping: {message_categories}")
+    
+    # Log category breakdown for user transparency
+    category_counts = {}
+    for category in message_categories.values():
+        category_counts[category] = category_counts.get(category, 0) + 1
+    
+    logger.info(f"[GMAIL AI CLASSIFIER] Category breakdown: {category_counts}")
+    
+    return message_categories 

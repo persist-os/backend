@@ -25,6 +25,7 @@ async def store_gmail_thread(
     message_count: int = None,
     messages: List[Dict[str, Any]] = None,
     threadData: Dict[str, Any] = None,
+    category: str = None,  # <-- Accept category
 ) -> Dict[str, Any]:
     """
     Store or update a single Gmail thread in Convex.
@@ -120,6 +121,8 @@ async def store_gmail_thread(
             "updatedAt": int(datetime.utcnow().timestamp() * 1000),
             "data": thread_data
         }
+        if category is not None:
+            thread_payload["category"] = category
         # Call Convex API
         path = f"/api/users/{user_id}/gmail/thread"
         response = await call_convex_api(path, method="POST", args=thread_payload)
