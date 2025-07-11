@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from typing import List, Optional
 from app.models.smart_note_models import NoteMetadataRequest, NoteMetadataResponse, NoteMetadata
 from app.agents.smart_notes.metadata_agent import NoteMetadataAgent
-from app.convex_toolkit.api.smart_note_convex import update_note, get_notes_by_user, get_note_by_id
+from app.convex_toolkit.api.smart_note_convex import update_note, get_notes_by_user, get_note_by_id, get_recent_notes
 from enum import Enum
 
 # Configure logging
@@ -76,6 +76,8 @@ async def generate_and_save_note_metadata(
             updates=updates_payload
         )
         
+        logger.debug(f"Convex update_note result: {result}")
+        
         if not result.get("success"):
             error_msg = result.get("error", "Failed to update or create note in database.")
             logger.error(f"Failed to update or create note {request_data.note_id} in Convex: {error_msg}")
@@ -83,6 +85,12 @@ async def generate_and_save_note_metadata(
 
         # Use the noteId returned from Convex (handles both update and create)
         returned_note_id = result.get("noteId") or result.get("note_id")
+        
+        # Ensure we have a valid note_id
+        if not returned_note_id:
+            error_msg = f"Note operation succeeded but no note ID returned. Result: {result}"
+            logger.error(error_msg)
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Note created but ID not returned")
         
         # Log the success
         logger.info(f"Successfully processed note {returned_note_id} for user {user_id}")
@@ -103,7 +111,7 @@ async def generate_and_save_note_metadata(
         )
 
 @router.get("/recent")
-async def get_recent_notes(
+async def get_recent_notes_endpoint(
     request: Request,
     limit: int = Query(default=10, ge=1, le=50, description="Number of recent notes to retrieve")
 ):
@@ -123,8 +131,8 @@ async def get_recent_notes(
     try:
         logger.info(f"Fetching {limit} recent notes for user {user_id}")
         
-        # Get notes from Convex
-        result = await get_notes_by_user(user_id)
+        # Get recent notes from Convex (already sorted by creation time, most recent first)
+        result = await get_recent_notes(user_id, limit)
         
         if not result.get("success"):
             logger.error(f"Failed to fetch notes for user {user_id}: {result.get('error')}")
@@ -133,12 +141,10 @@ async def get_recent_notes(
                 detail=f"Failed to fetch notes: {result.get('error', 'Unknown error')}"
             )
         
-        # Get the notes from the result
-        notes = result.get("notes", [])
-        
-        # Sort by creation time (most recent first) and limit
-        sorted_notes = sorted(notes, key=lambda x: x.get("_creationTime", 0), reverse=True)
-        limited_notes = sorted_notes[:limit]
+        # Get the notes from the nested data structure (Convex response is wrapped in "data")
+        convex_data = result.get("data", {})
+        notes = convex_data.get("notes", [])
+        limited_notes = notes  # Already limited by the function
         
         # Format notes for the extension
         formatted_notes = []
@@ -207,7 +213,9 @@ async def get_note_by_id_endpoint(
                     detail=f"Failed to fetch note: {result.get('error', 'Unknown error')}"
                 )
         
-        note = result.get("note")
+        # Get the note from the nested data structure (Convex response is wrapped in "data")
+        convex_data = result.get("data", {})
+        note = convex_data.get("note")
         if not note:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
