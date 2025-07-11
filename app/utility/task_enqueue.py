@@ -223,8 +223,8 @@ def enqueue_batch_analysis_task(
 
 def enqueue_gmail_batch_refresh_task(user_id: str) -> dict:
     """
-    Enqueue a Gmail batch refresh task for the given user_id.
-    This will POST to /gmail/batch-refresh as a background task.
+    Enqueue a Gmail smart refresh task for the given user_id.
+    This will POST to /api/v1/gmail/smart-refresh as a background task.
     """
     logger.info(f"[enqueue_gmail_batch_refresh_task] Called with user_id={user_id}")
     try:
@@ -235,11 +235,11 @@ def enqueue_gmail_batch_refresh_task(user_id: str) -> dict:
         backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
         # For Cloud Tasks with OIDC, we must use HTTPS
         if os.environ.get('K_SERVICE'):
-            url = f"https://backend.hicontent.co/gmail/batch-refresh"
+            url = f"https://backend.hicontent.co/api/v1/gmail/smart-refresh"
         else:
-            url = f"{backend_url}/gmail/batch-refresh"
+            url = f"{backend_url}/api/v1/gmail/smart-refresh"
         logger.info(f"[enqueue_gmail_batch_refresh_task] Using queue={queue}, url={url}")
-        payload = json.dumps({"user_id": user_id})
+        payload = json.dumps({"user_id": user_id, "max_threads": 200})
         logger.info(f"[enqueue_gmail_batch_refresh_task] Payload to send: {payload}")
         if not os.environ.get('K_SERVICE'):
             # For local development, don't use OIDC
