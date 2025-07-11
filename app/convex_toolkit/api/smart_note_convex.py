@@ -91,14 +91,18 @@ async def get_note_by_id(note_id: str, user_id: str) -> Dict[str, Any]:
     except Exception as e:
         return format_api_response(False, error=f"Error querying note: {str(e)}")
 
-async def get_notes_by_user(user_id: str) -> Dict[str, Any]:
+async def get_notes_by_user(user_id: str, limit: int = 50, cursor: Optional[str] = None, 
+                          filters: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
-    Query all notes for a given user.
+    Query notes for a given user with pagination and filtering support.
     
     Corresponds to: GET /api/users/:userId/notes
     
     Args:
         user_id: The user ID to get notes for
+        limit: Number of notes to fetch (default: 50)
+        cursor: Pagination cursor for getting next page
+        filters: Optional filters (type, important, tags)
     """
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
@@ -107,12 +111,59 @@ async def get_notes_by_user(user_id: str) -> Dict[str, Any]:
         return format_api_response(False, error=f"Invalid user_id format: {user_id}")
     
     path = f"api/users/{user_id}/notes"
+    
+    # Build query parameters
+    query_params = {}
+    if limit:
+        query_params["numItems"] = str(limit)
+    if cursor:
+        query_params["cursor"] = cursor
+    if filters:
+        if filters.get("type"):
+            query_params["type"] = filters["type"]
+        if filters.get("important") is not None:
+            query_params["important"] = str(filters["important"]).lower()
+        if filters.get("tags"):
+            query_params["tags"] = ",".join(filters["tags"])
+    
     try:
-        response = await call_convex_api(path, method="GET", args={})
-        # Response: { success, notes }
+        response = await call_convex_api(path, method="GET", args=query_params)
+        # Response: { success, notes, pagination }
         return response
     except Exception as e:
         return format_api_response(False, error=f"Error querying notes: {str(e)}")
+
+async def get_recent_notes(user_id: str, limit: int = 10) -> Dict[str, Any]:
+    """
+    Get recent notes for a user, sorted by creation time (most recent first).
+    
+    This is a convenience function that calls get_notes_by_user with default sorting.
+    
+    Args:
+        user_id: The user ID to get notes for
+        limit: Number of recent notes to fetch (default: 10)
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+    
+    if not is_valid_convex_id(user_id, expected_length=20):
+        return format_api_response(False, error=f"Invalid user_id format: {user_id}")
+    
+    path = f"api/users/{user_id}/notes"
+    
+    # Get recent notes with default sorting (most recent first)
+    query_params = {
+        "numItems": str(limit),
+        "sortField": "_creationTime",
+        "sortOrder": "desc"
+    }
+    
+    try:
+        response = await call_convex_api(path, method="GET", args=query_params)
+        # Response: { success, notes, pagination }
+        return response
+    except Exception as e:
+        return format_api_response(False, error=f"Error querying recent notes: {str(e)}")
 
 async def get_previous_analyses(note_id: str = None, user_id: str = None, platform: str = None, limit: int = 3) -> list:
     """
@@ -249,8 +300,18 @@ async def update_note(note_id: Optional[str], updates: Dict[str, Any], user_id: 
             # Expect response: { success, note: { _id: ... } }
             if response.get("success") and response.get("note"):
                 note_id = response["note"].get("_id")
-                response["noteId"] = note_id
-            return response
+                if note_id:
+                    # Return the noteId in the expected format
+                    return {
+                        "success": True,
+                        "noteId": note_id,
+                        "note": response["note"]
+                    }
+                else:
+                    return format_api_response(False, error="Note created but no ID returned")
+            else:
+                # If not successful, return the error from Convex
+                return format_api_response(False, error=response.get("error", "Failed to create note"))
         except Exception as e:
             return format_api_response(False, error=f"Error creating note: {str(e)}")
 
@@ -262,7 +323,14 @@ async def update_note(note_id: Optional[str], updates: Dict[str, Any], user_id: 
     }
     try:
         response = await call_convex_api(path, method="PATCH", args=request_body)
-        response["noteId"] = note_id
-        return response
+        if response.get("success"):
+            # Return the noteId in the expected format
+            return {
+                "success": True,
+                "noteId": note_id,
+                "note": response.get("note")
+            }
+        else:
+            return format_api_response(False, error=response.get("error", "Failed to update note"))
     except Exception as e:
         return format_api_response(False, error=f"Error updating note: {str(e)}") 
