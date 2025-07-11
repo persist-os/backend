@@ -13,7 +13,6 @@ from urllib.parse import urlparse
 import jwt
 from app.utility.task_enqueue import enqueue_task
 from app.config import FRONTEND_URL
-from app.utility.task_enqueue import enqueue_gmail_batch_refresh_task
 
 router = APIRouter(tags=["Gmail"])
 
@@ -184,13 +183,8 @@ async def gmail_oauth_callback(
             "scope": " ".join(credentials.scopes),
             "client_email": client_email
         }
-        # 8. Enqueue background task with logging
-        logger.info(f"Enqueuing Gmail batch refresh background task for user_id={user_id}")
-        enqueue_result = enqueue_gmail_batch_refresh_task(user_id=user_id)
-        if enqueue_result.get('success'):
-            logger.info(f"Gmail batch refresh Cloud Task successfully enqueued: {enqueue_result}")
-        else:
-            logger.warning(f"Failed to enqueue Gmail batch refresh Cloud Task: {enqueue_result}")
+        # 8. OAuth completed successfully - user can now manually refresh
+        logger.info(f"Gmail OAuth completed successfully for user_id={user_id} - refresh will be triggered manually")
         # 9. Return success redirect
         logger.info("Gmail OAuth flow and enqueue completed successfully for user_id=%s", user_id)
         # Redirect to frontend/settings integrations tab on success

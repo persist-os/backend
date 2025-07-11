@@ -48,7 +48,7 @@ METERED_ROUTE_PREFIXES = [
     "/api/v1/youtube/analyze",             # YouTube analysis (AI)
     "/api/v1/youtube/refresh",             # YouTube refresh (AI, metered)
     "/api/v1/gmail/account-insights",      # Gmail account insights (AI)
-    "/api/v1/gmail/batch-refresh",         # Gmail batch refresh (AI)
+    "/api/v1/gmail/smart-refresh",         # Gmail smart refresh (AI)
     "/api/v1/ambient_insights/generate",   # Ambient insights generation (AI)
     "/api/v1/content_hub/generate",        # Content hub insights generation
     "/api/v1/smart-notes-inline/generic-writing",
@@ -214,7 +214,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/youtube/full-profile-collect",
             "/youtube/batch-analyze-task",   # Background task endpoint
             "/gmail/full-profile-collect",
-            "/gmail/batch-refresh",     # Background task endpoint
+            "/gmail/smart-refresh",     # Background task endpoint
             "/gmail/oauth/callback",
             "/gmail/batch-analyze-task",  # Gmail batch analysis background endpoint
             "/api/v1/subscription",
