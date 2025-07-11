@@ -1,116 +1,317 @@
+"""
+Gmail Refresh API
+
+Clean, modular Gmail processing endpoints for partnership opportunity discovery.
+Optimized for Google Cloud Run with Redis caching and production-ready architecture.
+
+RECOMMENDED FLOW:
+- `/smart-refresh` - Single optimized endpoint for complete Gmail processing
+- Health monitoring endpoints for Cloud Run
+
+LEGACY MULTI-STEP FLOW (for progress tracking):  
+- `/fetch-emails`, `/analyze-emails`, `/store-emails`, `/finalize-emails`
+- `/reprocess-emails` - Reprocessing with learning
+"""
+
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import JSONResponse
 import logging
-from app.gmail_toolkit.fetch_threads import fetch_threads
-from app.gmail_toolkit.credentials import get_gmail_credentials
-from app.gmail_toolkit.gmail_labeling import filter_unprocessed_messages, mark_messages_as_processed, ensure_significant_label_exists, add_significant_label_to_messages
-from app.convex_toolkit.api.gmail_profile import store_all_gmail_data
+from typing import Dict, Any, Optional
+
+from ..gmail_toolkit.processing import GmailProcessor
+from ..gmail_toolkit.gmail_service import GmailService
+from ..utility.health_monitor import get_system_health, get_performance_metrics
+from ..gmail_toolkit.gmail_labeling import (
+    detect_user_label_feedback,
+    learn_from_user_behavior
+)
+from ..gmail_toolkit.credentials import get_gmail_credentials
 from googleapiclient.discovery import build
-from app.utility.gmail_ai_filter import filter_relevant_gmail_messages_with_gemini
-from app.agents.chat_engine.user_info_fetcher import get_user_info
-import os
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
-
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
+
+# Initialize services
+gmail_processor = GmailProcessor()
+gmail_service = GmailService()
+
+# ==============================================================================
+# MAIN ENDPOINTS
+# ==============================================================================
+
+def _get_user_id(request: Request) -> Optional[str]:
+    """Extract user_id from request state or body."""
+    user_id = getattr(request.state, "user_id", None)
+    if user_id:
+        return user_id
+    
+    # Fallback to reading from request body
+    try:
+        import asyncio
+        # Create a future to handle async body reading in sync context
+        # This is handled properly in the actual endpoint methods
+        return None
+    except Exception:
+        return None
 
 
-@router.post("/batch-refresh")
-async def refresh_gmail_batch(request: Request):
+@router.post("/smart-refresh")
+async def smart_refresh_emails(request: Request):
     """
-    Fetches the user's Gmail profile and latest threads, then stores only relevant emails (as judged by Gemini) in Convex.
-    Returns a status dict with counts and storage result.
+    Optimized single-endpoint Gmail processing that:
+    1. Learns from user behavior 2. Fetches unprocessed emails (cached)
+    3. Classifies with AI + persona 4. Stores categorized emails
+    5. Applies labels and marks as processed
     """
     try:
-        logger.info(f"[GMAIL BATCH REFRESH] Incoming request: {request.method} {request.url.path}")
-        logger.info(f"[GMAIL BATCH REFRESH] Headers: {dict(request.headers)}")
-        # Try to read the body for logging (non-blocking for GET, safe for POST)
-        body_bytes = await request.body()
-        logger.info(f"[GMAIL BATCH REFRESH] Raw body: {body_bytes}")
-        # Reset the stream for downstream consumers (FastAPI handles this for JSON parsing)
-
         user_id = getattr(request.state, "user_id", None)
-        if user_id:
-            logger.info(f"[GMAIL BATCH REFRESH] user_id found in request.state: {user_id}")
-        else:
-            logger.info("[GMAIL BATCH REFRESH] user_id not found in request.state, trying JSON body...")
+        if not user_id:
             try:
                 body = await request.json()
                 user_id = body.get("user_id")
-                logger.info(f"[GMAIL BATCH REFRESH] user_id found in JSON body: {user_id}")
-            except Exception as e:
-                logger.warning(f"[GMAIL BATCH REFRESH] Could not parse JSON body or user_id missing: {e}")
+                max_threads = body.get("max_threads", 200)
+            except Exception:
                 user_id = None
-        if not user_id:
-            logger.warning("[GMAIL BATCH REFRESH] No user_id found, returning early.")
-            return {"status": "success", "message": "Batch refresh enqueued (no user_id provided)"}
-        logger.info(f"Received Gmail batch refresh request for user_id={user_id}")
-        # 1. Get Gmail credentials
-        credentials = await get_gmail_credentials(user_id)
-        # 2. Get Gmail profile (for email address)
-        service = build('gmail', 'v1', credentials=credentials)
-        account = service.users().getProfile(userId='me').execute()
-        if 'emailAddress' in account and 'email' not in account:
-            account['email'] = account['emailAddress']
-        # 3. Fetch latest threads 
-        max_threads = int(os.environ.get("GMAIL_BATCH_MAX_THREADS", 200))
-        threads = await fetch_threads(user_id, max_results=max_threads)
-        # 4. Flatten all messages from threads
-        all_messages = []
-        for thread in threads:
-            all_messages.extend(thread.get("messages", []))
+                max_threads = 200
+        else:
+            max_threads = 200
         
-        # 4.5. Filter out already processed messages
-        unprocessed_messages = await filter_unprocessed_messages(service, all_messages)
-        logger.info(f"Filtered {len(all_messages)} messages -> {len(unprocessed_messages)} unprocessed")
+        if not user_id:
+            raise HTTPException(status_code=400, detail="No user_id provided")
+        
+        result = await gmail_processor.smart_refresh_workflow(user_id, max_threads)
+        return result
+        
+    except Exception as e:
+        logger.exception(f"[SMART REFRESH] Error for user {getattr(request.state, 'user_id', 'unknown')}")
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
 
-        # Build a set of IDs for unprocessed messages
-        unprocessed_message_ids = set(msg["id"] for msg in unprocessed_messages)
 
-        # 5. Fetch persona for this user
-        user_info = await get_user_info(user_id)
-        persona = user_info.get("persona") if user_info else None
+# ==============================================================================
+# SEQUENTIAL PROCESSING ENDPOINTS (Legacy support)
+# ==============================================================================
 
-        # 6. Use Gemini AI filter utility to get relevant message IDs (persona-aware)
-        relevant_message_ids = await filter_relevant_gmail_messages_with_gemini(unprocessed_messages, persona=persona)
+@router.post("/fetch-emails")
+async def fetch_emails(request: Request):
+    """Step 1: Fetch Gmail threads and filter processed messages."""
+    try:
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            try:
+                body = await request.json()
+                user_id = body.get("user_id")
+            except Exception:
+                user_id = None
+        
+        if not user_id:
+            raise HTTPException(status_code=400, detail="No user_id provided")
+        
+        result = await gmail_processor.sequential_fetch_workflow(user_id)
+        return result
+        
+    except Exception as e:
+        logger.exception(f"[FETCH EMAILS] Error for user {getattr(request.state, 'user_id', 'unknown')}")
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
 
-        # 7. For any thread that contains a relevant new message, include the entire thread for storage
-        filtered_threads = []
-        filtered_messages = []
-        for thread in threads:
-            thread_message_ids = set(m["id"] for m in thread.get("messages", []))
-            # If any message in this thread is both unprocessed and relevant, include the whole thread
-            if thread_message_ids & set(relevant_message_ids):
-                filtered_threads.append(thread)
-                # Only add relevant messages from this thread
-                filtered_messages.extend([m for m in thread.get("messages", []) if m["id"] in relevant_message_ids])
 
-        # 8. Store all relevant messages and full threads for preservation
-        result = await store_all_gmail_data(user_id, account, filtered_messages, filtered_threads)
+@router.post("/analyze-emails")  
+async def analyze_emails(request: Request):
+    """Step 2: Run AI classification on fetched emails using user persona."""
+    try:
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            try:
+                body = await request.json()
+                user_id = body.get("user_id")
+            except Exception:
+                user_id = None
+        
+        if not user_id:
+            raise HTTPException(status_code=400, detail="No user_id provided")
+        
+        result = await gmail_processor.sequential_analyze_workflow(user_id)
+        return result
+        
+    except Exception as e:
+        logger.exception(f"[ANALYZE EMAILS] Error for user {getattr(request.state, 'user_id', 'unknown')}")
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
 
-        # 9. Mark only the new (unprocessed) messages as processed
-        all_processed_ids = [msg["id"] for msg in unprocessed_messages]
-        if all_processed_ids:
-            await mark_messages_as_processed(service, all_processed_ids)
-            logger.info(f"Marked {len(all_processed_ids)} messages as processed")
 
-        # Add HeyContent-Significant label to all relevant messages
-        if relevant_message_ids:
-            significant_label_id = await ensure_significant_label_exists(service)
-            await add_significant_label_to_messages(service, list(relevant_message_ids), significant_label_id)
-            logger.info(f"Added HeyContent-Significant label to {len(relevant_message_ids)} relevant messages")
+@router.post("/store-emails")
+async def store_emails(request: Request):
+    """Step 3: Store analyzed emails and threads in Convex."""
+    try:
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            try:
+                body = await request.json()
+                user_id = body.get("user_id")
+            except Exception:
+                user_id = None
+        
+        if not user_id:
+            raise HTTPException(status_code=400, detail="No user_id provided")
+        
+        result = await gmail_processor.sequential_store_workflow(user_id)
+        return result
+        
+    except Exception as e:
+        logger.exception(f"[STORE EMAILS] Error for user {getattr(request.state, 'user_id', 'unknown')}")
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
 
+
+@router.post("/finalize-emails")
+async def finalize_emails(request: Request):
+    """Step 4: Apply labels, mark as processed, and cleanup."""
+    try:
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            try:
+                body = await request.json()
+                user_id = body.get("user_id")
+            except Exception:
+                user_id = None
+        
+        if not user_id:
+            raise HTTPException(status_code=400, detail="No user_id provided")
+        
+        result = await gmail_processor.sequential_finalize_workflow(user_id)
+        return result
+        
+    except Exception as e:
+        logger.exception(f"[FINALIZE EMAILS] Error for user {getattr(request.state, 'user_id', 'unknown')}")
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+
+
+@router.post("/reprocess-emails")
+async def reprocess_emails(request: Request):
+    """Reprocess emails with learning and optional filtering."""
+    try:
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            try:
+                body = await request.json()
+                user_id = body.get("user_id")
+                max_threads = body.get("max_threads", 200)
+                force_reprocess = body.get("force_reprocess", False)
+                category_filter = body.get("category_filter", None)
+            except Exception:
+                user_id = None
+                max_threads = 200
+                force_reprocess = False
+                category_filter = None
+        else:
+            max_threads = 200
+            force_reprocess = False
+            category_filter = None
+        
+        if not user_id:
+            raise HTTPException(status_code=400, detail="No user_id provided")
+        
+        result = await gmail_processor.reprocess_workflow(
+            user_id, max_threads, force_reprocess, category_filter
+        )
+        return result
+        
+    except Exception as e:
+        logger.exception(f"[REPROCESS EMAILS] Error for user {getattr(request.state, 'user_id', 'unknown')}")
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+
+
+# ==============================================================================
+# LEARNING AND FEEDBACK ENDPOINTS
+# ==============================================================================
+
+@router.post("/learn-from-user-behavior")
+async def learn_from_user_behavior_endpoint(request: Request):
+    """Analyze user label modifications to learn from their corrections."""
+    try:
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            try:
+                body = await request.json()
+                user_id = body.get("user_id")
+            except Exception:
+                user_id = None
+        
+        if not user_id:
+            raise HTTPException(status_code=400, detail="No user_id provided")
+        
+        learning_result = await gmail_service.process_user_learning(user_id)
+        
         return {
             "status": "success",
-            "threads_fetched": len(threads),
-            "total_messages": len(all_messages),
-            "unprocessed_messages": len(unprocessed_messages),
-            "relevant_threads": len(filtered_threads),
-            "relevant_messages": len(filtered_messages),
-            "account_email": account.get('email'),
-            "convex_result": result
+            "step": "learning_complete",
+            "learning_result": learning_result,
+            "message": f"📚 Analyzed user behavior and detected {learning_result.get('feedback_count', 0)} learning signals!"
         }
+        
     except Exception as e:
-        logger.exception("Error in Gmail batch refresh endpoint")
+        logger.exception(f"[LEARNING] Error for user {getattr(request.state, 'user_id', 'unknown')}")
         return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+
+
+@router.post("/detect-user-feedback")
+async def detect_user_feedback_endpoint(request: Request):
+    """Detect specific user feedback on processed messages."""
+    try:
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            try:
+                body = await request.json()
+                user_id = body.get("user_id")
+                message_ids = body.get("message_ids", [])
+            except Exception:
+                user_id = None
+                message_ids = []
+        else:
+            message_ids = []
+        
+        if not user_id:
+            raise HTTPException(status_code=400, detail="No user_id provided")
+        
+        # Get Gmail credentials and service
+        credentials = await get_gmail_credentials(user_id)
+        service = build('gmail', 'v1', credentials=credentials)
+        
+        # If no specific message IDs provided, get all processed messages
+        if not message_ids:
+            from ..gmail_toolkit.gmail_labeling import ensure_processed_label_exists, get_processed_message_ids
+            processed_label_id = await ensure_processed_label_exists(service)
+            processed_message_ids = list(await get_processed_message_ids(service, processed_label_id))
+        else:
+            processed_message_ids = message_ids
+        
+        # Detect user feedback
+        feedback = await detect_user_label_feedback(service, processed_message_ids)
+        
+        return {
+            "status": "success",
+            "step": "feedback_detected",
+            "processed_messages_checked": len(processed_message_ids),
+            "feedback": feedback,
+            "feedback_summary": {k: len(v) for k, v in feedback.items()},
+            "message": f"🔍 Checked {len(processed_message_ids)} messages and found {sum(len(v) for v in feedback.values())} feedback signals!"
+        }
+        
+    except Exception as e:
+        logger.exception(f"[FEEDBACK] Error for user {getattr(request.state, 'user_id', 'unknown')}")
+        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+
+
+# ==============================================================================
+# HEALTH AND MONITORING ENDPOINTS 
+# ==============================================================================
+
+@router.get("/health")
+async def health_check():
+    """Health check endpoint optimized for Cloud Run health probes."""
+    return await get_system_health()
+
+
+@router.get("/metrics")
+async def get_metrics():
+    """Performance metrics endpoint for monitoring Gmail processing."""
+    return await get_performance_metrics()
+
+# ==============================================================================

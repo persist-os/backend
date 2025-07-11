@@ -71,7 +71,8 @@ async def store_all_gmail_data(
     user_id: str,
     account: Dict[str, Any],
     messages: List[Dict[str, Any]],
-    threads: List[Dict[str, Any]]
+    threads: List[Dict[str, Any]],
+    categories: Dict[str, str] = None
 ) -> Dict[str, Any]:
     """
     Store full Gmail profile (account + messages + threads) for a user.
@@ -81,6 +82,7 @@ async def store_all_gmail_data(
         account (Dict[str, Any]): The user's Gmail account information
         messages (List[Dict]): List of Gmail messages
         threads (List[Dict]): List of Gmail threads
+        categories (Dict[str, str], optional): Mapping of message IDs to categories
         
     Returns:
         Dict[str, Any]: Response from Convex with success/error information
@@ -92,6 +94,7 @@ async def store_all_gmail_data(
         "invalid_messages": 0,
         "filtered_messages": 0,  # New metric for filtered emails
         "total_threads": len(threads),
+        "category_breakdown": {},
         "start_time": start_time.isoformat(),
     }
     
@@ -101,6 +104,10 @@ async def store_all_gmail_data(
             
         if not account or not account.get("email"):
             return format_api_response(False, error="Account and email are required")
+        
+        # Initialize categories if not provided
+        if categories is None:
+            categories = {}
         
         # Normalize and filter messages
         normalized_messages = []
@@ -117,6 +124,14 @@ async def store_all_gmail_data(
                 # Set user and email info
                 normalized["userId"] = user_id
                 normalized["email"] = account["email"]
+                
+                # Add category if available
+                message_id = msg.get('id')
+                if message_id and message_id in categories:
+                    normalized["category"] = categories[message_id]
+                    # Track category breakdown
+                    category = categories[message_id]
+                    metrics["category_breakdown"][category] = metrics["category_breakdown"].get(category, 0) + 1
                 
                 # Validate required fields
                 is_valid, error_msg = validate_message(normalized)
@@ -136,12 +151,29 @@ async def store_all_gmail_data(
         # Link messages to threads and update thread data
         updated_threads = link_messages_to_threads(normalized_messages, threads)
         
-        # Log filtering statistics
-        logger.info(f"Gmail data filtering completed for user {user_id}", extra={
+        # Add category information to threads based on their messages
+        for thread in updated_threads:
+            thread_id = thread.get('id') or thread.get('threadId')
+            if thread_id:
+                # Find messages in this thread and determine thread category
+                thread_messages = [msg for msg in normalized_messages if msg.get('threadId') == thread_id]
+                if thread_messages:
+                    # Use the category of the first categorized message in the thread
+                    for msg in thread_messages:
+                        if msg.get('category') and msg['category'] != 'none':
+                            thread['category'] = msg['category']
+                            break
+                    else:
+                        # If no non-'none' category found, use 'none'
+                        thread['category'] = 'none'
+        
+        # Log filtering and categorization statistics
+        logger.info(f"Gmail data processing completed for user {user_id}", extra={
             "total_messages_received": metrics["total_messages"],
             "messages_stored": metrics["valid_messages"],
             "messages_filtered": metrics["filtered_messages"],
             "messages_invalid": metrics["invalid_messages"],
+            "category_breakdown": metrics["category_breakdown"],
             "filter_rate": f"{(metrics['filtered_messages'] / max(metrics['total_messages'], 1)) * 100:.1f}%",
             "user_id": user_id,
             "email": account.get("email", "unknown")
