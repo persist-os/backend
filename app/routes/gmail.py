@@ -156,7 +156,8 @@ async def collect_gmail_data(payload: TaskPayload, request: Request):
             user_id=payload.user_id,
             account=account,
             messages=messages,
-            threads=threads
+            threads=threads,
+            categories=None  # No categorization in basic data collection
         )
         if not store_result.get('success', True):
             logger.error(f"Failed to store Gmail data: {store_result.get('error')}")
