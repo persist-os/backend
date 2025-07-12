@@ -81,7 +81,15 @@ def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 10, i
     Fetch all videos for a channel using playlistItems.list for quota efficiency.
     Captions are fetched if and only if they haven't been fetched before (applies to both initial fetch and refresh).
     Returns a dict with videos only.
+    
+    QUOTA SAFEGUARD: Enforces maximum of 10 videos per user to prevent API quota abuse.
     """
+    # QUOTA SAFEGUARD: Enforce maximum 10 videos per user
+    ABSOLUTE_MAX_VIDEOS = 10
+    if max_results is None or max_results > ABSOLUTE_MAX_VIDEOS:
+        max_results = ABSOLUTE_MAX_VIDEOS
+        logger.warning(f"max_results capped at {ABSOLUTE_MAX_VIDEOS} for quota protection (user_id={user_id})")
+    
     try:
         logger.info(f"Fetching YouTube channel videos for user_id={user_id}, max_results={max_results}, is_refresh={is_refresh}")
         youtube = build("youtube", "v3", credentials=credentials)
@@ -176,6 +184,10 @@ def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 10, i
                 logger.info(f"Fetching comments for video ID: {video_id}")
                 comments_data = fetch_comments(credentials, video_id, video_url, max_results=comments_per_video)
                 formatted_video["comments"] = comments_data
+            elif is_refresh and existing_videos and video_id in existing_videos and existing_videos[video_id].get("comments"):
+                # Reuse existing comments during refresh to save quota
+                logger.info(f"Reusing existing comments for video ID: {video_id} (refresh mode)")
+                formatted_video["comments"] = existing_videos[video_id]["comments"]
             elif existing_videos and video_id in existing_videos and existing_videos[video_id].get("comments"):
                 formatted_video["comments"] = existing_videos[video_id]["comments"]
 

@@ -40,6 +40,8 @@ class YoutubeToolkit(Toolkit):
         Return all video data for a user's channel using their credentials with quota optimization.
         Fetches existing videos from Convex to avoid refetching captions that have already been fetched.
         Returns a dict with videos list and quota usage info.
+        
+        QUOTA SAFEGUARD: Automatically enforced by the underlying fetch_all_channel_videos function (max 10 videos).
         """
         credentials = self._get_cached_credentials(user_id)
         if not credentials:

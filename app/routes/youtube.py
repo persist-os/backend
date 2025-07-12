@@ -2,11 +2,14 @@ from fastapi import APIRouter, HTTPException, status, Request
 from fastapi.responses import JSONResponse
 from typing import Dict, Any, Optional
 from pydantic import BaseModel
+import json
+
+# Internal imports
 from app.convex_toolkit import ConvexToolkit
-from app.youtube_toolkit.channel import fetch_youtube_profile
+from app.youtube_toolkit.channel import fetch_youtube_profile, fetch_all_channel_videos
+from app.convex_toolkit.api.youtube_convex import store_youtube_all_data, get_all_youtube_videos
 from app.utility.task_enqueue import enqueue_task
 from agno.utils.log import logger
-import json
 
 router = APIRouter(
     prefix="/youtube",
@@ -43,11 +46,8 @@ async def collect_youtube_data(payload: TaskPayload, request: Request):
         logger.exception("Exception in /collect-data for user_id=%s: %s", payload.user_id, str(e))
         return {"success": False, "error": str(e)}
 
-from app.youtube_toolkit.channel import fetch_all_channel_videos
-from app.convex_toolkit.api.youtube_convex import store_youtube_all_data, get_all_youtube_videos
-
 @router.post("/full-profile-collect")
-async def collect_youtube_data(payload: TaskPayload, request: Request):
+async def collect_full_profile_data(payload: TaskPayload, request: Request):
     """
     Fetches the YouTube channel profile and ALL channel videos for the user, and stores all data in Convex.
     If payload.refresh is True, this is a refresh and captions will NOT be fetched.
@@ -136,10 +136,10 @@ async def collect_youtube_data(payload: TaskPayload, request: Request):
             logger.error(f"No videos data found or videos data is not a list for user_id={payload.user_id}: {youtube_videos}")
             return {"status": "error", "error": "No videos data found"}
         logger.info(f"Storing YouTube data for user_id: {payload.user_id}")
-        logger.info(f"[collect_youtube_data] Payload to Convex: user_id={payload.user_id}, channel_data keys={list(youtube_channel.keys()) if isinstance(youtube_channel, dict) else 'N/A'}, videos_data count={len(youtube_videos) if isinstance(youtube_videos, list) else 'N/A'}")
+        logger.info(f"[collect_full_profile_data] Payload to Convex: user_id={payload.user_id}, channel_data keys={list(youtube_channel.keys()) if isinstance(youtube_channel, dict) else 'N/A'}, videos_data count={len(youtube_videos) if isinstance(youtube_videos, list) else 'N/A'}")
         # Store all data in Convex via toolkit
         store_result_str = await store_youtube_all_data(payload.user_id, youtube_channel, youtube_videos)
-        logger.info(f"[collect_youtube_data] Convex response: {store_result_str}")
+        logger.info(f"[collect_full_profile_data] Convex response: {store_result_str}")
         store_result = json.loads(store_result_str) if isinstance(store_result_str, str) else store_result_str
         if not store_result.get('success', True):
             error_msg = store_result.get('error') or "Unknown error from Convex"
@@ -148,6 +148,6 @@ async def collect_youtube_data(payload: TaskPayload, request: Request):
         logger.info(f"Successfully stored YouTube data for user_id: {payload.user_id}")
         return {"status": "complete"}
     except Exception as e:
-        logger.error(f"Error in collect_youtube_data for user_id {payload.user_id}: {str(e)}", exc_info=True)
+        logger.error(f"Error in collect_full_profile_data for user_id {payload.user_id}: {str(e)}", exc_info=True)
         return {"status": "error", "error": str(e)}
 

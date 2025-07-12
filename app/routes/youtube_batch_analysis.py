@@ -53,7 +53,7 @@ class BatchAnalysisRequest(BaseModel):
     """Request model for batch YouTube analysis."""
     user_id: str = Field(..., description="The ID of the user requesting the analysis.")
     channel_id: str = Field(..., description="The YouTube channel ID to analyze.")
-    max_videos: Optional[int] = Field(50, description="Maximum number of videos to analyze. Defaults to 50.")
+    max_videos: Optional[int] = Field(10, description="Maximum number of videos to analyze. Defaults to 10 (enforced quota limit).")
     include_captions: Optional[bool] = Field(False, description="Whether to include video captions in the analysis.")
     include_comments: Optional[bool] = Field(False, description="Whether to include video comments in the analysis.")
     force_refresh: Optional[bool] = Field(False, description="Force refresh all video analyses, even if they exist.")
@@ -76,7 +76,7 @@ class BatchAnalysisRequest(BaseModel):
 class CachedAnalysesRequest(BaseModel):
     """Request model for fetching cached analyses."""
     user_id: str = Field(..., description="The ID of the user requesting the cached analyses.")
-    max_videos: Optional[int] = Field(50, description="Maximum number of videos to return. Defaults to 50.")
+    max_videos: Optional[int] = Field(10, description="Maximum number of videos to return. Defaults to 10 (enforced quota limit).")
     include_raw: Optional[bool] = Field(False, description="Whether to include raw analysis data. Defaults to False.")
 
     model_config = {
@@ -119,10 +119,16 @@ async def get_cached_analyses(user_id: str, max_videos: int) -> List[Dict[str, A
     Returns:
         List of video analyses formatted for batch analysis
     """
+    # QUOTA SAFEGUARD: Enforce maximum 10 videos for cached analyses
+    ABSOLUTE_MAX_VIDEOS = 10
+    if max_videos is None or max_videos > ABSOLUTE_MAX_VIDEOS:
+        max_videos = ABSOLUTE_MAX_VIDEOS
+        logger.warning(f"max_videos capped at {ABSOLUTE_MAX_VIDEOS} for quota protection (user_id={user_id})")
+    
     try:
         print(f"🔍 YT_CACHE_DEBUG: === GETTING CACHED ANALYSES ===")
         print(f"🔍 YT_CACHE_DEBUG: User ID: {user_id}")
-        print(f"🔍 YT_CACHE_DEBUG: Requested max_videos: {max_videos}")
+        print(f"🔍 YT_CACHE_DEBUG: Requested max_videos: {max_videos} (after quota safeguard)")
         
         # Call the correct Convex API endpoint for getting video analyses
         print(f"🔍 YT_CACHE_DEBUG: Calling get_all_video_analyses...")
@@ -444,7 +450,7 @@ async def ensure_video_exists_in_database(video: Dict[str, Any], user_id: str) -
 @router.get("/cached-analyses", response_model=Dict[str, Any])
 async def get_cached_video_analyses(
     user_id: str = Query(..., description="The ID of the user requesting the cached analyses"),
-    max_videos: int = Query(50, description="Maximum number of videos to return"),
+    max_videos: int = Query(10, description="Maximum number of videos to return (quota limit: 10)"),
     include_raw: bool = Query(False, description="Whether to include raw analysis data")
 ):
     """
@@ -829,9 +835,10 @@ async def run_youtube_batch_analysis(request: BatchAnalysisRequest) -> Dict[str,
         
         print(f"🔍 YT_BATCH_DEBUG: Found {len(cached_analyses)} total cached analyses")
         
-        # FIXED: Limit to max_videos but never exceed available analyses
-        requested_max = request.max_videos or 50
-        actual_max_videos = min(requested_max, len(cached_analyses))
+        # QUOTA SAFEGUARD: Limit to max_videos but never exceed available analyses or quota limit
+        requested_max = request.max_videos or 10
+        ABSOLUTE_MAX_VIDEOS = 10
+        actual_max_videos = min(requested_max, len(cached_analyses), ABSOLUTE_MAX_VIDEOS)
         analyses_to_process = cached_analyses[:actual_max_videos]
         
         print(f"🔍 YT_BATCH_DEBUG: Requested max_videos: {requested_max}")
