@@ -11,6 +11,7 @@ from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, youtube_batch_analysis, instagram, instagram_batch_analysis, instagram_oauth_callback, instagram_delete, instagram_webhooks, markdown, platform_metadata, prompt_playground, ambient_insights, content_hub
 from app.routes import smart_notes_inline, onboarding
+from app.routes import youtube_batch_tasks
 
 from app.subscription import endpoints as subscription_endpoints
 from app.routes.youtube_refresh import router as youtube_refresh_router
@@ -182,7 +183,7 @@ app.include_router(instagram_webhooks.router)  # Instagram webhook endpoints - n
 app.include_router(youtube.router)
 app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_batch_analysis.router, prefix="/api/v1", tags=["Youtube"])
-app.include_router(youtube_batch_analysis.background_router)  # YouTube batch analysis background tasks
+app.include_router(youtube_batch_tasks.background_router)  # YouTube batch analysis background tasks
 app.include_router(youtube_channel_insights.router, prefix="/api/v1", tags=["Youtube"])
 app.include_router(youtube_oauth_callback.router)
 app.include_router(youtube_refresh_router, prefix="/api/v1", tags=["Youtube"])
