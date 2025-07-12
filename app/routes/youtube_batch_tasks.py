@@ -7,7 +7,7 @@ from datetime import datetime
 import logging
 from app.agents.youtube.youtube_batch_core import run_youtube_batch_analysis
 from app.convex_toolkit.api.youtube_convex import update_youtube_batch_analysis_status
-from app.models.youtube_batch_models import BatchAnalysisTaskPayload
+from app.models.youtube_batch_models import BatchAnalysisTaskPayload, BatchAnalysisRequest
 
 background_router = APIRouter(
     tags=["Youtube"],
@@ -36,11 +36,14 @@ async def youtube_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             started_at=datetime.utcnow().isoformat(),
             progress=0
         )
-        batch_request = BatchAnalysisTaskPayload(
+        # Convert analysis_params dict to BatchAnalysisRequest object
+        batch_request = BatchAnalysisRequest(
             user_id=user_id,
-            task_id=task_id,
-            analysis_params=analysis_params,
-            enqueued_at=payload.enqueued_at
+            channel_id=analysis_params.get("channel_id"),
+            max_videos=analysis_params.get("max_videos", 10),
+            include_captions=analysis_params.get("include_captions", False),
+            include_comments=analysis_params.get("include_comments", False),
+            force_refresh=analysis_params.get("force_refresh", False)
         )
         result = await run_youtube_batch_analysis(batch_request)
         if result.get("status") == "success":
