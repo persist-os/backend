@@ -284,10 +284,17 @@ class OnboardingManager:
                                 role = MessageRole.USER if msg.get("role") == "user" else MessageRole.ASSISTANT
                                 content = msg.get("content", "")
                                 timestamp = msg.get("timestamp", None)
-                                if timestamp is not None:
-                                    dt = datetime.fromtimestamp(timestamp / 1000, tz=timezone.utc)
+                                
+                                # Robust timestamp parsing
+                                if timestamp is not None and isinstance(timestamp, (int, float)):
+                                    try:
+                                        dt = datetime.fromtimestamp(timestamp / 1000, tz=timezone.utc)
+                                    except (ValueError, OSError) as e:
+                                        logger.warning(f"Invalid timestamp {timestamp} in conversation message: {e}")
+                                        dt = datetime.now(timezone.utc)
                                 else:
                                     dt = datetime.now(timezone.utc)
+                                
                                 session.messages.append(Message(role=role, content=content))
                                 session.messages[-1].timestamp = dt
                             break

@@ -7,9 +7,11 @@ from googleapiclient.errors import HttpError
 from agno.utils.log import logger
 from app.gmail_toolkit.credentials import get_gmail_credentials
 from app.gmail_toolkit.clean_threads import clean_threads, get_cleaning_stats
+from app.convex_toolkit.api.users import get_last_gmail_fetch, update_last_gmail_fetch
 import base64
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 
 def extract_body(payload):
     # Try the main body
@@ -148,25 +150,144 @@ def filter_threads_for_content_analysis(threads: List[Dict[str, Any]]) -> Tuple[
     
     return filtered_threads, stats
 
+
+async def build_smart_gmail_query(
+    user_id: str,
+    base_query: Optional[str] = None,
+    refresh_mode: bool = False
+) -> str:
+    """
+    Build smart Gmail query with time-based filtering for quota optimization.
+    
+    Args:
+        user_id: The user's ID
+        base_query: Base query string to combine with date filtering
+        refresh_mode: If True, adds time-based filtering
+    
+    Returns:
+        Complete Gmail query string
+    """
+    # Base exclusions for server-side filtering
+    base_exclusions = [
+        "-from:noreply",
+        "-from:notification", 
+        "-label:ProcessedByHeyContent"
+    ]
+    
+    query_parts = []
+    
+    # Add base query if provided
+    if base_query and base_query.strip():
+        query_parts.append(base_query.strip())
+    
+    # Add time-based filtering if in refresh mode
+    if refresh_mode:
+        try:
+            # Get last fetch timestamp
+            response = await get_last_gmail_fetch(user_id)
+            last_fetch_timestamp = None
+            
+            # Robust parsing of Convex response
+            if response and isinstance(response, dict):
+                if response.get("success") and response.get("data") is not None:
+                    # Handle getLastGmailFetch response: { success: true, data: timestamp }
+                    timestamp_value = response["data"]
+                    if isinstance(timestamp_value, (int, float)):
+                        last_fetch_timestamp = timestamp_value
+                    elif isinstance(timestamp_value, dict) and "timestamp" in timestamp_value:
+                        # Handle nested timestamp structure
+                        last_fetch_timestamp = timestamp_value["timestamp"]
+                elif response.get("success") and response.get("timestamp") is not None:
+                    # Handle updateLastGmailFetch response: { success: true, timestamp: timestamp }
+                    timestamp_value = response["timestamp"]
+                    if isinstance(timestamp_value, (int, float)):
+                        last_fetch_timestamp = timestamp_value
+                elif isinstance(response, (int, float)):
+                    # Handle raw timestamp response
+                    last_fetch_timestamp = response
+            
+            # Calculate since_date with fallback logic
+            if last_fetch_timestamp and isinstance(last_fetch_timestamp, (int, float)):
+                # Check if timestamp is stale (older than 20 days)
+                twenty_days_ago = datetime.now() - timedelta(days=20)
+                
+                # Safely convert timestamp to datetime
+                try:
+                    last_fetch_date = datetime.fromtimestamp(last_fetch_timestamp / 1000)
+                except (ValueError, OSError) as e:
+                    logger.warning(f"Invalid timestamp {last_fetch_timestamp} for user {user_id}: {e}. Using 20-day window.")
+                    last_fetch_date = None
+                
+                if last_fetch_date and last_fetch_date < twenty_days_ago:
+                    # Stale timestamp - use 20-day window
+                    since_date = twenty_days_ago
+                    logger.info(f"Stale timestamp detected for user {user_id}, using 20-day window")
+                elif last_fetch_date:
+                    # Add 1-hour buffer to avoid missing recent emails due to timezone issues
+                    since_date = last_fetch_date - timedelta(hours=1)
+                    logger.info(f"Using incremental fetch for user {user_id} since {since_date}")
+                else:
+                    # Invalid timestamp - use 20-day window
+                    since_date = datetime.now() - timedelta(days=20)
+                    logger.info(f"Invalid timestamp for user {user_id}, using 20-day window")
+            else:
+                # No timestamp - use 20-day window for first connection
+                since_date = datetime.now() - timedelta(days=20)
+                logger.info(f"No timestamp found for user {user_id}, using 20-day window")
+            
+            # Format date for Gmail API (YYYY/MM/DD)
+            date_filter = since_date.strftime("after:%Y/%m/%d")
+            query_parts.append(date_filter)
+            
+        except Exception as e:
+            logger.error(f"Error building date filter for user {user_id}: {e}")
+            # On error, don't add date filter (graceful degradation)
+    
+    # Add server-side exclusions
+    query_parts.extend(base_exclusions)
+    
+    # Combine all parts
+    final_query = " ".join(query_parts)
+    
+    logger.info(f"Built Gmail query for user {user_id}: {final_query}")
+    return final_query
+
+
 async def fetch_threads(
     user_id: str,
     max_results: int = 100, 
     label_ids: Optional[List[str]] = None,
     query: Optional[str] = None,
+    refresh_mode: bool = False,
 ) -> List[Dict[str, Any]]:
     """
-    Fetch threads for a user using the Gmail API.
+    Fetch threads for a user using the Gmail API with quota optimization.
     Returns a list of threads with thread_id, message_count, and messages (id, subject, from, snippet, label_ids, body, etc.).
     Now fetches thread details in parallel for speed, using a new service per thread for thread safety.
+    
+    Args:
+        user_id: The user's ID
+        max_results: Maximum number of threads to fetch
+        label_ids: Label IDs to filter by
+        query: Base query string
+        refresh_mode: If True, applies time-based filtering for quota optimization
     """
     try:
         credentials = await get_gmail_credentials(user_id)
         service = build('gmail', 'v1', credentials=credentials)
+        
+        # Build smart query with time-based filtering if in refresh mode
+        smart_query = await build_smart_gmail_query(
+            user_id=user_id,
+            base_query=query,
+            refresh_mode=refresh_mode
+        )
+        
         request = service.users().threads().list(
             userId='me',
             maxResults=max_results,
             labelIds=label_ids,
-            q=query
+            q=smart_query
         )
         response = request.execute()
         thread_ids = [thread['id'] for thread in response.get('threads', [])]
@@ -228,6 +349,15 @@ async def fetch_threads(
             "filter_rate_percentage": round(filter_rate, 1),
             "user_id": user_id
         })
+        
+        # Update timestamp after successful fetch (quota optimization)
+        if refresh_mode:
+            try:
+                await update_last_gmail_fetch(user_id)
+                logger.info(f"Updated lastGmailFetch timestamp for user {user_id}")
+            except Exception as e:
+                logger.error(f"Failed to update lastGmailFetch timestamp for user {user_id}: {e}")
+                # Don't fail the whole request if timestamp update fails
         
         return filtered_threads
     except HttpError as e:

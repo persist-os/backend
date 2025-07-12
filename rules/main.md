@@ -2,6 +2,8 @@
 
 This document provides the global structure, standards, and conventions for the HeyContent backend codebase. Adhering to these rules is essential for maintaining a clean, scalable, and AI-friendly environment.
 
+NEVER guess, always look for similar implementations and follow pre existing patterns that way. review the full prd in detail and the current implemmntation before amking any changes.
+
 ---
 
 ## 1. Project Overview

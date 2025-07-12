@@ -3,7 +3,9 @@ from .users import (
     get_user_by_id,
     get_user_by_email,
     create_user,
-    update_user
+    update_user,
+    get_last_gmail_fetch,
+    update_last_gmail_fetch
 )
 from .insta_convex import save_instagram_token, get_instagram_tokens
 from .youtube_convex import get_youtube_token, store_youtube_token
@@ -22,6 +24,8 @@ __all__ = [
     'get_user_by_email',
     'create_user',
     'update_user',
+    'get_last_gmail_fetch',
+    'update_last_gmail_fetch',
     'save_instagram_token',
     'get_instagram_tokens',
     'get_youtube_token',

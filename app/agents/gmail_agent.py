@@ -76,7 +76,7 @@ def create_gmail_agent(prompts):
     return agent
 
 # --- Example Main ---
-def main():
+async def main():
     prompts = load_gmail_prompts()
     agent = create_gmail_agent(prompts)
     convex_toolkit = ConvexToolkit()
@@ -100,7 +100,7 @@ def main():
         return
 
     print(f"\nAnalyzing Gmail inbox for user: {user_id}")
-    emails = gmail_toolkit.fetch_emails(user_id=user_id, max_results=20)
+    emails = await gmail_toolkit.get_emails(user_id=user_id, max_results=20)
     try:
         agent.run(
             f"Analyze these emails and provide a summary and suggested actions: {emails}",
@@ -110,4 +110,5 @@ def main():
         print(f"Error analyzing inbox: {str(e)}")
 
 if __name__ == "__main__":
-    main() 
+    import asyncio
+    asyncio.run(main()) 
