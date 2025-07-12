@@ -23,7 +23,8 @@ NoteType = Literal[
     "collaboration_note",
     "analytics_insight",
     "reflection_journal",
-    "task_checklist"
+    "task_checklist",
+    "email_draft"
 ]
 
 # Agent mapping
@@ -34,6 +35,7 @@ AGENT_MAP = {
     "analytics_insight": analytics_insight_agent,
     "reflection_journal": reflection_journal_agent,
     "task_checklist": task_checklist_agent,
+    "email_draft": content_script_agent,  # Use content script agent for emails
 }
 
 async def run_typed_smart_note_agent(note: Dict[str, Any], user_id: Optional[str] = None) -> Dict[str, Any]:

@@ -13,5 +13,6 @@ Based on the content of the note below, you must perform three tasks:
     - `collaboration_note`: For team-related notes, meeting minutes, feedback, or shared project plans.
     - `reflection_journal`: For personal reflections, journaling, and documenting learnings or thoughts.
     - `task_checklist`: For to-do lists, action items, or checklists.
+    - `email_draft`: For email compositions, drafts, and email-related content.
 
 You MUST provide your response in a single, clean JSON object format. Do not add any text or explanation before or after the JSON object.
