@@ -80,3 +80,36 @@ async def get_ambient_data_bundle(user_id: str) -> Dict[str, Any]:
     return await call_convex_api(path, method="GET")
 
 
+# Gmail quota optimization functions
+
+async def get_last_gmail_fetch(user_id: str) -> Dict[str, Any]:
+    """
+    Get the last Gmail fetch timestamp for a user from Convex.
+    
+    Args:
+        user_id: The user's ID in our system
+        
+    Returns:
+        Dict containing the timestamp or None if not set
+    """
+    return await call_convex_api(f"api/query/getLastGmailFetch", method="POST", args={"userId": user_id})
+
+
+async def update_last_gmail_fetch(user_id: str, timestamp: Optional[int] = None) -> Dict[str, Any]:
+    """
+    Update the last Gmail fetch timestamp for a user in Convex.
+    
+    Args:
+        user_id: The user's ID in our system
+        timestamp: Unix timestamp of last fetch (defaults to current time)
+        
+    Returns:
+        Dict containing the operation result
+    """
+    args = {"userId": user_id}
+    if timestamp is not None:
+        args["timestamp"] = timestamp
+        
+    return await call_convex_api(f"api/mutation/updateLastGmailFetch", method="POST", args=args)
+
+

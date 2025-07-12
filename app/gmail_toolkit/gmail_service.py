@@ -16,7 +16,7 @@ from .fetch_threads import fetch_threads
 from .gmail_labeling import (
     filter_unprocessed_messages,
     mark_messages_as_processed,
-    add_significant_label_to_messages,
+    add_labels_to_messages,
     ensure_category_label_exists,
     learn_from_user_behavior
 )
@@ -39,7 +39,7 @@ class GmailService:
         self.max_threads = int(os.environ.get("GMAIL_BATCH_MAX_THREADS", 200))
         self.batch_size = 50  # For AI classification batching
     
-    async def get_gmail_data_with_fallback(self, user_id: str, max_threads: int = None) -> Dict[str, Any]:
+    async def get_gmail_data_with_fallback(self, user_id: str, max_threads: int = None, refresh_mode: bool = False) -> Dict[str, Any]:
         """
         Get Gmail data with Redis caching and fallback for Cloud Run resilience.
         If cache miss or Redis unavailable, fetches fresh data.
@@ -66,7 +66,7 @@ class GmailService:
         
         # Fetch latest threads with Cloud Run optimized limits
         effective_max_threads = min(max_threads or self.max_threads, self.max_threads)
-        threads = await fetch_threads(user_id, max_results=effective_max_threads)
+        threads = await fetch_threads(user_id, max_results=effective_max_threads, refresh_mode=refresh_mode)
         
         # Flatten all messages from threads
         all_messages = []
@@ -225,7 +225,7 @@ class GmailService:
         for category, message_ids in category_groups.items():
             try:
                 category_label_id = await ensure_category_label_exists(service, category)
-                await add_significant_label_to_messages(service, message_ids, category_label_id)
+                await add_labels_to_messages(service, message_ids, [category_label_id])
                 labeled_count += len(message_ids)
                 
                 category_label_name = f"HeyContent-{category.title()}"

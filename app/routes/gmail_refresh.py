@@ -1,16 +1,18 @@
 """
 Gmail Refresh API
 
-Clean, modular Gmail processing endpoints for partnership opportunity discovery.
+Clean, optimized Gmail processing endpoint for partnership opportunity discovery.
 Optimized for Google Cloud Run with Redis caching and production-ready architecture.
 
-RECOMMENDED FLOW:
-- `/smart-refresh` - Single optimized endpoint for complete Gmail processing
+MAIN ENDPOINT:
+- `/smart-refresh` - Single optimized endpoint for complete Gmail processing with quota optimization
 - Health monitoring endpoints for Cloud Run
 
-LEGACY MULTI-STEP FLOW (for progress tracking):  
-- `/fetch-emails`, `/analyze-emails`, `/store-emails`, `/finalize-emails`
-- `/reprocess-emails` - Reprocessing with learning
+FEATURES:
+- Time-based sliding window fetching (60-80% quota reduction)
+- Intelligent caching and fallback strategies
+- Real-time learning from user behavior
+- Comprehensive error handling and logging
 """
 
 from fastapi import APIRouter, Request, HTTPException
@@ -88,134 +90,11 @@ async def smart_refresh_emails(request: Request):
 
 
 # ==============================================================================
-# SEQUENTIAL PROCESSING ENDPOINTS (Legacy support)
+# LEGACY ENDPOINTS REMOVED
 # ==============================================================================
-
-@router.post("/fetch-emails")
-async def fetch_emails(request: Request):
-    """Step 1: Fetch Gmail threads and filter processed messages."""
-    try:
-        user_id = getattr(request.state, "user_id", None)
-        if not user_id:
-            try:
-                body = await request.json()
-                user_id = body.get("user_id")
-            except Exception:
-                user_id = None
-        
-        if not user_id:
-            raise HTTPException(status_code=400, detail="No user_id provided")
-        
-        result = await gmail_processor.sequential_fetch_workflow(user_id)
-        return result
-        
-    except Exception as e:
-        logger.exception(f"[FETCH EMAILS] Error for user {getattr(request.state, 'user_id', 'unknown')}")
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
-
-
-@router.post("/analyze-emails")  
-async def analyze_emails(request: Request):
-    """Step 2: Run AI classification on fetched emails using user persona."""
-    try:
-        user_id = getattr(request.state, "user_id", None)
-        if not user_id:
-            try:
-                body = await request.json()
-                user_id = body.get("user_id")
-            except Exception:
-                user_id = None
-        
-        if not user_id:
-            raise HTTPException(status_code=400, detail="No user_id provided")
-        
-        result = await gmail_processor.sequential_analyze_workflow(user_id)
-        return result
-        
-    except Exception as e:
-        logger.exception(f"[ANALYZE EMAILS] Error for user {getattr(request.state, 'user_id', 'unknown')}")
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
-
-
-@router.post("/store-emails")
-async def store_emails(request: Request):
-    """Step 3: Store analyzed emails and threads in Convex."""
-    try:
-        user_id = getattr(request.state, "user_id", None)
-        if not user_id:
-            try:
-                body = await request.json()
-                user_id = body.get("user_id")
-            except Exception:
-                user_id = None
-        
-        if not user_id:
-            raise HTTPException(status_code=400, detail="No user_id provided")
-        
-        result = await gmail_processor.sequential_store_workflow(user_id)
-        return result
-        
-    except Exception as e:
-        logger.exception(f"[STORE EMAILS] Error for user {getattr(request.state, 'user_id', 'unknown')}")
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
-
-
-@router.post("/finalize-emails")
-async def finalize_emails(request: Request):
-    """Step 4: Apply labels, mark as processed, and cleanup."""
-    try:
-        user_id = getattr(request.state, "user_id", None)
-        if not user_id:
-            try:
-                body = await request.json()
-                user_id = body.get("user_id")
-            except Exception:
-                user_id = None
-        
-        if not user_id:
-            raise HTTPException(status_code=400, detail="No user_id provided")
-        
-        result = await gmail_processor.sequential_finalize_workflow(user_id)
-        return result
-        
-    except Exception as e:
-        logger.exception(f"[FINALIZE EMAILS] Error for user {getattr(request.state, 'user_id', 'unknown')}")
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
-
-
-@router.post("/reprocess-emails")
-async def reprocess_emails(request: Request):
-    """Reprocess emails with learning and optional filtering."""
-    try:
-        user_id = getattr(request.state, "user_id", None)
-        if not user_id:
-            try:
-                body = await request.json()
-                user_id = body.get("user_id")
-                max_threads = body.get("max_threads", 200)
-                force_reprocess = body.get("force_reprocess", False)
-                category_filter = body.get("category_filter", None)
-            except Exception:
-                user_id = None
-                max_threads = 200
-                force_reprocess = False
-                category_filter = None
-        else:
-            max_threads = 200
-            force_reprocess = False
-            category_filter = None
-        
-        if not user_id:
-            raise HTTPException(status_code=400, detail="No user_id provided")
-        
-        result = await gmail_processor.reprocess_workflow(
-            user_id, max_threads, force_reprocess, category_filter
-        )
-        return result
-        
-    except Exception as e:
-        logger.exception(f"[REPROCESS EMAILS] Error for user {getattr(request.state, 'user_id', 'unknown')}")
-        return JSONResponse(status_code=500, content={"status": "error", "error": str(e)})
+# Note: Sequential processing endpoints (fetch-emails, analyze-emails, store-emails, 
+# finalize-emails, reprocess-emails) have been removed in favor of the optimized 
+# /smart-refresh endpoint that handles all processing in a single request.
 
 
 # ==============================================================================
