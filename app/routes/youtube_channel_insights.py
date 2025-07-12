@@ -27,7 +27,7 @@ class ChannelInsightsRequest(BaseModel):
     """Request model for YouTube channel insights."""
     user_id: str = Field(..., description="The ID of the user requesting the analysis.")
     channel_id: str = Field(..., description="The YouTube channel ID to analyze. Required for insights generation.")
-    max_videos: Optional[int] = Field(50, description="Maximum number of videos to analyze. Defaults to 50.")
+    max_videos: Optional[int] = Field(10, description="Maximum number of videos to analyze. Defaults to 10 (enforced quota limit).")
     include_captions: Optional[bool] = Field(True, description="Whether to include captions in the analysis.")
     include_comments: Optional[bool] = Field(True, description="Whether to include comments in the analysis.")
     force_refresh: Optional[bool] = Field(False, description="Force refresh all video analyses, even if they exist.")

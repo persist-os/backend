@@ -32,6 +32,22 @@ async def store_youtube_video_data(
     if not video_id or not video_data:
         return format_api_response(False, error="Missing required fields: video_id or video_data")
 
+    # Debug logging to see what's being sent to Convex
+    logger.info(f"[store_youtube_video_data] Storing video data for user_id={user_id}, video_id={video_id}")
+    logger.info(f"[store_youtube_video_data] Video data keys: {list(video_data.keys())}")
+    
+    # Check specifically for captions
+    has_captions = 'captions' in video_data
+    captions_status = "no_captions_field"
+    if has_captions:
+        captions_data = video_data.get('captions', {})
+        if isinstance(captions_data, dict):
+            captions_status = captions_data.get('status', 'unknown_status')
+        else:
+            captions_status = f"captions_type_{type(captions_data)}"
+    
+    logger.info(f"[store_youtube_video_data] Has captions: {has_captions}, captions_status: {captions_status}")
+
     args = {
         "userId": user_id,
         "videoId": video_id,
@@ -40,10 +56,13 @@ async def store_youtube_video_data(
 
     try:
         path = f"api/users/{user_id}/youtube/videos"
+        logger.info(f"[store_youtube_video_data] Calling Convex API at path: {path}")
         response = await call_convex_api(path, method="POST", args=args)
+        logger.info(f"[store_youtube_video_data] Convex response: {response}")
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
+        logger.error(f"[store_youtube_video_data] Error: {error_msg}")
         return format_api_response(False, error=error_msg)
 
 async def store_youtube_all_data(
