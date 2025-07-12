@@ -281,12 +281,13 @@ async def store_youtube_video_analysis(
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
 
-async def get_all_youtube_videos(user_id: str) -> Dict[str, Any]:
+async def get_all_youtube_videos(user_id: str, channel_id: str = None) -> Dict[str, Any]:
     """
-    Get all YouTube videos for a user from Convex.
+    Get all YouTube videos for a user from Convex, optionally filtered by channel.
     
     Args:
         user_id: The user's ID in our system
+        channel_id: Optional channel ID to filter videos by specific channel
         
     Returns:
         Response containing the videos data
@@ -295,7 +296,13 @@ async def get_all_youtube_videos(user_id: str) -> Dict[str, Any]:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
     try:
-        path = f"api/users/{user_id}/youtube/videos"
+        if channel_id:
+            # Get videos for a specific channel
+            path = f"api/users/{user_id}/youtube/channels/{channel_id}/videos"
+        else:
+            # Get all videos for the user
+            path = f"api/users/{user_id}/youtube/videos"
+        
         response = await call_convex_api(path, method="GET", args=None)
         return response
     except Exception as e:
