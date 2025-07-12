@@ -174,17 +174,19 @@ async def store_youtube_token(
     if not CONVEX_HTTP_URL:
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
-    # Scope: backend expects array, but will convert from string if needed
+    # Scope: backend expects array, convert from string if needed
+    scope_array = []
     if isinstance(scope, str):
         scope_array = scope.split()
+    elif isinstance(scope, list):
+        scope_array = scope
 
     args = {
         "accessToken": access_token,
         "refreshToken": refresh_token,
-        "expiresAt": expires_at,  # Convex expects 'expiresAt'
+        "expiresAt": expires_at,
         "tokenType": token_type if token_type is not None else "",
-        "scope": scope_array if scope_array else [],  # Convex expects array of strings
-        "userId": user_id,  # Convex expects userId
+        "scope": scope_array,
     }
 
     try:
@@ -216,7 +218,6 @@ async def get_youtube_token(
 
     try:
         # Call the Convex API using the correct HTTP endpoint path
-        response = await call_convex_api(path, method="GET", args=None)
         response = await call_convex_api(path, method="GET", args=None)
         return response
 
@@ -268,17 +269,44 @@ async def store_youtube_video_analysis(
         return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
 
     args = {
-        "userId": user_id,
-        "videoId": video_id,
         "analysisData": analysis_data,
     }
 
     try:
-        path = f"api/youtube/video_analysis"
+        # Use the correct endpoint that matches the HTTP route
+        path = f"api/users/{user_id}/youtube/videos/{video_id}/analysis"
         response = await call_convex_api(path, method="POST", args=args)
         return response
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
+        return format_api_response(False, error=error_msg)
+
+async def get_all_video_analyses(user_id: str, channel_id: str = None) -> Dict[str, Any]:
+    """
+    Get all YouTube video analyses for a user from Convex, optionally filtered by channel.
+    
+    Args:
+        user_id: The user's ID in our system
+        channel_id: Optional channel ID to filter analyses by specific channel
+        
+    Returns:
+        Response containing the analyses data
+    """
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+
+    try:
+        if channel_id:
+            path = f"api/users/{user_id}/youtube/channels/{channel_id}/video-analyses"
+        else:
+            path = f"api/users/{user_id}/youtube/video-analyses"
+        response = await call_convex_api(path, method="GET", args=None)
+        # Fix: analyses are inside response['data']['analyses']
+        analyses = response.get('data', {}).get('analyses', [])
+        return format_api_response(True, data={"analyses": analyses})
+    except Exception as e:
+        error_msg = f"Error calling Convex API: {str(e)}"
+        logger.error(error_msg)
         return format_api_response(False, error=error_msg)
 
 async def get_all_youtube_videos(user_id: str, channel_id: str = None) -> Dict[str, Any]:
@@ -300,11 +328,15 @@ async def get_all_youtube_videos(user_id: str, channel_id: str = None) -> Dict[s
             # Get videos for a specific channel
             path = f"api/users/{user_id}/youtube/channels/{channel_id}/videos"
         else:
-            # Get all videos for the user
-            path = f"api/users/{user_id}/youtube/videos"
-        
+            # No endpoint for all videos without channel - return error with guidance
+            return format_api_response(
+                False, 
+                error="channel_id is required. Use get_all_video_analyses() to get all video analyses for a user instead."
+            )
         response = await call_convex_api(path, method="GET", args=None)
-        return response
+        # Fix: videos are inside response['data']['page']
+        videos = response.get('data', {}).get('page', [])
+        return format_api_response(True, data={"videos": videos})
     except Exception as e:
         error_msg = f"Error calling Convex API: {str(e)}"
         return format_api_response(False, error=error_msg)
