@@ -1,17 +1,11 @@
-from fastapi import APIRouter, HTTPException, Body, Request
-from pydantic import BaseModel, Field
-from typing import Dict, Any
-import logging
-
-# Import the agent function and the response model
-from app.agents.youtube.runner import run_youtube_agent
-from app.convex_toolkit.core import ConvexToolkit
-from app.instagram_toolkit import credentials
-from app.youtube_toolkit.credentials import rebuild_google_credentials
+from fastapi import APIRouter, HTTPException, status, Request
+from fastapi.responses import JSONResponse
+from typing import Dict, Any, Optional
+from pydantic import BaseModel
+from app.convex_toolkit import ConvexToolkit
 from app.youtube_toolkit.channel import fetch_youtube_profile
-from app.utility.gmail_auth import (
-    get_credentials_from_tokens
-)
+from app.utility.task_enqueue import enqueue_task
+from agno.utils.log import logger
 import json
 
 router = APIRouter(
@@ -20,22 +14,37 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 
-# Set up logger
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
-
-
 class TaskPayload(BaseModel):
-    user_id: str = Field(..., description="User ID must be a valid identifier, not 'string'")
-    refresh: bool = Field(default=False, description="Set to True if this is a refresh (not first pull)")
-    
-    @property
-    def is_valid_user_id(self) -> bool:
-        """Check if the user_id is valid and not a placeholder."""
-        return self.user_id and self.user_id.strip() != "string"
+    user_id: str
+    refresh: Optional[bool] = False
+
+@router.post("/collect-data")
+async def collect_youtube_data(payload: TaskPayload, request: Request):
+    """
+    Enqueues a background task to collect YouTube data for the user.
+    If payload.refresh is True, this is a refresh and captions will NOT be fetched.
+    If payload.refresh is False or not provided, this is a first pull and captions will be fetched.
+    """
+    try:
+        enqueue_result = enqueue_task(
+            user_id=payload.user_id,
+            platform="youtube",
+            token_data={"refresh": payload.refresh}
+        )
+        
+        task_name = getattr(enqueue_result, 'name', None)
+        if task_name:
+            logger.info(f"Cloud Task successfully enqueued with name: {task_name}")
+        else:
+            logger.warning("Cloud Task enqueued, but no task name found in response.")
+        
+        return {"success": True, "enqueued": True, "task_name": task_name}
+    except Exception as e:
+        logger.exception("Exception in /collect-data for user_id=%s: %s", payload.user_id, str(e))
+        return {"success": False, "error": str(e)}
 
 from app.youtube_toolkit.channel import fetch_all_channel_videos
-from app.convex_toolkit.api.youtube_convex import store_youtube_all_data
+from app.convex_toolkit.api.youtube_convex import store_youtube_all_data, get_all_youtube_videos
 
 @router.post("/full-profile-collect")
 async def collect_youtube_data(payload: TaskPayload, request: Request):
@@ -82,16 +91,39 @@ async def collect_youtube_data(payload: TaskPayload, request: Request):
         if not youtube_channel or not isinstance(youtube_channel, dict):
             logger.error(f"No channel data found or channel data is not a dict for user_id={payload.user_id}: {youtube_channel}")
             return {"status": "error", "error": "No channel data found"}
+        
+        # Fetch existing videos from Convex to avoid refetching captions
+        existing_videos = {}
+        try:
+            logger.info(f"Fetching existing videos from Convex for user_id: {payload.user_id}")
+            existing_videos_response = await get_all_youtube_videos(payload.user_id)
+            if existing_videos_response and existing_videos_response.get('success') and existing_videos_response.get('data'):
+                # Convert list of videos to a dict keyed by video_id
+                videos_list = existing_videos_response.get('data', {}).get('videos', [])
+                for video in videos_list:
+                    video_id = video.get('id')
+                    if video_id:
+                        existing_videos[video_id] = video
+                logger.info(f"Found {len(existing_videos)} existing videos for user_id: {payload.user_id}")
+            else:
+                logger.info(f"No existing videos found in Convex for user_id: {payload.user_id}")
+        except Exception as e:
+            logger.warning(f"Error fetching existing videos from Convex for user_id {payload.user_id}: {str(e)}")
+            existing_videos = {}
+        
         # Only fetch captions on first pull, not on refresh
         is_refresh = bool(payload.refresh)
         include_captions = not is_refresh
+        logger.info(f"Fetching videos with is_refresh={is_refresh}, include_captions={include_captions}, existing_videos_count={len(existing_videos)}")
+        
         youtube_videos = fetch_all_channel_videos(
             creds,
             payload.user_id,
             max_results=10,
             include_captions=include_captions,
             include_comments=True,
-            is_refresh=is_refresh
+            is_refresh=is_refresh,
+            existing_videos=existing_videos
         )
         if isinstance(youtube_videos, str) and youtube_videos.startswith("Error"):
             logger.error(f"Error fetching YouTube videos for user_id={payload.user_id}: {youtube_videos}")

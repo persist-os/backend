@@ -79,7 +79,7 @@ def _format_video_data(video: dict) -> dict:
 def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 10, include_captions: bool = True, include_comments: bool = True, comments_per_video: int = 30, is_refresh: bool = False, existing_videos: dict = None) -> dict:
     """
     Fetch all videos for a channel using playlistItems.list for quota efficiency.
-    Captions are fetched ONLY on the very first fetch (when a video is not already present in storage), and never again on refresh or update.
+    Captions are fetched if and only if they haven't been fetched before (applies to both initial fetch and refresh).
     Returns a dict with videos only.
     """
     try:
@@ -146,20 +146,32 @@ def fetch_all_channel_videos(credentials, user_id: str, max_results: int = 10, i
             video_url = f"https://www.youtube.com/watch?v={video_id}"
             formatted_video = _format_video_data(video)
 
-            # Only pull captions/comments if not a refresh and if enabled
-            should_fetch_captions = (
-                include_captions and not is_refresh and
-                (not existing_videos or video_id not in existing_videos or not existing_videos[video_id].get("captions"))
+            # Check if captions need to be fetched
+            video_has_captions = (
+                existing_videos and 
+                video_id in existing_videos and 
+                existing_videos[video_id].get("captions") and
+                existing_videos[video_id]["captions"].get("status") == "success"
             )
+            
+            should_fetch_captions = include_captions and not video_has_captions
+            
             if should_fetch_captions:
-                logger.info(f"Fetching captions for video ID: {video_id}")
+                logger.info(f"Fetching captions for video ID: {video_id} (is_refresh={is_refresh})")
                 captions_data = fetch_captions(credentials, video_id, video_url)
                 formatted_video["captions"] = captions_data
-            elif existing_videos and video_id in existing_videos and existing_videos[video_id].get("captions"):
+            elif video_has_captions:
+                logger.info(f"Using existing captions for video ID: {video_id}")
                 formatted_video["captions"] = existing_videos[video_id]["captions"]
-            elif include_captions and is_refresh:
-                logger.warning(f"[Quota Safety] Skipping captions fetch for video {video_id} during refresh.")
+            elif include_captions:
+                logger.info(f"Captions requested but not available for video ID: {video_id}")
+                formatted_video["captions"] = {
+                    "video_url": video_url,
+                    "status": "not_available",
+                    "message": "Captions not available for this video"
+                }
 
+            # Handle comments - only fetch if not a refresh (to save quota)
             if not is_refresh and include_comments:
                 logger.info(f"Fetching comments for video ID: {video_id}")
                 comments_data = fetch_comments(credentials, video_id, video_url, max_results=comments_per_video)

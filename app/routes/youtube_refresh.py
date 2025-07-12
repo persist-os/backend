@@ -2,7 +2,7 @@ from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 import logging
-from app.convex_toolkit.api.youtube_convex import get_youtube_token, store_youtube_all_data, store_youtube_video_data
+from app.convex_toolkit.api.youtube_convex import get_youtube_token, store_youtube_all_data, store_youtube_video_data, get_youtube_video_details
 from app.youtube_toolkit.credentials import rebuild_google_credentials, get_youtube_credentials
 from app.youtube_toolkit.channel import fetch_youtube_profile, fetch_all_channel_videos
 from app.utility.task_enqueue import enqueue_task
@@ -59,7 +59,7 @@ async def refresh_youtube_video(
     """
     Refreshes (fetches and stores) the latest YouTube video data for a given user and video.
     This is a metered endpoint and is rate-limited per user.
-    Optimized: Never fetches captions.
+    Fetches captions only if the video doesn't already have them.
     """
     try:
         user_id = getattr(request.state, "user_id", None)
@@ -67,6 +67,8 @@ async def refresh_youtube_video(
             from app.auth.auth_service import AuthService
             user_id = await AuthService.authenticate_request(request)
             request.state.user_id = user_id
+        
+        # Get YouTube credentials
         toolkit = ConvexToolkit()
         tokens_result = await toolkit.get_youtube_token(user_id)
         import json
@@ -86,22 +88,13 @@ async def refresh_youtube_video(
             tokens = tokens[0]
         if 'token' in tokens:
             tokens = tokens['token']
-        normalized_tokens = {
-            'access_token': tokens.get('access_token') or tokens.get('accessToken'),
-            'refresh_token': tokens.get('refresh_token') or tokens.get('refreshToken'),
-            'expiry_date': tokens.get('expiry_date') or tokens.get('expiryDate'),
-            'scope': tokens.get('scope', ''),
-            'token_type': tokens.get('token_type') or tokens.get('tokenType', 'Bearer'),
-        }
-        if not normalized_tokens['access_token'] or not normalized_tokens['refresh_token']:
-            return {"status": "error", "error": "Youtube token data missing required fields from Convex. User may need to re-authorize Gmail access."}
+        
         try:
             from app.youtube_toolkit.credentials import get_youtube_credentials
             creds = await get_youtube_credentials(user_id)
         except Exception as creds_error:
             import traceback
             logger.error(f"Failed to create credentials: {creds_error}")
-            logger.error(traceback.format_exc())
             return JSONResponse(
                 status_code=400,
                 content={
@@ -110,10 +103,31 @@ async def refresh_youtube_video(
                     "traceback": traceback.format_exc()
                 }
             )
+        
+        # Check if video already has captions
+        video_has_captions = False
+        try:
+            logger.info(f"Checking if video {refresh_request.video_id} already has captions")
+            existing_video_response = await get_youtube_video_details(user_id, refresh_request.video_id)
+            if existing_video_response and existing_video_response.get('success') and existing_video_response.get('data'):
+                video_data = existing_video_response['data'].get('video', {})
+                captions = video_data.get('captions', {})
+                video_has_captions = captions.get('status') == 'success'
+                logger.info(f"Video {refresh_request.video_id} captions check: {video_has_captions}")
+        except Exception as check_error:
+            logger.warning(f"Error checking existing captions: {str(check_error)}")
+        
+        # Fetch video data with conditional caption fetching
         try:
             toolkit = YoutubeToolkit()
             toolkit._credentials_cache[user_id] = creds
-            video_data = toolkit.get_video_metadata_and_comments(refresh_request.video_id, user_id, creds)
+            video_data = toolkit.get_video_metadata_and_comments(
+                refresh_request.video_id, 
+                user_id, 
+                creds,
+                include_captions=not video_has_captions
+            )
+            
             if "error" in video_data:
                 logger.error(f"Video metadata not found: {video_data['error']}")
                 return JSONResponse(
@@ -126,7 +140,6 @@ async def refresh_youtube_video(
         except Exception as fetch_error:
             import traceback
             logger.error(f"YouTube API fetch error: {fetch_error}")
-            logger.error(traceback.format_exc())
             return JSONResponse(
                 status_code=500,
                 content={
@@ -135,12 +148,13 @@ async def refresh_youtube_video(
                     "traceback": traceback.format_exc()
                 }
             )
+        
+        # Store the updated video data
         try:
             store_result = await store_youtube_video_data(user_id, refresh_request.video_id, video_data)
         except Exception as store_error:
             import traceback
             logger.error(f"Failed to store video data: {store_error}")
-            logger.error(traceback.format_exc())
             return JSONResponse(
                 status_code=500,
                 content={
