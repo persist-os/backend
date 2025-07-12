@@ -140,34 +140,58 @@ async def run_youtube_batch_analysis(request) -> Dict[str, Any]:
         if not token_response or not token_response.get('success') or not token_response.get('data', {}).get('tokens'):
             logger.error("Could not fetch YouTube credentials")
             return {"status": "error", "error": "Could not fetch YouTube credentials"}
+        
         cached_analyses = await get_cached_analyses(request.user_id, request.max_videos)
         analyses_map = {a.get('id'): a for a in cached_analyses} if cached_analyses else {}
+        
         if cached_analyses:
             logger.info(f"Found {len(cached_analyses)} cached analyses for batch analysis")
             analyses_to_process = cached_analyses[:min(request.max_videos or 10, 10)]
         else:
             logger.warning(f"No cached analyses found for user {request.user_id}, falling back to video metadata.")
+            
+            # Fix: Properly handle the response structure from get_all_youtube_videos
             videos_response = await get_all_youtube_videos(request.user_id, request.channel_id)
-            if not videos_response or not isinstance(videos_response, list) or len(videos_response) == 0:
+            logger.info(f"Videos response structure: {type(videos_response)}")
+            logger.info(f"Videos response success: {videos_response.get('success') if isinstance(videos_response, dict) else 'N/A'}")
+            
+            # Check if the response is successful and has data
+            if not videos_response or not videos_response.get('success'):
+                logger.error(f"Failed to fetch videos from Convex: {videos_response.get('error', 'Unknown error') if videos_response else 'No response'}")
+                return {"status": "error", "error": "No video data found for this channel/user."}
+            
+            # Extract the actual video data from the response
+            videos_data = videos_response.get('data', [])
+            logger.info(f"Extracted videos data: {type(videos_data)}, count: {len(videos_data) if isinstance(videos_data, list) else 'N/A'}")
+            
+            if not isinstance(videos_data, list) or len(videos_data) == 0:
                 logger.error("No video data found in Convex for this channel/user.")
                 return {"status": "error", "error": "No video data found for this channel/user."}
+            
             analyses_to_process = []
-            for video in videos_response[:min(request.max_videos or 10, 10)]:
+            for video in videos_data[:min(request.max_videos or 10, 10)]:
                 formatted = format_video_for_batch_analysis(video)
                 analyses_to_process.append(formatted)
             logger.info(f"Prepared {len(analyses_to_process)} videos with minimal analysis for batch agent.")
+        
+        # Fix: Handle the second call to get_all_youtube_videos with proper data extraction
         if cached_analyses and len(analyses_to_process) < (request.max_videos or 10):
             videos_response = await get_all_youtube_videos(request.user_id, request.channel_id)
-            used_ids = set(a.get('id') for a in analyses_to_process)
-            for video in videos_response:
-                vid = video.get('id')
-                if vid not in used_ids and len(analyses_to_process) < min(request.max_videos or 10, 10):
-                    formatted = format_video_for_batch_analysis(video)
-                    analyses_to_process.append(formatted)
+            if videos_response and videos_response.get('success'):
+                videos_data = videos_response.get('data', [])
+                if isinstance(videos_data, list):
+                    used_ids = set(a.get('id') for a in analyses_to_process)
+                    for video in videos_data:
+                        vid = video.get('id')
+                        if vid not in used_ids and len(analyses_to_process) < min(request.max_videos or 10, 10):
+                            formatted = format_video_for_batch_analysis(video)
+                            analyses_to_process.append(formatted)
+        
         batch_insights = analyze_video_batch(analyses_to_process)
         if not batch_insights:
             logger.error("Batch analysis agent returned no insights")
             return {"status": "error", "error": "Failed to generate batch analysis insights"}
+        
         insights_dict = {}
         if hasattr(batch_insights, 'model_dump'):
             insights_dict = batch_insights.model_dump()
@@ -180,6 +204,7 @@ async def run_youtube_batch_analysis(request) -> Dict[str, Any]:
                 insights_dict = dict(batch_insights) if batch_insights else {}
             except Exception:
                 insights_dict = {}
+        
         try:
             insights_array = format_insights_for_display(batch_insights)
         except Exception as format_error:
@@ -197,6 +222,7 @@ async def run_youtube_batch_analysis(request) -> Dict[str, Any]:
                 "relatedItems": [{"label": "Videos Analyzed", "value": str(len(analyses_to_process))}]
             }
             insights_array = [fallback_insight]
+        
         optimizations = {
             "cachedPostsUsed": len([a for a in analyses_to_process if a.get('analysis', {}).get('performanceScore', 0) > 0]),
             "totalAvailable": len(analyses_to_process),
@@ -204,6 +230,7 @@ async def run_youtube_batch_analysis(request) -> Dict[str, Any]:
             "rateLimited": False,
             "fallbackToCache": not bool(cached_analyses)
         }
+        
         task_id = f"youtube-batch-{request.user_id}-{int(datetime.utcnow().timestamp())}"
         standardized_response = create_batch_analysis_response(
             platform="youtube",
@@ -214,15 +241,18 @@ async def run_youtube_batch_analysis(request) -> Dict[str, Any]:
             task_id=task_id,
             optimizations=optimizations
         )
+        
         store_result = await store_youtube_batch_analysis(
             user_id=request.user_id,
             channel_id=request.channel_id,
             insights=standardized_response
         )
+        
         if not store_result.get('success'):
             logger.warning(f"Failed to store batch analysis: {store_result}")
         else:
             logger.info("Batch analysis results stored successfully.")
+        
         logger.info("YouTube batch analysis completed successfully.")
         return {
             "status": "success",
