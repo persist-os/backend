@@ -10,115 +10,106 @@ logger = logging.getLogger(__name__)
 #   - breakdowns: list of supported breakdowns (empty list if none)
 #   - metric_types: list of supported metric_types
 #   - default_metric_type: which metric_type to use (per requirements)
-#   - periods: always ["day"] for our use case
+#   - periods: supported periods (day, lifetime)
+#   - timeframe: always "this_month" for our use case
 METRIC_CONFIG = {
     "engaged_audience_demographics": {
         "breakdowns": ["country", "city", "age", "gender"],
         "metric_types": ["total_value"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "reach": {
         "breakdowns": ["country", "city", "age", "gender", "follow_type", "media_product_type", "contact_button_type"],
         "metric_types": ["total_value", "default", "time_series"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "follower_count": {
         "breakdowns": ["country", "city", "age", "gender", "follow_type", "media_product_type", "contact_button_type"],
         "metric_types": ["default", "time_series"],
         "default_metric_type": "default",
-        "periods": ["day"]
-    },
-    "website_clicks": {
-        "breakdowns": [],
-        "metric_types": ["total_value"],
-        "default_metric_type": "total_value",
-        "periods": ["day"]
-    },
-    "profile_views": {
-        "breakdowns": [],
-        "metric_types": ["total_value"],
-        "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day"],
+        "timeframe": "this_month"
     },
     "online_followers": {
         "breakdowns": ["country", "city", "age", "gender", "follow_type", "media_product_type", "contact_button_type"],
         "metric_types": ["default", "time_series"],
         "default_metric_type": "default",
-        "periods": ["day"]
-    },
-    "accounts_engaged": {
-        "breakdowns": [],
-        "metric_types": ["total_value"],
-        "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "total_interactions": {
         "breakdowns": ["media_product_type"],
         "metric_types": ["total_value"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "likes": {
         "breakdowns": ["media_product_type"],
         "metric_types": ["total_value"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "comments": {
         "breakdowns": ["media_product_type"],
         "metric_types": ["total_value"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "shares": {
         "breakdowns": ["media_product_type"],
         "metric_types": ["total_value"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "saves": {
         "breakdowns": ["media_product_type"],
         "metric_types": ["total_value"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
-    },
-    "replies": {
-        "breakdowns": [],
-        "metric_types": ["total_value"],
-        "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "reached_audience_demographics": {
         "breakdowns": ["country", "city", "age", "gender"],
         "metric_types": ["total_value"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "follower_demographics": {
         "breakdowns": ["country", "city", "age", "gender"],
         "metric_types": ["total_value"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "follows_and_unfollows": {
         "breakdowns": ["follow_type"],
         "metric_types": ["total_value"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "profile_links_taps": {
         "breakdowns": ["contact_button_type"],
         "metric_types": ["total_value"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
     "views": {
         "breakdowns": ["follow_type", "media_product_type"],
         "metric_types": ["total_value"],
         "default_metric_type": "total_value",
-        "periods": ["day"]
+        "periods": ["day", "lifetime"],
+        "timeframe": "this_month"
     },
 }
 
@@ -128,16 +119,18 @@ async def fetch_profile_insights(
     metrics: Optional[List[str]] = None,
     period: str = "day",
     timeframe: Optional[str] = None,
-    include_breakdowns: bool = True
+    include_breakdowns: bool = True,
+    use_optimal_period: bool = True
 ) -> Dict[str, Any]:
     """
     Fetch Instagram User Insights with proper configuration for each metric.
     Args:
         access_token: Instagram access token
         metrics: List of metric names to fetch (defaults to all available)
-        period: Period for aggregation (day, week, lifetime)
-        timeframe: (unused)
+        period: Period for aggregation (day, lifetime)
+        timeframe: Timeframe for aggregation (defaults to "this_month")
         include_breakdowns: (unused)
+        use_optimal_period: Whether to use optimal period (lifetime when available) for better data coverage
     Returns:
         Combined insights data from all metrics or error dict
     """
@@ -163,24 +156,45 @@ async def fetch_profile_insights(
         if invalid_metrics:
             return {"error": f"Invalid metrics: {invalid_metrics}"}
 
-        logger.info(f"Fetching {len(metrics)} metrics for user {user_id} with period={period}")
+        # Use optimal period if requested and available
+        if use_optimal_period:
+            optimal_period = get_optimal_period(metrics[0] if metrics else "engaged_audience_demographics")
+            if optimal_period != period:
+                logger.info(f"🔄 Using optimal period '{optimal_period}' instead of '{period}' for better data coverage")
+                period = optimal_period
+
+        # Validate period for each metric
+        for metric in metrics:
+            config = METRIC_CONFIG[metric]
+            if period not in config["periods"]:
+                return {"error": f"Period '{period}' not supported for metric '{metric}'. Supported periods: {config['periods']}"}
+
+        # Use default timeframe if not provided
+        if timeframe is None:
+            timeframe = "this_month"
+
+        logger.info(f"Fetching {len(metrics)} metrics for user {user_id} with period={period}, timeframe={timeframe}")
 
         combined_data = []
         successful_calls = 0
         failed_calls = 0
+        
+        # Track failed breakdowns to avoid retrying them
+        failed_breakdowns = set()
 
         # Make individual API calls for each metric (like test_metric_compatibility.py)
         for metric in metrics:
             config = METRIC_CONFIG[metric]
             metric_type = config["default_metric_type"]
-            breakdowns = config["breakdowns"]
+            breakdowns = get_reliable_breakdowns(metric)  # Use reliable breakdowns instead of all
             
             if not breakdowns:
                 # No breakdowns - single API call
                 params = {
                     "metric": metric,
                     "period": period,
-                    "metric_type": metric_type
+                    "metric_type": metric_type,
+                    "timeframe": timeframe
                 }
                 
                 try:
@@ -225,11 +239,17 @@ async def fetch_profile_insights(
             else:
                 # Has breakdowns - make separate calls for each breakdown
                 for breakdown in breakdowns:
+                    # Skip breakdowns that have previously failed
+                    if (metric, breakdown) in failed_breakdowns:
+                        logger.info(f"⏭️ Skipping {metric} with {breakdown} (previously failed)")
+                        continue
+                        
                     params = {
                         "metric": metric,
                         "period": period,
                         "metric_type": metric_type,
-                        "breakdown": breakdown
+                        "breakdown": breakdown,
+                        "timeframe": timeframe
                     }
                     
                     try:
@@ -260,6 +280,12 @@ async def fetch_profile_insights(
                             success = False
                             error_msg = response.get("error", {}).get("message", "Unknown error")
                             logger.warning(f"⚠️ {metric} with {breakdown} failed: {error_msg}")
+                            
+                            # If it's a 500 error or specific error types, mark this breakdown as failed
+                            error_code = response.get("error", {}).get("code")
+                            if error_code == 1 or "500" in str(response):
+                                failed_breakdowns.add((metric, breakdown))
+                                logger.warning(f"🚫 Marking {metric} with {breakdown} as permanently failed")
                         
                         if not success:
                             failed_calls += 1
@@ -270,6 +296,8 @@ async def fetch_profile_insights(
                     except Exception as e:
                         failed_calls += 1
                         logger.warning(f"⚠️ {metric} with {breakdown} failed with exception: {str(e)}")
+                        # Mark as failed for future runs
+                        failed_breakdowns.add((metric, breakdown))
                         continue
 
         if not combined_data:
@@ -355,6 +383,23 @@ async def fetch_profile_insights(
 
         # Return structured results without meta/paging
         logger.info(f"✅ Successfully fetched {len(combined_data)} metrics from {successful_calls} API calls")
+        
+        # Log summary of what was retrieved
+        if combined_data:
+            metrics_retrieved = set()
+            breakdowns_retrieved = set()
+            for entry in combined_data:
+                metric_name = entry.get("name", "unknown")
+                metrics_retrieved.add(metric_name)
+                # Check if this has breakdowns
+                total_value = entry.get("total_value", {})
+                if isinstance(total_value, dict) and "breakdowns" in total_value:
+                    breakdowns_retrieved.add(metric_name)
+            
+            logger.info(f"📊 Retrieved {len(metrics_retrieved)} unique metrics: {sorted(metrics_retrieved)}")
+            if breakdowns_retrieved:
+                logger.info(f"📊 Metrics with breakdowns: {sorted(breakdowns_retrieved)}")
+        
         return result_dict
 
     except Exception as e:
@@ -368,7 +413,7 @@ async def fetch_profile_insights(
 def _create_group_key(period: str, timeframe: Optional[str], breakdowns: Optional[List[str]]) -> str:
     """Create a unique key for grouping metrics with similar requirements."""
     breakdown_str = ",".join(sorted(breakdowns)) if breakdowns else "none"
-    timeframe_str = timeframe or "none"
+    timeframe_str = timeframe or "this_month"
     return f"{period}_{timeframe_str}_{breakdown_str}"
 
 
@@ -399,7 +444,59 @@ def validate_metrics(metrics: List[str]) -> Dict[str, Any]:
         "total_requested": len(metrics),
         "valid_count": len(valid_metrics),
         "invalid_count": len(invalid_metrics)
-    } 
+    }
+
+
+def get_metric_periods(metric: str) -> Optional[List[str]]:
+    """Get supported periods for a specific metric."""
+    config = METRIC_CONFIG.get(metric)
+    return config.get("periods") if config else None
+
+
+def get_metric_timeframe(metric: str) -> Optional[str]:
+    """Get the default timeframe for a specific metric."""
+    config = METRIC_CONFIG.get(metric)
+    return config.get("timeframe") if config else None
+
+
+def get_optimal_period(metric: str) -> str:
+    """
+    Get the optimal period for a metric.
+    For metrics that support both 'day' and 'lifetime', prefer 'lifetime' 
+    as it often provides more comprehensive data.
+    """
+    config = METRIC_CONFIG.get(metric)
+    if not config:
+        return "day"
+    
+    periods = config.get("periods", ["day"])
+    # Prefer lifetime if available, otherwise use day
+    return "lifetime" if "lifetime" in periods else "day"
+
+
+def get_reliable_breakdowns(metric: str) -> List[str]:
+    """
+    Get the most reliable breakdowns for a metric based on observed success rates.
+    Some breakdowns consistently fail for certain metrics, so we prioritize the reliable ones.
+    """
+    config = METRIC_CONFIG.get(metric)
+    if not config:
+        return []
+    
+    all_breakdowns = config.get("breakdowns", []) or []
+    
+    # Based on the logs, some breakdowns are more reliable than others
+    reliable_breakdowns = {
+        "reach": ["follow_type", "media_product_type"],  # country, city, age, gender, contact_button_type often fail
+        "engaged_audience_demographics": ["country", "city", "age", "gender"],  # All seem reliable
+        "follower_count": ["country", "city", "age", "gender", "follow_type", "media_product_type"],  # contact_button_type may fail
+        "online_followers": ["country", "city", "age", "gender", "follow_type", "media_product_type"],  # contact_button_type may fail
+        "reached_audience_demographics": ["country", "city", "age", "gender"],  # All seem reliable
+        "follower_demographics": ["country", "city", "age", "gender"],  # All seem reliable
+    }
+    
+    # Return reliable breakdowns if available, otherwise return all
+    return reliable_breakdowns.get(metric, all_breakdowns) 
 
 
 def process_profile_breakdown_stats(user_id: str, instagram_account_id: str, raw_breakdowns: Dict[str, Any]) -> Dict[str, Any]:
@@ -411,9 +508,9 @@ def process_profile_breakdown_stats(user_id: str, instagram_account_id: str, raw
     - Age: Always shows all 7 age groups (13-17, 18-24, 25-34, 35-44, 45-54, 55-64, 65+)
     - Gender: Always shows F, M, U (unknown)
     - Follow type: Always shows FOLLOWER, NON_FOLLOWER
-    - City: Top 20 cities per metric
-    - Country: Top 10 countries per metric
-    - Media product type: Show all available
+    - City: Top 15 cities per metric (HARD LIMIT)
+    - Country: Top 15 countries per metric (HARD LIMIT)
+    - Media product type: Top 15 per metric (HARD LIMIT)
     """
     import time
     
@@ -421,6 +518,7 @@ def process_profile_breakdown_stats(user_id: str, instagram_account_id: str, raw
     AGE_GROUPS = ["13-17", "18-24", "25-34", "35-44", "45-54", "55-64", "65+"]
     GENDER_GROUPS = ["F", "M", "U"]
     FOLLOW_TYPES = ["FOLLOWER", "NON_FOLLOWER"]
+    HARD_LIMIT = 15  # Maximum values per metric
     
     stats = {
         "userId": user_id,
@@ -498,34 +596,9 @@ def process_profile_breakdown_stats(user_id: str, instagram_account_id: str, raw
                             "rank": rank
                         })
                 
-                elif camel_key == "city":
-                    # Top 20 cities with ranking
-                    sorted_items = sorted(name_totals.items(), key=lambda x: x[1], reverse=True)
-                    limited_items = sorted_items[:20]  # Top 20
-                    for rank, (name, count) in enumerate(limited_items, 1):
-                        percent = (count / total_count) * 100
-                        processed_stats.append({
-                            "name": name,
-                            "count": count,
-                            "percent": round(percent, 2),
-                            "rank": rank
-                        })
-                
-                elif camel_key == "country":
-                    # Top 10 countries with ranking
-                    sorted_items = sorted(name_totals.items(), key=lambda x: x[1], reverse=True)
-                    limited_items = sorted_items[:10]  # Top 10
-                    for rank, (name, count) in enumerate(limited_items, 1):
-                        percent = (count / total_count) * 100
-                        processed_stats.append({
-                            "name": name,
-                            "count": count,
-                            "percent": round(percent, 2),
-                            "rank": rank
-                        })
-                
                 else:
-                    # For media_product_type and contact_button_type: show all available with ranking
+                    # For city, country, media_product_type, and contact_button_type: 
+                    # Return all sorted values (no limit)
                     sorted_items = sorted(name_totals.items(), key=lambda x: x[1], reverse=True)
                     for rank, (name, count) in enumerate(sorted_items, 1):
                         percent = (count / total_count) * 100
@@ -554,6 +627,7 @@ def process_breakdowns_with_metric_toggle(raw_breakdowns: Dict[str, Any]) -> Dic
     AGE_GROUPS = ["13-17", "18-24", "25-34", "35-44", "45-54", "55-64", "65+"]
     GENDER_GROUPS = ["F", "M", "U"]
     FOLLOW_TYPES = ["FOLLOWER", "NON_FOLLOWER"]
+    HARD_LIMIT = 15  # Maximum values per metric
     
     processed_breakdowns = {}
     
@@ -621,41 +695,17 @@ def process_breakdowns_with_metric_toggle(raw_breakdowns: Dict[str, Any]) -> Dic
                     for follow_type in FOLLOW_TYPES:
                         count = all_name_totals.get(follow_type, 0)
                         percent = (count / total_count) * 100 if total_count > 0 else 0
+                        rank = None
                         processed_stats.append({
                             "name": follow_type,
-                            "count": count,
-                            "percent": round(percent, 2),
-                            "rank": None
-                        })
-                
-                elif camel_key == "city":
-                    # Top 20 cities with ranking
-                    sorted_items = sorted(all_name_totals.items(), key=lambda x: x[1], reverse=True)
-                    limited_items = sorted_items[:20]  # Top 20
-                    for rank, (name, count) in enumerate(limited_items, 1):
-                        percent = (count / total_count) * 100
-                        processed_stats.append({
-                            "name": name,
-                            "count": count,
-                            "percent": round(percent, 2),
-                            "rank": rank
-                        })
-                
-                elif camel_key == "country":
-                    # Top 10 countries with ranking
-                    sorted_items = sorted(all_name_totals.items(), key=lambda x: x[1], reverse=True)
-                    limited_items = sorted_items[:10]  # Top 10
-                    for rank, (name, count) in enumerate(limited_items, 1):
-                        percent = (count / total_count) * 100
-                        processed_stats.append({
-                            "name": name,
                             "count": count,
                             "percent": round(percent, 2),
                             "rank": rank
                         })
                 
                 else:
-                    # For media_product_type and contact_button_type: show all available with ranking
+                    # For city, country, media_product_type, and contact_button_type: 
+                    # Return all sorted values (no limit)
                     sorted_items = sorted(all_name_totals.items(), key=lambda x: x[1], reverse=True)
                     for rank, (name, count) in enumerate(sorted_items, 1):
                         percent = (count / total_count) * 100

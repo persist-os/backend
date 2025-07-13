@@ -159,10 +159,9 @@ async def collect_instagram_data(payload: TaskPayload):
         token_data = payload.token_data
         logger.info(f"Starting full Instagram profile collection for user_id={user_id}")
 
-        # Extract token info from payload
+        # Extract token info from payload (following working script pattern)
         access_token = token_data.get("access_token")
         instagram_id = str(token_data.get("instagram_id"))  # Convert to string
-        token_result = token_data.get("token_result", {})
 
         if not access_token or not instagram_id:
             return {"status": "error", "error": "We couldn't find your Instagram connection details. No worries—let's reconnect and get you back to creating! Your content journey is worth it."}
@@ -177,81 +176,58 @@ async def collect_instagram_data(payload: TaskPayload):
         if "error" in profile_insights:
             logger.warning(f"Could not fetch profile insights: {profile_insights.get('error')}")
             profile_insights = None
+        else:
+            logger.info("✅ Profile insights fetched successfully")
 
-        # Step 3: Prepare token data for consolidated storage
-        expires_in = token_result.get("expires_in")
-        expires_at = None
-        if expires_in:
-            import time
-            expires_at = int(time.time()) + int(expires_in)
-
-        scope = token_result.get("scope", "").split(" ") if isinstance(token_result.get("scope"), str) else []
+        # Step 3: Prepare token data (following working script pattern)
+        logger.info(f"Preparing token data for user_id={user_id}")
         
-        # Ensure scope is always a string for Convex validator
-        scope_string = " ".join(scope) if isinstance(scope, list) else str(scope)
+        # Calculate token expiry (Instagram tokens typically last 60 days) - same as working script
+        expires_in = 60 * 24 * 60 * 60  # 60 days in seconds
+        expires_at = int(time.time()) + expires_in
         
         token_data = {
             "accessToken": access_token,
-            "expiryDate": expires_at or 0,
-            "scope": scope_string,
+            "expiryDate": expires_at,
+            "scope": "user_profile,user_media",
             "lastRefreshed": int(time.time() * 1000)
         }
+        
+        logger.info(f"✅ Token data prepared:")
+        logger.info(f"   • Access Token: {access_token[:20]}...")
+        logger.info(f"   • Expires At: {expires_at}")
+        logger.info(f"   • Scope: {token_data['scope']}")
 
-        # Step 4: Store Instagram account data (like in the working script)
+        # Step 4: Store Instagram account data (following working script pattern)
         logger.info(f"Storing Instagram account data for user_id={user_id}")
         
-        # Extract insights and breakdowns from the profile_insights response
-        insights = None
-        country_breakdown = None
-        city_breakdown = None
-        age_breakdown = None
-        gender_breakdown = None
-        follow_type_breakdown = None
-        media_product_type_breakdown = None
-        contact_button_type_breakdown = None
-        
+        # Extract breakdown data from profile insights if available (same as working script)
+        breakdown_data = {}
         if profile_insights and isinstance(profile_insights, dict):
-            insights = profile_insights.get("insights")
-            country_breakdown = profile_insights.get("country_breakdown")
-            city_breakdown = profile_insights.get("city_breakdown")
-            age_breakdown = profile_insights.get("age_breakdown")
-            gender_breakdown = profile_insights.get("gender_breakdown")
-            follow_type_breakdown = profile_insights.get("follow_type_breakdown")
-            media_product_type_breakdown = profile_insights.get("media_product_type_breakdown")
-            contact_button_type_breakdown = profile_insights.get("contact_button_type_breakdown")
+            # Only add non-None values to breakdown_data (same as working script)
+            if profile_insights.get("age_breakdown") is not None:
+                breakdown_data["age_breakdown"] = profile_insights.get("age_breakdown")
+            if profile_insights.get("city_breakdown") is not None:
+                breakdown_data["city_breakdown"] = profile_insights.get("city_breakdown")
+            if profile_insights.get("contact_button_type_breakdown") is not None:
+                breakdown_data["contact_button_type_breakdown"] = profile_insights.get("contact_button_type_breakdown")
+            if profile_insights.get("country_breakdown") is not None:
+                breakdown_data["country_breakdown"] = profile_insights.get("country_breakdown")
+            if profile_insights.get("follow_type_breakdown") is not None:
+                breakdown_data["follow_type_breakdown"] = profile_insights.get("follow_type_breakdown")
+            if profile_insights.get("gender_breakdown") is not None:
+                breakdown_data["gender_breakdown"] = profile_insights.get("gender_breakdown")
+            if profile_insights.get("media_product_type_breakdown") is not None:
+                breakdown_data["media_product_type_breakdown"] = profile_insights.get("media_product_type_breakdown")
+            if profile_insights.get("insights") is not None:
+                breakdown_data["insights"] = profile_insights.get("insights")
+            if profile_insights.get("pagination") is not None:
+                breakdown_data["pagination"] = profile_insights.get("pagination")
+            if profile_insights.get("diffs") is not None:
+                breakdown_data["diffs"] = profile_insights.get("diffs")
             
-            # Apply performance limits to breakdown data - only process non-None values
-            breakdown_data = {}
-            if insights is not None:
-                breakdown_data["insights"] = insights
-            if country_breakdown is not None:
-                breakdown_data["country_breakdown"] = country_breakdown
-            if city_breakdown is not None:
-                breakdown_data["city_breakdown"] = city_breakdown
-            if age_breakdown is not None:
-                breakdown_data["age_breakdown"] = age_breakdown
-            if gender_breakdown is not None:
-                breakdown_data["gender_breakdown"] = gender_breakdown
-            if follow_type_breakdown is not None:
-                breakdown_data["follow_type_breakdown"] = follow_type_breakdown
-            if media_product_type_breakdown is not None:
-                breakdown_data["media_product_type_breakdown"] = media_product_type_breakdown
-            if contact_button_type_breakdown is not None:
-                breakdown_data["contact_button_type_breakdown"] = contact_button_type_breakdown
-            
-            # Only apply limits if we have breakdown data
-            if breakdown_data:
-                breakdown_data = limit_breakdown_data(breakdown_data)
-                
-                # Extract limited values back to individual variables
-                insights = breakdown_data.get("insights")
-                country_breakdown = breakdown_data.get("country_breakdown")
-                city_breakdown = breakdown_data.get("city_breakdown")
-                age_breakdown = breakdown_data.get("age_breakdown")
-                gender_breakdown = breakdown_data.get("gender_breakdown")
-                follow_type_breakdown = breakdown_data.get("follow_type_breakdown")
-                media_product_type_breakdown = breakdown_data.get("media_product_type_breakdown")
-                contact_button_type_breakdown = breakdown_data.get("contact_button_type_breakdown")
+            # Apply performance limits to breakdown data (same as working script)
+            breakdown_data = limit_breakdown_data(breakdown_data)
         
         # Monitor storage operation performance
         storage_timer = PerformanceTimer("Instagram account data storage")
@@ -261,14 +237,7 @@ async def collect_instagram_data(payload: TaskPayload):
             profile_data=profile_data,
             username=profile_data.get("username") or "",
             token_data=token_data,
-            insights=insights,
-            country_breakdown=country_breakdown,
-            city_breakdown=city_breakdown,
-            age_breakdown=age_breakdown,
-            gender_breakdown=gender_breakdown,
-            follow_type_breakdown=follow_type_breakdown,
-            media_product_type_breakdown=media_product_type_breakdown,
-            contact_button_type_breakdown=contact_button_type_breakdown
+            **breakdown_data  # Use **breakdown_data like working script
         )
         storage_timer.end()
         
@@ -276,8 +245,12 @@ async def collect_instagram_data(payload: TaskPayload):
             logger.error(f"Failed to store Instagram account data: {store_result.get('error')}")
             return {"status": "error", "error": "We're having a moment saving your Instagram account data. No worries—your content is safe! Try refreshing and let's get back to creating."}
 
-        # Step 5: Use the unified_media_fetch function (same as working script)
-        logger.info(f"Starting unified Instagram media fetch for user_id={user_id}")
+        logger.info("✅ Instagram account data stored successfully")
+        logger.info(f"   • Status: {store_result.get('status')}")
+        logger.info(f"   • Account ID: {store_result.get('instagramAccountId')}")
+
+        # Step 5: Fetch initial 25 posts (same as working script)
+        logger.info(f"Fetching initial 25 posts for user_id={user_id}")
         
         from app.instagram_toolkit.unified_media_fetch import unified_media_fetch
         
@@ -287,7 +260,7 @@ async def collect_instagram_data(payload: TaskPayload):
             user_id=user_id,
             access_token=access_token,
             instagram_account_id=instagram_id,
-            limit=25  # Fetch initial 25 posts
+            limit=25  # Fetch first 25 posts (same as working script)
         )
         media_fetch_timer.end()
         
@@ -295,10 +268,16 @@ async def collect_instagram_data(payload: TaskPayload):
             logger.error(f"Failed to fetch unified Instagram data: {unified_result.get('error')}")
             return {"status": "error", "error": "Your Instagram data is taking a little longer than expected to load. Thanks for your patience—great things take time! Keep creating while we work on this."}
         
-        logger.info(f"Successfully completed unified Instagram fetch for user_id={user_id}")
-        logger.info(f"Posts processed: {unified_result.get('processed', 0)}")
-        logger.info(f"Total fetched: {unified_result.get('total_fetched', 0)}")
-        logger.info(f"Errors: {unified_result.get('errors', 0)}")
+        posts_processed = unified_result.get("processed", 0)
+        total_fetched = unified_result.get("total_fetched", 0)
+        has_more_posts = unified_result.get("has_more_posts", False)
+        next_url = unified_result.get("next_url")
+        
+        logger.info(f"✅ Initial fetch completed:")
+        logger.info(f"   • Posts processed: {posts_processed}")
+        logger.info(f"   • Total fetched: {total_fetched}")
+        logger.info(f"   • Has more posts: {has_more_posts}")
+        logger.info(f"   • Next URL: {next_url[:100] if next_url else 'None'}...")
 
         # Return success response
         logger.info(f"Successfully completed Instagram profile collection for user_id={user_id}")
@@ -306,7 +285,7 @@ async def collect_instagram_data(payload: TaskPayload):
             "status": "success",
             "user_data": profile_data,
             "unified_result": unified_result,
-            "message": f"Successfully processed {unified_result.get('processed', 0)} posts"
+            "message": f"Successfully processed {posts_processed} posts"
         }
 
     except Exception as e:
