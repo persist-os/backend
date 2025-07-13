@@ -2,6 +2,7 @@ from typing import Dict, Any, Optional
 import logging
 import time
 from app.instagram_toolkit.fetch_user_data import fetch_unified_user_profile
+from app.instagram_toolkit.fetch_profile_insights import fetch_profile_insights
 from app.convex_toolkit.api.insta_convex import store_instagram_profile_data, update_instagram_token
 
 logger = logging.getLogger(__name__)
@@ -13,7 +14,7 @@ async def unified_profile_fetch_and_store(
     scope: list = None
 ) -> Dict[str, Any]:
     """
-    Unified function to fetch Instagram profile data, insights, and store everything 
+    Unified function to fetch Instagram profile data, insights, breakdowns and store everything 
     in the consolidated instagramAccounts table.
     
     Args:
@@ -28,7 +29,7 @@ async def unified_profile_fetch_and_store(
     try:
         logger.info("Starting unified Instagram profile fetch and store...")
         
-        # 1. Fetch unified profile data (profile + insights)
+        # 1. Fetch unified profile data (profile + basic insights)
         unified_data = await fetch_unified_user_profile(access_token)
         
         if unified_data.get("error"):
@@ -50,12 +51,19 @@ async def unified_profile_fetch_and_store(
                 "error": "Missing required Instagram ID or username from profile data"
             }
         
-        # 2. Process insights data into the expected format
-        profile_insights = None
-        if insights_raw and insights_raw.get("data"):
-            profile_insights = process_profile_insights(insights_raw.get("data", []))
+        # 2. Fetch breakdown data using the dedicated function
+        logger.info("Fetching breakdown data...")
+        breakdown_data = await fetch_profile_insights(
+            access_token=access_token,
+            metrics=["reach", "follower_count", "engaged_audience_demographics", "reached_audience_demographics"],
+            period="day",
+            include_breakdowns=True
+        )
         
-        # 3. Prepare token data
+        # 3. Process insights and breakdown data
+        processed_data = process_profile_insights_and_breakdowns(insights_raw.get("data", []), breakdown_data)
+        
+        # 4. Prepare token data
         token_data = {
             "accessToken": access_token,
             "expiryDate": expires_at,
@@ -63,14 +71,21 @@ async def unified_profile_fetch_and_store(
             "lastRefreshed": int(time.time() * 1000)
         }
         
-        # 4. Store everything in the consolidated instagramAccounts table
+        # 5. Store everything in the consolidated instagramAccounts table
         store_result = await store_instagram_profile_data(
             user_id=user_id,
             instagram_id=instagram_id,
             profile_data=profile_data,
             username=username,
             token_data=token_data,
-            profile_insights=profile_insights,
+            age_breakdown=processed_data.get("age_breakdown", []) or [],
+            city_breakdown=processed_data.get("city_breakdown", []) or [],
+            contact_button_type_breakdown=processed_data.get("contact_button_type_breakdown", []) or [],
+            country_breakdown=processed_data.get("country_breakdown", []) or [],
+            follow_type_breakdown=processed_data.get("follow_type_breakdown", []) or [],
+            gender_breakdown=processed_data.get("gender_breakdown", []) or [],
+            media_product_type_breakdown=processed_data.get("media_product_type_breakdown", []) or [],
+            insights=processed_data.get("insights"),
             created_at=int(time.time() * 1000),
             updated_at=int(time.time() * 1000)
         )
@@ -87,7 +102,13 @@ async def unified_profile_fetch_and_store(
             "success": True,
             "profile_stored": True,
             "token_stored": True,
-            "insights_stored": profile_insights is not None,
+            "insights_stored": processed_data.get("insights") is not None,
+            "breakdowns_stored": any([
+                processed_data.get("age_breakdown"),
+                processed_data.get("city_breakdown"),
+                processed_data.get("country_breakdown"),
+                processed_data.get("gender_breakdown")
+            ]),
             "instagram_account_id": instagram_id,
             "username": username,
             "status": store_result.get("status", "unknown")
@@ -100,23 +121,34 @@ async def unified_profile_fetch_and_store(
             "error": f"Unexpected error: {str(e)}"
         }
 
-def process_profile_insights(insights_data: list) -> Optional[Dict[str, Any]]:
+def process_profile_insights_and_breakdowns(insights_data: list, breakdown_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Process raw Instagram insights data into the expected format for storage.
+    Process raw Instagram insights data and breakdown data into the expected format for storage.
+    This includes both basic insights and breakdown data.
     
     Args:
         insights_data: Raw insights data from Instagram API
+        breakdown_data: Breakdown data from fetch_profile_insights
         
     Returns:
-        Processed insights dictionary or None if no valid data
+        Processed insights and breakdowns dictionary
     """
     try:
-        processed_insights = {
-            "period": "days_28",
-            "lastUpdated": int(time.time() * 1000)
+        processed_data = {
+            "insights": {
+                "period": "days_28",
+                "lastUpdated": int(time.time() * 1000)
+            },
+            "age_breakdown": [],
+            "city_breakdown": [],
+            "contact_button_type_breakdown": [],
+            "country_breakdown": [],
+            "follow_type_breakdown": [],
+            "gender_breakdown": [],
+            "media_product_type_breakdown": []
         }
         
-        # Map insights data to our expected format
+        # Process basic insights data
         for insight in insights_data:
             name = insight.get("name")
             values = insight.get("values", [])
@@ -130,22 +162,62 @@ def process_profile_insights(insights_data: list) -> Optional[Dict[str, Any]]:
             
             # Map to our field names
             if name == "reach":
-                processed_insights["reach"] = value
+                processed_data["insights"]["reach"] = value
             elif name == "profile_views":
-                processed_insights["profile_views"] = value
+                processed_data["insights"]["profile_views"] = value
             elif name == "website_clicks":
-                processed_insights["website_clicks"] = value
+                processed_data["insights"]["website_clicks"] = value
             elif name == "follower_count":
-                processed_insights["follower_count"] = value
+                processed_data["insights"]["follower_count"] = value
         
-        # Only return if we have at least one metric
-        if len(processed_insights) > 2:  # More than just period and lastUpdated
-            logger.info(f"Processed {len(processed_insights) - 2} profile insights metrics")
-            return processed_insights
+        # Process breakdown data
+        if breakdown_data and "data" in breakdown_data:
+            for metric_data in breakdown_data["data"]:
+                metric_name = metric_data.get("name")
+                values = metric_data.get("values", [])
+                
+                if not metric_name or not values:
+                    continue
+                
+                # Process breakdowns based on metric name
+                if metric_name in ["reach", "follower_count"]:
+                    for value_data in values:
+                        breakdowns = value_data.get("breakdowns", [])
+                        for breakdown in breakdowns:
+                            breakdown_type = breakdown.get("dimension")
+                            breakdown_values = breakdown.get("values", [])
+                            
+                            if breakdown_type == "age":
+                                processed_data["age_breakdown"].extend(breakdown_values)
+                            elif breakdown_type == "city":
+                                processed_data["city_breakdown"].extend(breakdown_values)
+                            elif breakdown_type == "country":
+                                processed_data["country_breakdown"].extend(breakdown_values)
+                            elif breakdown_type == "gender":
+                                processed_data["gender_breakdown"].extend(breakdown_values)
+                            elif breakdown_type == "follow_type":
+                                processed_data["follow_type_breakdown"].extend(breakdown_values)
+                            elif breakdown_type == "media_product_type":
+                                processed_data["media_product_type_breakdown"].extend(breakdown_values)
+                            elif breakdown_type == "contact_button_type":
+                                processed_data["contact_button_type_breakdown"].extend(breakdown_values)
         
-        logger.info("No valid profile insights data found")
-        return None
+        # Only return insights if we have at least one metric
+        if len(processed_data["insights"]) <= 2:  # Only period and lastUpdated
+            processed_data["insights"] = None
+        
+        logger.info(f"Processed insights and breakdowns: {len([k for k, v in processed_data.items() if v and k != 'insights'])} breakdowns")
+        return processed_data
         
     except Exception as e:
-        logger.error(f"Error processing profile insights: {str(e)}")
-        return None 
+        logger.error(f"Error processing profile insights and breakdowns: {str(e)}")
+        return {
+            "insights": None,
+            "age_breakdown": [],
+            "city_breakdown": [],
+            "contact_button_type_breakdown": [],
+            "country_breakdown": [],
+            "follow_type_breakdown": [],
+            "gender_breakdown": [],
+            "media_product_type_breakdown": []
+        } 

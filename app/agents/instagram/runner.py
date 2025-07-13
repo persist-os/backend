@@ -17,29 +17,6 @@ from app.convex_toolkit.api.insta_convex import (
 
 logger = logging.getLogger(__name__)
 
-def fix_timezone_format(date_str: str) -> str:
-    """Fix timezone format from +0000 to +00:00 for proper ISO parsing."""
-    if not date_str:
-        return date_str
-    # Replace +0000 with +00:00 and -0000 with -00:00
-    return date_str.replace('+0000', '+00:00').replace('-0000', '-00:00')
-
-def format_time_ago(timedelta: timedelta) -> str:
-    """Format timedelta into a human-readable string."""
-    days = timedelta.days
-    if days > 365:
-        return f"{days // 365} years ago"
-    elif days > 30:
-        return f"{days // 30} months ago"
-    elif days > 0:
-        return f"{days} days ago"
-    else:
-        hours = timedelta.seconds // 3600
-        if hours > 0:
-            return f"{hours} hours ago"
-        minutes = timedelta.seconds // 60
-        return f"{minutes} minutes ago" if minutes > 0 else "just now"
-
 async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
     """
     Analyze an Instagram post using the provided post ID and user ID.
@@ -177,110 +154,11 @@ async def user_analytics(user_id: str) -> Dict[str, Any]:
         # Process media data for last post dates and posting frequency
         if media_data and 'data' in media_data:
             logger.debug(f"[DEBUG] Processing {len(media_data['data'])} media items")
-            # Get current date and 7 days ago
-            current_date = datetime.now(timezone.utc)
-            seven_days_ago = current_date - timedelta(days=7)
             
-            # Track posts within last 7 days
-            recent_posts = []
+            from app.instagram_toolkit.utils.activity_processor import process_instagram_activity_data
             
-            # Initialize activity data structure
-            activity_data = {
-                "last_post": {
-                    "date": None,
-                    "type": None,
-                    "time_ago": None
-                },
-                "posting_frequency": {
-                    "has_recent_posts": False,
-                    "average_days_between_posts": None,
-                    "total_posts_last_7_days": "0"
-                },
-                "media_distribution": {
-                    "regular_post": "0%",
-                    "carousel": "0%",
-                    "reel": "0%",
-                    "story": "0%"
-                }
-            }
-            logger.debug(f"[DEBUG] Initialized activity_data: {json.dumps(activity_data, indent=2)}")
-            
-            # Track post type counts
-            post_type_counts = {
-                "regular_post": 0,
-                "carousel": 0,
-                "reel": 0,
-                "story": 0
-            }
-            
-            for media in media_data['data']:
-                logger.debug(f"[DEBUG] Processing media item: {media}")
-                # Fix timezone format using our helper function
-                timestamp_str = fix_timezone_format(media['timestamp'])
-                timestamp = datetime.fromisoformat(timestamp_str)
-                
-                # Ensure timestamp is timezone-aware
-                if timestamp.tzinfo is None:
-                    timestamp = timestamp.replace(tzinfo=timezone.utc)
-                
-                # Track last post dates by type and count posts
-                media_type = media['media_type']
-                logger.debug(f"[DEBUG] Processing media type: {media_type} with timestamp: {timestamp}")
-                
-                # Count all posts regardless of date
-                if media_type == 'IMAGE':
-                    post_type_counts['regular_post'] += 1
-                    if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
-                        activity_data['last_post'].update({
-                            "date": timestamp.isoformat(),
-                            "type": "regular_post",
-                            "time_ago": format_time_ago(current_date - timestamp)
-                        })
-                elif media_type == 'CAROUSEL_ALBUM':
-                    post_type_counts['carousel'] += 1
-                    if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
-                        activity_data['last_post'].update({
-                            "date": timestamp.isoformat(),
-                            "type": "carousel",
-                            "time_ago": format_time_ago(current_date - timestamp)
-                        })
-                elif media_type == 'VIDEO':
-                    post_type_counts['reel'] += 1
-                    if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
-                        activity_data['last_post'].update({
-                            "date": timestamp.isoformat(),
-                            "type": "reel",
-                            "time_ago": format_time_ago(current_date - timestamp)
-                        })
-                
-                # Check if post is within last 7 days
-                if timestamp >= seven_days_ago:
-                    recent_posts.append(media)
-                    activity_data['posting_frequency']['total_posts_last_7_days'] = str(len(recent_posts))
-            
-            # Calculate average days between posts
-            if len(media_data['data']) > 1:
-                timestamps = [datetime.fromisoformat(fix_timezone_format(m['timestamp'])) for m in media_data['data']]
-                timestamps.sort()
-                total_days = (timestamps[-1] - timestamps[0]).days
-                if total_days > 0:
-                    activity_data['posting_frequency']['average_days_between_posts'] = str(round(total_days / (len(timestamps) - 1), 1))
-            
-            activity_data['posting_frequency']['has_recent_posts'] = len(recent_posts) > 0
-            
-            # Calculate media distribution percentages
-            total_posts = sum(post_type_counts.values())
-            logger.debug(f"[DEBUG] Media distribution calculation - Total posts: {total_posts}")
-            logger.debug(f"[DEBUG] Post type counts: {json.dumps(post_type_counts, indent=2)}")
-            
-            if total_posts > 0:
-                activity_data['media_distribution'] = {
-                    k: f"{(v/total_posts)*100:.0f}%" 
-                    for k, v in post_type_counts.items()
-                }
-                logger.debug(f"[DEBUG] Calculated media distribution: {json.dumps(activity_data['media_distribution'], indent=2)}")
-            else:
-                logger.debug("[DEBUG] No posts found for media distribution calculation")
+            # Process posts into activity data using the utility function
+            activity_data = process_instagram_activity_data(media_data['data'], user_id)
             
             # Log final activity data before analysis
             logger.debug(f"[DEBUG] Final activity_data before analysis: {json.dumps(activity_data, indent=2)}")

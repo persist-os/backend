@@ -236,12 +236,21 @@ async def store_instagram_profile_data(
     profile_data: dict,
     username: Optional[str] = None,
     token_data: Optional[dict] = None,
-    profile_insights: Optional[dict] = None,
+    age_breakdown: Optional[list] = None,
+    city_breakdown: Optional[list] = None,
+    contact_button_type_breakdown: Optional[list] = None,
+    country_breakdown: Optional[list] = None,
+    follow_type_breakdown: Optional[list] = None,
+    gender_breakdown: Optional[list] = None,
+    media_product_type_breakdown: Optional[list] = None,
+    insights: Optional[dict] = None,
+    pagination: Optional[dict] = None,
+    diffs: Optional[list] = None,
     created_at: Optional[int] = None,
     updated_at: Optional[int] = None,
 ) -> dict:
     """
-    Store Instagram profile data in Convex database (consolidated API).
+    Store Instagram profile data in Convex database (updated for new schema).
 
     Args:
         user_id: Convex user ID
@@ -249,7 +258,16 @@ async def store_instagram_profile_data(
         profile_data: Instagram profile data as returned by fetch_user_data
         username: Instagram username (optional, but recommended)
         token_data: Token information dict with accessToken, expiryDate, scope, lastRefreshed
-        profile_insights: Profile insights data from the API
+        age_breakdown: Age breakdown data
+        city_breakdown: City breakdown data
+        contact_button_type_breakdown: Contact button type breakdown data
+        country_breakdown: Country breakdown data
+        follow_type_breakdown: Follow type breakdown data
+        gender_breakdown: Gender breakdown data
+        media_product_type_breakdown: Media product type breakdown data
+        insights: General insights data
+        pagination: Pagination information
+        diffs: Change tracking data
         created_at: Timestamp when profile was created (ms since epoch)
         updated_at: Timestamp when profile was updated (ms since epoch)
     Returns:
@@ -275,6 +293,7 @@ async def store_instagram_profile_data(
     # Convert instagram_id to string if it's a number
     instagram_id = str(instagram_id)
 
+    # Prepare the arguments for the new schema
     args = {
         "userId": user_id,
         "instagramAccountId": instagram_id,
@@ -284,11 +303,29 @@ async def store_instagram_profile_data(
         "updatedAt": updated_at or int(time.time() * 1000),
     }
     
-    # Add optional token and insights data
+    # Add optional fields if provided
     if token_data:
         args["token"] = token_data
-    if profile_insights:
-        args["profileInsights"] = profile_insights
+    if age_breakdown:
+        args["age_breakdown"] = age_breakdown
+    if city_breakdown:
+        args["city_breakdown"] = city_breakdown
+    if contact_button_type_breakdown:
+        args["contact_button_type_breakdown"] = contact_button_type_breakdown
+    if country_breakdown:
+        args["country_breakdown"] = country_breakdown
+    if follow_type_breakdown:
+        args["follow_type_breakdown"] = follow_type_breakdown
+    if gender_breakdown:
+        args["gender_breakdown"] = gender_breakdown
+    if media_product_type_breakdown:
+        args["media_product_type_breakdown"] = media_product_type_breakdown
+    if insights:
+        args["insights"] = insights
+    if pagination:
+        args["pagination"] = pagination
+    if diffs:
+        args["diffs"] = diffs
     
     try:
         response = await call_convex_api(f"api/users/{user_id}/instagram/profile", method="POST", args=args)

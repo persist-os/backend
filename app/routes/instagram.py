@@ -33,7 +33,6 @@ from app.agents.instagram.batch_analysis import analyze_post_batch
 from app.agents.instagram.runner import analyze_post, user_analytics
 from app.utility.json_to_markdown import clean_instagram_post_insights, clean_instagram_activity_insights
 from app.utility.instagram_auth import create_instagram_auth_url
-from app.instagram_toolkit.unified_fetch import unified_instagram_fetch
 from app.instagram_toolkit.webhook_manager import (
     subscribe_to_webhooks,
     unsubscribe_from_webhooks,
@@ -137,18 +136,18 @@ async def collect_instagram_data(payload: TaskPayload):
         if not access_token or not instagram_id:
             return {"status": "error", "error": "We couldn't find your Instagram connection details. No worries—let's reconnect and get you back to creating! Your content journey is worth it."}
 
-        # Fetch Instagram profile data (user info and media)
+        # Step 1: Fetch Instagram profile data (user info and media)
         logger.info(f"Fetching Instagram profile data for user_id={user_id}")
         profile_data = await fetch_user_data(access_token)
 
-        # Fetch profile insights to include with profile data
+        # Step 2: Fetch profile insights to include with profile data
         logger.info(f"Fetching profile insights for user_id={user_id}")
         profile_insights = await fetch_profile_insights(access_token)
         if "error" in profile_insights:
             logger.warning(f"Could not fetch profile insights: {profile_insights.get('error')}")
             profile_insights = None
 
-        # Prepare token data for consolidated storage
+        # Step 3: Prepare token data for consolidated storage
         expires_in = token_result.get("expires_in")
         expires_at = None
         if expires_in:
@@ -167,17 +166,59 @@ async def collect_instagram_data(payload: TaskPayload):
             "lastRefreshed": int(time.time() * 1000)
         }
 
-        # Use the unified fetch which handles both profile and media internally
-        logger.info(f"Starting unified Instagram fetch for user_id={user_id}")
+        # Step 4: Store Instagram account data (like in the working script)
+        logger.info(f"Storing Instagram account data for user_id={user_id}")
         
-        unified_result = await unified_instagram_fetch(
+        # Extract insights and breakdowns from the profile_insights response
+        insights = None
+        country_breakdown = None
+        city_breakdown = None
+        age_breakdown = None
+        gender_breakdown = None
+        follow_type_breakdown = None
+        media_product_type_breakdown = None
+        contact_button_type_breakdown = None
+        
+        if profile_insights and isinstance(profile_insights, dict):
+            insights = profile_insights.get("insights")
+            country_breakdown = profile_insights.get("country_breakdown")
+            city_breakdown = profile_insights.get("city_breakdown")
+            age_breakdown = profile_insights.get("age_breakdown")
+            gender_breakdown = profile_insights.get("gender_breakdown")
+            follow_type_breakdown = profile_insights.get("follow_type_breakdown")
+            media_product_type_breakdown = profile_insights.get("media_product_type_breakdown")
+            contact_button_type_breakdown = profile_insights.get("contact_button_type_breakdown")
+        
+        store_result = await store_instagram_profile_data(
+            user_id=user_id,
+            instagram_id=instagram_id,
+            profile_data=profile_data,
+            username=profile_data.get("username") or "",
+            token_data=token_data,
+            insights=insights,
+            country_breakdown=country_breakdown,
+            city_breakdown=city_breakdown,
+            age_breakdown=age_breakdown,
+            gender_breakdown=gender_breakdown,
+            follow_type_breakdown=follow_type_breakdown,
+            media_product_type_breakdown=media_product_type_breakdown,
+            contact_button_type_breakdown=contact_button_type_breakdown
+        )
+        
+        if not store_result.get("success"):
+            logger.error(f"Failed to store Instagram account data: {store_result.get('error')}")
+            return {"status": "error", "error": "We're having a moment saving your Instagram account data. No worries—your content is safe! Try refreshing and let's get back to creating."}
+
+        # Step 5: Use the unified_media_fetch function (same as working script)
+        logger.info(f"Starting unified Instagram media fetch for user_id={user_id}")
+        
+        from app.instagram_toolkit.unified_media_fetch import unified_media_fetch
+        
+        unified_result = await unified_media_fetch(
             user_id=user_id,
             access_token=access_token,
             instagram_account_id=instagram_id,
-            username=profile_data.get("username") or "",
-            limit=25,  # Fetch initial 25 posts
-            expires_at=expires_at or 0,
-            scope=scope
+            limit=25  # Fetch initial 25 posts
         )
         
         if not unified_result.get('success'):
@@ -185,9 +226,9 @@ async def collect_instagram_data(payload: TaskPayload):
             return {"status": "error", "error": "Your Instagram data is taking a little longer than expected to load. Thanks for your patience—great things take time! Keep creating while we work on this."}
         
         logger.info(f"Successfully completed unified Instagram fetch for user_id={user_id}")
-        logger.info(f"Posts processed: {unified_result.get('posts_processed', 0)}")
-        logger.info(f"Total fetched: {unified_result.get('total_posts_fetched', 0)}")
-        logger.info(f"Errors: {unified_result.get('posts_errors', 0)}")
+        logger.info(f"Posts processed: {unified_result.get('processed', 0)}")
+        logger.info(f"Total fetched: {unified_result.get('total_fetched', 0)}")
+        logger.info(f"Errors: {unified_result.get('errors', 0)}")
 
         # Return success response
         logger.info(f"Successfully completed Instagram profile collection for user_id={user_id}")
@@ -195,7 +236,7 @@ async def collect_instagram_data(payload: TaskPayload):
             "status": "success",
             "user_data": profile_data,
             "unified_result": unified_result,
-            "message": f"Successfully processed {unified_result.get('posts_processed', 0)} posts"
+            "message": f"Successfully processed {unified_result.get('processed', 0)} posts"
         }
 
     except Exception as e:
@@ -330,22 +371,21 @@ async def refresh_instagram_post(
         logger.error(f"Error refreshing Instagram post {refresh_request.post_id}: {str(e)}")
         return JSONResponse(status_code=500, content={"status": "error", "error": "Oops! Something unexpected happened while refreshing your Instagram post. Thanks for your patience—our team is on it! Keep creating amazing content."})
 
-@router.post("/refresh-posts-and-analysis")
-async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
+@router.post("/refresh-posts")
+async def refresh_instagram_posts(payload: TaskPayload):
     """
-    Refresh Instagram posts data and generate fresh tracker analysis.
+    Refresh Instagram posts data only.
     
     This endpoint:
     1. Fetches all posts from Instagram API using fetch_media_data
     2. Stores posts in Convex database
-    3. Runs instagram_activity agent to generate tracker analysis
-    4. Stores tracker analysis in Convex
+    3. Updates pagination information
     
     Args:
         payload: Contains user_id and token_data with instagram_account_id
         
     Returns:
-        Success response with tracker analysis data
+        Success response with posts refresh data
     """
     user_id = payload.user_id
     instagram_id = payload.token_data.get("instagram_account_id")
@@ -358,7 +398,7 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
         )
 
     try:
-        logger.info(f"Starting Instagram posts refresh and analysis for user {user_id}, account {instagram_id}")
+        logger.info(f"Starting Instagram posts refresh for user {user_id}, account {instagram_id}")
         
         # Get Instagram tokens
         tokens_response = await get_instagram_tokens(user_id)
@@ -422,147 +462,99 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
         processed_count = refresh_result.get('processed', 0)
         logger.info(f"Successfully processed {processed_count} posts with refresh function for user {user_id}")
 
-        # Step 3: Process posts data into activity data for analysis
+        # Return success response with the posts refresh data
+        return {
+            "status": "success",
+            "posts_refreshed": processed_count,
+            "message": f"Successfully refreshed {processed_count} posts with insights and comments"
+        }
+
+    except Exception as e:
+        logger.exception(f"Error during Instagram posts refresh: {str(e)}")
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"status": "error", "error": "Oops! Something unexpected happened while refreshing your Instagram posts. Thanks for your patience—our team is on it! Keep creating amazing content."}
+        )
+
+@router.post("/refresh-tracker")
+async def refresh_instagram_tracker(payload: TaskPayload):
+    """
+    Refresh Instagram tracker analysis only.
+    
+    This endpoint:
+    1. Fetches all posts from Instagram API using fetch_media_data
+    2. Processes posts data into activity data for analysis
+    3. Runs instagram_activity agent to generate tracker analysis
+    4. Stores tracker analysis in Convex
+    
+    Args:
+        payload: Contains user_id and token_data with instagram_account_id
+        
+    Returns:
+        Success response with tracker analysis data
+    """
+    user_id = payload.user_id
+    instagram_id = payload.token_data.get("instagram_account_id")
+    
+    if not instagram_id:
+        logger.error(f"No Instagram account ID provided for user {user_id}")
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"status": "error", "error": "We need your Instagram account ID to help you analyze your content. Let's reconnect your account and get you back to creating amazing things!"}
+        )
+
+    try:
+        logger.info(f"Starting Instagram tracker refresh for user {user_id}, account {instagram_id}")
+        
+        # Get Instagram tokens
+        tokens_response = await get_instagram_tokens(user_id)
+        if not tokens_response.get("success"):
+            logger.error(f"Failed to get Instagram tokens for user {user_id}: {tokens_response.get('error')}")
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"status": "error", "error": "Your Instagram connection needs a quick refresh! No worries—this happens to the best of us. Let's reconnect and get you back to creating."}
+            )
+        
+        access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
+        if not access_token:
+            logger.error(f"No access token found for user {user_id}")
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"status": "error", "error": "Your Instagram connection got a little lost! Let's reconnect and get you back to sharing your amazing content with the world."}
+            )
+
+        # Step 1: Fetch fresh media data from Instagram API
+        logger.info(f"Fetching fresh Instagram media data for user {user_id}")
+        media_data = await fetch_media_data(access_token)
+        
+        if 'error' in media_data:
+            logger.error(f"Error fetching Instagram media: {media_data['error']}")
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={"status": "error", "error": "Your Instagram posts are taking a moment to load. Thanks for your patience—great content is worth waiting for!"}
+            )
+        
+        posts = media_data.get("data", [])
+        logger.info(f"Fetched {len(posts)} posts from Instagram API for user {user_id}")
+        
+        if not posts:
+            logger.warning(f"No Instagram posts found for user {user_id}")
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"status": "error", "error": "No Instagram posts found yet—but that just means you're ahead of the curve! Keep creating amazing content and we'll be here when you're ready to analyze it."}
+            )
+
+        # Step 2: Process posts data into activity data for analysis
         logger.info(f"Processing {len(posts)} posts into activity data for user {user_id}")
         
-        from datetime import datetime, timezone, timedelta
+        from app.instagram_toolkit.utils.activity_processor import process_instagram_activity_data
         
-        # Helper function to fix timezone format
-        def fix_timezone_format(date_str: str) -> str:
-            """Fix timezone format for datetime parsing."""
-            if date_str.endswith('Z'):
-                return date_str.replace('Z', '+00:00')
-            # Handle Instagram's +0000 format and convert to +00:00
-            if date_str.endswith('+0000'):
-                return date_str.replace('+0000', '+00:00')
-            if date_str.endswith('-0000'):
-                return date_str.replace('-0000', '+00:00')
-            return date_str
+        # Process posts into activity data using the utility function
+        activity_data = process_instagram_activity_data(posts, user_id)
         
-        # Helper function to format time ago
-        def format_time_ago(td: timedelta) -> str:
-            """Format timedelta to human readable string."""
-            days = td.days
-            if days == 0:
-                hours = td.seconds // 3600
-                if hours == 0:
-                    minutes = td.seconds // 60
-                    return f"{minutes} minutes ago" if minutes > 1 else "1 minute ago"
-                return f"{hours} hours ago" if hours > 1 else "1 hour ago"
-            elif days == 1:
-                return "1 day ago"
-            elif days < 7:
-                return f"{days} days ago"
-            elif days < 30:
-                weeks = days // 7
-                return f"{weeks} weeks ago" if weeks > 1 else "1 week ago"
-            elif days < 365:
-                months = days // 30
-                return f"{months} months ago" if months > 1 else "1 month ago"
-            else:
-                years = days // 365
-                return f"{years} years ago" if years > 1 else "1 year ago"
-        
-        # Get current date and 7 days ago
-        current_date = datetime.now(timezone.utc)
-        seven_days_ago = current_date - timedelta(days=7)
-        
-        # Track posts within last 7 days
-        recent_posts = []
-        
-        # Initialize activity data structure
-        activity_data = {
-            "last_post": {
-                "date": None,
-                "type": None,
-                "time_ago": None
-            },
-            "posting_frequency": {
-                "has_recent_posts": False,
-                "average_days_between_posts": None,
-                "total_posts_last_7_days": "0"
-            },
-            "media_distribution": {
-                "regular_post": "0%",
-                "carousel": "0%",
-                "reel": "0%",
-                "story": "0%"
-            }
-        }
-        
-        # Track post type counts
-        post_type_counts = {
-            "regular_post": 0,
-            "carousel": 0,
-            "reel": 0,
-            "story": 0
-        }
-        
-        for media in posts:
-            # Fix timezone format using our helper function
-            timestamp_str = fix_timezone_format(media['timestamp'])
-            timestamp = datetime.fromisoformat(timestamp_str)
-            
-            # Ensure timestamp is timezone-aware
-            if timestamp.tzinfo is None:
-                timestamp = timestamp.replace(tzinfo=timezone.utc)
-            
-            # Track last post dates by type and count posts
-            media_type = media['media_type']
-            
-            # Count all posts regardless of date
-            if media_type == 'IMAGE':
-                post_type_counts['regular_post'] += 1
-                if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
-                    activity_data['last_post'].update({
-                        "date": timestamp.isoformat(),
-                        "type": "regular_post",
-                        "time_ago": format_time_ago(current_date - timestamp)
-                    })
-            elif media_type == 'CAROUSEL_ALBUM':
-                post_type_counts['carousel'] += 1
-                if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
-                    activity_data['last_post'].update({
-                        "date": timestamp.isoformat(),
-                        "type": "carousel",
-                        "time_ago": format_time_ago(current_date - timestamp)
-                    })
-            elif media_type == 'VIDEO':
-                post_type_counts['reel'] += 1
-                if not activity_data['last_post']['date'] or timestamp > datetime.fromisoformat(fix_timezone_format(activity_data['last_post']['date'])):
-                    activity_data['last_post'].update({
-                        "date": timestamp.isoformat(),
-                        "type": "reel",
-                        "time_ago": format_time_ago(current_date - timestamp)
-                    })
-            
-            # Check if post is within last 7 days
-            if timestamp >= seven_days_ago:
-                recent_posts.append(media)
-                activity_data['posting_frequency']['total_posts_last_7_days'] = str(len(recent_posts))
-        
-        # Calculate average days between posts
-        if len(posts) > 1:
-            timestamps = [datetime.fromisoformat(fix_timezone_format(m['timestamp'])) for m in posts]
-            timestamps.sort()
-            total_days = (timestamps[-1] - timestamps[0]).days
-            if total_days > 0:
-                activity_data['posting_frequency']['average_days_between_posts'] = str(round(total_days / (len(timestamps) - 1), 1))
-        
-        activity_data['posting_frequency']['has_recent_posts'] = len(recent_posts) > 0
-        
-        # Calculate media distribution percentages
-        total_posts = sum(post_type_counts.values())
-        
-        if total_posts > 0:
-            activity_data['media_distribution'] = {
-                k: f"{(v/total_posts)*100:.0f}%" 
-                for k, v in post_type_counts.items()
-            }
-        
-        logger.info(f"Processed activity data for user {user_id}: {len(posts)} posts, {len(recent_posts)} recent posts")
+        logger.info(f"Processed activity data for user {user_id}: {len(posts)} posts, {len(activity_data.get('recent_posts', []))} recent posts")
 
-        # Step 4: Run instagram_activity agent to generate tracker analysis
+        # Step 3: Run instagram_activity agent to generate tracker analysis
         logger.info(f"Running Instagram activity analysis for user {user_id}")
         
         # Import the instagram_activity agent
@@ -580,7 +572,7 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
         
         logger.info(f"Successfully generated activity analysis for user {user_id}")
 
-        # Step 5: Store tracker analysis in Convex
+        # Step 4: Store tracker analysis in Convex
         tracker_store_result = await store_instagram_tracker_analysis(
             user_id=user_id,
             instagram_account_id=instagram_id,
@@ -597,15 +589,14 @@ async def refresh_instagram_posts_and_analysis(payload: TaskPayload):
         return {
             "status": "success",
             "data": analysis_result,
-            "posts_refreshed": processed_count,
-            "message": f"Successfully refreshed {processed_count} posts with insights and comments using refresh function, and generated fresh analysis"
+            "message": f"Successfully generated fresh tracker analysis"
         }
 
     except Exception as e:
-        logger.exception(f"Error during Instagram posts refresh and analysis: {str(e)}")
+        logger.exception(f"Error during Instagram tracker refresh: {str(e)}")
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"status": "error", "error": "Oops! Something unexpected happened while refreshing your Instagram posts. Thanks for your patience—our team is on it! Keep creating amazing content."}
+            content={"status": "error", "error": "Oops! Something unexpected happened while refreshing your Instagram tracker. Thanks for your patience—our team is on it! Keep creating amazing content."}
         )
 
 @router.post("/analyze", response_model=Dict[str, Any])
