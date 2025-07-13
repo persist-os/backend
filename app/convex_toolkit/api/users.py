@@ -1,5 +1,8 @@
 from typing import Dict, Any, Optional, List
 from .base import call_convex_api
+import logging
+
+logger = logging.getLogger(__name__)
 import asyncio
 
 
@@ -36,7 +39,24 @@ async def create_user(name: str, email: str, image: Optional[str] = None, user_i
         args["image"] = image
     if user_id is not None:
         args["userId"] = user_id
-    return await call_convex_api("api/users", method="POST", args=args)
+    
+    result = await call_convex_api("api/users", method="POST", args=args)
+    
+    # Trigger welcome email for new user if creation was successful
+    if result.get("success") and not result.get("alreadyExisted"):
+        try:
+            from app.routes.user_email_hooks import trigger_welcome_email_for_new_user_sync
+            email_result = trigger_welcome_email_for_new_user_sync(
+                user_id=user_id or result.get("userId", ""),
+                user_name=name,
+                user_email=email
+            )
+            logger.info(f"Welcome email triggered for new user {user_id}: {email_result}")
+        except Exception as email_error:
+            logger.error(f"Failed to trigger welcome email for new user {user_id}: {email_error}")
+            # Don't fail the user creation if email fails
+    
+    return result
 
 
 async def update_user(user_id: str, name: Optional[str] = None, email: Optional[str] = None, image: Optional[str] = None) -> Dict[str, Any]:

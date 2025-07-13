@@ -295,3 +295,262 @@ def enqueue_gmail_batch_refresh_task(user_id: str) -> dict:
     except Exception as e:
         logger.exception(f"[enqueue_gmail_batch_refresh_task] Exception occurred: {str(e)}")
         return {"success": False, "error": str(e)}
+
+def enqueue_welcome_email_task(user_id: str, user_name: str, user_email: str) -> dict:
+    """
+    Enqueue a welcome email task for a new user.
+    
+    Args:
+        user_id: The user's ID
+        user_name: The user's name
+        user_email: The user's email address
+        
+    Returns:
+        dict: Task creation result
+    """
+    logger.info(f"[enqueue_welcome_email_task] Called for user {user_id} ({user_email})")
+    
+    try:
+        client = tasks_v2.CloudTasksClient()
+        
+        project = GOOGLE_PROJECT_ID
+        location = "us-central1"
+        queue = "email-campaigns-queue"
+        
+        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
+        
+        # For Cloud Tasks with OIDC, we must use HTTPS
+        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
+            url = f"https://backend.hicontent.co/email-campaigns/send-welcome-email"
+        else:  # Local development
+            url = f"{backend_url}/email-campaigns/send-welcome-email"
+        
+        logger.info(f"[enqueue_welcome_email_task] Using queue={queue}, url={url}")
+        
+        payload = json.dumps({
+            "user_id": user_id,
+            "user_name": user_name,
+            "user_email": user_email
+        })
+        
+        logger.info(f"[enqueue_welcome_email_task] Payload: {payload}")
+        
+        # Validate required parameters
+        if not user_id or not user_name or not user_email:
+            logger.error(f"[enqueue_welcome_email_task] Missing required parameters: user_id={user_id}, user_name={user_name}, user_email={user_email}")
+            return {
+                "success": False,
+                "error": "Missing required parameters",
+                "task_id": None
+            }
+        
+        if not os.environ.get('K_SERVICE'):  # Local development
+            # For local development, don't use OIDC
+            task = {
+                "http_request": {
+                    "http_method": tasks_v2.HttpMethod.POST,
+                    "url": url,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": payload.encode()
+                }
+            }
+            parent = client.queue_path(project, location, queue)
+            logger.info(f"[enqueue_welcome_email_task] Full parent path: {parent}")
+            response = client.create_task(parent=parent, task=task)
+            logger.info(f"[enqueue_welcome_email_task] Cloud Tasks response: {response!r}")
+            return {
+                "success": True,
+                "message": "Welcome email task enqueued successfully",
+                "task_id": response.name,
+                "user_id": user_id,
+                "email_type": "welcome_email"
+            }
+        
+        # Use the Cloud Run service account for OIDC token
+        import requests
+        _cached_service_account_email = None
+        def get_cloud_run_service_account_email():
+            nonlocal _cached_service_account_email
+            if _cached_service_account_email is None:
+                try:
+                    # Try to get from metadata server (Cloud Run)
+                    url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
+                    headers = {"Metadata-Flavor": "Google"}
+                    response = requests.get(url, headers=headers, timeout=2)
+                    response.raise_for_status()
+                    _cached_service_account_email = response.text
+                except Exception as e:
+                    # If metadata server is not available (local development), use environment variable
+                    logger.info("Not running in Cloud Run, using GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable")
+                    _cached_service_account_email = os.environ.get('GOOGLE_SERVICE_ACCOUNT_EMAIL')
+                    if not _cached_service_account_email:
+                        raise ValueError("GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable must be set for local development")
+            return _cached_service_account_email
+        
+        service_account_email = get_cloud_run_service_account_email()
+        logger.info(f"[enqueue_welcome_email_task] Using Cloud Run service account email: {service_account_email}")
+        
+        task = {
+            "http_request": {
+                "http_method": tasks_v2.HttpMethod.POST,
+                "url": url,
+                "headers": {"Content-Type": "application/json"},
+                "body": payload.encode(),
+                "oidc_token": {
+                    "service_account_email": service_account_email
+                }
+            }
+        }
+        
+        parent = client.queue_path(project, location, queue)
+        logger.info(f"[enqueue_welcome_email_task] Full parent path: {parent}")
+        response = client.create_task(parent=parent, task=task)
+        logger.info(f"[enqueue_welcome_email_task] Cloud Tasks response: {response!r}")
+        
+        return {
+            "success": True,
+            "message": "Welcome email task enqueued successfully",
+            "task_id": response.name,
+            "user_id": user_id,
+            "email_type": "welcome_email"
+        }
+        
+    except Exception as e:
+        logger.error(f"[enqueue_welcome_email_task] Exception occurred: {str(e)}", exc_info=True)
+        return {
+            "success": False,
+            "error": str(e),
+            "task_id": None
+        }
+
+def enqueue_persona_welcome_email_task(user_id: str, user_name: str, user_email: str, persona_data: dict = None) -> dict:
+    """
+    Enqueue a persona welcome email task after persona creation.
+    
+    Args:
+        user_id: The user's ID
+        user_name: The user's name
+        user_email: The user's email address
+        persona_data: The persona data to include in the email (optional, will fetch if not provided)
+        
+    Returns:
+        dict: Task creation result
+    """
+    logger.info(f"[enqueue_persona_welcome_email_task] Called for user {user_id} ({user_email})")
+    
+    try:
+        client = tasks_v2.CloudTasksClient()
+        
+        project = GOOGLE_PROJECT_ID
+        location = "us-central1"
+        queue = "email-campaigns-queue"
+        
+        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
+        
+        # For Cloud Tasks with OIDC, we must use HTTPS
+        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
+            url = f"https://backend.hicontent.co/email-campaigns/send-persona-welcome-email"
+        else:  # Local development
+            url = f"{backend_url}/email-campaigns/send-persona-welcome-email"
+        
+        logger.info(f"[enqueue_persona_welcome_email_task] Using queue={queue}, url={url}")
+        
+        payload_dict = {
+            "user_id": user_id,
+            "user_name": user_name,
+            "user_email": user_email
+        }
+        if persona_data is not None:
+            payload_dict["persona_data"] = persona_data
+        
+        payload = json.dumps(payload_dict)
+        
+        logger.info(f"[enqueue_persona_welcome_email_task] Payload: {payload}")
+        
+        # Validate required parameters
+        if not user_id or not user_name or not user_email:
+            logger.error(f"[enqueue_persona_welcome_email_task] Missing required parameters: user_id={user_id}, user_name={user_name}, user_email={user_email}")
+            return {
+                "success": False,
+                "error": "Missing required parameters",
+                "task_id": None
+            }
+        
+        if not os.environ.get('K_SERVICE'):  # Local development
+            # For local development, don't use OIDC
+            task = {
+                "http_request": {
+                    "http_method": tasks_v2.HttpMethod.POST,
+                    "url": url,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": payload.encode()
+                }
+            }
+            parent = client.queue_path(project, location, queue)
+            logger.info(f"[enqueue_persona_welcome_email_task] Full parent path: {parent}")
+            response = client.create_task(parent=parent, task=task)
+            logger.info(f"[enqueue_persona_welcome_email_task] Cloud Tasks response: {response!r}")
+            return {
+                "success": True,
+                "message": "Persona welcome email task enqueued successfully",
+                "task_id": response.name,
+                "user_id": user_id,
+                "email_type": "persona_welcome_email"
+            }
+        
+        # Use the Cloud Run service account for OIDC token
+        import requests
+        _cached_service_account_email = None
+        def get_cloud_run_service_account_email():
+            nonlocal _cached_service_account_email
+            if _cached_service_account_email is None:
+                try:
+                    # Try to get from metadata server (Cloud Run)
+                    url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
+                    headers = {"Metadata-Flavor": "Google"}
+                    response = requests.get(url, headers=headers, timeout=2)
+                    response.raise_for_status()
+                    _cached_service_account_email = response.text
+                except Exception as e:
+                    # If metadata server is not available (local development), use environment variable
+                    logger.info("Not running in Cloud Run, using GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable")
+                    _cached_service_account_email = os.environ.get('GOOGLE_SERVICE_ACCOUNT_EMAIL')
+                    if not _cached_service_account_email:
+                        raise ValueError("GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable must be set for local development")
+            return _cached_service_account_email
+        
+        service_account_email = get_cloud_run_service_account_email()
+        logger.info(f"[enqueue_persona_welcome_email_task] Using Cloud Run service account email: {service_account_email}")
+        
+        task = {
+            "http_request": {
+                "http_method": tasks_v2.HttpMethod.POST,
+                "url": url,
+                "headers": {"Content-Type": "application/json"},
+                "body": payload.encode(),
+                "oidc_token": {
+                    "service_account_email": service_account_email
+                }
+            }
+        }
+        
+        parent = client.queue_path(project, location, queue)
+        logger.info(f"[enqueue_persona_welcome_email_task] Full parent path: {parent}")
+        response = client.create_task(parent=parent, task=task)
+        logger.info(f"[enqueue_persona_welcome_email_task] Cloud Tasks response: {response!r}")
+        
+        return {
+            "success": True,
+            "message": "Persona welcome email task enqueued successfully",
+            "task_id": response.name,
+            "user_id": user_id,
+            "email_type": "persona_welcome_email"
+        }
+        
+    except Exception as e:
+        logger.error(f"[enqueue_persona_welcome_email_task] Exception occurred: {str(e)}", exc_info=True)
+        return {
+            "success": False,
+            "error": str(e),
+            "task_id": None
+        }
