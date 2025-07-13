@@ -4,6 +4,7 @@ These endpoints are called by Cloud Tasks to send emails asynchronously.
 """
 
 import logging
+from datetime import datetime
 from fastapi import APIRouter, Request, HTTPException, status, Depends
 from pydantic import BaseModel
 from typing import Dict, Any, Optional
@@ -166,7 +167,7 @@ async def email_campaigns_health_check():
         return {
             "status": "healthy",
             "service": "email-campaigns",
-            "timestamp": str(logger.info.__self__.manager.created),
+            "timestamp": datetime.now().isoformat(),
             "message": "Email campaigns background service is running"
         }
     except Exception as e:

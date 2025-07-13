@@ -4,10 +4,41 @@ import json
 import logging
 import uuid
 from datetime import datetime
+import requests
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
+
+# Module-level cache for service account email
+_cached_service_account_email = None
+
+def get_cloud_run_service_account_email():
+    """
+    Get the Cloud Run service account email for OIDC token authentication.
+    
+    Returns:
+        str: The service account email
+        
+    Raises:
+        ValueError: If unable to get service account email
+    """
+    global _cached_service_account_email
+    if _cached_service_account_email is None:
+        try:
+            # Try to get from metadata server (Cloud Run)
+            url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
+            headers = {"Metadata-Flavor": "Google"}
+            response = requests.get(url, headers=headers, timeout=2)
+            response.raise_for_status()
+            _cached_service_account_email = response.text
+        except Exception as e:
+            # If metadata server is not available (local development), use environment variable
+            logger.info("Not running in Cloud Run, using GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable")
+            _cached_service_account_email = os.environ.get('GOOGLE_SERVICE_ACCOUNT_EMAIL')
+            if not _cached_service_account_email:
+                raise ValueError("GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable must be set for local development")
+    return _cached_service_account_email
 
 def enqueue_task(user_id: str, platform: str, token_data: dict = None):
     logger.info(f"[enqueue_task] Called with user_id={user_id}, platform={platform}")
@@ -50,25 +81,6 @@ def enqueue_task(user_id: str, platform: str, token_data: dict = None):
             return response
 
         # Use the Cloud Run service account for OIDC token
-        import requests
-        _cached_service_account_email = None
-        def get_cloud_run_service_account_email():
-            nonlocal _cached_service_account_email
-            if _cached_service_account_email is None:
-                try:
-                    # Try to get from metadata server (Cloud Run)
-                    url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
-                    headers = {"Metadata-Flavor": "Google"}
-                    response = requests.get(url, headers=headers, timeout=2)
-                    response.raise_for_status()
-                    _cached_service_account_email = response.text
-                except Exception as e:
-                    # If metadata server is not available (local development), use environment variable
-                    logger.info("Not running in Cloud Run, using GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable")
-                    _cached_service_account_email = os.environ.get('GOOGLE_SERVICE_ACCOUNT_EMAIL')
-                    if not _cached_service_account_email:
-                        raise ValueError("GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable must be set for local development")
-            return _cached_service_account_email
         service_account_email = get_cloud_run_service_account_email()
         logger.info(f"[enqueue_task] Using Cloud Run service account email: {service_account_email}")
 
@@ -165,26 +177,6 @@ def enqueue_batch_analysis_task(
             }
 
         # Use the Cloud Run service account for OIDC token
-        import requests
-        _cached_service_account_email = None
-        def get_cloud_run_service_account_email():
-            nonlocal _cached_service_account_email
-            if _cached_service_account_email is None:
-                try:
-                    # Try to get from metadata server (Cloud Run)
-                    url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
-                    headers = {"Metadata-Flavor": "Google"}
-                    response = requests.get(url, headers=headers, timeout=2)
-                    response.raise_for_status()
-                    _cached_service_account_email = response.text
-                except Exception as e:
-                    # If metadata server is not available (local development), use environment variable
-                    logger.info("Not running in Cloud Run, using GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable")
-                    _cached_service_account_email = os.environ.get('GOOGLE_SERVICE_ACCOUNT_EMAIL')
-                    if not _cached_service_account_email:
-                        raise ValueError("GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable must be set for local development")
-            return _cached_service_account_email
-        
         service_account_email = get_cloud_run_service_account_email()
         logger.info(f"[enqueue_batch_analysis_task] Using Cloud Run service account email: {service_account_email}")
 
@@ -257,23 +249,6 @@ def enqueue_gmail_batch_refresh_task(user_id: str) -> dict:
             logger.info(f"[enqueue_gmail_batch_refresh_task] Cloud Tasks response: {response!r}")
             return {"success": True, "task_name": response.name}
         # Use the Cloud Run service account for OIDC token
-        import requests
-        _cached_service_account_email = None
-        def get_cloud_run_service_account_email():
-            nonlocal _cached_service_account_email
-            if _cached_service_account_email is None:
-                try:
-                    url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
-                    headers = {"Metadata-Flavor": "Google"}
-                    response = requests.get(url, headers=headers, timeout=2)
-                    response.raise_for_status()
-                    _cached_service_account_email = response.text
-                except Exception as e:
-                    logger.info("Not running in Cloud Run, using GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable")
-                    _cached_service_account_email = os.environ.get('GOOGLE_SERVICE_ACCOUNT_EMAIL')
-                    if not _cached_service_account_email:
-                        raise ValueError("GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable must be set for local development")
-            return _cached_service_account_email
         service_account_email = get_cloud_run_service_account_email()
         logger.info(f"[enqueue_gmail_batch_refresh_task] Using Cloud Run service account email: {service_account_email}")
         task = {
@@ -367,26 +342,6 @@ def enqueue_welcome_email_task(user_id: str, user_name: str, user_email: str) ->
             }
         
         # Use the Cloud Run service account for OIDC token
-        import requests
-        _cached_service_account_email = None
-        def get_cloud_run_service_account_email():
-            nonlocal _cached_service_account_email
-            if _cached_service_account_email is None:
-                try:
-                    # Try to get from metadata server (Cloud Run)
-                    url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
-                    headers = {"Metadata-Flavor": "Google"}
-                    response = requests.get(url, headers=headers, timeout=2)
-                    response.raise_for_status()
-                    _cached_service_account_email = response.text
-                except Exception as e:
-                    # If metadata server is not available (local development), use environment variable
-                    logger.info("Not running in Cloud Run, using GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable")
-                    _cached_service_account_email = os.environ.get('GOOGLE_SERVICE_ACCOUNT_EMAIL')
-                    if not _cached_service_account_email:
-                        raise ValueError("GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable must be set for local development")
-            return _cached_service_account_email
-        
         service_account_email = get_cloud_run_service_account_email()
         logger.info(f"[enqueue_welcome_email_task] Using Cloud Run service account email: {service_account_email}")
         
@@ -499,26 +454,6 @@ def enqueue_persona_welcome_email_task(user_id: str, user_name: str, user_email:
             }
         
         # Use the Cloud Run service account for OIDC token
-        import requests
-        _cached_service_account_email = None
-        def get_cloud_run_service_account_email():
-            nonlocal _cached_service_account_email
-            if _cached_service_account_email is None:
-                try:
-                    # Try to get from metadata server (Cloud Run)
-                    url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
-                    headers = {"Metadata-Flavor": "Google"}
-                    response = requests.get(url, headers=headers, timeout=2)
-                    response.raise_for_status()
-                    _cached_service_account_email = response.text
-                except Exception as e:
-                    # If metadata server is not available (local development), use environment variable
-                    logger.info("Not running in Cloud Run, using GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable")
-                    _cached_service_account_email = os.environ.get('GOOGLE_SERVICE_ACCOUNT_EMAIL')
-                    if not _cached_service_account_email:
-                        raise ValueError("GOOGLE_SERVICE_ACCOUNT_EMAIL environment variable must be set for local development")
-            return _cached_service_account_email
-        
         service_account_email = get_cloud_run_service_account_email()
         logger.info(f"[enqueue_persona_welcome_email_task] Using Cloud Run service account email: {service_account_email}")
         

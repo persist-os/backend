@@ -46,14 +46,16 @@ async def create_user(name: str, email: str, image: Optional[str] = None, user_i
     if result.get("success") and not result.get("alreadyExisted"):
         try:
             from app.routes.user_email_hooks import trigger_welcome_email_for_new_user_sync
+            actual_user_id = user_id or result.get("userId", "")
             email_result = trigger_welcome_email_for_new_user_sync(
-                user_id=user_id or result.get("userId", ""),
+                user_id=actual_user_id,
                 user_name=name,
                 user_email=email
             )
-            logger.info(f"Welcome email triggered for new user {user_id}: {email_result}")
+            logger.info(f"Welcome email triggered for new user {actual_user_id}: {email_result}")
         except Exception as email_error:
-            logger.error(f"Failed to trigger welcome email for new user {user_id}: {email_error}")
+            actual_user_id = user_id or result.get("userId", "")
+            logger.error(f"Failed to trigger welcome email for new user {actual_user_id}: {email_error}")
             # Don't fail the user creation if email fails
     
     return result

@@ -9,7 +9,6 @@ import asyncio
 
 from app.utility.task_enqueue import enqueue_welcome_email_task, enqueue_persona_welcome_email_task
 from app.convex_toolkit.api.users import get_user_by_id
-import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -97,28 +96,27 @@ async def trigger_persona_welcome_email(user_id: str, persona_data: Dict[str, An
         
         # Get user information from Convex
         try:
-            async with httpx.AsyncClient() as client:
-                user_response = await get_user_by_id(user_id)
-                
-                if not user_response or not user_response.get("success"):
-                    logger.error(f"Failed to get user data for persona welcome email: {user_response}")
-                    return {
-                        "success": False,
-                        "error": "Failed to retrieve user data",
-                        "user_id": user_id
-                    }
-                
-                user_data = user_response.get("data", {})
-                user_name = user_data.get("name", "Creator")
-                user_email = user_data.get("email")
-                
-                if not user_email:
-                    logger.error(f"No email found for user {user_id}")
-                    return {
-                        "success": False,
-                        "error": "No email found for user",
-                        "user_id": user_id
-                    }
+            user_response = await get_user_by_id(user_id)
+            
+            if not user_response or not user_response.get("success"):
+                logger.error(f"Failed to get user data for persona welcome email: {user_response}")
+                return {
+                    "success": False,
+                    "error": "Failed to retrieve user data",
+                    "user_id": user_id
+                }
+            
+            user_data = user_response.get("data", {})
+            user_name = user_data.get("name", "Creator")
+            user_email = user_data.get("email")
+            
+            if not user_email:
+                logger.error(f"No email found for user {user_id}")
+                return {
+                    "success": False,
+                    "error": "No email found for user",
+                    "user_id": user_id
+                }
                     
         except Exception as e:
             logger.error(f"Error retrieving user data for persona welcome email: {e}")
