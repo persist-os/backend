@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 # Performance monitoring constants
 MAX_BREAKDOWN_ITEMS = 100  # Limit breakdown arrays to prevent performance issues
-PERFORMANCE_THRESHOLD_MS = 5000  # 5 seconds threshold for performance warnings
+PERFORMANCE_THRESHOLD_MS = 10000  # 10 seconds threshold for performance warnings
 
 # Get credentials from environment variables
 TEST_USER_ID = os.getenv('TEST_USER_ID')
