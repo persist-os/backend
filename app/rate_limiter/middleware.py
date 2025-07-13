@@ -43,7 +43,9 @@ REDIS_SHORT_TIMEOUT = 2.0  # Short timeout for Redis operations
 # WARNING: Changing this list affects billing and user quotas!
 # =======================================================================
 METERED_ROUTE_PREFIXES = [
-    "/api/v1/chat",                        # AI chat endpoint
+    "/api/v1/chat",                        # AI chat endpoint (includes analyze-intent and grade-context)
+    "/api/v1/chat/analyze-intent",         # Intent analysis for chat (AI)
+    "/api/v1/chat/grade-context",          # Context grading for chat (AI)
     "/api/v1/instagram/analyze",           # Instagram analysis (AI)
     "/api/v1/youtube/analyze",             # YouTube analysis (AI)
     "/api/v1/youtube/refresh",             # YouTube refresh (AI, metered)
