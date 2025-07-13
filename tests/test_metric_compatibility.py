@@ -32,6 +32,9 @@ BREAKDOWNS = ["country", "city", "age", "gender", "follow_type", "media_product_
 # All available metric types
 METRIC_TYPES = ["total_value", "default", "time_series"]
 
+# All available timeframes
+TIMEFRAMES = ["this_month"]
+
 
 async def test_metric_compatibility(access_token: str) -> Dict[str, Any]:
     """
@@ -90,6 +93,7 @@ async def test_single_metric(user_id: str, metric: str, access_token: str) -> Di
         "compatible_breakdowns": [],
         "compatible_metric_types": [],
         "compatible_periods": [],
+        "compatible_timeframes": [],
         "test_results": {}
     }
     
@@ -111,6 +115,23 @@ async def test_single_metric(user_id: str, metric: str, access_token: str) -> Di
         if basic_result["success"]:
             result["compatible_periods"].append(period)
         
+        # Test 1.5: insights?metric=X&period=Y&timeframe=Z (basic call with timeframe)
+        for timeframe in TIMEFRAMES:
+            timeframe_params = {
+                "metric": metric,
+                "period": period,
+                "timeframe": timeframe
+            }
+            
+            timeframe_result = await test_api_call(user_id, timeframe_params, access_token)
+            result["test_results"][f"timeframe_{period}_{timeframe}"] = timeframe_result
+            
+            logger.info(f"    Testing insights?metric={metric}&period={period}&timeframe={timeframe}: {'✅ SUCCESS' if timeframe_result['success'] else '❌ FAILED'}")
+            
+            if timeframe_result["success"]:
+                if timeframe not in result["compatible_timeframes"]:
+                    result["compatible_timeframes"].append(timeframe)
+        
         # Test 2: insights?metric=X&period=Y&breakdown=Z (period + breakdown)
         for breakdown in BREAKDOWNS:
             breakdown_params = {
@@ -128,6 +149,27 @@ async def test_single_metric(user_id: str, metric: str, access_token: str) -> Di
                 if breakdown not in result["compatible_breakdowns"]:
                     result["compatible_breakdowns"].append(breakdown)
         
+        # Test 2.5: insights?metric=X&period=Y&breakdown=Z&timeframe=W (period + breakdown + timeframe)
+        for breakdown in BREAKDOWNS:
+            for timeframe in TIMEFRAMES:
+                breakdown_timeframe_params = {
+                    "metric": metric,
+                    "period": period,
+                    "breakdown": breakdown,
+                    "timeframe": timeframe
+                }
+                
+                breakdown_timeframe_result = await test_api_call(user_id, breakdown_timeframe_params, access_token)
+                result["test_results"][f"breakdown_timeframe_{period}_{breakdown}_{timeframe}"] = breakdown_timeframe_result
+                
+                logger.info(f"    Testing insights?metric={metric}&period={period}&breakdown={breakdown}&timeframe={timeframe}: {'✅ SUCCESS' if breakdown_timeframe_result['success'] else '❌ FAILED'}")
+                
+                if breakdown_timeframe_result["success"]:
+                    if breakdown not in result["compatible_breakdowns"]:
+                        result["compatible_breakdowns"].append(breakdown)
+                    if timeframe not in result["compatible_timeframes"]:
+                        result["compatible_timeframes"].append(timeframe)
+        
         # Test 3: insights?metric=X&period=Y&metric_type=Z (period + metric_type)
         for metric_type in METRIC_TYPES:
             metric_type_params = {
@@ -144,6 +186,27 @@ async def test_single_metric(user_id: str, metric: str, access_token: str) -> Di
             if metric_type_result["success"]:
                 if metric_type not in result["compatible_metric_types"]:
                     result["compatible_metric_types"].append(metric_type)
+        
+        # Test 3.5: insights?metric=X&period=Y&metric_type=Z&timeframe=W (period + metric_type + timeframe)
+        for metric_type in METRIC_TYPES:
+            for timeframe in TIMEFRAMES:
+                metric_type_timeframe_params = {
+                    "metric": metric,
+                    "period": period,
+                    "metric_type": metric_type,
+                    "timeframe": timeframe
+                }
+                
+                metric_type_timeframe_result = await test_api_call(user_id, metric_type_timeframe_params, access_token)
+                result["test_results"][f"metric_type_timeframe_{period}_{metric_type}_{timeframe}"] = metric_type_timeframe_result
+                
+                logger.info(f"    Testing insights?metric={metric}&period={period}&metric_type={metric_type}&timeframe={timeframe}: {'✅ SUCCESS' if metric_type_timeframe_result['success'] else '❌ FAILED'}")
+                
+                if metric_type_timeframe_result["success"]:
+                    if metric_type not in result["compatible_metric_types"]:
+                        result["compatible_metric_types"].append(metric_type)
+                    if timeframe not in result["compatible_timeframes"]:
+                        result["compatible_timeframes"].append(timeframe)
         
         # Test 4: insights?metric=X&period=Y&breakdown=Z&metric_type=W (period + breakdown + metric_type)
         for breakdown in BREAKDOWNS:
@@ -166,6 +229,32 @@ async def test_single_metric(user_id: str, metric: str, access_token: str) -> Di
                         result["compatible_breakdowns"].append(breakdown)
                     if metric_type not in result["compatible_metric_types"]:
                         result["compatible_metric_types"].append(metric_type)
+        
+        # Test 4.5: insights?metric=X&period=Y&breakdown=Z&metric_type=W&timeframe=V (period + breakdown + metric_type + timeframe)
+        for breakdown in BREAKDOWNS:
+            for metric_type in METRIC_TYPES:
+                for timeframe in TIMEFRAMES:
+                    comprehensive_params = {
+                        "metric": metric,
+                        "period": period,
+                        "breakdown": breakdown,
+                        "metric_type": metric_type,
+                        "timeframe": timeframe
+                    }
+                    
+                    comprehensive_result = await test_api_call(user_id, comprehensive_params, access_token)
+                    result["test_results"][f"comprehensive_{period}_{breakdown}_{metric_type}_{timeframe}"] = comprehensive_result
+                    
+                    logger.info(f"    Testing insights?metric={metric}&period={period}&breakdown={breakdown}&metric_type={metric_type}&timeframe={timeframe}: {'✅ SUCCESS' if comprehensive_result['success'] else '❌ FAILED'}")
+                    
+                    # If comprehensive test succeeds, add to compatible lists
+                    if comprehensive_result["success"]:
+                        if breakdown not in result["compatible_breakdowns"]:
+                            result["compatible_breakdowns"].append(breakdown)
+                        if metric_type not in result["compatible_metric_types"]:
+                            result["compatible_metric_types"].append(metric_type)
+                        if timeframe not in result["compatible_timeframes"]:
+                            result["compatible_timeframes"].append(timeframe)
     
     return result
 
@@ -194,8 +283,50 @@ async def test_api_call(user_id: str, params: Dict[str, Any], access_token: str)
                 # Check if the data array has actual content
                 data_array = response["data"]
                 if isinstance(data_array, list) and len(data_array) > 0:
-                    # Any non-empty data array with metrics is considered successful
-                    success = True
+                    # Check if the response contains meaningful data (not just metadata)
+                    first_item = data_array[0]
+                    
+                    # Check if the response has actual data values
+                    has_meaningful_data = False
+                    
+                    # Check for total_value with breakdowns (indicates meaningful data)
+                    if "total_value" in first_item:
+                        total_value = first_item["total_value"]
+                        if isinstance(total_value, dict) and "breakdowns" in total_value:
+                            breakdowns = total_value["breakdowns"]
+                            if isinstance(breakdowns, list) and len(breakdowns) > 0:
+                                # Check if breakdowns have actual results
+                                for breakdown in breakdowns:
+                                    if "results" in breakdown and isinstance(breakdown["results"], list) and len(breakdown["results"]) > 0:
+                                        has_meaningful_data = True
+                                        break
+                    
+                    # Check for values array (another form of meaningful data)
+                    if "values" in first_item:
+                        values = first_item["values"]
+                        if isinstance(values, list) and len(values) > 0:
+                            has_meaningful_data = True
+                    
+                    # Check for value field (simple metrics)
+                    if "value" in first_item:
+                        has_meaningful_data = True
+                    
+                    # For metrics that only return metadata (like engaged_audience_demographics without breakdown),
+                    # we need to check if this is a valid response or just metadata
+                    if not has_meaningful_data:
+                        # If no meaningful data but we have a breakdown parameter, this might be a valid response
+                        # that just doesn't have data for this specific combination
+                        if "breakdown" in params:
+                            # With breakdown parameter, even metadata-only response might be valid
+                            # We'll consider it successful if we get a response without error
+                            has_meaningful_data = True
+                        else:
+                            # Without breakdown, metadata-only response usually means the metric needs breakdowns
+                            has_meaningful_data = False
+                    
+                    success = has_meaningful_data
+                    if not has_meaningful_data:
+                        error_msg = "Response contains only metadata, no meaningful data"
                 else:
                     success = False
                     error_msg = "Empty data array - metric not supported"
@@ -229,6 +360,15 @@ async def test_api_call(user_id: str, params: Dict[str, Any], access_token: str)
                         total_value = first_item["total_value"]
                         logger.info(f"  Total value keys: {list(total_value.keys()) if isinstance(total_value, dict) else 'Not a dict'}")
                         logger.info(f"  Has breakdowns: {'breakdowns' in total_value}")
+                        if "breakdowns" in total_value:
+                            breakdowns = total_value["breakdowns"]
+                            logger.info(f"  Breakdowns length: {len(breakdowns) if isinstance(breakdowns, list) else 'Not a list'}")
+                            if isinstance(breakdowns, list) and len(breakdowns) > 0:
+                                first_breakdown = breakdowns[0]
+                                logger.info(f"  First breakdown keys: {list(first_breakdown.keys()) if isinstance(first_breakdown, dict) else 'Not a dict'}")
+                                if "results" in first_breakdown:
+                                    results = first_breakdown["results"]
+                                    logger.info(f"  Results length: {len(results) if isinstance(results, list) else 'Not a list'}")
         
         return {
             "success": success,
@@ -273,6 +413,7 @@ def generate_summary_report(results: Dict[str, Any]) -> str:
             report_lines.append(f"  Compatible breakdowns: {result['compatible_breakdowns']}")
             report_lines.append(f"  Compatible metric types: {result['compatible_metric_types']}")
             report_lines.append(f"  Compatible periods: {result['compatible_periods']}")
+            report_lines.append(f"  Compatible timeframes: {result['compatible_timeframes']}")
             report_lines.append("")
     
     return "\n".join(report_lines)
@@ -302,7 +443,9 @@ def generate_final_list(results: Dict[str, Any]) -> str:
             supported_periods = []
             supported_breakdowns = []
             supported_metric_types = []
+            supported_timeframes = []
             supports_both_simultaneously = False
+            supports_timeframe_simultaneously = False
             
             # Check which periods work (any successful call with that period)
             for test_key, test_result in result["test_results"].items():
@@ -331,35 +474,92 @@ def generate_final_list(results: Dict[str, Any]) -> str:
                     if metric_type and metric_type not in supported_metric_types:
                         supported_metric_types.append(metric_type)
             
+            # Check which timeframes work (individual tests + combination tests)
+            for test_key, test_result in result["test_results"].items():
+                if (test_key.startswith("timeframe_") or test_key.startswith("breakdown_timeframe_") or 
+                    test_key.startswith("metric_type_timeframe_") or test_key.startswith("comprehensive_")) and test_result["success"]:
+                    # Extract timeframe from the actual parameters used in the test
+                    params = test_result.get("params", {})
+                    timeframe = params.get("timeframe")
+                    if timeframe and timeframe not in supported_timeframes:
+                        supported_timeframes.append(timeframe)
+            
             # Check if metric supports both breakdown and metric_type simultaneously
             for test_key, test_result in result["test_results"].items():
                 if test_key.startswith("both_") and test_result["success"]:
                     supports_both_simultaneously = True
                     break
             
-            report_lines.append(f"Metric: {metric}")
+            # Check if metric supports timeframe with other parameters simultaneously
+            for test_key, test_result in result["test_results"].items():
+                if (test_key.startswith("breakdown_timeframe_") or test_key.startswith("metric_type_timeframe_") or 
+                    test_key.startswith("comprehensive_")) and test_result["success"]:
+                    supports_timeframe_simultaneously = True
+                    break
             
-            # Determine the output format based on what's supported
-            if not supported_breakdowns and not supported_metric_types:
-                # Doesn't support breakdown or metric_type - only period
-                report_lines.append(f"  period -> {supported_periods}")
-            elif not supported_metric_types:
-                # Doesn't support metric_type - only period + breakdown
-                report_lines.append(f"  period {supported_periods} + breakdown {supported_breakdowns}")
-            elif not supported_breakdowns:
-                # Doesn't support breakdown - only period + metric_type
-                report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types}")
-            else:
-                # Supports both metric_type and breakdown
-                if supports_both_simultaneously:
-                    # Can use both simultaneously - show comprehensive line only
-                    report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types} + breakdown {supported_breakdowns}")
-                else:
-                    # Can use either but not both simultaneously - show as two lines
-                    report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types}")
+            # Count how many parameter types this metric supports
+            param_count = 0
+            if supported_breakdowns:
+                param_count += 1
+            if supported_metric_types:
+                param_count += 1
+            if supported_timeframes:
+                param_count += 1
+            
+            # Only include metrics that support multiple parameters (MORE parameters logic)
+            if param_count >= 1:  # Changed from 0 to 1 to include metrics with at least one additional parameter
+                report_lines.append(f"Metric: {metric}")
+                
+                # Determine the output format based on what's supported
+                if not supported_breakdowns and not supported_metric_types and not supported_timeframes:
+                    # Only supports period
+                    report_lines.append(f"  period -> {supported_periods}")
+                elif not supported_metric_types and not supported_timeframes:
+                    # Only supports period + breakdown
                     report_lines.append(f"  period {supported_periods} + breakdown {supported_breakdowns}")
-            
-            report_lines.append("")
+                elif not supported_breakdowns and not supported_timeframes:
+                    # Only supports period + metric_type
+                    report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types}")
+                elif not supported_metric_types and not supported_breakdowns:
+                    # Only supports period + timeframe
+                    report_lines.append(f"  period {supported_periods} + timeframe {supported_timeframes}")
+                elif not supported_timeframes:
+                    # Supports both metric_type and breakdown but not timeframe
+                    if supports_both_simultaneously:
+                        report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types} + breakdown {supported_breakdowns}")
+                    else:
+                        report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types}")
+                        report_lines.append(f"  period {supported_periods} + breakdown {supported_breakdowns}")
+                elif not supported_breakdowns:
+                    # Supports metric_type and timeframe but not breakdown
+                    if supports_timeframe_simultaneously:
+                        report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types} + timeframe {supported_timeframes}")
+                    else:
+                        report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types}")
+                        report_lines.append(f"  period {supported_periods} + timeframe {supported_timeframes}")
+                elif not supported_metric_types:
+                    # Supports breakdown and timeframe but not metric_type
+                    if supports_timeframe_simultaneously:
+                        report_lines.append(f"  period {supported_periods} + breakdown {supported_breakdowns} + timeframe {supported_timeframes}")
+                    else:
+                        report_lines.append(f"  period {supported_periods} + breakdown {supported_breakdowns}")
+                        report_lines.append(f"  period {supported_periods} + timeframe {supported_timeframes}")
+                else:
+                    # Supports all three parameter types
+                    if supports_timeframe_simultaneously and supports_both_simultaneously:
+                        report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types} + breakdown {supported_breakdowns} + timeframe {supported_timeframes}")
+                    elif supports_timeframe_simultaneously:
+                        report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types} + timeframe {supported_timeframes}")
+                        report_lines.append(f"  period {supported_periods} + breakdown {supported_breakdowns} + timeframe {supported_timeframes}")
+                    elif supports_both_simultaneously:
+                        report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types} + breakdown {supported_breakdowns}")
+                        report_lines.append(f"  period {supported_periods} + timeframe {supported_timeframes}")
+                    else:
+                        report_lines.append(f"  period {supported_periods} + metric_type {supported_metric_types}")
+                        report_lines.append(f"  period {supported_periods} + breakdown {supported_breakdowns}")
+                        report_lines.append(f"  period {supported_periods} + timeframe {supported_timeframes}")
+                
+                report_lines.append("")
     
     return "\n".join(report_lines)
 
