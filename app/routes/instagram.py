@@ -41,6 +41,10 @@ from app.instagram_toolkit.webhook_manager import (
 from app.config import CONVEX_HTTP_URL
 import httpx
 
+# Performance monitoring constants
+MAX_BREAKDOWN_ITEMS = 100  # Limit breakdown arrays to prevent performance issues
+PERFORMANCE_THRESHOLD_MS = 5000  # 5 seconds threshold for performance warnings
+
 router = APIRouter(
     tags=["Instagram"],
     responses={404: {"description": "Not found"}},
@@ -54,6 +58,33 @@ background_router = APIRouter(
 
 logger = logging.getLogger(__name__)
 
+def limit_breakdown_data(breakdown_data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Limit breakdown arrays to prevent performance issues with large datasets.
+    """
+    limited_data = {}
+    for key, value in breakdown_data.items():
+        if isinstance(value, list) and len(value) > MAX_BREAKDOWN_ITEMS:
+            logger.info(f"Limiting {key} from {len(value)} to {MAX_BREAKDOWN_ITEMS} items for performance")
+            limited_data[key] = value[:MAX_BREAKDOWN_ITEMS]
+        else:
+            limited_data[key] = value
+    return limited_data
+
+class PerformanceTimer:
+    """Performance timer for monitoring expensive operations."""
+    
+    def __init__(self, operation_name: str):
+        self.operation_name = operation_name
+        self.start_time = time.time()
+        logger.info(f"⏱️ Starting {operation_name}")
+    
+    def end(self) -> float:
+        duration = time.time() - self.start_time
+        logger.info(f"✅ {self.operation_name} completed in {duration:.2f}s")
+        if duration > PERFORMANCE_THRESHOLD_MS / 1000:
+            logger.warning(f"⚠️ {self.operation_name} took {duration:.2f}s (exceeded {PERFORMANCE_THRESHOLD_MS/1000}s threshold)")
+        return duration
 
 class TaskPayload(BaseModel):
     user_id: str = Field(..., description="Convex user ID")
@@ -188,7 +219,42 @@ async def collect_instagram_data(payload: TaskPayload):
             follow_type_breakdown = profile_insights.get("follow_type_breakdown")
             media_product_type_breakdown = profile_insights.get("media_product_type_breakdown")
             contact_button_type_breakdown = profile_insights.get("contact_button_type_breakdown")
+            
+            # Apply performance limits to breakdown data - only process non-None values
+            breakdown_data = {}
+            if insights is not None:
+                breakdown_data["insights"] = insights
+            if country_breakdown is not None:
+                breakdown_data["country_breakdown"] = country_breakdown
+            if city_breakdown is not None:
+                breakdown_data["city_breakdown"] = city_breakdown
+            if age_breakdown is not None:
+                breakdown_data["age_breakdown"] = age_breakdown
+            if gender_breakdown is not None:
+                breakdown_data["gender_breakdown"] = gender_breakdown
+            if follow_type_breakdown is not None:
+                breakdown_data["follow_type_breakdown"] = follow_type_breakdown
+            if media_product_type_breakdown is not None:
+                breakdown_data["media_product_type_breakdown"] = media_product_type_breakdown
+            if contact_button_type_breakdown is not None:
+                breakdown_data["contact_button_type_breakdown"] = contact_button_type_breakdown
+            
+            # Only apply limits if we have breakdown data
+            if breakdown_data:
+                breakdown_data = limit_breakdown_data(breakdown_data)
+                
+                # Extract limited values back to individual variables
+                insights = breakdown_data.get("insights")
+                country_breakdown = breakdown_data.get("country_breakdown")
+                city_breakdown = breakdown_data.get("city_breakdown")
+                age_breakdown = breakdown_data.get("age_breakdown")
+                gender_breakdown = breakdown_data.get("gender_breakdown")
+                follow_type_breakdown = breakdown_data.get("follow_type_breakdown")
+                media_product_type_breakdown = breakdown_data.get("media_product_type_breakdown")
+                contact_button_type_breakdown = breakdown_data.get("contact_button_type_breakdown")
         
+        # Monitor storage operation performance
+        storage_timer = PerformanceTimer("Instagram account data storage")
         store_result = await store_instagram_profile_data(
             user_id=user_id,
             instagram_id=instagram_id,
@@ -204,6 +270,7 @@ async def collect_instagram_data(payload: TaskPayload):
             media_product_type_breakdown=media_product_type_breakdown,
             contact_button_type_breakdown=contact_button_type_breakdown
         )
+        storage_timer.end()
         
         if not store_result.get("success"):
             logger.error(f"Failed to store Instagram account data: {store_result.get('error')}")
@@ -214,12 +281,15 @@ async def collect_instagram_data(payload: TaskPayload):
         
         from app.instagram_toolkit.unified_media_fetch import unified_media_fetch
         
+        # Monitor media fetch performance
+        media_fetch_timer = PerformanceTimer("Instagram media fetch")
         unified_result = await unified_media_fetch(
             user_id=user_id,
             access_token=access_token,
             instagram_account_id=instagram_id,
             limit=25  # Fetch initial 25 posts
         )
+        media_fetch_timer.end()
         
         if not unified_result.get('success'):
             logger.error(f"Failed to fetch unified Instagram data: {unified_result.get('error')}")

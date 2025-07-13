@@ -32,6 +32,10 @@ import httpx
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+# Performance monitoring constants
+MAX_BREAKDOWN_ITEMS = 100  # Limit breakdown arrays to prevent performance issues
+PERFORMANCE_THRESHOLD_MS = 5000  # 5 seconds threshold for performance warnings
+
 # Get credentials from environment variables
 TEST_USER_ID = os.getenv('TEST_USER_ID')
 TEST_ACCESS_TOKEN = os.getenv('TEST_ACCESS_TOKEN')
@@ -42,6 +46,34 @@ if not TEST_USER_ID or not TEST_ACCESS_TOKEN:
 # Type assertions for mypy
 assert TEST_USER_ID is not None
 assert TEST_ACCESS_TOKEN is not None
+
+def limit_breakdown_data(breakdown_data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Limit breakdown arrays to prevent performance issues with large datasets.
+    """
+    limited_data = {}
+    for key, value in breakdown_data.items():
+        if isinstance(value, list) and len(value) > MAX_BREAKDOWN_ITEMS:
+            logger.info(f"Limiting {key} from {len(value)} to {MAX_BREAKDOWN_ITEMS} items for performance")
+            limited_data[key] = value[:MAX_BREAKDOWN_ITEMS]
+        else:
+            limited_data[key] = value
+    return limited_data
+
+class PerformanceTimer:
+    """Performance timer for monitoring expensive operations."""
+    
+    def __init__(self, operation_name: str):
+        self.operation_name = operation_name
+        self.start_time = time.time()
+        logger.info(f"⏱️ Starting {operation_name}")
+    
+    def end(self) -> float:
+        duration = time.time() - self.start_time
+        logger.info(f"✅ {self.operation_name} completed in {duration:.2f}s")
+        if duration > PERFORMANCE_THRESHOLD_MS / 1000:
+            logger.warning(f"⚠️ {self.operation_name} took {duration:.2f}s (exceeded {PERFORMANCE_THRESHOLD_MS/1000}s threshold)")
+        return duration
 
 async def test_complete_instagram_flow():
     """
@@ -104,19 +136,33 @@ async def test_complete_instagram_flow():
         # Extract breakdown data from profile insights if available
         breakdown_data = {}
         if profile_insights and isinstance(profile_insights, dict):
-            breakdown_data = {
-                "age_breakdown": profile_insights.get("age_breakdown"),
-                "city_breakdown": profile_insights.get("city_breakdown"),
-                "contact_button_type_breakdown": profile_insights.get("contact_button_type_breakdown"),
-                "country_breakdown": profile_insights.get("country_breakdown"),
-                "follow_type_breakdown": profile_insights.get("follow_type_breakdown"),
-                "gender_breakdown": profile_insights.get("gender_breakdown"),
-                "media_product_type_breakdown": profile_insights.get("media_product_type_breakdown"),
-                "insights": profile_insights.get("insights"),
-                "pagination": profile_insights.get("pagination"),
-                "diffs": profile_insights.get("diffs")
-            }
+            # Only add non-None values to breakdown_data
+            if profile_insights.get("age_breakdown") is not None:
+                breakdown_data["age_breakdown"] = profile_insights.get("age_breakdown")
+            if profile_insights.get("city_breakdown") is not None:
+                breakdown_data["city_breakdown"] = profile_insights.get("city_breakdown")
+            if profile_insights.get("contact_button_type_breakdown") is not None:
+                breakdown_data["contact_button_type_breakdown"] = profile_insights.get("contact_button_type_breakdown")
+            if profile_insights.get("country_breakdown") is not None:
+                breakdown_data["country_breakdown"] = profile_insights.get("country_breakdown")
+            if profile_insights.get("follow_type_breakdown") is not None:
+                breakdown_data["follow_type_breakdown"] = profile_insights.get("follow_type_breakdown")
+            if profile_insights.get("gender_breakdown") is not None:
+                breakdown_data["gender_breakdown"] = profile_insights.get("gender_breakdown")
+            if profile_insights.get("media_product_type_breakdown") is not None:
+                breakdown_data["media_product_type_breakdown"] = profile_insights.get("media_product_type_breakdown")
+            if profile_insights.get("insights") is not None:
+                breakdown_data["insights"] = profile_insights.get("insights")
+            if profile_insights.get("pagination") is not None:
+                breakdown_data["pagination"] = profile_insights.get("pagination")
+            if profile_insights.get("diffs") is not None:
+                breakdown_data["diffs"] = profile_insights.get("diffs")
+            
+            # Apply performance limits to breakdown data
+            breakdown_data = limit_breakdown_data(breakdown_data)
         
+        # Monitor storage operation performance
+        storage_timer = PerformanceTimer("Instagram account data storage")
         store_result = await store_instagram_profile_data(
             user_id=str(TEST_USER_ID),
             instagram_id=str(instagram_account_id),
@@ -125,6 +171,7 @@ async def test_complete_instagram_flow():
             token_data=token_data,
             **breakdown_data
         )
+        storage_timer.end()
         
         if not store_result.get("success"):
             raise Exception(f"Failed to store Instagram account data: {store_result.get('error')}")
@@ -136,12 +183,15 @@ async def test_complete_instagram_flow():
         # Step 5: Fetch initial 25 posts (like unified_media_fetch)
         logger.info("\n📋 STEP 5: Fetching initial 25 posts...")
         
+        # Monitor media fetch performance
+        media_fetch_timer = PerformanceTimer("Instagram media fetch")
         initial_result = await unified_media_fetch(
             user_id=str(TEST_USER_ID),
             access_token=str(TEST_ACCESS_TOKEN),
             instagram_account_id=str(instagram_account_id),
             limit=25  # Fetch first 25 posts
         )
+        media_fetch_timer.end()
         
         logger.info(f"Initial fetch result: {initial_result}")
         
