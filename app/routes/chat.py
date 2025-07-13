@@ -11,6 +11,7 @@ from app.auth.auth_service import auth_service
 import json
 import time
 import uuid
+from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_conversation_by_id, test_get_conversation_by_id
 
 # Apply authentication to all routes in this router
 router = APIRouter()
@@ -260,6 +261,36 @@ async def grade_context(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error grading context: {str(e)}"
         )
+
+@router.get("/chat/test-conversation/{conversation_id}")
+async def test_conversation_loading(
+    conversation_id: str,
+    http_request: Request
+):
+    """
+    Test endpoint to debug conversation loading issues.
+    """
+    try:
+        # Get the authenticated user ID
+        if hasattr(http_request.state, "user_id") and http_request.state.user_id:
+            user_id = http_request.state.user_id
+        else:
+            user_id = await auth_service.authenticate_request(http_request)
+        
+        # Test conversation loading
+        debug_info = await test_get_conversation_by_id(user_id, conversation_id)
+        
+        return {
+            "status": "success",
+            "debug_info": debug_info
+        }
+        
+    except Exception as e:
+        return {
+            "status": "error",
+            "error": str(e)
+        }
+
 
 # === CHAT ENDPOINT ===
 
