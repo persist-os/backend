@@ -409,7 +409,13 @@ async def chat_with_agent(
             # Check if this is a YouTube-specific context
             is_youtube_context = (request.content_context and 
                                 request.content_context.get('platform') == 'youtube')
-            
+            # Add ai-insights context detection
+            is_ai_insights_context = (
+                request.content_context and 
+                request.content_context.get('platform') == 'ai-insights' and 
+                request.content_context.get('fullInsight')
+            )
+
             if is_gmail_context:
                 print(f"[chat_with_agent] Detected Gmail context, routing to Gmail discussion agent")
                 
@@ -754,16 +760,82 @@ Please help them understand and work with this YouTube video content. Consider t
                         "session_id": request.session_id,
                         "metadata": {"error": str(e)}
                     }
+            elif is_ai_insights_context:
+                print(f"[chat_with_agent] Detected AI Insights context, routing to AI Insights discussion agent")
+                print(f"[chat_with_agent] 🔍 [AI INSIGHTS DEBUG] Full content_context structure:")
+                print(f"  - Keys: {list(request.content_context.keys())}")
+                print(f"  - Platform: {request.content_context.get('platform')}")
+                print(f"  - Content ID: {request.content_context.get('content_id')}")
+                print(f"  - Title: {request.content_context.get('title')}")
+                print(f"  - Has fullInsight: {bool(request.content_context.get('fullInsight'))}")
+                print(f"  - Has actionStep: {bool(request.content_context.get('actionStep'))}")
+                print(f"  - Original Platform: {request.content_context.get('originalPlatform')}")
+                print(f"  - Additional Context: {request.content_context.get('additionalContext')}")
+                
+                full_insight = request.content_context['fullInsight']
+                action_step = request.content_context.get('actionStep')
+                
+                print(f"[chat_with_agent] 🔍 [AI INSIGHTS DEBUG] Full insight structure:")
+                print(f"  - Keys: {list(full_insight.keys()) if full_insight else 'none'}")
+                print(f"  - Title: {full_insight.get('title', 'N/A')}")
+                print(f"  - Impact: {full_insight.get('impact', 'N/A')}")
+                print(f"  - Why Now count: {len(full_insight.get('whyNow', []))}")
+                print(f"  - Action Steps count: {len(full_insight.get('actionSteps', []))}")
+                print(f"  - Expected Outcome: {full_insight.get('expectedOutcome', 'N/A')}")
+                print(f"  - Source Details count: {len(full_insight.get('sourceDetails', []))}")
+                print(f"  - Related Items count: {len(full_insight.get('relatedItems', []))}")
+                print(f"  - Thread Details count: {len(full_insight.get('threadDetails', []))}")
+                
+                print(f"[chat_with_agent] 🔍 [AI INSIGHTS DEBUG] Action step:")
+                print(f"  - Action step: {action_step}")
+                
+                # Build the context message
+                context_message = f"""AI Insights Context:
+Title: {full_insight.get('title', '')}
+Impact: {full_insight.get('impact', '')}
+Why Now: {', '.join(full_insight.get('whyNow', []))}
+Action Steps: {', '.join(full_insight.get('actionSteps', []))}
+Expected Outcome: {full_insight.get('expectedOutcome', '')}
+Source Details: {', '.join(full_insight.get('sourceDetails', []))}
+"""
+                if action_step:
+                    context_message += f"\nThe user is asking specifically about this action item: {action_step}\n"
+                context_message += f"\nUser's Question: {request.query}\n"
+                
+                print(f"[chat_with_agent] 🔍 [AI INSIGHTS DEBUG] Final context message:")
+                print(f"  - Length: {len(context_message)}")
+                print(f"  - Preview: {context_message[:500]}...")
+                print(f"  - Full context: {context_message}")
+                
+                result = await chat_agent.process_message(
+                    input_text=context_message,
+                    user_id=request.user_id,
+                    is_first_message=request.is_first_message,
+                    session_id=request.session_id,
+                    user_info=user_context,
+                    use_vector_search=request.use_vector_search if request.use_vector_search is not None else True
+                )
+                
+                print(f"[chat_with_agent] 🔍 [AI INSIGHTS DEBUG] Agent response:")
+                print(f"  - Response length: {len(result.get('response', ''))}")
+                print(f"  - Response preview: {result.get('response', '')[:200]}...")
+                print(f"  - Full response: {result.get('response', '')}")
+                
+                if 'metadata' not in result:
+                    result['metadata'] = {}
+                result['metadata']['platform_context'] = 'ai-insights'
+                result['metadata']['insight_title'] = full_insight.get('title', '')
+                if action_step:
+                    result['metadata']['action_step'] = action_step
             else:
                 # Process the message using the chat agent
-                # Note: Passing user_info parameter, letting the chat_agent fetch it for first messages
                 result = await chat_agent.process_message(
                     input_text=request.query,
                     user_id=request.user_id,
                     is_first_message=request.is_first_message,
                     session_id=request.session_id,
                     user_info=user_context,
-                    use_vector_search=request.use_vector_search
+                    use_vector_search=request.use_vector_search if request.use_vector_search is not None else True
                 )
             
             # Ensure metadata exists and is a dictionary
