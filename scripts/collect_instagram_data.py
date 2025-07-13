@@ -101,13 +101,29 @@ async def test_complete_instagram_flow():
         # Step 4: Store Instagram account data (like in OAuth callback)
         logger.info("\n📋 STEP 4: Storing Instagram account data...")
         
+        # Extract breakdown data from profile insights if available
+        breakdown_data = {}
+        if profile_insights and isinstance(profile_insights, dict):
+            breakdown_data = {
+                "age_breakdown": profile_insights.get("age_breakdown"),
+                "city_breakdown": profile_insights.get("city_breakdown"),
+                "contact_button_type_breakdown": profile_insights.get("contact_button_type_breakdown"),
+                "country_breakdown": profile_insights.get("country_breakdown"),
+                "follow_type_breakdown": profile_insights.get("follow_type_breakdown"),
+                "gender_breakdown": profile_insights.get("gender_breakdown"),
+                "media_product_type_breakdown": profile_insights.get("media_product_type_breakdown"),
+                "insights": profile_insights.get("insights"),
+                "pagination": profile_insights.get("pagination"),
+                "diffs": profile_insights.get("diffs")
+            }
+        
         store_result = await store_instagram_profile_data(
             user_id=str(TEST_USER_ID),
             instagram_id=str(instagram_account_id),
             profile_data=profile_data,
             username=str(username) if username else "",
             token_data=token_data,
-            profile_insights=profile_insights or {}
+            **breakdown_data
         )
         
         if not store_result.get("success"):
