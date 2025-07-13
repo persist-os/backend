@@ -169,7 +169,7 @@ class EmailCampaignAgent:
   <div class="email-container">
     <div class="header">
       <h1>HeyContent</h1>
-      <p>AI-Powered Content Creation Platform</p>
+      <p>Your Creative OS. Built to think with you.</p>
     </div>
     
     <div class="main-content">
@@ -197,7 +197,7 @@ class EmailCampaignAgent:
         text_content = re.sub(r'<[^>]+>', '', main_content)
         text_content = re.sub(r'\s+', ' ', text_content).strip()
         
-        return f"""HeyContent - AI-Powered Content Creation Platform
+        return f"""HeyContent - Your Creative OS. Built to think with you.
 
 {text_content}
 
