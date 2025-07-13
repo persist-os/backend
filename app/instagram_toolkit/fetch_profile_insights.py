@@ -156,12 +156,26 @@ async def fetch_profile_insights(
         if invalid_metrics:
             return {"error": f"Invalid metrics: {invalid_metrics}"}
 
-        # Use optimal period if requested and available
+        # Find a common period that works for all metrics
         if use_optimal_period:
-            optimal_period = get_optimal_period(metrics[0] if metrics else "engaged_audience_demographics")
-            if optimal_period != period:
-                logger.info(f"🔄 Using optimal period '{optimal_period}' instead of '{period}' for better data coverage")
-                period = optimal_period
+            # Find the best common period across all metrics
+            common_periods = set()
+            for metric in metrics:
+                config = METRIC_CONFIG[metric]
+                common_periods.update(config["periods"])
+            
+            # Prefer 'lifetime' if available for all metrics, otherwise use 'day'
+            if 'lifetime' in common_periods and all('lifetime' in METRIC_CONFIG[m]["periods"] for m in metrics):
+                optimal_period = 'lifetime'
+                if optimal_period != period:
+                    logger.info(f"🔄 Using optimal period '{optimal_period}' instead of '{period}' for better data coverage")
+                    period = optimal_period
+            else:
+                # Use 'day' as it's the most commonly supported period
+                optimal_period = 'day'
+                if optimal_period != period:
+                    logger.info(f"🔄 Using period '{optimal_period}' as it's supported by all metrics")
+                    period = optimal_period
 
         # Validate period for each metric
         for metric in metrics:
