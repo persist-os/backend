@@ -220,6 +220,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/api/v1/subscription",
             "/subscription",
             "/api/v1/subscription/webhook",
+            "/api/v1/test",  # Test endpoints (no auth required)
             "/.well-known/appspecific/com.chrome.devtools.json",
         ]
 
