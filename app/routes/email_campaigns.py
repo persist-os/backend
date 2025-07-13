@@ -78,12 +78,11 @@ async def send_welcome_email_background_task(
                 email_type="welcome_email"
             )
         else:
-            logger.error(f"Welcome email background task failed for user {request.user_id}: {result.get('error')}")
-            return EmailTaskResponse(
-                success=False,
-                message=result.get("error", "Failed to send welcome email"),
-                user_id=request.user_id,
-                email_type="welcome_email"
+            error_msg = result.get("error", "Failed to send welcome email")
+            logger.error(f"Welcome email background task failed for user {request.user_id}: {error_msg}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=error_msg
             )
             
     except Exception as e:
@@ -141,12 +140,11 @@ async def send_persona_welcome_email_background_task(
                 email_type="persona_welcome_email"
             )
         else:
-            logger.error(f"Persona welcome email background task failed for user {request.user_id}: {result.get('error')}")
-            return EmailTaskResponse(
-                success=False,
-                message=result.get("error", "Failed to send persona welcome email"),
-                user_id=request.user_id,
-                email_type="persona_welcome_email"
+            error_msg = result.get("error", "Failed to send persona welcome email")
+            logger.error(f"Persona welcome email background task failed for user {request.user_id}: {error_msg}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=error_msg
             )
             
     except Exception as e:

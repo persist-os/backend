@@ -177,7 +177,7 @@ class EmailCampaignAgent:
     </div>
     
     <div class="cta-section">
-      <a href="https://heycontent.co/dashboard" class="cta-button">{cta_text}</a>
+      <a href="https://www.heycontent.co/dashboard/chat" class="cta-button">{cta_text}</a>
     </div>
     
     <div class="footer">
