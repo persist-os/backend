@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Request, HTTPException, status
 from pydantic import BaseModel, Field
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 from app.agents.chat_engine import chat_agent
 from app.agents.chat_engine.context_grader import context_grader
 from app.agents.chat_engine.intent_analyzer import intent_analyzer
@@ -11,7 +11,11 @@ from app.auth.auth_service import auth_service
 import json
 import time
 import uuid
-from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_conversation_by_id, test_get_conversation_by_id
+import re
+import json
+from app.convex_toolkit.api.smart_note_convex import get_note_by_id
+from app.convex_toolkit.api.insta_convex import get_instagram_post
+from app.convex_toolkit.api.youtube_convex import get_youtube_video_details
 
 # Apply authentication to all routes in this router
 router = APIRouter()
@@ -329,6 +333,20 @@ async def chat_with_agent(
         except ValueError as e:
             return {"response": str(e), "status": "error"}
 
+        # Parse and resolve @ mentions from the user message
+        resolved_mentions = []
+        cleaned_query = request.query
+        try:
+            resolved_mentions, cleaned_query = await parse_and_resolve_mentions(request.query, request.user_id)
+            if resolved_mentions:
+                print(f"[chat_with_agent] Resolved {len(resolved_mentions)} @ mentions")
+                # Merge @ mentions with existing content context
+                request.content_context = merge_content_context(request.content_context, resolved_mentions)
+                print(f"[chat_with_agent] Updated content_context with @ mentions")
+        except Exception as e:
+            print(f"[chat_with_agent] Error parsing @ mentions: {str(e)}")
+            # Continue without @ mention resolution if there's an error
+
         # Extract user context once for reuse throughout the request
         user_context, context_was_graded, grading_metadata = context_grader.extract_user_context(
             request.vector_search_metadata or {}
@@ -446,8 +464,106 @@ async def chat_with_agent(
                 request.content_context.get('platform') == 'ai-insights' and 
                 request.content_context.get('fullInsight')
             )
+            
+            # Check if this is a @ mentions context
+            is_mentions_context = (
+                request.content_context and 
+                request.content_context.get('mentions') and 
+                len(request.content_context.get('mentions', [])) > 0
+            )
 
-            if is_gmail_context:
+            if is_mentions_context:
+                print(f"[chat_with_agent] Detected @ mentions context, processing multiple content references")
+                
+                mentions = request.content_context.get('mentions', [])
+                print(f"[chat_with_agent] Processing {len(mentions)} @ mentions:")
+                for i, mention in enumerate(mentions):
+                    print(f"  {i+1}. {mention.get('platform')} - {mention.get('title', 'Untitled')}")
+                
+                try:
+                    # Create context message with all mentioned content
+                    context_parts = []
+                    
+                    for mention in mentions:
+                        platform = mention.get('platform', 'unknown')
+                        title = mention.get('title', 'Untitled')
+                        content_id = mention.get('contentId', '')
+                        
+                        context_part = f"\n**{platform.title()} Content: {title}**\n"
+                        
+                        if platform == 'smart-notes':
+                            content = mention.get('content', '')
+                            note_type = mention.get('type', 'general')
+                            tags = mention.get('tags', [])
+                            context_part += f"Type: {note_type}\n"
+                            context_part += f"Tags: {', '.join(tags)}\n" if tags else ""
+                            context_part += f"Content: {content}\n"
+                            
+                        elif platform == 'instagram':
+                            caption = mention.get('caption', '')
+                            media_type = mention.get('mediaType', '')
+                            insights = mention.get('insights', {})
+                            analysis = mention.get('analysis', '')
+                            context_part += f"Media Type: {media_type}\n"
+                            context_part += f"Caption: {caption}\n"
+                            if insights:
+                                context_part += f"Insights: {json.dumps(insights, indent=2)}\n"
+                            if analysis:
+                                context_part += f"Analysis: {analysis}\n"
+                                
+                        elif platform == 'youtube':
+                            description = mention.get('description', '')
+                            statistics = mention.get('statistics', {})
+                            analysis = mention.get('analysis', '')
+                            context_part += f"Description: {description}\n"
+                            if statistics:
+                                context_part += f"Statistics: {json.dumps(statistics, indent=2)}\n"
+                            if analysis:
+                                context_part += f"Analysis: {analysis}\n"
+                        
+                        context_parts.append(context_part)
+                    
+                    # Create the context message
+                    context_message = f"""I'm discussing multiple content items that the user has referenced:
+
+{''.join(context_parts)}
+
+**User's Question:** {cleaned_query}
+
+Please help them understand and work with this content, considering the relationships between these items and providing insights based on all the referenced content.
+"""
+                    
+                    print(f"[chat_with_agent] 🔍 [MENTIONS CONTEXT] Context message length: {len(context_message)}")
+                    print(f"[chat_with_agent] 🔍 [MENTIONS CONTEXT] Context message preview: {context_message[:500]}...")
+                    
+                    # Use the general chat agent with mentions context
+                    result = await chat_agent.process_message(
+                        input_text=context_message,
+                        user_id=request.user_id,
+                        is_first_message=request.is_first_message,
+                        session_id=request.session_id,
+                        user_info=user_context,
+                        use_vector_search=request.use_vector_search
+                    )
+                    
+                    # Add mentions-specific metadata
+                    if 'metadata' not in result:
+                        result['metadata'] = {}
+                    result['metadata']['platform_context'] = 'mentions'
+                    result['metadata']['mentions_count'] = len(mentions)
+                    result['metadata']['mention_platforms'] = [m.get('platform') for m in mentions]
+                    
+                except Exception as e:
+                    print(f"[chat_with_agent] Error processing @ mentions context: {str(e)}")
+                    import traceback
+                    traceback.print_exc()
+                    result = {
+                        "response": "I encountered an error processing the referenced content. Please try again.",
+                        "status": "error",
+                        "session_id": request.session_id,
+                        "metadata": {"error": str(e)}
+                    }
+            elif is_gmail_context:
                 print(f"[chat_with_agent] Detected Gmail context, routing to Gmail discussion agent")
                 
                 # Debug logging for Gmail context
@@ -900,3 +1016,194 @@ Source Details: {', '.join(full_insight.get('sourceDetails', []))}
     except Exception as e:
         print(f"[chat_with_agent] Error processing request: {e}")
         return {"response": "Something went wrong. Please try again later.", "error": str(e)}
+
+# === HELPER FUNCTIONS ===
+
+async def parse_and_resolve_mentions(message: str, user_id: str) -> Tuple[List[Dict[str, Any]], str]:
+    """
+    Parse @ mentions from message and resolve content using existing backend functions.
+    
+    Args:
+        message: The user message containing @ mentions like @[note:123]@, @[youtube:456]@
+        user_id: User ID for authorization
+    
+    Returns:
+        Tuple of (resolved_content_list, cleaned_message)
+    """
+    # Find all @ mention patterns
+    mention_pattern = r'@\[([^\]]+)\]@'
+    mentions = re.findall(mention_pattern, message)
+    
+    if not mentions:
+        return [], message
+    
+    print(f"[parse_and_resolve_mentions] Found {len(mentions)} @ mentions: {mentions}")
+    
+    resolved_content = []
+    
+    for mention in mentions:
+        try:
+            content_data = await resolve_content_by_id(mention.strip(), user_id)
+            if content_data:
+                resolved_content.append(content_data)
+                print(f"[parse_and_resolve_mentions] Resolved content: {content_data.get('platform')} - {content_data.get('title', 'Untitled')}")
+            else:
+                print(f"[parse_and_resolve_mentions] Could not resolve content for: {mention}")
+        except Exception as e:
+            print(f"[parse_and_resolve_mentions] Error resolving content {mention}: {str(e)}")
+            continue
+    
+    # Create a cleaned message with titles instead of IDs for better readability
+    cleaned_message = message
+    for i, mention in enumerate(mentions):
+        if i < len(resolved_content):
+            content = resolved_content[i]
+            title = content.get('title', 'Untitled')
+            # Replace @[contentId]@ with @[Title]
+            cleaned_message = cleaned_message.replace(f'@[{mention}]@', f'@[{title}]', 1)
+    
+    return resolved_content, cleaned_message
+
+async def resolve_content_by_id(content_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Resolve a single content ID to actual content data using existing backend functions.
+    
+    Args:
+        content_id: Content ID like 'note:123', 'youtube:456', 'instagram:789'
+        user_id: User ID for authorization
+    
+    Returns:
+        Dictionary with content data or None if not found
+    """
+    try:
+        # Parse content ID format
+        if ':' not in content_id:
+            # Legacy format - assume it's a smart note
+            content_type = 'note'
+            actual_id = content_id
+        else:
+            parts = content_id.split(':', 1)  # Split on first colon only
+            content_type = parts[0]
+            actual_id = parts[1]
+        
+        print(f"[resolve_content_by_id] Resolving {content_type}:{actual_id} for user {user_id}")
+        
+        # Resolve based on content type using existing backend functions
+        if content_type == 'note':
+            result = await get_note_by_id(actual_id, user_id)
+            if result.get('success') and result.get('data', {}).get('note'):
+                note = result['data']['note']
+                return {
+                    'platform': 'smart-notes',
+                    'contentId': actual_id,
+                    'title': note.get('title', 'Untitled Note'),
+                    'content': note.get('content', ''),
+                    'type': note.get('type', 'general'),
+                    'tags': note.get('tags', []),
+                    'important': note.get('important', False),
+                    'createdAt': note.get('_creationTime', 0),
+                    'userId': note.get('userId', user_id)
+                }
+        
+        elif content_type == 'instagram':
+            result = await get_instagram_post(user_id, actual_id)
+            if result.get('success') and result.get('post'):
+                post = result['post']
+                post_data = post.get('data', {})
+                return {
+                    'platform': 'instagram',
+                    'contentId': actual_id,
+                    'title': f"Instagram Post - {post_data.get('caption', 'No caption')[:50]}...",
+                    'caption': post_data.get('caption', ''),
+                    'mediaType': post_data.get('media_type', ''),
+                    'permalink': post_data.get('permalink', ''),
+                    'insights': post_data.get('insights', {}),
+                    'comments': post_data.get('comments', []),
+                    'analysis': post.get('analysisMarkdown') or post.get('analysis', ''),
+                    'createdAt': post_data.get('timestamp', 0),
+                    'userId': user_id
+                }
+        
+        elif content_type == 'youtube':
+            result = await get_youtube_video_details(user_id, actual_id)
+            if result.get('success') and result.get('data', {}).get('video'):
+                video = result['data']['video']
+                snippet = video.get('snippet', {})
+                return {
+                    'platform': 'youtube',
+                    'contentId': actual_id,
+                    'title': snippet.get('title', 'Untitled Video'),
+                    'description': snippet.get('description', ''),
+                    'published_at': snippet.get('published_at', ''),
+                    'channel': snippet.get('channel', {}),
+                    'statistics': video.get('statistics', {}),
+                    'comments': video.get('comments', {}).get('comments', []),
+                    'analysis': video.get('analysisMarkdown') or video.get('analysis', ''),
+                    'createdAt': snippet.get('published_at', 0),
+                    'userId': user_id
+                }
+        
+        elif content_type == 'gmail':
+            # Note: get_gmail_thread_by_id might need to be implemented
+            # For now, we'll skip Gmail resolution or use get_gmail_threads with filtering
+            print(f"[resolve_content_by_id] Gmail content resolution not yet implemented for: {actual_id}")
+            return None
+        
+        elif content_type == 'insight':
+            # Insights have format: insight:analysisId:index
+            # This would need insight-specific resolution logic
+            print(f"[resolve_content_by_id] Insight content resolution not yet implemented for: {actual_id}")
+            return None
+        
+        else:
+            print(f"[resolve_content_by_id] Unknown content type: {content_type}")
+            return None
+            
+    except Exception as e:
+        print(f"[resolve_content_by_id] Error resolving content {content_id}: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return None
+    
+    return None
+
+def merge_content_context(existing_context: Optional[Dict[str, Any]], resolved_mentions: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Merge resolved @ mentions with existing content context.
+    
+    Args:
+        existing_context: Existing content_context from request
+        resolved_mentions: List of resolved content from @ mentions
+    
+    Returns:
+        Merged content context dictionary
+    """
+    if not resolved_mentions:
+        return existing_context or {}
+    
+    # If no existing context, create new context with @ mentions
+    if not existing_context:
+        if len(resolved_mentions) == 1:
+            # Single mention - use it as main context
+            mention = resolved_mentions[0]
+            return {
+                'platform': mention['platform'],
+                'contentId': mention['contentId'],
+                'convex_data': {'data': mention},
+                'content': mention,
+                'mentions': resolved_mentions  # Keep all mentions for reference
+            }
+        else:
+            # Multiple mentions - create general context
+            return {
+                'platform': 'multi-content',
+                'mentions': resolved_mentions
+            }
+    
+    # If existing context exists, add mentions to it
+    merged_context = existing_context.copy()
+    merged_context['mentions'] = resolved_mentions
+    
+    return merged_context
+
+# === CHAT MODELS ===
