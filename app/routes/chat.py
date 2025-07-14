@@ -8,7 +8,6 @@ from app.agents.onboarding.runner import handle_onboarding_message
 from app.convex_toolkit import ConvexToolkit
 from app.utility import validate_required_fields
 from app.auth.auth_service import auth_service
-import json
 import time
 import uuid
 import re
@@ -16,6 +15,7 @@ import json
 from app.convex_toolkit.api.smart_note_convex import get_note_by_id
 from app.convex_toolkit.api.insta_convex import get_instagram_post
 from app.convex_toolkit.api.youtube_convex import get_youtube_video_details
+from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_conversation_by_id, test_get_conversation_by_id
 
 # Apply authentication to all routes in this router
 router = APIRouter()
