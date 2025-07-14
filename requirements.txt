@@ -37,3 +37,5 @@ google-cloud-tasks
 stripe
 email-validator
 notion-client
+resend
+jinja2

@@ -217,9 +217,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/gmail/smart-refresh",     # Background task endpoint
             "/gmail/oauth/callback",
             "/gmail/batch-analyze-task",  # Gmail batch analysis background endpoint
+            "/email-campaigns",  # Email campaigns background task endpoints
             "/api/v1/subscription",
             "/subscription",
             "/api/v1/subscription/webhook",
+            "/api/v1/test",  # Test endpoints (no auth required)
             "/.well-known/appspecific/com.chrome.devtools.json",
         ]
 

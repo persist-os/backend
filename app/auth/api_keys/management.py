@@ -36,6 +36,7 @@ async def generate_api_key(user_id: str, scopes: Optional[List[str]] = None, rat
     try:
         # Generate a new API key
         raw_key = generate_raw_api_key(user_id)
+        logger.debug(f"Generated API key for user {user_id}: {raw_key}***")  # Only in debug level
         
         # Hash for storage
         key_hash = hash_api_key(raw_key)

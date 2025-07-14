@@ -253,6 +253,17 @@ class PersonaHelper:
         try:
             response = await create_persona_convex(**payload)
             logger.info(f"Saved persona to Convex for user {user_id}: {response}")
+            
+            # Trigger persona welcome email after successful creation
+            if response.get("success"):
+                try:
+                    from app.routes.user_email_hooks import trigger_persona_welcome_email_sync
+                    email_result = trigger_persona_welcome_email_sync(user_id, payload)
+                    logger.info(f"Persona welcome email triggered for user {user_id}: {email_result}")
+                except Exception as email_error:
+                    logger.error(f"Failed to trigger persona welcome email for user {user_id}: {email_error}")
+                    # Don't fail the persona creation if email fails
+            
             return response
         except Exception as e:
             logger.error(f"Failed to save persona to Convex: {str(e)}", exc_info=True)
