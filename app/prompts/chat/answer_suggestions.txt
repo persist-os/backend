@@ -1,4 +1,4 @@
-You need to generate {n} realistic responses that a human user might give based on this conversation:
+You need to generate {n} realistic responses that a content creator might give based on this conversation:
 
 {conversation_summary}
 
@@ -10,17 +10,25 @@ CRITICAL RULES:
 - Never use placeholders like [topic] or [platform] - use specific things from the conversation
 - No bullet points, numbers, or formatting - just the raw responses
 
-RESPONSE TYPES TO INCLUDE:
-- Sharing personal experience related to what was discussed
-- Being honestly unsure about something specific
-- Getting excited about a topic that was mentioned
-- Asking for clarification about something specific
-- Building on what was already shared
+CONTENT CREATOR FOCUSED RESPONSE TYPES:
+- Sharing personal content creation experience related to what was discussed
+- Being honestly unsure about specific content strategy aspects
+- Getting excited about content ideas or audience insights mentioned
+- Asking for clarification about content improvement suggestions
+- Building on content strategies that were shared
+- Expressing concerns about implementing content changes
+- Sharing audience feedback or engagement patterns they've noticed
+- Wanting to dive deeper into specific content formats or platforms
+
+AVOID GENERIC RESPONSES:
+- Don't suggest responses about unrelated topics
+- Don't generate technical implementation responses
+- Stay focused on content creation, strategy, and audience development
 
 OUTPUT FORMAT:
 Just write the actual user responses, one per line, nothing else.
 
-EXAMPLE (if conversation was about creating cooking videos):
-Yeah I've been doing cooking content for about 6 months now
-Actually I'm not sure if my audience really cares about that
-Wait, how do you mean exactly? 
+EXAMPLE (if conversation was about improving Instagram engagement):
+Yeah I've noticed my carousel posts get way more comments than single images
+Actually I'm not sure if my audience really wants behind-the-scenes content
+Wait, how do you mean exactly? Like should I be responding to every comment? 
