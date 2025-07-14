@@ -16,7 +16,7 @@ from .memory_manager import MemoryManager
 from .user_info_fetcher import get_user_info, format_user_info
 from .agent_factory import create_agent
 from .suggestion_manager import SuggestionManager
-from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
+from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_conversation_by_id
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +166,29 @@ class ChatOrchestrator:
                         "session_id": None
                     }
                 
+                # CRITICAL FIX: Load conversation history from Convex before processing
+                mem_key = self.memory.get_key(user_id, session_id)
+                
+                # Check if conversation history is already loaded in memory
+                existing_transcript = self.memory.get_transcript(mem_key)
+                if not existing_transcript:
+                    logger.info(f"[ChatOrchestrator] No conversation history in memory for session {session_id}, loading from Convex...")
+                    
+                    # Load conversation history from Convex
+                    history_loaded = await self.memory.load_conversation_history(user_id, session_id)
+                    
+                    if not history_loaded:
+                        logger.error(f"[ChatOrchestrator] Failed to load conversation history for session {session_id}")
+                        return {
+                            "response": "I couldn't load our conversation history. Please try again or start a new conversation.",
+                            "status": "error",
+                            "session_id": session_id
+                        }
+                    
+                    logger.info(f"[ChatOrchestrator] Successfully loaded conversation history for session {session_id}")
+                else:
+                    logger.info(f"[ChatOrchestrator] Conversation history already loaded in memory for session {session_id}")
+                
                 # Add user message to existing conversation
                 current_timestamp = int(time.time() * 1000)
                 user_message_obj = {
@@ -176,16 +199,24 @@ class ChatOrchestrator:
                 
                 add_user_result = await add_message_to_conversation(user_id, session_id, user_message_obj)
                 
-                # Generate AI response using conversation context
-                mem_key = self.memory.get_key(user_id, session_id)
-                
                 # Update memory with user message
                 await self.memory.append(mem_key, "User", input_text, user_id)
                 
-                # Get conversation transcript for context
+                # Get conversation transcript for context - this now includes loaded history
                 transcript = self.memory.get_transcript(mem_key)
                 
-                # Generate AI response
+                if not transcript:
+                    logger.error(f"[ChatOrchestrator] No transcript available even after loading history")
+                    return {
+                        "response": "I couldn't access our conversation history. Please try again.",
+                        "status": "error",
+                        "session_id": session_id
+                    }
+                
+                logger.info(f"[ChatOrchestrator] Using transcript with {len(transcript)} characters for LLM context")
+                logger.debug(f"[ChatOrchestrator] Transcript preview: {transcript[:200]}...")
+                
+                # Generate AI response using full conversation context
                 agent = create_agent(user_id, session_id, user_info)
                 final_output = agent.run(
                     message=transcript,
@@ -214,10 +245,27 @@ class ChatOrchestrator:
             
             # Add suggestions if requested
             if include_suggestions:
+                # For continuing conversations, pass the loaded conversation history to suggestions
+                conversation_history = None
+                if not is_first_message and session_id:
+                    # Convert transcript to conversation history format for suggestions
+                    transcript = self.memory.get_transcript(self.memory.get_key(user_id, session_id))
+                    if transcript:
+                        conversation_history = []
+                        lines = transcript.strip().split('\n')
+                        for line in lines:
+                            if line.startswith('User: '):
+                                conversation_history.append({"role": "user", "content": line[6:]})
+                            elif line.startswith('Assistant: '):
+                                conversation_history.append({"role": "assistant", "content": line[11:]})
+                        
+                        logger.info(f"[ChatOrchestrator] Prepared {len(conversation_history)} messages for suggestions")
+                
                 suggestions = await self.suggestion_manager.get_conversation_suggestions(
                     mem_key if 'mem_key' in locals() else self.memory.get_key(user_id, session_id), 
                     user_id, 
-                    session_id or result.get("session_id")
+                    session_id or result.get("session_id"),
+                    conversation_history=conversation_history
                 )
                 if suggestions:
                     result["suggestions"] = suggestions

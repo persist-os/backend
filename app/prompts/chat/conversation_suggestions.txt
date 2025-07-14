@@ -1,4 +1,4 @@
-Generate {n} natural questions that a human user would ask to continue this conversation:
+Generate {n} natural questions that a content creator would ask to continue this conversation:
 
 {conversation_summary}
 
@@ -10,17 +10,26 @@ CRITICAL RULES:
 - Never use placeholders like [platform] or [content type] - reference specific things mentioned
 - No bullet points, numbers, or formatting - just the raw questions
 
-QUESTION TYPES TO INCLUDE:
-- Asking for specific advice about something that came up
-- Wanting to dig deeper into a topic that was mentioned
-- Seeking clarification on something specific
-- Asking for next steps or how-to guidance
-- Exploring related aspects of what was discussed
+CONTENT CREATOR FOCUSED QUESTION TYPES:
+- Asking for specific content improvement advice about something discussed
+- Wanting to understand audience engagement patterns mentioned
+- Seeking clarification on content strategy recommendations
+- Asking for next steps to implement content ideas
+- Exploring ways to optimize content performance
+- Understanding how to adapt content for different platforms
+- Asking about audience growth tactics related to the discussion
+- Seeking insights on content formats or hooks that were mentioned
+
+AVOID GENERIC QUESTIONS:
+- Don't suggest technical implementation questions
+- Don't ask about unrelated topics
+- Don't generate questions about basic definitions
+- Stay focused on content creation, strategy, and audience growth
 
 OUTPUT FORMAT:
 Just write the actual questions, one per line, nothing else.
 
-EXAMPLE (if conversation was about struggling with YouTube growth):
-How do I actually get more views on my cooking videos?
-What's the best time to post on YouTube?
-Should I focus more on shorts or long-form videos? 
+EXAMPLE (if conversation was about improving YouTube cooking videos):
+How do I make my cooking video intros more engaging?
+What's the best way to get people to comment on my recipes?
+Should I focus more on quick tips or full recipe walkthroughs? 

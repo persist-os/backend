@@ -40,6 +40,7 @@ from app.instagram_toolkit.webhook_manager import (
 )
 from app.config import CONVEX_HTTP_URL
 import httpx
+from app.instagram_toolkit.refresh_demographics import refresh_instagram_demographics
 
 # Performance monitoring constants
 MAX_BREAKDOWN_ITEMS = 100  # Limit breakdown arrays to prevent performance issues
@@ -113,6 +114,11 @@ class PostAnalysisRequest(BaseModel):
     post_id: str = Field(..., description="The Instagram post ID to analyze")
     user_id: str = Field(..., description="The user ID for authentication")
     format: Optional[str] = Field(default="json", description="Response format: 'json', 'markdown', or 'both'")
+
+class RefreshDemographicsRequest(BaseModel):
+    user_id: str = Field(..., description="Convex user ID")
+    expires_at: Optional[int] = Field(0, description="Token expiration timestamp (optional)")
+    scope: Optional[list] = Field(None, description="List of permission scopes (optional)")
 
 @router.post("/auth-url")
 async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
@@ -1511,3 +1517,26 @@ async def fetch_next_instagram_page(request: Request):
             status_code=500,
             content={"success": False, "error": "Your Instagram posts are taking a moment to load. Thanks for your patience—great content is worth waiting for!"}
         )
+
+@router.post("/refresh-demographics")
+async def refresh_instagram_demographics_route(
+    payload: RefreshDemographicsRequest
+):
+    """
+    Refresh only Instagram profile data and profile insights for a user.
+    Calls backend toolkit to update Convex with latest demographics.
+    """
+    try:
+        tokens_response = await get_instagram_tokens(payload.user_id)
+        access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
+        if not access_token:
+            raise HTTPException(status_code=401, detail="No Instagram access token found. Please reconnect your account.")
+        result = await refresh_instagram_demographics(
+            user_id=payload.user_id,
+            access_token=access_token,
+            expires_at=payload.expires_at or 0,
+            scope=payload.scope if payload.scope is not None else []
+        )
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error refreshing Instagram demographics: {str(e)}")

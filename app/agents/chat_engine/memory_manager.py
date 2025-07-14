@@ -3,7 +3,7 @@ import asyncio
 import time
 from app.agents.gemini_flash_utils import get_gemini_flash_client, summarize_with_gemini_flash
 from app.agents.chat_engine.agent_factory import create_agent
-from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
+from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_conversation_by_id
 from agno.utils.log import logger
 
 class MemoryManager:
@@ -30,6 +30,75 @@ class MemoryManager:
         Returns a unique key for a conversation based on session or user ID.
         """
         return session_id or user_id
+
+    async def load_conversation_history(self, user_id: str, conversation_id: str) -> bool:
+        """
+        Load conversation history from Convex and populate the in-memory transcript.
+        
+        Args:
+            user_id (str): The user ID who owns the conversation
+            conversation_id (str): The conversation ID to load
+            
+        Returns:
+            bool: True if conversation was loaded successfully, False otherwise
+        """
+        try:
+            logger.info(f"[MemoryManager] Loading conversation history for conversation {conversation_id}")
+            
+            # Get the conversation from Convex
+            conversation_result = await get_conversation_by_id(user_id, conversation_id)
+            
+            if not conversation_result.get("success"):
+                logger.error(f"[MemoryManager] Failed to load conversation {conversation_id}: {conversation_result.get('error')}")
+                return False
+            
+            conversation = conversation_result.get("conversation")
+            if not conversation:
+                logger.error(f"[MemoryManager] No conversation data found for {conversation_id}")
+                return False
+            
+            messages = conversation.get("messages", [])
+            if not messages:
+                logger.warning(f"[MemoryManager] No messages found in conversation {conversation_id}")
+                return True  # Empty conversation is valid
+            
+            # Clear existing memory for this conversation
+            mem_key = self.get_key(user_id, conversation_id)
+            self.memory[mem_key] = ""
+            
+            # Load messages into memory transcript
+            transcript_entries = []
+            for msg in messages:
+                role = msg.get("role", "")
+                content = msg.get("content", "")
+                
+                # Convert role to our format
+                if role == "user":
+                    speaker = "User"
+                elif role == "assistant":
+                    speaker = "Assistant"
+                else:
+                    speaker = role.capitalize()
+                
+                if content:  # Only add non-empty messages
+                    transcript_entries.append(f"{speaker}: {content}")
+            
+            # Set the full transcript
+            self.memory[mem_key] = "\n".join(transcript_entries) + "\n"
+            
+            # Store the conversation mapping
+            self.convex_conversation_ids[mem_key] = conversation_id
+            
+            logger.info(f"[MemoryManager] Successfully loaded {len(messages)} messages from conversation {conversation_id}")
+            logger.debug(f"[MemoryManager] Transcript preview: {self.memory[mem_key][:200]}...")
+            
+            return True
+            
+        except Exception as e:
+            logger.error(f"[MemoryManager] Exception loading conversation history: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            return False
         
     async def clear(self, key: str) -> None:
         """
