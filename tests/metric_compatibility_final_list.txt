@@ -1,0 +1,44 @@
+FINAL METRIC COMPATIBILITY LIST
+==================================================
+
+Metric: engaged_audience_demographics
+  period ['day', 'lifetime'] + timeframe ['this_month']
+
+Metric: reach
+  period ['day', 'lifetime'] + metric_type ['default', 'time_series', 'total_value'] + breakdown ['country', 'city', 'age', 'gender', 'follow_type', 'media_product_type', 'contact_button_type'] + timeframe ['this_month']
+
+Metric: follower_count
+  period ['day'] + metric_type ['default', 'time_series'] + breakdown ['country', 'city', 'age', 'gender', 'follow_type', 'media_product_type', 'contact_button_type'] + timeframe ['this_month']
+
+Metric: online_followers
+  period ['day', 'lifetime'] + metric_type ['default', 'time_series'] + breakdown ['country', 'city', 'age', 'gender', 'follow_type', 'media_product_type', 'contact_button_type'] + timeframe ['this_month']
+
+Metric: total_interactions
+  period ['day', 'lifetime'] + metric_type ['total_value'] + breakdown ['media_product_type'] + timeframe ['this_month']
+
+Metric: likes
+  period ['day', 'lifetime'] + metric_type ['total_value'] + breakdown ['media_product_type'] + timeframe ['this_month']
+
+Metric: comments
+  period ['day', 'lifetime'] + metric_type ['total_value'] + breakdown ['media_product_type'] + timeframe ['this_month']
+
+Metric: shares
+  period ['day', 'lifetime'] + metric_type ['total_value'] + breakdown ['media_product_type'] + timeframe ['this_month']
+
+Metric: saves
+  period ['day', 'lifetime'] + metric_type ['total_value'] + breakdown ['media_product_type'] + timeframe ['this_month']
+
+Metric: reached_audience_demographics
+  period ['day', 'lifetime'] + metric_type ['total_value'] + breakdown ['country', 'city', 'age', 'gender'] + timeframe ['this_month']
+
+Metric: follower_demographics
+  period ['day', 'lifetime'] + metric_type ['total_value'] + breakdown ['country', 'city', 'age', 'gender'] + timeframe ['this_month']
+
+Metric: follows_and_unfollows
+  period ['day', 'lifetime'] + metric_type ['total_value'] + breakdown ['follow_type'] + timeframe ['this_month']
+
+Metric: profile_links_taps
+  period ['day', 'lifetime'] + metric_type ['total_value'] + breakdown ['contact_button_type'] + timeframe ['this_month']
+
+Metric: views
+  period ['day', 'lifetime'] + metric_type ['total_value'] + breakdown ['follow_type', 'media_product_type'] + timeframe ['this_month']
