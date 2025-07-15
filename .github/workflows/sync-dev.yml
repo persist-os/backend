@@ -1,81 +1,197 @@
-name: Sync Dev After Main Deployment
+name: Sync Dev with Main
 
 on:
   push:
     branches: [main]
 
-# Add explicit permissions for the GITHUB_TOKEN
 permissions:
-  contents: write        # Needed to push to branches
-  pull-requests: write   # Needed to create PRs if needed
-  issues: write          # Needed to create issues on failure
+  contents: write
+  issues: write
+  pull-requests: write
 
 jobs:
-  sync-dev-branch:
-    name: Sync Dev with Main
+  sync-dev:
+    name: Sync Dev Branch
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0  # Fetch all history for proper sync
           token: ${{ secrets.GITHUB_TOKEN }}
-          fetch-depth: 0  # Fetch full history
-          
+      
       - name: Configure Git
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
       
-      - name: Sync dev branch with main
-        run: |
-          echo "🔄 Syncing dev branch with main after deployment..."
-          
-          # Fetch all branches
-          git fetch origin
-          
-          # Switch to dev branch
-          git checkout dev
-          
-          # Merge main into dev to sync them
-          git merge origin/main --no-ff -m "🤖 Auto-sync dev with main after production deployment"
-          
-          # Push the updated dev branch
-          git push origin dev
-          
-          echo "✅ Dev branch successfully synced with main"
-      
-      - name: Create issue on failure
-        if: failure()
+      - name: Sync dev branch with main using GitHub API
+        id: sync-dev
         uses: actions/github-script@v7
         with:
           script: |
-            github.rest.issues.create({
+            console.log("🔄 Syncing dev branch with main using GitHub API...");
+            
+            try {
+              // Get the current commit SHA of main branch
+              const { data: mainRef } = await github.rest.git.getRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: 'heads/main'
+              });
+              
+              const mainSha = mainRef.object.sha;
+              console.log(`Main branch SHA: ${mainSha}`);
+              
+              // Update dev branch to point to the same commit as main
+              await github.rest.git.updateRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: 'heads/dev',
+                sha: mainSha,
+                force: true
+              });
+              
+              console.log("✅ Dev branch successfully synced with main");
+              core.exportVariable('SYNC_STATUS', 'success');
+              
+            } catch (error) {
+              console.error("❌ Failed to sync dev branch:", error);
+              core.exportVariable('SYNC_STATUS', 'failed');
+              throw error;
+            }
+      
+      - name: Checkout updated dev branch
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 1
+          token: ${{ secrets.GITHUB_TOKEN }}
+      
+      - name: Verify sync success
+        run: |
+          echo "📊 Sync Summary:"
+          echo "- Dev Sync: ${{ env.SYNC_STATUS }}"
+          echo ""
+          echo "✅ All operations completed successfully"
+
+  handle-sync-failure:
+    name: Handle Sync Failures
+    runs-on: ubuntu-latest
+    needs: [sync-dev]
+    if: failure()
+    
+    steps:
+      - name: Create sync failure issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const commitSha = context.sha.substring(0, 7);
+            const commitMessage = context.payload.head_commit?.message || 'No commit message';
+            const author = context.payload.head_commit?.author?.name || 'Unknown';
+            
+            const issueBody = `## 🚨 Dev Sync Failed
+            
+            **Main Branch Update Failed to Sync to Dev**
+            
+            **Failure Details:**
+            - **Commit**: \`${commitSha}\`
+            - **Message**: ${commitMessage}
+            - **Author**: ${author}
+            - **Time**: ${new Date().toISOString()}
+            - **Branch**: main → dev (sync failed)
+            
+            **Failed Operations:**
+            The automated sync from main to dev branch failed. This could be due to:
+            - Git sync issues (merge conflicts, branch protection)
+            - Network/authentication issues
+            
+            **Manual Recovery Required:**
+            @MyatPyaePaingPie - Immediate attention needed
+            
+            **Manual Sync Steps:**
+            \`\`\`bash
+            # 1. Sync dev branch manually
+            git checkout dev
+            git reset --hard origin/main
+            git push origin dev --force
+            \`\`\`
+            
+            **Investigation Checklist:**
+            - [ ] Check [GitHub Actions logs](${context.payload.repository.html_url}/actions/runs/${context.runId})
+            - [ ] Verify branch protection rules on dev branch
+            - [ ] Test manual sync process
+            - [ ] Verify no blocking issues in dev branch
+            
+            **Root Cause Analysis:**
+            - [ ] Git operation failure (permissions, conflicts)
+            - [ ] Repository configuration problems
+            - [ ] Network/infrastructure issues
+            
+            **Resolution Priority**: 🔴 **HIGH**
+            Dev branch out of sync with main blocks development workflow
+            
+            **Next Steps:**
+            1. Investigate root cause from workflow logs
+            2. Perform manual sync if needed
+            3. Fix underlying issue to prevent recurrence
+            4. Update workflow if necessary
+            
+            ---
+            *Auto-generated from failed dev sync - manual intervention required*`;
+            
+            await github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              title: '🚨 Failed to sync dev branch with main',
-              body: `
-              ## ⚠️ Dev Branch Sync Failed
-              
-              The automatic sync of the dev branch with main failed after deployment.
-              
-              **Repository**: ${context.repo.repo}
-              **Workflow Run**: [${context.runNumber}](${context.payload.repository.html_url}/actions/runs/${context.runId})
-              **Error**: Check the workflow logs for details
-              
-              **Action Required**: 
-              Someone needs to manually sync the dev branch with main.
-              
-              ### Manual Sync Commands:
-              \`\`\`bash
-              git checkout dev
-              git pull origin dev
-              git merge origin/main
-              git push origin dev
-              \`\`\`
-              
-              **Triggered by**: ${context.actor}
-              **Commit**: ${context.sha.substring(0, 7)}
-              `,
-              labels: ['bug', 'urgent', 'automation']
+              title: `🚨 Dev Sync Failed: ${commitSha}`,
+              body: issueBody,
+              labels: ['dev-sync-failure', 'urgent', 'needs-MyatPyaePaingPie-review', 'manual-intervention'],
+              assignees: ['MyatPyaePaingPie']
+            });
+
+  notify-success:
+    name: Notify Successful Sync
+    runs-on: ubuntu-latest
+    needs: [sync-dev]
+    if: success()
+    
+    steps:
+      - name: Add commit comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const commitSha = context.sha;
+            const commitMessage = context.payload.head_commit?.message || 'No commit message';
+            
+            const commentBody = `## ✅ Dev Environment Successfully Synced
+            
+            **Sync Status**: 🟢 Complete
+            **Operations Completed**:
+            - ✅ Dev branch synced with main
+            
+            **Dev Branch Status**: Now matches main exactly
+            **Next Steps**: Development can continue on updated dev branch
+            
+            **Quick Commands for Developers:**
+            \`\`\`bash
+            # Pull latest dev changes
+            git checkout dev
+            git pull origin dev
+            
+            # Create new feature branch
+            git checkout -b feature/your-feature-name
+            \`\`\`
+            
+            **Environment Ready**: Dev branch ready for new feature development
+            
+            ---
+            *Auto-synced: main → dev*`;
+            
+            await github.rest.repos.createCommitComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              commit_sha: commitSha,
+              body: commentBody
             });
