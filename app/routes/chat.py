@@ -13,7 +13,7 @@ import uuid
 import re
 import json
 from app.convex_toolkit.api.smart_note_convex import get_note_by_id
-from app.convex_toolkit.api.insta_convex import get_instagram_post
+from app.convex_toolkit.api.insta_convex import get_instagram_post, get_all_instagram_posts
 from app.convex_toolkit.api.youtube_convex import get_youtube_video_details
 from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_conversation_by_id, test_get_conversation_by_id
 
@@ -1106,10 +1106,23 @@ async def resolve_content_by_id(content_id: str, user_id: str) -> Optional[Dict[
                 }
         
         elif content_type == 'instagram':
+            print(f"[resolve_content_by_id] 🔍 [INSTAGRAM DEBUG] Looking for Instagram post with external ID: {actual_id}")
+            print(f"[resolve_content_by_id] 🔍 [INSTAGRAM DEBUG] User ID: {user_id}")
+            
             result = await get_instagram_post(user_id, actual_id)
+            print(f"[resolve_content_by_id] 🔍 [INSTAGRAM DEBUG] get_instagram_post result: {result}")
+            
             if result.get('success') and result.get('post'):
                 post = result['post']
                 post_data = post.get('data', {})
+                
+                print(f"[resolve_content_by_id] 🔍 [INSTAGRAM DEBUG] Post found successfully:")
+                print(f"  - Post ID (Convex): {post.get('_id')}")
+                print(f"  - Post ID (external): {post.get('postId')}")
+                print(f"  - Data ID: {post_data.get('id')}")
+                print(f"  - Caption: {post_data.get('caption', '')[:100]}...")
+                print(f"  - Media Type: {post_data.get('media_type')}")
+                
                 return {
                     'platform': 'instagram',
                     'contentId': actual_id,
@@ -1123,6 +1136,30 @@ async def resolve_content_by_id(content_id: str, user_id: str) -> Optional[Dict[
                     'createdAt': post_data.get('timestamp', 0),
                     'userId': user_id
                 }
+            else:
+                print(f"[resolve_content_by_id] 🔍 [INSTAGRAM DEBUG] Failed to find Instagram post:")
+                print(f"  - Success: {result.get('success')}")
+                print(f"  - Error: {result.get('error')}")
+                print(f"  - Has post: {bool(result.get('post'))}")
+                
+                # Let's try to get some additional debug info
+                print(f"[resolve_content_by_id] 🔍 [INSTAGRAM DEBUG] Attempting to fetch user's Instagram posts for debug...")
+                try:
+                    # Try to get all posts for this user to see what post IDs exist
+                    all_posts_result = await get_all_instagram_posts(user_id)
+                    if all_posts_result.get('success'):
+                        posts = all_posts_result.get('data', [])
+                        print(f"[resolve_content_by_id] 🔍 [INSTAGRAM DEBUG] User has {len(posts)} Instagram posts:")
+                        for i, p in enumerate(posts[:5]):  # Show first 5 posts
+                            print(f"    {i+1}. postId: {p.get('postId')}, data.id: {p.get('data', {}).get('id')}")
+                        if len(posts) > 5:
+                            print(f"    ... and {len(posts) - 5} more posts")
+                    else:
+                        print(f"[resolve_content_by_id] 🔍 [INSTAGRAM DEBUG] Failed to fetch user posts: {all_posts_result}")
+                except Exception as debug_e:
+                    print(f"[resolve_content_by_id] 🔍 [INSTAGRAM DEBUG] Debug fetch failed: {str(debug_e)}")
+                
+                return None
         
         elif content_type == 'youtube':
             result = await get_youtube_video_details(user_id, actual_id)

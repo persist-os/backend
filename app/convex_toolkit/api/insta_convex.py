@@ -468,17 +468,37 @@ async def get_instagram_post(user_id: str, post_id: str) -> Dict[str, Any]:
         return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
 
     try:
+        print(f"[get_instagram_post] 🔍 [API DEBUG] Calling Convex API:")
+        print(f"  - URL: {CONVEX_HTTP_URL}/api/users/{user_id}/instagram/post/{post_id}")
+        print(f"  - User ID: {user_id}")
+        print(f"  - Post ID: {post_id}")
+        
         response = await call_convex_api(f"api/users/{user_id}/instagram/post/{post_id}", method="GET", args={})
+        
+        print(f"[get_instagram_post] 🔍 [API DEBUG] Convex API response:")
+        print(f"  - Success: {response.get('success')}")
+        print(f"  - Has data: {bool(response.get('data'))}")
+        print(f"  - Has post in data: {bool(response.get('data', {}).get('post'))}")
+        print(f"  - Message: {response.get('message')}")
+        
         # Debug: Log the raw HTTP response from Convex
         import json as _json
         import logging as _logging
         _logging.getLogger(__name__).debug(f"[CONVEX_API] Raw HTTP response for post ID {post_id}: {_json.dumps(response, indent=2)[:2000]}")
+        
         if response.get("success"):
             post = response.get("data", {}).get("post", {})
+            print(f"[get_instagram_post] 🔍 [API DEBUG] Post found:")
+            print(f"  - Post keys: {list(post.keys()) if post else 'No post data'}")
+            print(f"  - Post ID in data: {post.get('postId') if post else 'N/A'}")
+            print(f"  - Data ID: {post.get('data', {}).get('id') if post else 'N/A'}")
             return {"success": True, "post": post}
-        logger.error("Error from Convex: %s", response.get("message"))
-        return {"success": False, "error": {"message": response.get("message"), "user_id": user_id, "post_id": post_id}}
+        else:
+            print(f"[get_instagram_post] 🔍 [API DEBUG] Post not found or error occurred")
+            logger.error("Error from Convex: %s", response.get("message"))
+            return {"success": False, "error": {"message": response.get("message"), "user_id": user_id, "post_id": post_id}}
     except Exception as e:
+        print(f"[get_instagram_post] 🔍 [API DEBUG] Exception occurred: {str(e)}")
         logger.error(f"Error fetching Instagram post {post_id} for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id, "post_id": post_id}}
 
