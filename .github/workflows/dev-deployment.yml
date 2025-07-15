@@ -1,0 +1,300 @@
+name: Backend Dev Environment Deploy
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'app/**'
+      - 'requirements.txt'
+      - 'Dockerfile'
+      - '.env.example'
+
+env:
+  PROJECT_ID: content-454219
+  REGION: us-central1
+  SERVICE_NAME: content-backend-dev
+  REGISTRY: gcr.io
+  PYTHON_VERSION: '3.11'
+
+jobs:
+  deploy-dev:
+    name: Deploy to Dev Environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          service_account_key: ${{ secrets.GCP_SA_KEY }}
+          export_default_credentials: true
+
+      - name: Configure Docker for GCR
+        run: |
+          gcloud auth configure-docker
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Pre-deployment validation
+        run: |
+          echo "🔍 Validating deployment prerequisites..."
+          
+          # Check critical files exist
+          required_files=("app/main.py" "requirements.txt" "Dockerfile" ".env.example")
+          for file in "${required_files[@]}"; do
+            if [[ ! -f "$file" ]]; then
+              echo "❌ Missing required file: $file"
+              exit 1
+            fi
+          done
+          
+          # Validate Python syntax
+          python -m py_compile app/main.py || {
+            echo "❌ Python syntax error in main.py"
+            exit 1
+          }
+          
+          # Check Dockerfile port configuration
+          if ! grep -q "PORT=8080" Dockerfile; then
+            echo "❌ Dockerfile should expose port 8080"
+            exit 1
+          fi
+          
+          echo "✅ Pre-deployment validation passed"
+
+      - name: Build and push Docker image
+        run: |
+          IMAGE_NAME="${REGISTRY}/${PROJECT_ID}/${SERVICE_NAME}"
+          COMMIT_SHA=$(echo $GITHUB_SHA | cut -c1-7)
+          IMAGE_TAG="${IMAGE_NAME}:${COMMIT_SHA}"
+          LATEST_TAG="${IMAGE_NAME}:latest"
+          
+          echo "🐳 Building Docker image for dev environment..."
+          docker build \
+            --build-arg PYTHON_VERSION=${{ env.PYTHON_VERSION }} \
+            --build-arg BUILD_ENV=development \
+            --tag $IMAGE_TAG \
+            --tag $LATEST_TAG \
+            . || {
+            echo "❌ Docker build failed"
+            exit 1
+          }
+          
+          echo "📤 Pushing to Google Container Registry..."
+          docker push $IMAGE_TAG
+          docker push $LATEST_TAG
+          
+          echo "IMAGE_TAG=$IMAGE_TAG" >> $GITHUB_ENV
+          echo "COMMIT_SHA=$COMMIT_SHA" >> $GITHUB_ENV
+
+      - name: Deploy to Cloud Run Dev (us-central1 only)
+        run: |
+          echo "🚀 Deploying to Cloud Run dev environment (us-central1)..."
+          
+          gcloud run deploy $SERVICE_NAME \
+            --image=$IMAGE_TAG \
+            --platform=managed \
+            --region=$REGION \
+            --allow-unauthenticated \
+            --service-account=aria-911@content-454219.iam.gserviceaccount.com \
+            --port=8080 \
+            --memory=2Gi \
+            --cpu=1 \
+            --min-instances=0 \
+            --max-instances=5 \
+            --timeout=300 \
+            --concurrency=100 \
+            --vpc-connector=content-redis-connector \
+            --vpc-egress=all \
+            --set-secrets="FIREBASE_ADMIN_SDK_KEY_PATH=firebase_key:latest" \
+            --set-env-vars="ENVIRONMENT=development" \
+            --set-env-vars="PORT=8080" \
+            --set-env-vars="GMAIL_BATCH_MAX_THREADS=200" \
+            --set-env-vars="GOOGLE_CLOUD_PROJECT=$PROJECT_ID" \
+            --set-env-vars="CONVEX_HTTP_URL=${{ secrets.CONVEX_HTTP_URL_DEV }}" \
+            --set-env-vars="REDIS_HOST=${{ secrets.REDIS_HOST_DEV || '10.70.222.107' }}" \
+            --set-env-vars="REDIS_PORT=6379" \
+            --set-env-vars="RATE_LIMIT_REQUESTS=100" \
+            --set-env-vars="RATE_LIMIT_WINDOW_MINUTES=15" \
+            --set-env-vars="GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}" \
+            --set-env-vars="GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}" \
+            --set-env-vars="BACKEND_URL=${{ secrets.BACKEND_URL_DEV || 'https://content-backend-dev-216038426364.us-central1.run.app' }}" \
+            --set-env-vars="FRONTEND_URL=${{ secrets.FRONTEND_URL_DEV || 'https://dev.heycontent.co' }}" \
+            --set-env-vars="INSTAGRAM_CLIENT_ID=${{ secrets.INSTAGRAM_CLIENT_ID }}" \
+            --set-env-vars="INSTAGRAM_CLIENT_SECRET=${{ secrets.INSTAGRAM_CLIENT_SECRET }}" \
+            --set-env-vars="INSTAGRAM_REDIRECT_URI=${{ secrets.INSTAGRAM_REDIRECT_URI_DEV }}" \
+            --set-env-vars="INSTAGRAM_WEBHOOK_VERIFY_TOKEN=${{ secrets.INSTAGRAM_WEBHOOK_VERIFY_TOKEN }}" \
+            --set-env-vars="INSTAGRAM_APP_SECRET=${{ secrets.INSTAGRAM_APP_SECRET }}" \
+            --set-env-vars="STRIPE_API_KEY=${{ secrets.STRIPE_API_KEY_DEV || secrets.STRIPE_API_KEY }}" \
+            --set-env-vars="STRIPE_WEBHOOK_SECRET=${{ secrets.STRIPE_WEBHOOK_SECRET_DEV }}" \
+            --set-env-vars="NOTION_API_KEY=${{ secrets.NOTION_API_KEY }}" \
+            --set-env-vars="NOTION_PROMPT_EDIT_REQUEST_DATABASE_ID=${{ secrets.NOTION_PROMPT_EDIT_REQUEST_DATABASE_ID }}" \
+            --set-env-vars="NOTION_PROMPT_FEEDBACK_DATABASE_ID=${{ secrets.NOTION_PROMPT_FEEDBACK_DATABASE_ID }}" \
+            --set-env-vars="NOTION_PROMPT_LIBRARY_DATABASE_ID=${{ secrets.NOTION_PROMPT_LIBRARY_DATABASE_ID }}" \
+            --set-env-vars="NOTION_AGENT_PROPOSAL_DATABASE_ID=${{ secrets.NOTION_AGENT_PROPOSAL_DATABASE_ID }}" \
+            --set-env-vars="RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}" \
+            --set-env-vars="GOOGLE_APPLICATION_CREDENTIALS=key.json" \
+            --revision-suffix=dev-$COMMIT_SHA \
+            --quiet
+
+      - name: Get service URL
+        run: |
+          SERVICE_URL=$(gcloud run services describe $SERVICE_NAME \
+            --region=$REGION \
+            --format='value(status.url)')
+          echo "SERVICE_URL=$SERVICE_URL" >> $GITHUB_ENV
+          echo "✅ Dev service deployed at: $SERVICE_URL"
+
+      - name: Health check deployment
+        run: |
+          echo "🏥 Running health checks..."
+          
+          # Wait for deployment to be ready
+          sleep 30
+          
+          # Test health endpoint with port 8080
+          for i in {1..10}; do
+            if curl -f -s --max-time 30 "$SERVICE_URL/health" > /dev/null; then
+              echo "✅ Health check passed"
+              break
+            else
+              echo "⏳ Health check attempt $i/10 failed, retrying in 15s..."
+              sleep 15
+              if [[ $i -eq 10 ]]; then
+                echo "❌ Health check failed after 10 attempts"
+                exit 1
+              fi
+            fi
+          done
+
+      - name: Test API endpoints
+        run: |
+          echo "🔬 Testing critical API endpoints..."
+          
+          # Test API documentation
+          curl -f -s --max-time 30 "$SERVICE_URL/docs" > /dev/null || {
+            echo "❌ API docs endpoint failed"
+            exit 1
+          }
+          echo "✅ API documentation accessible"
+          
+          # Test OpenAPI spec
+          curl -f -s --max-time 30 "$SERVICE_URL/openapi.json" > /dev/null || {
+            echo "❌ OpenAPI spec endpoint failed"
+            exit 1
+          }
+          echo "✅ OpenAPI specification accessible"
+          
+          # Test version endpoint (if exists)
+          if curl -f -s --max-time 30 "$SERVICE_URL/version" > /dev/null; then
+            echo "✅ Version endpoint accessible"
+          fi
+
+      - name: Update deployment status
+        run: |
+          echo "📊 Dev Deployment Summary:" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Component | Status | Details |" >> $GITHUB_STEP_SUMMARY
+          echo "|-----------|--------|---------|" >> $GITHUB_STEP_SUMMARY
+          echo "| **Service** | ✅ Deployed | \`$SERVICE_NAME\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Region** | ✅ Active | \`$REGION\` (dev only) |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Image** | ✅ Built | \`$COMMIT_SHA\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **URL** | ✅ Live | [$SERVICE_URL]($SERVICE_URL) |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Health** | ✅ Passing | API endpoints responding |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Docs** | ✅ Available | [$SERVICE_URL/docs]($SERVICE_URL/docs) |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Resources** | ✅ Optimized | 2Gi RAM, 1 CPU (dev) |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**🎉 Dev environment successfully updated!**" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Note:** This is a separate dev service and does not affect production deployments." >> $GITHUB_STEP_SUMMARY
+
+      - name: Clean up old dev images
+        run: |
+          echo "🧹 Cleaning up old dev container images..."
+          
+          # Keep last 3 dev images, delete older ones
+          gcloud container images list-tags $REGISTRY/$PROJECT_ID/$SERVICE_NAME \
+            --limit=999 --sort-by=TIMESTAMP \
+            --format="get(digest)" | tail -n +4 | while read digest; do
+            if [[ -n "$digest" ]]; then
+              gcloud container images delete $REGISTRY/$PROJECT_ID/$SERVICE_NAME@$digest --quiet || true
+            fi
+          done || echo "No old dev images to clean up"
+
+  create-failure-issue:
+    name: Create Deployment Failure Issue
+    runs-on: ubuntu-latest
+    needs: deploy-dev
+    if: failure()
+    
+    steps:
+      - name: Create GitHub Issue for Failed Deployment
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const { sha } = context;
+            const shortSha = sha.substring(0, 7);
+            
+            const issueTitle = `🚨 Backend Dev Deployment Failed - ${shortSha}`;
+            const issueBody = `
+            ## Dev Deployment Failure Report
+            
+            **Deployment Information:**
+            - **Commit:** ${sha}
+            - **Short SHA:** ${shortSha}
+            - **Branch:** ${context.ref.replace('refs/heads/', '')}
+            - **Triggered by:** ${context.actor}
+            
+            **Failed Workflow:**
+            - **Workflow:** Backend Dev Environment Deploy
+            - **Run:** ${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}
+            
+            ## Possible Issues:
+            - [ ] Docker build failure
+            - [ ] Google Cloud authentication
+            - [ ] Cloud Run deployment error
+            - [ ] Health check failure
+            - [ ] API endpoint failure
+            - [ ] Environment configuration
+            - [ ] Resource allocation (memory/CPU)
+            - [ ] Database connection issues
+            
+            ## Immediate Actions Required:
+            1. **Technical Lead (@Shreyboiii)** - Investigate deployment logs
+            2. **Developer (@ariaxhan)** - Check if changes broke deployment
+            3. **Quality Lead (@MyatPyaePaingPie)** - Verify if this affects testing
+            
+            ## Dev Environment Status:
+            - 🔴 **BROKEN** - Latest deployment failed
+            - ⚠️  Previous version may still be running
+            - 🛑 **DO NOT MERGE** to main until fixed
+            
+            ## Recovery Plan:
+            1. Check Cloud Run logs: \`gcloud run services describe content-backend-dev --region=us-central1\`
+            2. Verify secrets and environment variables
+            3. Test deployment locally with Docker
+            4. Fix issues and redeploy
+            
+            ---
+            *This issue was automatically created by the Backend Dev Deploy workflow.*
+            `;
+            
+            const issue = await github.rest.issues.create({
+              owner,
+              repo,
+              title: issueTitle,
+              body: issueBody,
+              labels: ['backend', 'deployment', 'dev-environment', 'critical', 'automated'],
+              assignees: ['Shreyboiii', 'ariaxhan', 'MyatPyaePaingPie']
+            });
+            
+            console.log(`Created issue #${issue.data.number} for deployment failure`);
