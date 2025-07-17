@@ -210,6 +210,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/instagram/batch-analyze-task",  # Background task endpoint
             "/instagram/oauth/callback",
             "/instagram/webhook",  # Instagram webhook endpoints
+            "/instagram/patch-post-insights",  # ADDED for Cloud Tasks
+            "/instagram/patch-profile-insights",  # ADDED for Cloud Tasks
             "/youtube/oauth/callback",
             "/youtube/full-profile-collect",
             "/youtube/batch-analyze-task",   # Background task endpoint
