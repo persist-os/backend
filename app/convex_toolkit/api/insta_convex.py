@@ -898,7 +898,7 @@ async def get_instagram_story_insights(
         if media_id:
             payload["mediaId"] = media_id
         if limit:
-            payload["limit"] = limit
+            payload["limit"] = str(limit)
         
         response = await client.post(
             f"{CONVEX_HTTP_URL}/getInstagramStoryInsights",
@@ -997,7 +997,7 @@ async def get_instagram_posts_by_user_id(
     try:
         payload = {"userId": user_id}
         if limit:
-            payload["limit"] = limit
+            payload["limit"] = str(limit)
         
         response = await client.post(
             f"{CONVEX_HTTP_URL}/getInstagramPostsByUserId",
@@ -1181,3 +1181,116 @@ async def append_comment_to_instagram_post(
     finally:
         if should_close:
             await client.aclose()
+
+async def patch_instagram_account_fields(
+    user_id: str,
+    instagram_account_id: str,
+    update_fields: dict
+) -> dict:
+    """
+    Patch only the provided fields in the user's instagramAccounts document in Convex.
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        update_fields: Dict of fields to update (only these will be changed)
+    Returns:
+        Response from Convex: { success: bool, patched_fields: list, error?: str }
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+    if not update_fields or not isinstance(update_fields, dict):
+        return {"success": False, "error": {"message": "No update fields provided or invalid format"}}
+    try:
+        # PATCH endpoint (if available) or use a mutation
+        # We'll POST to a custom mutation endpoint for patching
+        response = await call_convex_api(
+            f"api/users/{user_id}/instagram/profile/patch",
+            method="POST",
+            args={
+                "instagramAccountId": instagram_account_id,
+                "updateFields": update_fields
+            }
+        )
+        if response.get("success"):
+            return {"success": True, "patched_fields": list(update_fields.keys())}
+        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id}}
+    except Exception as e:
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
+async def patch_instagram_post_fields(
+    user_id: str,
+    instagram_account_id: str,
+    post_id: str,
+    update_fields: dict
+) -> dict:
+    """
+    Patch only the provided fields in the user's instagramPosts document in Convex.
+    For queue table patching, use patch_instagram_queue_post_fields instead.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        post_id: Instagram post ID
+        update_fields: Dict of fields to update (only these will be changed)
+    Returns:
+        Response from Convex: { success: bool, patched_fields: list, error?: str }
+    """
+    from app.config import CONVEX_HTTP_URL
+    from .base import call_convex_api
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+    if not update_fields or not isinstance(update_fields, dict):
+        return {"success": False, "error": {"message": "No update fields provided or invalid format"}}
+    try:
+        response = await call_convex_api(
+            f"api/users/{user_id}/instagram/post/{post_id}/patch",
+            method="POST",
+            args={
+                "instagramAccountId": instagram_account_id,
+                "updateFields": update_fields
+            }
+        )
+        if response.get("success"):
+            return {"success": True, "patched_fields": list(update_fields.keys())}
+        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id, "post_id": post_id}}
+    except Exception as e:
+        return {"success": False, "error": {"message": str(e), "user_id": user_id, "post_id": post_id}}
+
+async def patch_instagram_queue_post_fields(
+    user_id: str,
+    instagram_account_id: str,
+    post_id: str,
+    update_fields: dict
+) -> dict:
+    """
+    Patch only the provided fields in the user's instagramPostsQueue document in Convex.
+    This is specifically for posts stored in the queue table.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        post_id: Instagram post ID
+        update_fields: Dict of fields to update (only these will be changed)
+    Returns:
+        Response from Convex: { success: bool, patched_fields: list, error?: str }
+    """
+    from app.config import CONVEX_HTTP_URL
+    from .base import call_convex_api
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+    if not update_fields or not isinstance(update_fields, dict):
+        return {"success": False, "error": {"message": "No update fields provided or invalid format"}}
+    try:
+        response = await call_convex_api(
+            f"api/users/{user_id}/instagram/queue/{post_id}/patch",
+            method="POST",
+            args={
+                "instagramAccountId": instagram_account_id,
+                "updateFields": update_fields
+            }
+        )
+        if response.get("success"):
+            return {"success": True, "patched_fields": list(update_fields.keys())}
+        return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id, "post_id": post_id}}
+    except Exception as e:
+        return {"success": False, "error": {"message": str(e), "user_id": user_id, "post_id": post_id}}
