@@ -1,7 +1,7 @@
 from typing import Dict, Any, Optional
 import logging
 import time
-from app.instagram_toolkit.fetch_user_data import fetch_unified_user_profile
+from app.instagram_toolkit.fetch_user_data import fetch_user_data
 from app.instagram_toolkit.fetch_profile_insights import fetch_profile_insights
 from app.convex_toolkit.api.insta_convex import store_instagram_profile_data, update_instagram_token
 
@@ -11,7 +11,7 @@ async def unified_profile_fetch_and_store(
     user_id: str,
     access_token: str,
     expires_at: int = 0,
-    scope: list = None
+    scope: Optional[list] = None
 ) -> Dict[str, Any]:
     """
     Unified function to fetch Instagram profile data, insights, breakdowns and store everything 
@@ -30,16 +30,16 @@ async def unified_profile_fetch_and_store(
         logger.info("Starting unified Instagram profile fetch and store...")
         
         # 1. Fetch unified profile data (profile + basic insights)
-        unified_data = await fetch_unified_user_profile(access_token)
+        profile_data = await fetch_user_data(access_token)
         
-        if unified_data.get("error"):
+        if profile_data.get("error"):
             return {
                 "success": False,
-                "error": f"Failed to fetch profile data: {unified_data.get('error')}"
+                "error": f"Failed to fetch profile data: {profile_data.get('error')}"
             }
         
-        profile_data = unified_data.get("profile", {})
-        insights_raw = unified_data.get("insights", {})
+        # Initialize empty insights since fetch_user_data doesn't return insights
+        insights_raw = {"data": []}
         
         # Validate profile data
         instagram_id = profile_data.get("id")
@@ -67,7 +67,7 @@ async def unified_profile_fetch_and_store(
         token_data = {
             "accessToken": access_token,
             "expiryDate": expires_at,
-            "scope": " ".join(scope or ["basic", "instagram_basic"]),
+            "scope": " ".join(scope if scope is not None else ["basic", "instagram_basic"]),
             "lastRefreshed": int(time.time() * 1000)
         }
         

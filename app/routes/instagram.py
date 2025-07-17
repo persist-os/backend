@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request, HTTPException, status, Body, Query
+from fastapi import APIRouter, Request, HTTPException, status, Body, Query, BackgroundTasks
 from typing import Dict, Any, Optional, List
 from pydantic import BaseModel, Field
 from app.instagram_toolkit.fetch_media_data import fetch_media_data
@@ -22,7 +22,9 @@ from app.convex_toolkit.api.insta_convex import (
     get_webhook_subscription,
     get_webhook_engagement_summary,
     get_instagram_story_insights,
-    get_instagram_posts_by_user_id
+    get_instagram_posts_by_user_id,
+    patch_instagram_account_fields,
+    patch_instagram_post_fields
 )
 import logging
 import asyncio
@@ -41,6 +43,8 @@ from app.instagram_toolkit.webhook_manager import (
 from app.config import CONVEX_HTTP_URL
 import httpx
 from app.instagram_toolkit.refresh_demographics import refresh_instagram_demographics
+from app.utility.task_enqueue import enqueue_instagram_profile_insights_task, enqueue_instagram_post_insights_task, enqueue_instagram_post_insights_cloud_task
+from app.instagram_toolkit.queue_posts_pagination import fetch_and_update_pagination
 
 # Performance monitoring constants
 MAX_BREAKDOWN_ITEMS = 100  # Limit breakdown arrays to prevent performance issues
@@ -120,6 +124,23 @@ class RefreshDemographicsRequest(BaseModel):
     expires_at: Optional[int] = Field(0, description="Token expiration timestamp (optional)")
     scope: Optional[list] = Field(None, description="List of permission scopes (optional)")
 
+class PatchProfileInsightsPayload(BaseModel):
+    user_id: str
+    instagram_account_id: str
+    access_token: str
+
+class PatchPostInsightsPayload(BaseModel):
+    user_id: str
+    instagram_account_id: str
+    post_id: str
+    access_token: str
+
+class PatchPostInsightsQueuePayload(BaseModel):
+    user_id: str
+    instagram_account_id: str
+    post_id: str
+    access_token: str
+
 @router.post("/auth-url")
 async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
     """
@@ -155,7 +176,7 @@ async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
         )
 
 @background_router.post("/instagram/full-profile-collect")
-async def collect_instagram_data(payload: TaskPayload):
+async def collect_instagram_data(payload: TaskPayload, background_tasks: BackgroundTasks):
     """
     Uses the Instagram Toolkit to fetch the Instagram profile and all posts for the user,
     and stores all data in Convex. Uses token data from the task payload.
@@ -176,16 +197,7 @@ async def collect_instagram_data(payload: TaskPayload):
         logger.info(f"Fetching Instagram profile data for user_id={user_id}")
         profile_data = await fetch_user_data(access_token)
 
-        # Step 2: Fetch profile insights to include with profile data
-        logger.info(f"Fetching profile insights for user_id={user_id}")
-        profile_insights = await fetch_profile_insights(access_token)
-        if "error" in profile_insights:
-            logger.warning(f"Could not fetch profile insights: {profile_insights.get('error')}")
-            profile_insights = None
-        else:
-            logger.info("✅ Profile insights fetched successfully")
-
-        # Step 3: Prepare token data (following working script pattern)
+        # Step 2: Prepare token data (following working script pattern)
         logger.info(f"Preparing token data for user_id={user_id}")
         
         # Calculate token expiry (Instagram tokens typically last 60 days) - same as working script
@@ -204,36 +216,8 @@ async def collect_instagram_data(payload: TaskPayload):
         logger.info(f"   • Expires At: {expires_at}")
         logger.info(f"   • Scope: {token_data['scope']}")
 
-        # Step 4: Store Instagram account data (following working script pattern)
+        # Step 3: Store Instagram account data (following working script pattern)
         logger.info(f"Storing Instagram account data for user_id={user_id}")
-        
-        # Extract breakdown data from profile insights if available (same as working script)
-        breakdown_data = {}
-        if profile_insights and isinstance(profile_insights, dict):
-            # Only add non-None values to breakdown_data (same as working script)
-            if profile_insights.get("age_breakdown") is not None:
-                breakdown_data["age_breakdown"] = profile_insights.get("age_breakdown")
-            if profile_insights.get("city_breakdown") is not None:
-                breakdown_data["city_breakdown"] = profile_insights.get("city_breakdown")
-            if profile_insights.get("contact_button_type_breakdown") is not None:
-                breakdown_data["contact_button_type_breakdown"] = profile_insights.get("contact_button_type_breakdown")
-            if profile_insights.get("country_breakdown") is not None:
-                breakdown_data["country_breakdown"] = profile_insights.get("country_breakdown")
-            if profile_insights.get("follow_type_breakdown") is not None:
-                breakdown_data["follow_type_breakdown"] = profile_insights.get("follow_type_breakdown")
-            if profile_insights.get("gender_breakdown") is not None:
-                breakdown_data["gender_breakdown"] = profile_insights.get("gender_breakdown")
-            if profile_insights.get("media_product_type_breakdown") is not None:
-                breakdown_data["media_product_type_breakdown"] = profile_insights.get("media_product_type_breakdown")
-            if profile_insights.get("insights") is not None:
-                breakdown_data["insights"] = profile_insights.get("insights")
-            if profile_insights.get("pagination") is not None:
-                breakdown_data["pagination"] = profile_insights.get("pagination")
-            if profile_insights.get("diffs") is not None:
-                breakdown_data["diffs"] = profile_insights.get("diffs")
-            
-            # Apply performance limits to breakdown data (same as working script)
-            breakdown_data = limit_breakdown_data(breakdown_data)
         
         # Monitor storage operation performance
         storage_timer = PerformanceTimer("Instagram account data storage")
@@ -242,8 +226,7 @@ async def collect_instagram_data(payload: TaskPayload):
             instagram_id=instagram_id,
             profile_data=profile_data,
             username=profile_data.get("username") or "",
-            token_data=token_data,
-            **breakdown_data  # Use **breakdown_data like working script
+            token_data=token_data
         )
         storage_timer.end()
         
@@ -255,43 +238,173 @@ async def collect_instagram_data(payload: TaskPayload):
         logger.info(f"   • Status: {store_result.get('status')}")
         logger.info(f"   • Account ID: {store_result.get('instagramAccountId')}")
 
+        # Step 4: Fire-and-forget background task to fetch and patch profile insights
+        logger.info(f"Enqueueing fire-and-forget background task for profile insights for user_id={user_id}")
+        
+        # Add the Cloud Task enqueueing as a background task (truly fire-and-forget)
+        background_tasks.add_task(
+            enqueue_instagram_profile_insights_task,
+            user_id=user_id,
+            instagram_account_id=instagram_id,
+            access_token=access_token
+        )
+        
+        logger.info("✅ Profile insights task enqueued as background task (fire-and-forget)")
+
         # Step 5: Fetch initial 25 posts (same as working script)
         logger.info(f"Fetching initial 25 posts for user_id={user_id}")
         
-        from app.instagram_toolkit.unified_media_fetch import unified_media_fetch
+        # Use a modified approach that stores raw posts first, then enqueues background tasks
+        from app.instagram_toolkit.fetch_media_data import fetch_media_data
         
         # Monitor media fetch performance
         media_fetch_timer = PerformanceTimer("Instagram media fetch")
-        unified_result = await unified_media_fetch(
-            user_id=user_id,
-            access_token=access_token,
-            instagram_account_id=instagram_id,
-            limit=25  # Fetch first 25 posts (same as working script)
-        )
+        media_response = await fetch_media_data(access_token)
         media_fetch_timer.end()
         
-        if not unified_result.get('success'):
-            logger.error(f"Failed to fetch unified Instagram data: {unified_result.get('error')}")
+        if not media_response or not isinstance(media_response, dict):
+            logger.error(f"Failed to fetch Instagram media data: {media_response}")
             return {"status": "error", "error": "Your Instagram data is taking a little longer than expected to load. Thanks for your patience—great things take time! Keep creating while we work on this."}
         
-        posts_processed = unified_result.get("processed", 0)
-        total_fetched = unified_result.get("total_fetched", 0)
-        has_more_posts = unified_result.get("has_more_posts", False)
-        next_url = unified_result.get("next_url")
+        posts_data = media_response.get("data", [])
+        # Apply limit of 25 posts (same as working script)
+        if len(posts_data) > 25:
+            posts_data = posts_data[:25]
         
-        logger.info(f"✅ Initial fetch completed:")
-        logger.info(f"   • Posts processed: {posts_processed}")
-        logger.info(f"   • Total fetched: {total_fetched}")
-        logger.info(f"   • Has more posts: {has_more_posts}")
-        logger.info(f"   • Next URL: {next_url[:100] if next_url else 'None'}...")
+        if not posts_data:
+            logger.info("No Instagram posts found")
+            return {
+                "status": "success",
+                "user_data": profile_data,
+                "message": "No Instagram posts found yet—but that just means you're ahead of the curve! Keep creating amazing content and we'll be here when you're ready to analyze it.",
+                "processed": 0
+            }
+        
+        logger.info(f"✅ Raw posts fetched: {len(posts_data)} posts")
+        
+        # Step 6: Store raw posts without insights/comments (fire-and-forget approach)
+        logger.info(f"Storing raw posts without insights/comments for user_id={user_id}")
+        
+        from app.instagram_toolkit.unified_media_fetch import create_unified_post_structure
+        
+        # Create raw post structures (without insights/comments)
+        raw_posts = []
+        for post in posts_data:
+            unified_post = create_unified_post_structure(post)
+            # Remove any existing insights/comments to ensure we start fresh
+            unified_post.pop("insights", None)
+            unified_post.pop("comments", None)
+            raw_posts.append(unified_post)
+        
+        # Store raw posts directly to main table
+        from app.convex_toolkit.api.insta_convex import store_unified_instagram_posts
+        
+        store_timer = PerformanceTimer("Raw posts storage")
+        store_response = await store_unified_instagram_posts(
+            user_id=user_id,
+            instagram_account_id=instagram_id,
+            posts=raw_posts,
+            use_queue=False  # Store directly in main table, not queue
+        )
+        store_timer.end()
+        
+        if not store_response.get("success"):
+            logger.error(f"Failed to store raw Instagram posts: {store_response.get('error')}")
+            return {"status": "error", "error": "We're having a moment saving your Instagram posts. No worries—your content is safe! Try refreshing and let's get back to creating."}
+        
+        # Step 7: Enqueue background tasks for each post to fetch insights/comments
+        logger.info(f"Enqueueing fire-and-forget background tasks for post insights for user_id={user_id}")
+        
+        # Get the list of post IDs that were just sent (robust to structure)
+        successful_posts = []
+        for post in raw_posts:
+            post_id = post.get("postId") or post.get("id") or (post.get("data", {}).get("id") if isinstance(post.get("data"), dict) else None)
+            if post_id:
+                successful_posts.append(post_id)
+        
+        logger.info(f"✅ Raw posts stored successfully: {len(successful_posts)} posts")
+        
+        # Enqueue background tasks for each post (fire-and-forget)
+        for post_id in successful_posts:
+            background_tasks.add_task(
+                enqueue_instagram_post_insights_task,
+                user_id=user_id,
+                instagram_account_id=instagram_id,
+                post_id=post_id,
+                access_token=access_token
+            )
+        
+        logger.info(f"✅ {len(successful_posts)} post insights tasks enqueued as background tasks (fire-and-forget)")
+        
+        # Step 8: Handle pagination and prefetch next 25 posts into queue
+        logger.info("Handling pagination and prefetching next page into queue...")
+        paging_info = media_response.get("paging", {})
+        next_url = paging_info.get("next")
+        has_more = bool(next_url)
+        
+        if next_url:
+            # Fetch and store next page in queue
+            logger.info(f"Prefetching next page into queue for user_id={user_id}")
+            pagination_result = await fetch_and_update_pagination(
+                user_id=user_id,
+                instagram_account_id=instagram_id,
+                access_token=access_token,
+                next_url=next_url
+            )
+            
+            if pagination_result.get("success"):
+                next_page_posts = pagination_result.get("posts", [])
+                if next_page_posts:
+                    # Store next page posts in the queue (NOT in main table)
+                    store_queue_result = await store_unified_instagram_posts(
+                        user_id=user_id,
+                        instagram_account_id=instagram_id,
+                        posts=next_page_posts,
+                        use_queue=True,  # Store in queue
+                        move_to_main=False  # Don't move to main yet
+                    )
+                    
+                    if store_queue_result.get("success"):
+                        logger.info(f"✅ Prefetched {len(next_page_posts)} posts into queue for user_id={user_id}")
+                        # DON'T enqueue insights tasks for these yet - they'll be handled when moved to main
+                    else:
+                        logger.warning(f"Failed to store next page posts in queue: {store_queue_result.get('error')}")
+                
+                # Update pagination state
+                has_more = pagination_result.get("has_more", has_more)
+                next_url = pagination_result.get("next_url", next_url)
+                logger.info(f"Pagination updated: hasMore={has_more}, next_url={next_url}")
+            else:
+                logger.warning(f"Failed to prefetch next page: {pagination_result.get('error')}")
+        else:
+            # No next_url, update pagination to reflect current state
+            from app.convex_toolkit.api.insta_convex import update_instagram_account_pagination
+            try:
+                pagination_result = await update_instagram_account_pagination(
+                    user_id=user_id,
+                    instagram_account_id=instagram_id,
+                    next_url=None,
+                    has_more_posts=False,
+                    total_posts_fetched=len(posts_data)
+                )
+                if pagination_result.get("success"):
+                    logger.info(f"Pagination info stored: hasMore=False, totalFetched={len(posts_data)}")
+                else:
+                    logger.warning(f"Failed to store pagination info: {pagination_result.get('error')}")
+            except Exception as e:
+                logger.warning(f"Failed to store pagination info: {e}")
+                # Don't fail the entire operation if pagination storage fails
 
-        # Return success response
+        # Return success response immediately (fire-and-forget)
         logger.info(f"Successfully completed Instagram profile collection for user_id={user_id}")
         return {
             "status": "success",
             "user_data": profile_data,
-            "unified_result": unified_result,
-            "message": f"Successfully processed {posts_processed} posts"
+            "processed": len(successful_posts),
+            "total_fetched": len(posts_data),
+            "has_more_posts": has_more,
+            "next_url": next_url,
+            "message": f"Successfully processed {len(successful_posts)} posts. Post insights and comments will be loaded in the background."
         }
 
     except Exception as e:
@@ -1226,10 +1339,16 @@ async def get_posts_with_recent_comments(
         )
 
 @router.post("/fetch-next-page")
-async def fetch_next_instagram_page(request: Request):
+async def fetch_next_instagram_page(request: Request, background_tasks: BackgroundTasks):
     """
-    Fetch next page of Instagram posts using the next URL for lazy loading.
-    This endpoint is called when user clicks "Load More" in the frontend.
+    Fetch next page of Instagram posts for infinite scrolling.
+    
+    Logic:
+    1. Move posts from instagramPostsQueue to instagramPosts (fast display)
+    2. Enqueue insights tasks ONLY for posts that were just moved
+    3. Check pagination for next_url and fetch new posts into queue (background)
+    
+    This prevents redundant background tasks and ensures fast UI updates.
     """
     try:
         body = await request.json()
@@ -1242,60 +1361,10 @@ async def fetch_next_instagram_page(request: Request):
                 content={"success": False, "error": "We need your user ID and Instagram account to load more posts. Thanks for being here—let's get you set up!"}
             )
         
-        # Get pagination info from Convex first
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                f"{CONVEX_HTTP_URL}/api/instagram/pagination/{user_id}/{instagram_account_id}"
-            )
-            if response.status_code == 200:
-                response_data = response.json()
-                pagination_data = response_data.get("data")
-            else:
-                pagination_data = None
+        logger.info(f"[fetch_next_instagram_page] Starting infinite scroll for user {user_id}, account {instagram_account_id}")
         
-        # Always move posts from queue to main, even if no nextUrl
-        # Only fetch new posts if nextUrl is present
-        next_url = pagination_data.get("nextUrl") if pagination_data else None
-        
-        logger.info(f"[fetch_next_instagram_page] Starting fetch for user {user_id}, account {instagram_account_id}")
-        
-        # Get access token for this account
-        logger.info(f"[fetch_next_instagram_page] Getting account data from Convex...")
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                f"{CONVEX_HTTP_URL}/api/users/{user_id}/instagram/account"
-            )
-            if response.status_code == 200:
-                response_data = response.json()
-                logger.info(f"[fetch_next_instagram_page] Raw Convex response: {response_data}")
-                # Try both direct and nested 'data' keys
-                account_data = response_data.get("data") or response_data
-                logger.info(f"[fetch_next_instagram_page] Parsed account_data: {account_data}")
-            else:
-                account_data = {}
-                logger.warning(f"[fetch_next_instagram_page] Failed to get account data: {response.status_code}")
-        
-        # Robustly extract access token - handle both direct and nested structures
-        access_token = None
-        if account_data:
-            # Try direct token access
-            if "token" in account_data and "accessToken" in account_data["token"]:
-                access_token = account_data["token"]["accessToken"]
-            # Try nested account.token access
-            elif "account" in account_data and "token" in account_data["account"] and "accessToken" in account_data["account"]["token"]:
-                access_token = account_data["account"]["token"]["accessToken"]
-        if not access_token:
-            logger.error(f"[fetch_next_instagram_page] No access token found in account data: {account_data}")
-            return JSONResponse(
-                status_code=404,
-                content={"success": False, "error": "Your Instagram connection got a little lost! Let's reconnect and get you back to sharing your amazing content with the world."}
-            )
-        logger.info(f"[fetch_next_instagram_page] Access token retrieved successfully")
-        
-        # Step 1: Move posts from queue to main table (ALWAYS do this)
-        logger.info(f"[fetch_next_instagram_page] Moving posts from queue to main table...")
-        
-        # Call the move queue mutation directly
+        # Step 1: Move posts from queue to main table (PRIORITY - fast display)
+        logger.info(f"[fetch_next_instagram_page] Moving posts from queue to main table for fast display...")
         async with httpx.AsyncClient() as client:
             move_response = await client.post(
                 f"{CONVEX_HTTP_URL}/api/instagram/move-queue-to-main",
@@ -1308,202 +1377,105 @@ async def fetch_next_instagram_page(request: Request):
             if move_response.status_code == 200:
                 move_data = move_response.json()
                 moved_count = move_data.get("data", {}).get("movedCount", 0)
-                logger.info(f"[fetch_next_instagram_page] Moved {moved_count} posts from queue to main table")
+                moved_posts = move_data.get("data", {}).get("movedPosts", [])
+                logger.info(f"[fetch_next_instagram_page] ✅ Moved {moved_count} posts from queue to main table")
             else:
                 logger.warning(f"[fetch_next_instagram_page] Failed to move queue posts: {move_response.status_code}")
                 moved_count = 0
+                moved_posts = []
         
-        # Step 2: Fetch new posts only if nextUrl exists
-        posts_data = []
-        paging_info = {}
-        
-        if next_url:
-            logger.info(f"[fetch_next_instagram_page] Fetching next page from Instagram...")
-            from app.instagram_toolkit.fetch_media_data import fetch_instagram_posts_with_next_url
-            
-            response_data = await fetch_instagram_posts_with_next_url(next_url)
-            posts_data = response_data.get("data", [])
-            paging_info = response_data.get("paging", {})
-            
-            logger.info(f"[fetch_next_instagram_page] Fetched {len(posts_data)} posts from next page")
-        else:
-            logger.info(f"[fetch_next_instagram_page] No next URL available, skipping fetch of new posts")
-        
-        # Step 3: Prepare posts for queue (only if we fetched new posts)
-        posts_for_queue = []
-        if posts_data:
-            for post in posts_data:
-                # Determine media type
-                media_type = post.get("media_type", "IMAGE")
-                if media_type == "VIDEO" and "/reel/" in post.get("permalink", ""):
-                    media_type = "REELS"
-                
-                posts_for_queue.append({
-                    "postId": post["id"],
-                    "mediaType": media_type,
-                    "data": post,
-                    "analysis": None,
-                    "analysisMarkdown": None,
-                })
-        
-        from app.convex_toolkit.api.insta_convex import store_unified_instagram_posts
-        
-        # Step 4: Convert new posts to unified format and add to queue (only if we have new posts)
-        unified_posts = []
-        if posts_data:
-            for post in posts_data:
-                # Convert Instagram timestamp to Unix timestamp
-                timestamp = post.get("timestamp")
-                if isinstance(timestamp, str):
-                    # Parse ISO 8601 timestamp to Unix timestamp
-                    from datetime import datetime
-                    try:
-                        dt = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
-                        unix_timestamp = int(dt.timestamp() * 1000)  # Convert to milliseconds
-                    except ValueError:
-                        unix_timestamp = int(time.time() * 1000)
-                elif isinstance(timestamp, (int, float)):
-                    unix_timestamp = int(timestamp * 1000) if timestamp < 1e12 else int(timestamp)
+        # Step 2: Enqueue insights tasks ONLY for posts that were just moved
+        if moved_count > 0 and moved_posts:
+            # Get access token for enqueueing insights tasks
+            async with httpx.AsyncClient() as client:
+                response = await client.get(
+                    f"{CONVEX_HTTP_URL}/api/users/{user_id}/instagram/account"
+                )
+                if response.status_code == 200:
+                    account_data = response.json().get("data", {})
+                    # Handle both direct and nested token structures
+                    if "token" in account_data and "accessToken" in account_data["token"]:
+                        access_token = account_data["token"]["accessToken"]
+                    elif "account" in account_data and "token" in account_data["account"]:
+                        access_token = account_data["account"]["token"]["accessToken"]
+                    else:
+                        access_token = None
                 else:
-                    unix_timestamp = int(time.time() * 1000)
-                
-                # Create unified post structure
-                unified_post = {
-                    "id": post.get("id", ""),
-                    "caption": post.get("caption", ""),
-                    "media_type": post.get("media_type", "IMAGE").upper(),  # Ensure uppercase to match union
-                    "media_url": post.get("media_url", ""),
-                    "permalink": post.get("permalink", ""),
-                    "timestamp": unix_timestamp,  # Use converted Unix timestamp
-                    "username": post.get("username", ""),
-                    "like_count": post.get("like_count"),
-                    "comments_count": post.get("comments_count"),
-                    "thumbnail_url": post.get("thumbnail_url"),
-                    "children": post.get("children", {}).get("data") if post.get("children") else None
-                }
-                unified_posts.append(unified_post)
+                    access_token = None
             
-            # Add new posts to queue
-            logger.info(f"[fetch_next_instagram_page] Adding {len(unified_posts)} new posts to queue...")
-            store_result = await store_unified_instagram_posts(
-                user_id=user_id,
-                instagram_account_id=instagram_account_id,
-                posts=unified_posts,
-                use_queue=True,  # Add to queue
-                move_to_main=False  # Don't move to main yet
-            )
-        else:
-            store_result = {"success": True, "data": {"processed": 0, "queueIds": []}}
-        
-        # Log the store result to debug
-        logger.info(f"[fetch_next_instagram_page] Store result: {store_result}")
-        if store_result.get("success"):
-            data = store_result.get("data", {})
-            logger.info(f"[fetch_next_instagram_page] Store data: {data}")
-            processed = data.get("processed", 0)
-            queue_ids = data.get("queueIds", [])
-            logger.info(f"[fetch_next_instagram_page] Processed: {processed}, Queue IDs: {len(queue_ids) if queue_ids else 0}")
-        else:
-            logger.error(f"[fetch_next_instagram_page] Failed to store posts: {store_result.get('error')}")
-
-        # --- FIXED LOGIC STARTS HERE ---
-        # Get the actual count of posts in the main table
-        logger.info(f"[fetch_next_instagram_page] Getting actual count of posts in main table...")
-        async with httpx.AsyncClient() as client:
-            main_posts_response = await client.get(
-                f"{CONVEX_HTTP_URL}/api/users/{user_id}/instagram/posts/all"
-            )
-            
-            if main_posts_response.status_code == 200:
-                main_posts_data = main_posts_response.json()
-                main_posts = main_posts_data.get("data", [])
-                actual_main_count = len(main_posts)
-                logger.info(f"[fetch_next_instagram_page] Actual posts in main table: {actual_main_count}")
+            if access_token:
+                # Enqueue insights tasks for SPECIFIC moved posts only
+                logger.info(f"[fetch_next_instagram_page] Enqueueing insights tasks for {len(moved_posts)} moved posts")
+                for moved_post in moved_posts:
+                    post_id = moved_post.get("postId") or moved_post.get("id")
+                    if post_id:
+                        background_tasks.add_task(
+                            enqueue_instagram_post_insights_task,
+                            user_id=user_id,
+                            instagram_account_id=instagram_account_id,
+                            post_id=post_id,
+                            access_token=access_token
+                        )
+                logger.info(f"[fetch_next_instagram_page] ✅ Enqueued insights tasks for {len(moved_posts)} specific moved posts")
             else:
-                logger.warning(f"[fetch_next_instagram_page] Failed to get main posts count: {main_posts_response.status_code}")
-                actual_main_count = 0
+                logger.warning(f"[fetch_next_instagram_page] No access token found, skipping insights tasks for moved posts")
         
-        # Calculate new total: actual main count + newly fetched posts
-        new_total = actual_main_count + len(posts_data)
-        logger.info(f"[fetch_next_instagram_page] New total: {actual_main_count} (main) + {len(posts_data)} (new) = {new_total}")
-
-        # Check if the queue is now empty (after move)
-        # We'll fetch the queue count from Convex using the dedicated function
-        from app.convex_toolkit.api.insta_convex import get_instagram_queue_status
+        # Step 3: Check pagination and fetch next page into queue (background)
+        logger.info(f"[fetch_next_instagram_page] Checking pagination for next page...")
+        async with httpx.AsyncClient() as client:
+            pagination_response = await client.get(
+                f"{CONVEX_HTTP_URL}/api/instagram/pagination/{user_id}/{instagram_account_id}"
+            )
+            
+            if pagination_response.status_code == 200:
+                pagination_data = pagination_response.json()
+                current_next_url = pagination_data.get("data", {}).get("nextUrl")
+                logger.info(f"[fetch_next_instagram_page] Current next_url: {current_next_url}")
+            else:
+                current_next_url = None
+                logger.warning(f"[fetch_next_instagram_page] Failed to get pagination info: {pagination_response.status_code}")
         
-        # Add retry logic with delay to ensure posts are committed to database
-        queue_count = 0
-        max_retries = 3
-        for attempt in range(max_retries):
-            try:
-                # Add a small delay on retries to allow for database commit
-                if attempt > 0:
-                    await asyncio.sleep(0.5 * attempt)  # Progressive delay: 0.5s, 1s, 1.5s
-                
-                queue_status_result = await get_instagram_queue_status(user_id, instagram_account_id)
-                if queue_status_result.get("success"):
-                    queue_count = queue_status_result.get("data", {}).get("queueCount", 0)
-                    logger.info(f"[fetch_next_instagram_page] Queue status (attempt {attempt + 1}): {queue_count} posts in queue")
-                    
-                    # If we got a non-zero count, we can break early
-                    if queue_count > 0:
-                        break
+        # Step 4: If there's a next_url, fetch new posts into queue (fire-and-forget)
+        if current_next_url:
+            # Get access token for background fetch
+            async with httpx.AsyncClient() as client:
+                response = await client.get(
+                    f"{CONVEX_HTTP_URL}/api/users/{user_id}/instagram/account"
+                )
+                if response.status_code == 200:
+                    account_data = response.json().get("data", {})
+                    # Handle both direct and nested token structures
+                    if "token" in account_data and "accessToken" in account_data["token"]:
+                        access_token = account_data["token"]["accessToken"]
+                    elif "account" in account_data and "token" in account_data["account"]:
+                        access_token = account_data["account"]["token"]["accessToken"]
+                    else:
+                        access_token = None
                 else:
-                    logger.error(f"[fetch_next_instagram_page] Failed to get queue status (attempt {attempt + 1}): {queue_status_result.get('error')}")
-            except Exception as e:
-                logger.error(f"[fetch_next_instagram_page] Exception getting queue status (attempt {attempt + 1}): {str(e)}")
-        
-        if queue_count == 0 and max_retries > 1:
-            logger.warning(f"[fetch_next_instagram_page] Queue count is 0 after {max_retries} attempts - posts may not have been committed yet")
-
-        # Determine if there are more posts:
-        has_next_url = bool(paging_info.get("next"))
-        fetched_posts = len(posts_data) > 0
-
-        # Debug logging for queue and pagination logic
-        logger.info(f"[fetch_next_instagram_page] DEBUG - has_next_url: {has_next_url}")
-        logger.info(f"[fetch_next_instagram_page] DEBUG - fetched_posts: {fetched_posts} (len: {len(posts_data)})")
-        logger.info(f"[fetch_next_instagram_page] DEBUG - queue_count: {queue_count}")
-        logger.info(f"[fetch_next_instagram_page] DEBUG - moved_count: {moved_count}")
-        logger.info(f"[fetch_next_instagram_page] DEBUG - new_total: {new_total}")
-        logger.info(f"[fetch_next_instagram_page] DEBUG - actual_main_count: {actual_main_count}")
-
-        # FIXED LOGIC: Show "Load More" button if there are posts in queue OR if there's a next URL
-        if queue_count > 0 or has_next_url:
-            has_more = True
-            logger.info(f"[fetch_next_instagram_page] Setting has_more=True (queue_count: {queue_count}, has_next_url: {has_next_url})")
+                    access_token = None
+            
+            if access_token:
+                # Fire-and-forget: fetch next page and store in queue
+                background_tasks.add_task(
+                    fetch_and_store_next_page_in_queue,
+                    user_id=user_id,
+                    instagram_account_id=instagram_account_id,
+                    access_token=access_token,
+                    next_url=current_next_url
+                )
+                logger.info(f"[fetch_next_instagram_page] ✅ Enqueued background task to fetch next page into queue")
+            else:
+                logger.warning(f"[fetch_next_instagram_page] No access token found, skipping background fetch")
         else:
-            has_more = False
-            logger.info(f"[fetch_next_instagram_page] Setting has_more=False (no posts in queue and no next URL)")
-
-        # Update pagination in instagramAccounts table using the dedicated function
-        from app.convex_toolkit.api.insta_convex import update_instagram_account_pagination
-        pagination_result = await update_instagram_account_pagination(
-            user_id=user_id,
-            instagram_account_id=instagram_account_id,
-            next_url=paging_info.get("next"),
-            has_more_posts=has_more,
-            total_posts_fetched=new_total
-        )
-        if pagination_result.get("success"):
-            logger.info(f"[fetch_next_instagram_page] Successfully updated pagination for user {user_id}")
-            logger.info(f"[fetch_next_instagram_page] Updated pagination - has_more: {has_more}, total_posts_fetched: {new_total}")
-        else:
-            logger.error(f"[fetch_next_instagram_page] Failed to update pagination: {pagination_result.get('error')}")
-            logger.error(f"[fetch_next_instagram_page] Pagination update failed - has_more: {has_more}, total_posts_fetched: {new_total}")
-        # --- FIXED LOGIC ENDS HERE ---
-
-        processed_count = store_result.get("data", {}).get("processed", 0)
-        logger.info(f"[fetch_next_instagram_page] Successfully processed {len(posts_data)} posts")
+            logger.info(f"[fetch_next_instagram_page] No next_url available, no new posts to fetch")
         
+        # Return immediately with posts moved for fast UI
         return JSONResponse(
             content={
                 "success": True,
-                "message": "Next page fetched successfully",
-                "posts_queued": len(posts_data),
+                "message": "Posts moved to main table for display",
                 "posts_moved": moved_count,
-                "has_more": has_more,
-                "total_posts_fetched": new_total
+                "has_more": bool(current_next_url)
             }
         )
         
@@ -1511,12 +1483,201 @@ async def fetch_next_instagram_page(request: Request):
         raise
     except Exception as e:
         logger.exception(f"[fetch_next_instagram_page] Exception occurred: {str(e)}")
-        import traceback
-        logger.error(f"[fetch_next_instagram_page] Full traceback: {traceback.format_exc()}")
         return JSONResponse(
             status_code=500,
             content={"success": False, "error": "Your Instagram posts are taking a moment to load. Thanks for your patience—great content is worth waiting for!"}
         )
+
+async def fetch_and_store_next_page_in_queue(
+    user_id: str,
+    instagram_account_id: str,
+    access_token: str,
+    next_url: str
+):
+    """
+    Background task to fetch next page and store ONLY in queue.
+    NO insights tasks are enqueued here - they'll be handled when posts are moved to main.
+    """
+    try:
+        logger.info(f"[background] Fetching next page into queue for user {user_id}")
+        
+        # Fetch next page using existing function
+        from app.instagram_toolkit.queue_posts_pagination import fetch_and_update_pagination
+        
+        pagination_result = await fetch_and_update_pagination(
+            user_id=user_id,
+            instagram_account_id=instagram_account_id,
+            access_token=access_token,
+            next_url=next_url
+        )
+        
+        if pagination_result.get("success"):
+            new_posts = pagination_result.get("posts", [])
+            logger.info(f"[background] Fetched {len(new_posts)} new posts")
+            
+            if new_posts:
+                # Store posts ONLY in queue - NO insights tasks yet
+                from app.convex_toolkit.api.insta_convex import store_unified_instagram_posts
+                
+            store_result = await store_unified_instagram_posts(
+                user_id=user_id,
+                instagram_account_id=instagram_account_id,
+                    posts=new_posts,
+                    use_queue=True,
+                    move_to_main=False  # Keep in queue only
+                )
+                
+            if store_result.get("success"):
+                    logger.info(f"[background] ✅ Stored {len(new_posts)} posts in queue (NO insights tasks enqueued)")
+            else:   
+                    logger.error(f"[background] Failed to store posts in queue: {store_result.get('error')}")
+        else:
+            logger.warning(f"[background] Failed to fetch new posts: {pagination_result.get('error')}")
+            
+    except Exception as e:
+        logger.exception(f"[background] Error in fetch_and_store_next_page_in_queue: {str(e)}")
+
+@background_router.post("/instagram/patch-profile-insights")
+async def patch_profile_insights_task(payload: PatchProfileInsightsPayload):
+    """
+    Background task to fetch profile insights and patch only present fields to instagramAccounts.
+    """
+    try:
+        insights_data = await fetch_profile_insights(payload.access_token)
+        # Build patch object with only present fields
+        possible_fields = [
+            "insights",
+            "age_breakdown",
+            "city_breakdown",
+            "contact_button_type_breakdown",
+            "country_breakdown",
+            "follow_type_breakdown",
+            "gender_breakdown",
+            "media_product_type_breakdown",
+            "pagination",
+            "diffs"
+        ]
+        patch = {field: insights_data[field] for field in possible_fields if field in insights_data and insights_data[field] is not None}
+        if patch:
+            patch_result = await patch_instagram_account_fields(
+                user_id=payload.user_id,
+                instagram_account_id=payload.instagram_account_id,
+                update_fields=patch
+            )
+            logger.info(f"Patched instagramAccounts for user {payload.user_id} with fields: {list(patch.keys())}")
+            return {"status": "success", "patched_fields": list(patch.keys())}
+        else:
+            logger.info(f"No new fields to patch for user {payload.user_id}")
+            return {"status": "noop", "message": "No fields to patch"}
+    except Exception as e:
+        logger.error(f"Error in patch_profile_insights_task: {str(e)}")
+        return {"status": "error", "error": str(e)}
+
+@background_router.post("/instagram/patch-post-insights")
+async def patch_post_insights_task(payload: PatchPostInsightsPayload):
+    """
+    Background task to fetch post insights and comments and patch only present fields to instagramPosts.
+    """
+    try:
+        from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
+        from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+        
+        # Fetch post insights
+        insights_data = await fetch_post_insights(payload.post_id, payload.access_token)
+        
+        # Fetch post comments
+        comments_data = await fetch_post_comments(payload.post_id, payload.access_token)
+        
+        # Build patch object with only present fields
+        patch_fields = {}
+        
+        # Add insights if available
+        if insights_data and isinstance(insights_data, dict) and "error" not in insights_data:
+            patch_fields["insights"] = insights_data
+        
+        # Add comments if available
+        if comments_data and isinstance(comments_data, dict) and "error" not in comments_data:
+            patch_fields["comments"] = comments_data.get("comments", [])
+        
+        if patch_fields:
+            patch_result = await patch_instagram_post_fields(
+                user_id=payload.user_id,
+                instagram_account_id=payload.instagram_account_id,
+                post_id=payload.post_id,
+                update_fields=patch_fields
+            )
+            logger.info(f"Patched instagramPosts for user {payload.user_id}, post {payload.post_id} with fields: {list(patch_fields.keys())}")
+            return {"status": "success", "patched_fields": list(patch_fields.keys())}
+        else:
+            logger.info(f"No new fields to patch for user {payload.user_id}, post {payload.post_id}")
+        return {"status": "noop", "message": "No fields to patch"}
+    except Exception as e:
+        logger.error(f"Error in patch_post_insights_task: {str(e)}")
+        return {"status": "error", "error": str(e)}
+
+@background_router.post("/instagram/patch-post-insights-queue")
+async def patch_post_insights_queue_task(payload: PatchPostInsightsQueuePayload):
+    """
+    Background task to fetch post insights and comments and patch only present fields.
+    Tries queue table first, then main table if post has moved (handles race condition).
+    """
+    try:
+        from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
+        from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+        
+        # Fetch post insights
+        insights_data = await fetch_post_insights(payload.post_id, payload.access_token)
+        
+        # Fetch post comments
+        comments_data = await fetch_post_comments(payload.post_id, payload.access_token)
+        
+        # Build patch object with only present fields
+        patch_fields = {}
+        
+        # Add insights if available
+        if insights_data and isinstance(insights_data, dict) and "error" not in insights_data:
+            patch_fields["insights"] = insights_data
+        
+        # Add comments if available
+        if comments_data and isinstance(comments_data, dict) and "error" not in comments_data:
+            patch_fields["comments"] = comments_data.get("comments", [])
+        
+        if patch_fields:
+            # Try queue table first
+            from app.convex_toolkit.api.insta_convex import patch_instagram_queue_post_fields, patch_instagram_post_fields
+            
+            queue_result = await patch_instagram_queue_post_fields(
+                user_id=payload.user_id,
+                instagram_account_id=payload.instagram_account_id,
+                post_id=payload.post_id,
+                update_fields=patch_fields
+            )
+            
+            if queue_result.get("success"):
+                logger.info(f"Patched instagramPostsQueue for user {payload.user_id}, post {payload.post_id} with fields: {list(patch_fields.keys())}")
+                return {"status": "success", "patched_fields": list(patch_fields.keys()), "table": "queue"}
+            else:
+                # Post not in queue, try main table (race condition - post moved)
+                logger.info(f"Post {payload.post_id} not found in queue, trying main table...")
+                main_result = await patch_instagram_post_fields(
+                    user_id=payload.user_id,
+                    instagram_account_id=payload.instagram_account_id,
+                    post_id=payload.post_id,
+                    update_fields=patch_fields
+                )
+                
+                if main_result.get("success"):
+                    logger.info(f"Patched instagramPosts (main) for user {payload.user_id}, post {payload.post_id} with fields: {list(patch_fields.keys())}")
+                    return {"status": "success", "patched_fields": list(patch_fields.keys()), "table": "main"}
+                else:
+                    logger.error(f"Failed to patch post {payload.post_id} in both queue and main tables")
+                    return {"status": "error", "error": "Post not found in queue or main table"}
+        else:
+            logger.info(f"No new fields to patch for user {payload.user_id}, post {payload.post_id}")
+            return {"status": "noop", "message": "No fields to patch"}
+    except Exception as e:
+        logger.error(f"Error in patch_post_insights_queue_task: {str(e)}")
+        return {"status": "error", "error": str(e)}
 
 @router.post("/refresh-demographics")
 async def refresh_instagram_demographics_route(

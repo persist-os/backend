@@ -489,3 +489,334 @@ def enqueue_persona_welcome_email_task(user_id: str, user_name: str, user_email:
             "error": str(e),
             "task_id": None
         }
+
+def enqueue_instagram_profile_insights_task(
+    user_id: str,
+    instagram_account_id: str,
+    access_token: str
+) -> dict:
+    """
+    Enqueue a task to fetch and patch Instagram profile insights.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        access_token: Instagram access token
+        
+    Returns:
+        dict: Contains task_id and enqueue status
+    """
+    logger.info(f"[enqueue_instagram_profile_insights_task] Called with user_id={user_id}, instagram_account_id={instagram_account_id}")
+    
+    try:
+        client = tasks_v2.CloudTasksClient()
+        
+        # Generate unique task ID for tracking
+        task_id = f"instagram-profile-insights-{user_id}-{uuid.uuid4().hex[:8]}"
+        
+        project = GOOGLE_PROJECT_ID
+        location = "us-central1"
+        queue = "instagram-profile-insights"
+    
+        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
+        
+        # For Cloud Tasks with OIDC, we must use HTTPS
+        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
+            url = f"https://backend.hicontent.co/instagram/patch-profile-insights"
+        else:  # Local development
+            url = f"{backend_url}/instagram/patch-profile-insights"
+
+        logger.info(f"[enqueue_instagram_profile_insights_task] Using queue={queue}, url={url}")
+
+        payload = {
+            "user_id": user_id,
+            "instagram_account_id": instagram_account_id,
+            "access_token": access_token,
+            "enqueued_at": datetime.utcnow().isoformat()
+        }
+        
+        payload_json = json.dumps(payload)
+        logger.info(f"[enqueue_instagram_profile_insights_task] Payload: {payload_json}")
+
+        if not os.environ.get('K_SERVICE'):  # Local development
+            # For local development, don't use OIDC
+            task = {
+                "http_request": {
+                    "http_method": tasks_v2.HttpMethod.POST,
+                    "url": url,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": payload_json.encode()
+                },
+                "name": client.task_path(project, location, queue, task_id)
+            }
+            parent = client.queue_path(project, location, queue)
+            logger.info(f"[enqueue_instagram_profile_insights_task] Full parent path: {parent}")
+            response = client.create_task(parent=parent, task=task)
+            logger.info(f"[enqueue_instagram_profile_insights_task] Cloud Tasks response: {response!r}")
+            
+            return {
+                "success": True,
+                "task_id": task_id,
+                "task_name": response.name,
+                "enqueued_at": payload["enqueued_at"]
+            }
+
+        # Use the Cloud Run service account for OIDC token
+        service_account_email = get_cloud_run_service_account_email()
+        logger.info(f"[enqueue_instagram_profile_insights_task] Using Cloud Run service account email: {service_account_email}")
+
+        task = {
+            "http_request": {
+                "http_method": tasks_v2.HttpMethod.POST,
+                "url": url,
+                "headers": {"Content-Type": "application/json"},
+                "body": payload_json.encode(),
+                "oidc_token": {
+                    "service_account_email": service_account_email
+                }
+            },
+            "name": client.task_path(project, location, queue, task_id)
+        }
+
+        parent = client.queue_path(project, location, queue)
+        logger.info(f"[enqueue_instagram_profile_insights_task] Full parent path: {parent}")
+        response = client.create_task(parent=parent, task=task)
+        logger.info(f"[enqueue_instagram_profile_insights_task] Cloud Tasks response: {response!r}")
+        
+        return {
+            "success": True,
+            "task_id": task_id,
+            "task_name": response.name,
+            "enqueued_at": payload["enqueued_at"]
+        }
+        
+    except Exception as e:
+        logger.exception(f"[enqueue_instagram_profile_insights_task] Exception occurred: {str(e)}")
+        return {
+            "success": False,
+            "error": str(e),
+            "task_id": task_id if 'task_id' in locals() else None
+        }
+
+def enqueue_instagram_post_insights_task(
+    user_id: str,
+    instagram_account_id: str,
+    post_id: str,
+    access_token: str
+) -> dict:
+    """
+    Enqueue a task to fetch and patch Instagram post insights and comments.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        post_id: Instagram post ID
+        access_token: Instagram access token
+        
+    Returns:
+        dict: Contains task_id and enqueue status
+    """
+    logger.info(f"[enqueue_instagram_post_insights_task] Called with user_id={user_id}, instagram_account_id={instagram_account_id}, post_id={post_id}")
+    
+    try:
+        client = tasks_v2.CloudTasksClient()
+        
+        # Generate unique task ID for tracking
+        task_id = f"instagram-post-insights-{user_id}-{post_id}-{uuid.uuid4().hex[:8]}"
+        
+        project = GOOGLE_PROJECT_ID
+        location = "us-central1"
+        queue = "instagram-posts-insights"
+    
+        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
+        
+        # For Cloud Tasks with OIDC, we must use HTTPS
+        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
+            url = f"https://backend.hicontent.co/instagram/patch-post-insights"
+        else:  # Local development
+            url = f"{backend_url}/instagram/patch-post-insights"
+
+        logger.info(f"[enqueue_instagram_post_insights_task] Using queue={queue}, url={url}")
+
+        payload = {
+            "user_id": user_id,
+            "instagram_account_id": instagram_account_id,
+            "post_id": post_id,
+            "access_token": access_token,
+            "enqueued_at": datetime.utcnow().isoformat()
+        }
+        
+        payload_json = json.dumps(payload)
+        logger.info(f"[enqueue_instagram_post_insights_task] Payload: {payload_json}")
+
+        if not os.environ.get('K_SERVICE'):  # Local development
+            # For local development, don't use OIDC
+            task = {
+                "http_request": {
+                    "http_method": tasks_v2.HttpMethod.POST,
+                    "url": url,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": payload_json.encode()
+                },
+                "name": client.task_path(project, location, queue, task_id)
+            }
+            parent = client.queue_path(project, location, queue)
+            logger.info(f"[enqueue_instagram_post_insights_task] Full parent path: {parent}")
+            response = client.create_task(parent=parent, task=task)
+            logger.info(f"[enqueue_instagram_post_insights_task] Cloud Tasks response: {response!r}")
+            
+            return {
+                "success": True,
+                "task_id": task_id,
+                "task_name": response.name,
+                "enqueued_at": payload["enqueued_at"]
+            }
+
+        # Use the Cloud Run service account for OIDC token
+        service_account_email = get_cloud_run_service_account_email()
+        logger.info(f"[enqueue_instagram_post_insights_task] Using Cloud Run service account email: {service_account_email}")
+
+        task = {
+            "http_request": {
+                "http_method": tasks_v2.HttpMethod.POST,
+                "url": url,
+                "headers": {"Content-Type": "application/json"},
+                "body": payload_json.encode(),
+                "oidc_token": {
+                    "service_account_email": service_account_email
+                }
+            },
+            "name": client.task_path(project, location, queue, task_id)
+        }
+
+        parent = client.queue_path(project, location, queue)
+        logger.info(f"[enqueue_instagram_post_insights_task] Full parent path: {parent}")
+        response = client.create_task(parent=parent, task=task)
+        logger.info(f"[enqueue_instagram_post_insights_task] Cloud Tasks response: {response!r}")
+        
+        return {
+            "success": True,
+            "task_id": task_id,
+            "task_name": response.name,
+            "enqueued_at": payload["enqueued_at"]
+        }
+        
+    except Exception as e:
+        logger.exception(f"[enqueue_instagram_post_insights_task] Exception occurred: {str(e)}")
+        return {
+            "success": False,
+            "error": str(e),
+            "task_id": task_id if 'task_id' in locals() else None
+        }
+
+def enqueue_instagram_post_insights_cloud_task(
+    user_id: str,
+    instagram_account_id: str,
+    post_id: str,
+    access_token: str
+) -> dict:
+    """
+    Enqueue a Cloud Task to fetch and patch Instagram post insights for posts in main table.
+    This is used when posts are moved from queue to main.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        post_id: Instagram post ID
+        access_token: Instagram access token
+        
+    Returns:
+        dict: Contains task_id and enqueue status
+    """
+    logger.info(f"[enqueue_instagram_post_insights_cloud_task] Called with user_id={user_id}, post_id={post_id}")
+    
+    try:
+        client = tasks_v2.CloudTasksClient()
+        
+        # Generate unique task ID for tracking
+        task_id = f"instagram-post-insights-{user_id}-{post_id}-{uuid.uuid4().hex[:8]}"
+        
+        project = GOOGLE_PROJECT_ID
+        location = "us-central1"
+        queue = "instagram-posts-insights"  # Use the regular queue for main table posts
+    
+        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
+        
+        # For Cloud Tasks with OIDC, we must use HTTPS
+        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
+            url = f"https://backend.hicontent.co/instagram/patch-post-insights"
+        else:  # Local development
+            url = f"{backend_url}/instagram/patch-post-insights"
+
+        logger.info(f"[enqueue_instagram_post_insights_cloud_task] Using queue={queue}, url={url}")
+
+        payload = {
+            "user_id": user_id,
+            "instagram_account_id": instagram_account_id,
+            "post_id": post_id,
+            "access_token": access_token,
+            "enqueued_at": datetime.utcnow().isoformat()
+        }
+        
+        payload_json = json.dumps(payload)
+        logger.info(f"[enqueue_instagram_post_insights_cloud_task] Payload: {payload_json}")
+
+        if not os.environ.get('K_SERVICE'):  # Local development
+            # For local development, don't use OIDC
+            task = {
+                "http_request": {
+                    "http_method": tasks_v2.HttpMethod.POST,
+                    "url": url,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": payload_json.encode()
+                },
+                "name": client.task_path(project, location, queue, task_id)
+            }
+            parent = client.queue_path(project, location, queue)
+            logger.info(f"[enqueue_instagram_post_insights_cloud_task] Full parent path: {parent}")
+            response = client.create_task(parent=parent, task=task)
+            logger.info(f"[enqueue_instagram_post_insights_cloud_task] Cloud Tasks response: {response!r}")
+            
+            return {
+                "success": True,
+                "task_id": task_id,
+                "task_name": response.name,
+                "enqueued_at": payload["enqueued_at"]
+            }
+
+        # Use the Cloud Run service account for OIDC token
+        service_account_email = get_cloud_run_service_account_email()
+        logger.info(f"[enqueue_instagram_post_insights_cloud_task] Using Cloud Run service account email: {service_account_email}")
+
+        task = {
+            "http_request": {
+                "http_method": tasks_v2.HttpMethod.POST,
+                "url": url,
+                "headers": {"Content-Type": "application/json"},
+                "body": payload_json.encode(),
+                "oidc_token": {
+                    "service_account_email": service_account_email
+                }
+            },
+            "name": client.task_path(project, location, queue, task_id)
+        }
+
+        parent = client.queue_path(project, location, queue)
+        logger.info(f"[enqueue_instagram_post_insights_cloud_task] Full parent path: {parent}")
+        response = client.create_task(parent=parent, task=task)
+        logger.info(f"[enqueue_instagram_post_insights_cloud_task] Cloud Tasks response: {response!r}")
+        
+        return {
+            "success": True,
+            "task_id": task_id,
+            "task_name": response.name,
+            "enqueued_at": payload["enqueued_at"]
+        }
+        
+    except Exception as e:
+        logger.exception(f"[enqueue_instagram_post_insights_cloud_task] Exception occurred: {str(e)}")
+        return {
+            "success": False,
+            "error": str(e),
+            "task_id": task_id if 'task_id' in locals() else None
+        }
