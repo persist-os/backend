@@ -165,12 +165,12 @@ async def get_instagram_account(user_id: str) -> Dict[str, Any]:
         logger.info(f"[insta_convex.py] Convex response received for user {user_id}")
         
         if response.get("success"):
-            # The response from call_convex_api wraps the actual Convex response in a "data" field
-            convex_response = response.get("data", {})
+            # The response is wrapped by format_api_response: { "success": true, "data": { "success": true, "account": {...} } }
+            convex_data = response.get("data", {})
             logger.info(f"[insta_convex.py] Actual Convex data for user {user_id}")
             
-            if convex_response.get("success"):
-                account = convex_response.get("account", {})
+            if convex_data.get("success"):
+                account = convex_data.get("account", {})
                 logger.info(f"[insta_convex.py] Extracted account data for user {user_id}: {account}")
                 
                 if not account or account is None:
@@ -178,7 +178,7 @@ async def get_instagram_account(user_id: str) -> Dict[str, Any]:
                     return {"success": False, "error": {"message": "No Instagram account found", "user_id": user_id}}
                 return {"success": True, "data": {"account": account}}
             else:
-                error_msg = convex_response.get("error", "Unknown error from Convex")
+                error_msg = convex_data.get("error", "Unknown error from Convex")
                 logger.error("Error from Convex: %s", error_msg)
                 return {"success": False, "error": {"message": error_msg, "user_id": user_id}}
         else:
@@ -1294,3 +1294,61 @@ async def patch_instagram_queue_post_fields(
         return {"success": False, "error": {"message": response.get("message", "Unknown error"), "user_id": user_id, "post_id": post_id}}
     except Exception as e:
         return {"success": False, "error": {"message": str(e), "user_id": user_id, "post_id": post_id}}
+
+async def get_instagram_account_pagination(
+    user_id: str,
+    instagram_account_id: str
+) -> Dict[str, Any]:
+    """
+    Get Instagram account pagination information from the instagramAccounts table.
+    This function retrieves the pagination state for infinite scroll functionality.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        
+    Returns:
+        Response containing pagination info with nextUrl, hasMorePosts, totalPostsFetched
+    """
+    if not CONVEX_HTTP_URL:
+        return {"success": False, "error": {"message": "CONVEX_HTTP_URL environment variable not set"}}
+
+    try:
+        logger.info(f"[get_instagram_account_pagination] Fetching pagination info for user {user_id}, account {instagram_account_id}")
+        
+        # Call the Convex query to get pagination info
+        response = await call_convex_api(
+            "api/instagram/pagination/get",
+            method="POST",
+            args={
+                "userId": user_id,
+                "instagramAccountId": instagram_account_id
+            }
+        )
+        
+        # DEBUG: Log exact response structure
+        logger.info(f"[get_instagram_account_pagination] Full response received: {response}")
+        
+        if response.get("success"):
+            convex_data = response.get("data", {})
+            logger.info(f"[get_instagram_account_pagination] Extracted convex_data: {convex_data}")
+            
+            # Handle double-wrapping: convex_data has { "success": true, "data": {...} }
+            actual_pagination = convex_data.get("data", {})
+            logger.info(f"[get_instagram_account_pagination] Extracted actual_pagination: {actual_pagination}")
+            
+            pagination_info = {
+                "nextUrl": actual_pagination.get("nextUrl"),
+                "hasMorePosts": actual_pagination.get("hasMorePosts", False),
+                "totalPostsFetched": actual_pagination.get("totalPostsFetched", 0)
+            }
+            logger.info(f"[get_instagram_account_pagination] Built pagination_info: {pagination_info}")
+            return {"success": True, "data": pagination_info}
+        else:
+            error_msg = response.get("message", "Unknown error from Convex")
+            logger.error(f"[get_instagram_account_pagination] Failed to fetch pagination info: {error_msg}")
+            return {"success": False, "error": {"message": error_msg, "user_id": user_id}}
+            
+    except Exception as e:
+        logger.error(f"[get_instagram_account_pagination] Exception while fetching pagination info for user {user_id}: {str(e)}")
+        return {"success": False, "error": {"message": str(e), "user_id": user_id}}
