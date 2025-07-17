@@ -24,7 +24,9 @@ from app.convex_toolkit.api.insta_convex import (
     get_instagram_story_insights,
     get_instagram_posts_by_user_id,
     patch_instagram_account_fields,
-    patch_instagram_post_fields
+    patch_instagram_post_fields,
+    get_instagram_queue_status,
+    get_instagram_account_pagination
 )
 import logging
 import asyncio
@@ -1384,88 +1386,71 @@ async def fetch_next_instagram_page(request: Request, background_tasks: Backgrou
                 moved_count = 0
                 moved_posts = []
         
-        # Step 2: Enqueue insights tasks ONLY for posts that were just moved
-        if moved_count > 0 and moved_posts:
-            # Get access token for enqueueing insights tasks
-            async with httpx.AsyncClient() as client:
-                response = await client.get(
-                    f"{CONVEX_HTTP_URL}/api/users/{user_id}/instagram/account"
-                )
-                if response.status_code == 200:
-                    account_data = response.json().get("data", {})
-                    # Handle both direct and nested token structures
-                    if "token" in account_data and "accessToken" in account_data["token"]:
-                        access_token = account_data["token"]["accessToken"]
-                    elif "account" in account_data and "token" in account_data["account"]:
-                        access_token = account_data["account"]["token"]["accessToken"]
-                    else:
-                        access_token = None
-                else:
-                    access_token = None
-            
-            if access_token:
-                # Enqueue insights tasks for SPECIFIC moved posts only
-                logger.info(f"[fetch_next_instagram_page] Enqueueing insights tasks for {len(moved_posts)} moved posts")
-                for moved_post in moved_posts:
-                    post_id = moved_post.get("postId") or moved_post.get("id")
-                    if post_id:
-                        background_tasks.add_task(
-                            enqueue_instagram_post_insights_task,
-                            user_id=user_id,
-                            instagram_account_id=instagram_account_id,
-                            post_id=post_id,
-                            access_token=access_token
-                        )
-                logger.info(f"[fetch_next_instagram_page] ✅ Enqueued insights tasks for {len(moved_posts)} specific moved posts")
+        # Step 2: Get access token for background tasks (simplified approach)
+        access_token = None
+        try:
+            tokens_response = await get_instagram_tokens(user_id)
+            if tokens_response.get("success"):
+                access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
+                logger.info(f"[fetch_next_instagram_page] ✅ Retrieved access token for background tasks")
             else:
-                logger.warning(f"[fetch_next_instagram_page] No access token found, skipping insights tasks for moved posts")
+                logger.warning(f"[fetch_next_instagram_page] Failed to get access token: {tokens_response.get('error')}")
+        except Exception as e:
+            logger.warning(f"[fetch_next_instagram_page] Exception getting access token: {str(e)}")
         
-        # Step 3: Check pagination and fetch next page into queue (background)
+        # Step 3: Enqueue insights tasks ONLY for posts that were just moved (if we have access token)
+        if moved_count > 0 and moved_posts and access_token:
+            logger.info(f"[fetch_next_instagram_page] Enqueueing insights tasks for {len(moved_posts)} moved posts")
+            for moved_post in moved_posts:
+                post_id = moved_post.get("postId") or moved_post.get("id")
+                if post_id:
+                    # Use the cloud task function specifically for posts moved from queue to main
+                    background_tasks.add_task(
+                        enqueue_instagram_post_insights_cloud_task,
+                        user_id=user_id,
+                        instagram_account_id=instagram_account_id,
+                        post_id=post_id,
+                        access_token=access_token
+                    )
+            logger.info(f"[fetch_next_instagram_page] ✅ Enqueued insights tasks for {len(moved_posts)} specific moved posts")
+        elif moved_count > 0 and not access_token:
+            logger.warning(f"[fetch_next_instagram_page] No access token available, skipping insights tasks for moved posts")
+        
+        # Step 4: Check pagination and fetch next page into queue (background)
         logger.info(f"[fetch_next_instagram_page] Checking pagination for next page...")
-        async with httpx.AsyncClient() as client:
-            pagination_response = await client.get(
-                f"{CONVEX_HTTP_URL}/api/instagram/pagination/{user_id}/{instagram_account_id}"
+        current_next_url = None
+        has_more = False
+        
+        try:
+            pagination_response = await get_instagram_account_pagination(
+                user_id=user_id,
+                instagram_account_id=instagram_account_id
             )
             
-            if pagination_response.status_code == 200:
-                pagination_data = pagination_response.json()
-                current_next_url = pagination_data.get("data", {}).get("nextUrl")
-                logger.info(f"[fetch_next_instagram_page] Current next_url: {current_next_url}")
+            if pagination_response.get("success"):
+                pagination_data = pagination_response.get("data", {})
+                current_next_url = pagination_data.get("nextUrl")
+                has_more = bool(current_next_url)
+                total_fetched = pagination_data.get("totalPostsFetched", 0)
+                logger.info(f"[fetch_next_instagram_page] Current next_url: {current_next_url}, has_more: {has_more}, total_fetched: {total_fetched}")
             else:
-                current_next_url = None
-                logger.warning(f"[fetch_next_instagram_page] Failed to get pagination info: {pagination_response.status_code}")
+                logger.warning(f"[fetch_next_instagram_page] Failed to get pagination info: {pagination_response.get('error')}")
+        except Exception as e:
+            logger.warning(f"[fetch_next_instagram_page] Exception getting pagination info: {str(e)}")
         
-        # Step 4: If there's a next_url, fetch new posts into queue (fire-and-forget)
-        if current_next_url:
-            # Get access token for background fetch
-            async with httpx.AsyncClient() as client:
-                response = await client.get(
-                    f"{CONVEX_HTTP_URL}/api/users/{user_id}/instagram/account"
-                )
-                if response.status_code == 200:
-                    account_data = response.json().get("data", {})
-                    # Handle both direct and nested token structures
-                    if "token" in account_data and "accessToken" in account_data["token"]:
-                        access_token = account_data["token"]["accessToken"]
-                    elif "account" in account_data and "token" in account_data["account"]:
-                        access_token = account_data["account"]["token"]["accessToken"]
-                    else:
-                        access_token = None
-                else:
-                    access_token = None
-            
-            if access_token:
-                # Fire-and-forget: fetch next page and store in queue
-                background_tasks.add_task(
-                    fetch_and_store_next_page_in_queue,
-                    user_id=user_id,
-                    instagram_account_id=instagram_account_id,
-                    access_token=access_token,
-                    next_url=current_next_url
-                )
-                logger.info(f"[fetch_next_instagram_page] ✅ Enqueued background task to fetch next page into queue")
-            else:
-                logger.warning(f"[fetch_next_instagram_page] No access token found, skipping background fetch")
+        # Step 5: If there's a next_url AND access token, fetch new posts into queue (fire-and-forget)
+        if current_next_url and access_token:
+            logger.info(f"[fetch_next_instagram_page] ✅ Enqueueing background task to fetch next page into queue")
+            # Fire-and-forget: fetch next page and store in queue
+            background_tasks.add_task(
+                fetch_and_store_next_page_in_queue,
+                user_id=user_id,
+                instagram_account_id=instagram_account_id,
+                access_token=access_token,
+                next_url=current_next_url
+            )
+        elif current_next_url and not access_token:
+            logger.warning(f"[fetch_next_instagram_page] Next URL available but no access token, skipping background fetch")
         else:
             logger.info(f"[fetch_next_instagram_page] No next_url available, no new posts to fetch")
         
@@ -1475,7 +1460,11 @@ async def fetch_next_instagram_page(request: Request, background_tasks: Backgrou
                 "success": True,
                 "message": "Posts moved to main table for display",
                 "posts_moved": moved_count,
-                "has_more": bool(current_next_url)
+                "has_more": has_more,
+                "background_tasks_enqueued": {
+                    "insights_tasks": len(moved_posts) if access_token else 0,
+                    "pagination_fetch": 1 if (current_next_url and access_token) else 0
+                }
             }
         )
         
@@ -1499,11 +1488,15 @@ async def fetch_and_store_next_page_in_queue(
     NO insights tasks are enqueued here - they'll be handled when posts are moved to main.
     """
     try:
-        logger.info(f"[background] Fetching next page into queue for user {user_id}")
+        logger.info(f"[background] Starting fetch_and_store_next_page_in_queue for user {user_id}")
+        logger.info(f"[background] Next URL: {next_url}")
+        
+        # Import required functions (inside function to avoid circular imports)
+        from app.instagram_toolkit.queue_posts_pagination import fetch_and_update_pagination
+        from app.convex_toolkit.api.insta_convex import store_unified_instagram_posts
         
         # Fetch next page using existing function
-        from app.instagram_toolkit.queue_posts_pagination import fetch_and_update_pagination
-        
+        logger.info(f"[background] Calling fetch_and_update_pagination...")
         pagination_result = await fetch_and_update_pagination(
             user_id=user_id,
             instagram_account_id=instagram_account_id,
@@ -1513,24 +1506,25 @@ async def fetch_and_store_next_page_in_queue(
         
         if pagination_result.get("success"):
             new_posts = pagination_result.get("posts", [])
-            logger.info(f"[background] Fetched {len(new_posts)} new posts")
+            logger.info(f"[background] ✅ Fetched {len(new_posts)} new posts")
             
             if new_posts:
                 # Store posts ONLY in queue - NO insights tasks yet
-                from app.convex_toolkit.api.insta_convex import store_unified_instagram_posts
-                
-            store_result = await store_unified_instagram_posts(
-                user_id=user_id,
-                instagram_account_id=instagram_account_id,
+                logger.info(f"[background] Storing {len(new_posts)} posts in queue...")
+                store_result = await store_unified_instagram_posts(
+                    user_id=user_id,
+                    instagram_account_id=instagram_account_id,
                     posts=new_posts,
                     use_queue=True,
                     move_to_main=False  # Keep in queue only
                 )
                 
-            if store_result.get("success"):
+                if store_result.get("success"):
                     logger.info(f"[background] ✅ Stored {len(new_posts)} posts in queue (NO insights tasks enqueued)")
-            else:   
+                else:   
                     logger.error(f"[background] Failed to store posts in queue: {store_result.get('error')}")
+            else:
+                logger.info(f"[background] No new posts to store")
         else:
             logger.warning(f"[background] Failed to fetch new posts: {pagination_result.get('error')}")
             
