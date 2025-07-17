@@ -38,33 +38,63 @@ async def store_gmail_profile(
     Returns:
         Dict[str, Any]: Response from Convex
     """
+    # 🔍 LOG FUNCTION ENTRY
+    logger.info(f"🔍 store_gmail_profile ENTRY:")
+    logger.info(f"🔍   user_id: {user_id}")
+    logger.info(f"🔍   email: {email}")
+    logger.info(f"🔍   messages_total: {messages_total} (type: {type(messages_total)})")
+    logger.info(f"🔍   threads_total: {threads_total} (type: {type(threads_total)})")
+    logger.info(f"🔍   labels_total: {labels_total} (type: {type(labels_total)})")
+    logger.info(f"🔍   history_id: {history_id} (type: {type(history_id)})")
+    
     if not CONVEX_HTTP_URL:
-        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+        error_msg = "CONVEX_HTTP_URL environment variable not set"
+        logger.error(f"🔍 ERROR: {error_msg}")
+        return format_api_response(False, error=error_msg)
     if not email:
-        return format_api_response(False, error="Email is required")
+        error_msg = "Email is required"
+        logger.error(f"🔍 ERROR: {error_msg}")
+        return format_api_response(False, error=error_msg)
+        
     path = f"/api/users/{user_id}/gmail/account"
-    profile_data = {}
-    if messages_total is not None:
-        profile_data["messagesTotal"] = messages_total
-    if threads_total is not None:
-        profile_data["threadsTotal"] = threads_total
-    if labels_total is not None:
-        profile_data["labelsTotal"] = labels_total
-    if history_id is not None:
-        profile_data["historyId"] = history_id
     args = {
         "email": email,
-        "profileData": profile_data
     }
+    # Add profile data fields directly to args (not nested under "profileData")
+    if messages_total is not None:
+        args["messagesTotal"] = messages_total
+    if threads_total is not None:
+        args["threadsTotal"] = threads_total
+    if labels_total is not None:
+        args["labelsTotal"] = labels_total
+    if history_id is not None:
+        args["historyId"] = history_id
+    
+    # 🔍 LOG WHAT WE'RE SENDING TO CONVEX
+    logger.info(f"🔍 SENDING TO CONVEX:")
+    logger.info(f"🔍   CONVEX_HTTP_URL: {CONVEX_HTTP_URL}")
+    logger.info(f"🔍   path: {path}")
+    logger.info(f"🔍   args: {json.dumps(args, default=str, indent=2)}")
+    
     try:
         response = await call_convex_api(path, method="POST", args=args)
+        
+        # 🔍 LOG THE RAW RESPONSE FROM CONVEX
+        logger.info(f"🔍 RAW CONVEX RESPONSE: {json.dumps(response, default=str, indent=2)}")
+        
         if not response or not isinstance(response, dict):
-            return format_api_response(False, error="No response or invalid response from Convex API")
+            error_msg = "No response or invalid response from Convex API"
+            logger.error(f"🔍 ERROR: {error_msg}")
+            return format_api_response(False, error=error_msg)
         if not response.get("success", True) and "error" not in response:
             response["error"] = "Unknown error from Convex API"
+        
+        # 🔍 LOG FINAL RESPONSE
+        logger.info(f"🔍 FINAL RESPONSE: {json.dumps(response, default=str, indent=2)}")
         return response
     except Exception as e:
         error_msg = f"Error storing Gmail profile data: {str(e)}"
+        logger.error(f"🔍 EXCEPTION: {error_msg}")
         return format_api_response(False, error=error_msg)
 
 async def store_all_gmail_data(

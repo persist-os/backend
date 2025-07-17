@@ -130,6 +130,15 @@ async def gmail_oauth_callback(
             # Get profile data including message counts
             profile = gmail_service.users().getProfile(userId='me').execute()
             
+            # 🔍 ADD DETAILED LOGGING TO SEE WHAT THE API RETURNS
+            logger.info(f"🔍 GMAIL API RESPONSE for user_id={user_id}:")
+            logger.info(f"🔍 Full profile keys: {list(profile.keys()) if isinstance(profile, dict) else 'Not a dict'}")
+            logger.info(f"🔍 Profile emailAddress: {profile.get('emailAddress', 'MISSING')}")
+            logger.info(f"🔍 Profile messagesTotal: {profile.get('messagesTotal', 'MISSING')} (type: {type(profile.get('messagesTotal'))})")
+            logger.info(f"🔍 Profile threadsTotal: {profile.get('threadsTotal', 'MISSING')} (type: {type(profile.get('threadsTotal'))})")
+            logger.info(f"🔍 Profile historyId: {profile.get('historyId', 'MISSING')} (type: {type(profile.get('historyId'))})")
+            logger.info(f"🔍 Full profile data: {json.dumps(profile, default=str, indent=2)}")
+            
             # Extract email address for collision check
             profile_email = profile.get('emailAddress')
             if not profile_email:
@@ -150,13 +159,29 @@ async def gmail_oauth_callback(
             
             # 6. Store profile data in Convex
             try:
+                # 🔍 LOG WHAT WE'RE PASSING TO store_gmail_profile
+                messages_total_param = profile.get('messagesTotal')
+                threads_total_param = profile.get('threadsTotal')
+                history_id_param = profile.get('historyId')
+                
+                logger.info(f"🔍 CALLING store_gmail_profile with:")
+                logger.info(f"🔍   user_id: {user_id}")
+                logger.info(f"🔍   email: {profile_email}")
+                logger.info(f"🔍   messages_total: {messages_total_param} (type: {type(messages_total_param)})")
+                logger.info(f"🔍   threads_total: {threads_total_param} (type: {type(threads_total_param)})")
+                logger.info(f"🔍   history_id: {history_id_param} (type: {type(history_id_param)})")
+                
                 profile_result = await store_gmail_profile(
                     user_id=user_id,
                     email=profile_email,  # Use profile_email instead of email from JWT
-                    messages_total=profile.get('messagesTotal'),
-                    threads_total=profile.get('threadsTotal'),
-                    history_id=profile.get('historyId')
+                    messages_total=messages_total_param,
+                    threads_total=threads_total_param,
+                    history_id=history_id_param
                 )
+                
+                # 🔍 LOG THE RESPONSE FROM store_gmail_profile
+                logger.info(f"🔍 store_gmail_profile RESPONSE: {json.dumps(profile_result, default=str, indent=2)}")
+                
                 if not profile_result.get('success', True):
                     logger.info("Failed to store Gmail profile data for user_id=%s. Error: %s", user_id, profile_result.get('error'))
                     return {"success": False, "error": f"Failed to store Gmail profile data: {profile_result.get('error')}"}
