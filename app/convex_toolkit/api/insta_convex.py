@@ -1352,3 +1352,55 @@ async def get_instagram_account_pagination(
     except Exception as e:
         logger.error(f"[get_instagram_account_pagination] Exception while fetching pagination info for user {user_id}: {str(e)}")
         return {"success": False, "error": {"message": str(e), "user_id": user_id}}
+
+async def get_existing_post_ids(
+    user_id: str,
+    instagram_account_id: str,
+    client: Optional[httpx.AsyncClient] = None
+) -> Dict[str, Any]:
+    """
+    Get a list of existing post IDs for the given user and Instagram account.
+    
+    Args:
+        user_id: Convex user ID
+        instagram_account_id: Instagram account ID
+        client: Optional httpx client
+        
+    Returns:
+        Dict with success status and list of existing post IDs
+    """
+    url = f"{CONVEX_HTTP_URL}/api/instagram/existing-post-ids"
+    payload = {
+        "userId": user_id,
+        "instagramAccountId": instagram_account_id
+    }
+    
+    should_close_client = client is None
+    if client is None:
+        client = httpx.AsyncClient(timeout=30.0)
+    
+    try:
+        response = await client.post(url, json=payload)
+        
+        if response.status_code == 200:
+            data = response.json()
+            return {
+                "success": True,
+                "data": data.get("data", [])
+            }
+        else:
+            error_msg = f"HTTP {response.status_code}: {response.text}"
+            logger.error(f"Error getting existing post IDs: {error_msg}")
+            return {
+                "success": False,
+                "error": error_msg
+            }
+    except Exception as e:
+        logger.error(f"Exception in get_existing_post_ids: {str(e)}")
+        return {
+            "success": False,
+            "error": str(e)
+        }
+    finally:
+        if should_close_client and client is not None:
+            await client.aclose()

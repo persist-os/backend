@@ -1,8 +1,8 @@
 """
-Instagram Refresh Function
+New Instagram Refresh Posts Function
 
-This module provides a focused approach to refreshing Instagram data
-without using the queue system. It updates existing posts and account data.
+This module provides a focused approach to refreshing Instagram posts
+by fetching new posts and adding insights/comments only for new content.
 """
 
 import asyncio
@@ -12,62 +12,44 @@ from datetime import datetime
 import time
 
 from .fetch_media_data import fetch_media_data
-from .fetch_user_data import fetch_user_data
-from .fetch_profile_insights import fetch_profile_insights
 from .fetch_post_insights import fetch_post_insights
 from .fetch_post_comments import fetch_post_comments
-from ..convex_toolkit.api.insta_convex import store_unified_instagram_posts, update_instagram_token
+from ..convex_toolkit.api.insta_convex import store_unified_instagram_posts
 
 logger = logging.getLogger(__name__)
 
-async def refresh_instagram(
+async def refresh_posts_new(
     user_id: str,
     access_token: str,
     instagram_account_id: str,
+    existing_post_ids: List[str],
     limit: int = 25
 ) -> Dict[str, Any]:
     """
-    Refresh Instagram data without using the queue system.
+    Refresh Instagram posts by fetching new posts only and adding insights/comments.
     
     This function:
-    1. Fetches fresh user profile data and insights
-    2. Fetches first page of media posts with insights and comments
-    3. Updates existing posts in the main table (no queue)
-    4. Updates the Instagram account entry with fresh data
+    1. Fetches media data from Instagram API
+    2. Identifies new posts that don't exist in the database
+    3. Fetches insights and comments for new posts only
+    4. Stores new posts directly to instagramPosts table
     
     Args:
         user_id: Convex user ID
         access_token: Instagram access token
         instagram_account_id: Instagram account ID
+        existing_post_ids: List of existing post IDs in the database
         limit: Maximum number of posts to fetch (default 25)
         
     Returns:
         Dict with success status and results
     """
     try:
-        logger.info(f"Starting Instagram refresh for user {user_id}")
+        logger.info(f"Starting new Instagram posts refresh for user {user_id}")
+        logger.info(f"Existing posts count: {len(existing_post_ids)}")
         
-        # Step 1: Fetch fresh user profile data and insights
-        logger.info("Fetching fresh user profile data...")
-        profile_data = await fetch_user_data(access_token)
-        
-        if "error" in profile_data:
-            logger.error(f"Error fetching user profile: {profile_data['error']}")
-            return {
-                "success": False,
-                "error": "Your Instagram profile is taking a moment to load. Thanks for your patience—great content is worth waiting for!"
-            }
-        
-        # Fetch profile insights
-        logger.info("Fetching fresh profile insights...")
-        profile_insights = await fetch_profile_insights(access_token)
-        
-        if "error" in profile_insights:
-            logger.warning(f"Could not fetch profile insights: {profile_insights.get('error')}")
-            profile_insights = None
-        
-        # Step 2: Fetch fresh media data (first page only)
-        logger.info("Fetching fresh media data...")
+        # Step 1: Fetch media data from Instagram API
+        logger.info("Fetching media data from Instagram API...")
         media_data = await fetch_media_data(access_token)
         
         if 'error' in media_data:
@@ -78,32 +60,54 @@ async def refresh_instagram(
             }
         
         posts_data = media_data.get("data", [])
-        # Apply limit if specified
-        if limit and len(posts_data) > limit:
-            posts_data = posts_data[:limit]
-        
-        logger.info(f"Fetched {len(posts_data)} posts for refresh")
+        logger.info(f"Fetched {len(posts_data)} posts from Instagram API")
         
         if not posts_data:
             return {
                 "success": True,
-                "message": "No Instagram posts found yet—but that just means you're ahead of the curve! Keep creating amazing content and we'll be here when you're ready to analyze it.",
-                "processed": 0
+                "message": "No Instagram posts found in your account.",
+                "new_posts": 0,
+                "total_fetched": 0
             }
         
-        # Step 3: Process posts with insights and comments (no queue)
-        logger.info(f"Processing {len(posts_data)} posts with insights and comments...")
+        # Step 2: Identify new posts that don't exist in the database
+        logger.info("Identifying new posts that don't exist in the database...")
+        new_posts = []
+        existing_post_ids_set = set(existing_post_ids)
+        
+        for post in posts_data:
+            post_id = post.get('id')
+            if post_id and post_id not in existing_post_ids_set:
+                new_posts.append(post)
+            else:
+                # Break out of the loop when we encounter the first existing post
+                # This assumes posts are ordered by recency (newest first)
+                logger.info(f"Found existing post {post_id}, stopping iteration")
+                break
+        
+        logger.info(f"Found {len(new_posts)} new posts to process")
+        
+        if not new_posts:
+            return {
+                "success": True,
+                "message": "No new posts found. Your content is up to date!",
+                "new_posts": 0,
+                "total_fetched": len(posts_data)
+            }
+        
+        # Step 3: Process new posts with insights and comments
+        logger.info(f"Processing {len(new_posts)} new posts with insights and comments...")
         
         # Create tasks for parallel execution
-        async def process_post(post):
+        async def process_new_post(post):
             try:
                 post_id = post.get('id', 'unknown')
-                logger.info(f"Processing post for refresh: {post_id}")
+                logger.info(f"Processing new post: {post_id}")
                 
                 # Create base post structure
                 unified_post = create_unified_post_structure(post)
                 
-                # Fetch insights and comments in parallel
+                # Fetch insights and comments in parallel for new posts
                 if post_id and post_id != 'unknown':
                     insights_task = fetch_post_insights(post_id, access_token)
                     comments_task = fetch_post_comments(post_id, access_token)
@@ -131,18 +135,18 @@ async def refresh_instagram(
                 return unified_post
                 
             except Exception as e:
-                logger.error(f"Error processing post {post.get('id', 'unknown')}: {str(e)}")
+                logger.error(f"Error processing new post {post.get('id', 'unknown')}: {str(e)}")
                 return None
         
-        # Process all posts in parallel (with some concurrency control)
+        # Process all new posts in parallel (with some concurrency control)
         semaphore = asyncio.Semaphore(10)  # Limit concurrent requests to avoid rate limiting
         
         async def process_post_with_semaphore(post):
             async with semaphore:
-                return await process_post(post)
+                return await process_new_post(post)
         
         # Execute all post processing in parallel
-        post_tasks = [process_post_with_semaphore(post) for post in posts_data]
+        post_tasks = [process_post_with_semaphore(post) for post in new_posts]
         post_results = await asyncio.gather(*post_tasks, return_exceptions=True)
         
         # Filter out None results and exceptions
@@ -153,8 +157,16 @@ async def refresh_instagram(
             elif result is not None:
                 unified_posts.append(result)
         
-        # Step 4: Store posts directly to main table (no queue)
-        logger.info(f"Storing {len(unified_posts)} posts directly to main table...")
+        # Step 4: Store new posts directly to main table
+        logger.info(f"Storing {len(unified_posts)} new posts directly to main table...")
+        
+        if not unified_posts:
+            return {
+                "success": True,
+                "message": "New posts were found but couldn't be processed.",
+                "new_posts": 0,
+                "total_fetched": len(posts_data)
+            }
         
         store_response = await store_unified_instagram_posts(
             user_id=user_id,
@@ -177,56 +189,18 @@ async def refresh_instagram(
         processed = len([r for r in results if r.get("status") in ["created", "updated"]])
         errors = len([r for r in results if r.get("status") == "error"])
         
-        logger.info(f"Successfully processed {processed} posts for refresh (errors: {errors})")
-        
-        # Step 5: Update Instagram account with fresh data
-        logger.info("Updating Instagram account with fresh data...")
-        
-        # Prepare token data for update
-        expires_at = int(time.time()) + (24 * 60 * 60)  # 24 hours from now
-        scope = ["user_profile", "user_media"]
-        
-        # Update the Instagram account with fresh data
-        try:
-            from ..convex_toolkit.api.insta_convex import store_instagram_profile_data
-            
-            # Prepare token data
-            token_data = {
-                "accessToken": access_token,
-                "expiryDate": expires_at,
-                "scope": " ".join(scope),
-                "lastRefreshed": int(time.time() * 1000)
-            }
-            
-            # Store profile data with token and insights
-            profile_update_result = await store_instagram_profile_data(
-                user_id=user_id,
-                instagram_id=instagram_account_id,
-                profile_data=profile_data,
-                username=profile_data.get("username"),
-                token_data=token_data,
-                profile_insights=profile_insights
-            )
-            
-            if profile_update_result.get("success"):
-                logger.info("Successfully updated Instagram account with fresh profile data")
-            else:
-                logger.warning(f"Failed to update Instagram account profile: {profile_update_result.get('error')}")
-        except Exception as e:
-            logger.warning(f"Error updating Instagram account profile: {str(e)}")
+        logger.info(f"Successfully processed {processed} new posts (errors: {errors})")
         
         return {
             "success": True,
-            "message": f"Successfully refreshed {processed} posts with insights and comments",
-            "processed": processed,
+            "message": f"Successfully refreshed {processed} new posts with insights and comments",
+            "new_posts": processed,
             "errors": errors,
-            "total_fetched": len(posts_data),
-            "profile_data": profile_data,
-            "profile_insights": profile_insights
+            "total_fetched": len(posts_data)
         }
         
     except Exception as e:
-        logger.error(f"Error in Instagram refresh: {str(e)}")
+        logger.error(f"Error in new Instagram posts refresh: {str(e)}")
         return {
             "success": False,
             "error": str(e)

@@ -26,7 +26,8 @@ from app.convex_toolkit.api.insta_convex import (
     patch_instagram_account_fields,
     patch_instagram_post_fields,
     get_instagram_queue_status,
-    get_instagram_account_pagination
+    get_instagram_account_pagination,
+    get_existing_post_ids
 )
 import logging
 import asyncio
@@ -1694,3 +1695,120 @@ async def refresh_instagram_demographics_route(
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error refreshing Instagram demographics: {str(e)}")
+
+@router.post("/refresh-posts-new")
+async def refresh_instagram_posts_new(payload: Dict[str, Any] = Body(...)):
+    """
+    Refresh Instagram posts using the new optimized logic.
+    
+    This endpoint:
+    1. Gets Instagram account data and access token using existing functions
+    2. Fetches existing post IDs using existing functions  
+    3. Calls the refresh_posts_new function to handle the refresh logic
+    
+    Args:
+        payload: Contains user_id and instagram_account_id
+        
+    Returns:
+        Success response with new posts data
+    """
+    from app.instagram_toolkit.refresh_posts_new import refresh_posts_new
+    from app.convex_toolkit.api.insta_convex import get_instagram_account, get_existing_post_ids
+    
+    try:
+        # Extract required fields from payload
+        user_id = payload.get("user_id")
+        instagram_account_id = payload.get("instagram_account_id")
+        
+        if not user_id or not instagram_account_id:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "success": False,
+                    "error": "Missing required fields: user_id, instagram_account_id"
+                }
+            )
+        
+        # Step 1: Get Instagram account data and access token using existing function
+        logger.info(f"Getting Instagram account data for user {user_id}")
+        account_response = await get_instagram_account(user_id)
+        
+        if not account_response.get("success"):
+            logger.error(f"Failed to get Instagram account: {account_response.get('error')}")
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "success": False,
+                    "error": "Instagram account not found. Please reconnect your Instagram account."
+                }
+            )
+        
+        account_data = account_response.get("data", {}).get("account", {})
+        access_token = account_data.get("token", {}).get("accessToken")
+        account_instagram_id = account_data.get("instagramAccountId")
+        
+        if not access_token:
+            logger.error(f"No access token found for user {user_id}")
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "success": False,
+                    "error": "Instagram access token not found. Please reconnect your Instagram account."
+                }
+            )
+        
+        # Verify account ID matches
+        if account_instagram_id != instagram_account_id:
+            logger.error(f"Account ID mismatch: expected {instagram_account_id}, got {account_instagram_id}")
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "success": False,
+                    "error": "Instagram account ID mismatch"
+                }
+            )
+        
+        # Step 2: Get existing post IDs using existing function
+        logger.info(f"Getting existing post IDs for user {user_id}, account {instagram_account_id}")
+        existing_posts_response = await get_existing_post_ids(user_id, instagram_account_id)
+        
+        if not existing_posts_response.get("success"):
+            logger.warning(f"Failed to get existing post IDs: {existing_posts_response.get('error')}")
+            existing_post_ids = []  # Continue with empty list if this fails
+        else:
+            existing_post_ids = existing_posts_response.get("data", [])
+        
+        logger.info(f"Found {len(existing_post_ids)} existing posts")
+        
+        # Step 3: Call the refresh_posts_new function with all required data
+        logger.info(f"Starting refresh process for user {user_id}")
+        result = await refresh_posts_new(
+            user_id=user_id,
+            access_token=access_token,
+            instagram_account_id=instagram_account_id,
+            existing_post_ids=existing_post_ids,
+            limit=25
+        )
+        
+        if result.get("success"):
+            logger.info(f"Refresh completed successfully: {result.get('new_posts', 0)} new posts")
+            return JSONResponse(
+                status_code=200,
+                content=result
+            )
+        else:
+            logger.error(f"Refresh failed: {result.get('error')}")
+            return JSONResponse(
+                status_code=500,
+                content=result
+            )
+    
+    except Exception as e:
+        logger.error(f"Error in refresh_instagram_posts_new: {str(e)}")
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "error": "Internal server error. Please try again later."
+            }
+        )
