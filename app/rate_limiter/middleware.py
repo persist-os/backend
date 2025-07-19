@@ -45,6 +45,13 @@ REDIS_SHORT_TIMEOUT = 2.0  # Short timeout for Redis operations
 METERED_ROUTE_PREFIXES = [
     "/api/v1/chat",                        # AI chat endpoint
     "/api/v1/instagram/analyze",           # Instagram analysis (AI)
+    "/api/v1/instagram/analytics",         # Instagram user analytics (AI)
+    "/api/v1/instagram/account-insights",  # Instagram account insights (AI)
+    "/api/v1/instagram/refresh",           # Refresh individual Instagram post
+    "/api/v1/instagram/refresh-posts",     # Refresh Instagram posts data
+    "/api/v1/instagram/refresh-tracker",   # Refresh Instagram tracker analysis
+    "/api/v1/instagram/refresh-posts-new", # New optimized Instagram posts refresh
+    "/api/v1/instagram/refresh-demographics", # Refresh Instagram demographics
     "/api/v1/youtube/analyze",             # YouTube analysis (AI)
     "/api/v1/youtube/refresh",             # YouTube refresh (AI, metered)
     "/api/v1/gmail/account-insights",      # Gmail account insights (AI)
