@@ -1591,7 +1591,7 @@ async def patch_post_insights_task(payload: PatchPostInsightsPayload):
         
         # Add comments if available
         if comments_data and isinstance(comments_data, dict) and "error" not in comments_data:
-            patch_fields["comments"] = comments_data.get("comments", [])
+            patch_fields["comments"] = comments_data.get("data", [])
         
         if patch_fields:
             patch_result = await patch_instagram_post_fields(
@@ -1634,7 +1634,7 @@ async def patch_post_insights_queue_task(payload: PatchPostInsightsQueuePayload)
         
         # Add comments if available
         if comments_data and isinstance(comments_data, dict) and "error" not in comments_data:
-            patch_fields["comments"] = comments_data.get("comments", [])
+            patch_fields["comments"] = comments_data.get("data", [])
         
         if patch_fields:
             # Try queue table first
