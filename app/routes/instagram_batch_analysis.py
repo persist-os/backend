@@ -40,6 +40,9 @@ class BatchAnalysisRequest(BaseModel):
     include_stories: Optional[bool] = Field(True, description="Whether to include stories in the analysis.")
     include_comments: Optional[bool] = Field(True, description="Whether to include comments in the analysis.")
     force_refresh: Optional[bool] = Field(False, description="Force refresh all post analyses.")
+    # New fields for manual selection
+    selection_mode: Optional[str] = Field("auto", description="Selection mode: 'auto' or 'manual'")
+    selected_post_ids: Optional[List[str]] = Field([], description="List of post IDs for manual selection")
 
 class BatchAnalysisTaskPayload(BaseModel):
     user_id: str = Field(..., description="The ID of the user requesting the analysis.")
@@ -87,25 +90,46 @@ async def run_instagram_batch_analysis(request: BatchAnalysisRequest, update_cal
         
         logger.info(f"Found {len(posts_data)} total posts in database")
         
-        # HARD LIMIT: Enforce maximum of 20 posts
-        requested_max = request.max_posts or 5
-        # Ensure we have valid integer values for slicing and enforce hard limit
-        if not isinstance(requested_max, int) or requested_max < 1:
-            requested_max = 5
+        # Determine which posts to process based on selection mode
+        selection_mode = request.selection_mode or "auto"
         
-        # HARD LIMIT: Never allow more than 20 posts
-        requested_max = min(requested_max, 20)
-        
-        actual_max_posts = min(requested_max, len(posts_data))
-        
-        # Safe slicing with explicit conversion to list if needed
-        try:
-            posts_to_process = list(posts_data[:actual_max_posts])
-        except (TypeError, ValueError) as e:
-            logger.error(f"Failed to slice posts_data: {str(e)}")
-            return {"status": "error", "error": "Your Instagram posts are being a bit shy today! No worries—we'll get them sorted out and ready for analysis! 🎨"}
-        
-        logger.info(f"Processing {len(posts_to_process)} posts (requested max: {requested_max}, available: {len(posts_data)})")
+        if selection_mode == "manual":
+            # Manual selection mode - filter posts by selected IDs
+            selected_ids = request.selected_post_ids or []
+            if not selected_ids:
+                return {"status": "error", "error": "Please select at least one post for manual analysis! 🎯"}
+            
+            # Filter posts to only include selected ones
+            posts_to_process = []
+            for post in posts_data:
+                if isinstance(post, dict) and post.get('postId') in selected_ids:
+                    posts_to_process.append(post)
+            
+            if not posts_to_process:
+                return {"status": "error", "error": "None of the selected posts were found in your Instagram data. Please try refreshing your posts and selecting again! 🔄"}
+            
+            logger.info(f"Manual selection: Processing {len(posts_to_process)} posts from {len(selected_ids)} selected IDs")
+        else:
+            # Auto selection mode - use existing logic
+            # HARD LIMIT: Enforce maximum of 20 posts
+            requested_max = request.max_posts or 5
+            # Ensure we have valid integer values for slicing and enforce hard limit
+            if not isinstance(requested_max, int) or requested_max < 1:
+                requested_max = 5
+            
+            # HARD LIMIT: Never allow more than 20 posts
+            requested_max = min(requested_max, 20)
+            
+            actual_max_posts = min(requested_max, len(posts_data))
+            
+            # Safe slicing with explicit conversion to list if needed
+            try:
+                posts_to_process = list(posts_data[:actual_max_posts])
+            except (TypeError, ValueError) as e:
+                logger.error(f"Failed to slice posts_data: {str(e)}")
+                return {"status": "error", "error": "Your Instagram posts are being a bit shy today! No worries—we'll get them sorted out and ready for analysis! 🎨"}
+            
+            logger.info(f"Auto selection: Processing {len(posts_to_process)} posts (requested max: {requested_max}, available: {len(posts_data)})")
         
         # Step 2: Ensure all posts have analysis
         analyses_list = []
@@ -325,7 +349,9 @@ async def batch_analyze_instagram_posts(request: BatchAnalysisRequest, request_o
             "max_posts": max_posts,
             "include_stories": request.include_stories,
             "include_comments": request.include_comments,
-            "force_refresh": request.force_refresh
+            "force_refresh": request.force_refresh,
+            "selection_mode": request.selection_mode or "auto",
+            "selected_post_ids": request.selected_post_ids or []
         }
         
         enqueue_result = enqueue_batch_analysis_task(
@@ -405,7 +431,9 @@ async def instagram_batch_analyze_task(payload: BatchAnalysisTaskPayload):
             max_posts=analysis_params.get("max_posts", 5),  # Fallback to 5 (matching new default)
             include_stories=analysis_params.get("include_stories", True),
             include_comments=analysis_params.get("include_comments", True),
-            force_refresh=analysis_params.get("force_refresh", False)
+            force_refresh=analysis_params.get("force_refresh", False),
+            selection_mode=analysis_params.get("selection_mode", "auto"),
+            selected_post_ids=analysis_params.get("selected_post_ids", [])
         )
         
         # Create progress update callback

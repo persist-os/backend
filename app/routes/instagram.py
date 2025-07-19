@@ -110,6 +110,9 @@ class AccountInsightsRequest(BaseModel):
     include_stories: Optional[bool] = Field(True, description="Whether to include stories in the analysis.")
     include_comments: Optional[bool] = Field(True, description="Whether to include comments in the analysis.")
     force_refresh: Optional[bool] = Field(False, description="Force refresh all post analyses, even if they exist.")
+    # New fields for manual selection
+    selection_mode: Optional[str] = Field("auto", description="Selection mode: 'auto' or 'manual'")
+    selected_post_ids: Optional[List[str]] = Field([], description="List of post IDs for manual selection")
 
 class AnalyticsRequest(BaseModel):
     """Request model for Instagram analytics"""
@@ -954,7 +957,9 @@ async def get_account_insights(
             max_posts=request.max_posts,
             include_stories=request.include_stories,
             include_comments=request.include_comments,
-            force_refresh=request.force_refresh
+            force_refresh=request.force_refresh,
+            selection_mode=request.selection_mode,
+            selected_post_ids=request.selected_post_ids
         )
         
         # Use the existing batch analysis logic
