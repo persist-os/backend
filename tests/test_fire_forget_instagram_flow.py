@@ -273,7 +273,7 @@ async def simulate_fire_forget_instagram_flow():
                     
                     # Add comments if available
                     if comments_data and isinstance(comments_data, dict) and "error" not in comments_data:
-                        comments_list = comments_data.get("comments", [])
+                        comments_list = comments_data.get("data", [])
                         patch_fields["comments"] = comments_list
                         logger.info(f"   ✅ Comments available: {len(comments_list)} comments")
                     else:
