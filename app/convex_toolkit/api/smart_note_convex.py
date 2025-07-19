@@ -2,6 +2,10 @@ import time
 from typing import Dict, Any, Optional, List
 from .base import call_convex_api, format_api_response
 import os
+import logging
+
+# Add logger
+logger = logging.getLogger(__name__)
 
 CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
 
@@ -297,21 +301,31 @@ async def update_note(note_id: Optional[str], updates: Dict[str, Any], user_id: 
         request_body = {"userId": user_id, **updates}
         try:
             response = await call_convex_api("api/notes", method="POST", args=request_body)
+            logger.debug(f"[update_note CREATE] Raw response from call_convex_api: {response}")
+            
+            # Fix: Extract the actual Convex response from the wrapped format
+            convex_response = response.get("data", {}) if response.get("success") else {}
+            logger.debug(f"[update_note CREATE] Extracted convex_response: {convex_response}")
+            
             # Expect response: { success, note: { _id: ... } }
-            if response.get("success") and response.get("note"):
-                note_id = response["note"].get("_id")
+            if response.get("success") and convex_response.get("note"):
+                note_id = convex_response["note"].get("_id")
+                logger.info(f"[update_note CREATE] Successfully created note with ID: {note_id}")
                 if note_id:
                     # Return the noteId in the expected format
                     return {
                         "success": True,
                         "noteId": note_id,
-                        "note": response["note"]
+                        "note": convex_response["note"]
                     }
                 else:
+                    logger.error("[update_note CREATE] Note created but no ID returned")
                     return format_api_response(False, error="Note created but no ID returned")
             else:
-                # If not successful, return the error from Convex
-                return format_api_response(False, error=response.get("error", "Failed to create note"))
+                # If not successful, return the error from the wrapper or Convex
+                error_msg = response.get("message") or convex_response.get("error") or "Failed to create note"
+                logger.error(f"[update_note CREATE] Failed to create note: {error_msg}")
+                return format_api_response(False, error=error_msg)
         except Exception as e:
             return format_api_response(False, error=f"Error creating note: {str(e)}")
 
@@ -323,14 +337,24 @@ async def update_note(note_id: Optional[str], updates: Dict[str, Any], user_id: 
     }
     try:
         response = await call_convex_api(path, method="PATCH", args=request_body)
+        logger.debug(f"[update_note UPDATE] Raw response from call_convex_api: {response}")
+        
+        # Fix: Extract the actual Convex response from the wrapped format
+        convex_response = response.get("data", {}) if response.get("success") else {}
+        logger.debug(f"[update_note UPDATE] Extracted convex_response: {convex_response}")
+        
         if response.get("success"):
+            logger.info(f"[update_note UPDATE] Successfully updated note with ID: {note_id}")
             # Return the noteId in the expected format
             return {
                 "success": True,
                 "noteId": note_id,
-                "note": response.get("note")
+                "note": convex_response.get("note")
             }
         else:
-            return format_api_response(False, error=response.get("error", "Failed to update note"))
+            # If not successful, return the error from the wrapper or Convex
+            error_msg = response.get("message") or convex_response.get("error") or "Failed to update note"
+            logger.error(f"[update_note UPDATE] Failed to update note: {error_msg}")
+            return format_api_response(False, error=error_msg)
     except Exception as e:
         return format_api_response(False, error=f"Error updating note: {str(e)}") 
