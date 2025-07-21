@@ -19,14 +19,14 @@ logger = logging.getLogger(__name__)
 
 async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
     """
-    Analyze an Instagram post using the provided post ID and user ID.
+    Enhanced analysis of an Instagram post using comprehensive data.
     
     Args:
         post_id: The ID of the Instagram post to analyze
         user_id: The user ID to fetch the post for
         
     Returns:
-        Dictionary containing the analysis results
+        Dictionary containing the comprehensive analysis results
     """
     try:
         # Fetch post data from Convex
@@ -53,7 +53,7 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
         logger.debug(f"[ANALYZE_POST] post_data for post ID {post_id}: {json.dumps(post_data, indent=2)[:1000]}")
         logger.debug(f"[ANALYZE_POST] media_type for post ID {post_id}: {media_type}")
         
-        # Run the analysis through the instagram_post_agent
+        # Run the enhanced analysis through the instagram_post_agent
         from app.agents.instagram.instagram_post import analyze_instagram_post
         
         # Fetch persona data for personalized analysis
@@ -68,9 +68,15 @@ async def analyze_post(post_id: str, user_id: str) -> Dict[str, Any]:
         except Exception as e:
             logger.warning(f"Failed to fetch persona data: {str(e)}")
         
-        analysis = await analyze_instagram_post(post_data=post_data, media_type=media_type, persona_data=persona_data)
+        # Run enhanced analysis with user_id for Instagram account data
+        analysis = await analyze_instagram_post(
+            post_data=post_data, 
+            media_type=media_type, 
+            persona_data=persona_data,
+            user_id=user_id  # Pass user_id to fetch Instagram account data
+        )
         
-        # Return the analysis results
+        # Return the comprehensive analysis results
         return {
             "success": True,
             "post_id": post_id,
