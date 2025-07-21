@@ -7,16 +7,15 @@ to process messages and maintain conversation state.
 Side effects:
     - Interacts with Convex and Gemini APIs.
 """
-import json
 import logging
 import time
-from typing import Optional, Dict, Any, List, Union
+from typing import Optional, Dict, Any
 
 from .memory_manager import MemoryManager
-from .user_info_fetcher import get_user_info, format_user_info
+from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona, format_user_info
 from .agent_factory import create_agent
 from .suggestion_manager import SuggestionManager
-from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_conversation_by_id
+from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +83,7 @@ class ChatOrchestrator:
                 # Fetch user info for first messages if not already provided and search is enabled
                 if user_info is None and use_vector_search:
                     try:
-                        user_info = await get_user_info(user_id)
+                        user_info = await get_user_info_and_persona(user_id)
                     except Exception as e:
                         user_info = None
                 elif not use_vector_search:

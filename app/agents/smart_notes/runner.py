@@ -4,8 +4,6 @@ Smart Note Agent orchestration and pipeline logic.
 Coordinates the full analysis workflow, including data fetching, agent execution, response parsing, 
 and result storage for Smart Note analysis using the 7-agent architecture.
 """
-import time
-import json
 import traceback
 import logging
 from typing import Dict, Any, Optional
@@ -13,7 +11,6 @@ from agno.team import Team
 from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.agents.gemini_flash_utils import get_gemini_flash_client
-from app.agents.chat_engine.user_info_fetcher import get_user_info
 from app.agents.smart_notes.agent import (
     audience_platform_agent,
     pillar_intent_agent,

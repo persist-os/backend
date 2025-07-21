@@ -4,16 +4,14 @@ Handles welcome emails, persona completion emails, and other email campaigns.
 Uses AI to generate personalized email content based on user personas.
 """
 
-import os
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
 from datetime import datetime
-import asyncio
 
 from app.utility.email_sender import send_email
 from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
 from app.agents.email_campaigns.email_agent import email_campaign_agent
-from app.agents.chat_engine.user_info_fetcher import get_user_info
+from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona
 import httpx
 
 logger = logging.getLogger(__name__)
@@ -137,7 +135,7 @@ class EmailCampaignSender:
             # Fetch full user info with persona if persona_data not provided
             if not persona_data:
                 self.logger.info(f"[PERSONA_EMAIL] Fetching persona data for user {user_id}")
-                user_info = await get_user_info(user_id)
+                user_info = await get_user_info_and_persona(user_id)
                 if user_info and user_info.get('persona'):
                     persona_data = user_info['persona']
                     # Handle different persona formats
