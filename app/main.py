@@ -40,8 +40,8 @@ async def get_api_key_or_token(request: Request):
         return {"user_id": request.state.user_id, "from_middleware": True}
     
     # For public paths (already verified by middleware)
-    from app.rate_limiter.middleware import RateLimitMiddleware
-    if RateLimitMiddleware._is_public_path(RateLimitMiddleware, request.url.path):
+    from app.rate_limiter.middleware import _is_public_path
+    if _is_public_path(request.url.path, request.method):
         logger.debug(f"🟢 Public path access: {request.url.path}")
         return {"public": True}
     
@@ -216,5 +216,6 @@ app.include_router(content_hub.router, prefix="/api/v1")
 # Test endpoints
 app.include_router(email_test.router, prefix="/api/v1", tags=["Test"])
 
-# Email campaigns background tasks
+# --- Email Campaigns ---
 app.include_router(email_campaigns.background_router)  # No prefix for background tasks
+app.include_router(email_campaigns.testing_router, prefix="/api/v1", tags=["Email Testing"])  # Test endpoints with prefix
