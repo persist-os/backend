@@ -27,14 +27,21 @@ _redis_client: Optional[redis.Redis] = None
 _connection_attempts = 0
 _max_retry_delay = 30  # Maximum backoff in seconds
 _connection_error = False  # Flag to track persistent connection issues
+_skip_redis = False  # Flag to skip Redis operations entirely
 
 async def get_redis_client() -> Optional[redis.Redis]:
     """Get or create Redis client with connection pooling for Google Cloud Redis."""
-    global _redis_client, _connection_attempts, _connection_error
+    global _redis_client, _connection_attempts, _connection_error, _skip_redis
+    
+    # **OPTIMIZATION 1: Fast fail if Redis operations should be skipped**
+    if _skip_redis:
+        logger.debug("Redis operations are disabled. Skipping connection.")
+        return None
     
     # Check if Redis is disabled in configuration
     if not REDIS_ENABLED:
         logger.info("Redis is disabled via configuration. Skipping connection.")
+        _skip_redis = True
         return None
     
     # If we've had persistent connection issues, fail fast but only in development
@@ -42,12 +49,13 @@ async def get_redis_client() -> Optional[redis.Redis]:
     from app.config import IS_CLOUD_RUN
     if _connection_error and _connection_attempts > (10 if IS_CLOUD_RUN else 5):
         logger.warning("Skipping Redis connection attempt due to persistent connection issues")
+        _skip_redis = True  # Stop trying Redis for this session
         return None
     
     if _redis_client is not None:
-        # Check if connection is still healthy with a lightweight operation
+        # **OPTIMIZATION 2: Reduce health check frequency - only check every 10th attempt**
         try:
-            if _connection_attempts > 0:  # Only test occasionally to avoid overhead
+            if _connection_attempts > 0 and _connection_attempts % 10 == 0:  # Check less frequently
                 is_connected = await _check_redis_health(_redis_client)
                 if is_connected:
                     return _redis_client
@@ -64,6 +72,7 @@ async def get_redis_client() -> Optional[redis.Redis]:
     if not REDIS_HOST:
         logger.info("Redis host not configured. Skipping connection attempt.")
         _connection_error = True
+        _skip_redis = True
         return None
     
     # Convert port to integer
@@ -75,17 +84,20 @@ async def get_redis_client() -> Optional[redis.Redis]:
     logger.info(f"Attempting to connect to Google Cloud Redis at {REDIS_HOST}:{redis_port} via VPC (Attempt: {_connection_attempts + 1})")
     
     try:
+        # **OPTIMIZATION 3: Use shorter connection timeout for faster failure detection**
+        connection_timeout = min(effective_timeout, 3.0)  # Cap connection timeout at 3 seconds
+        
         # Create Redis client with optimized configuration for Google Cloud Run
         # Use TCP keepalive for better connection stability in Cloud Run
         connection_pool = redis.ConnectionPool(
             host=REDIS_HOST,
             port=redis_port,
             socket_timeout=effective_timeout,
-            socket_connect_timeout=effective_timeout,
+            socket_connect_timeout=connection_timeout,
             socket_keepalive=True,
             retry_on_timeout=True,
             max_connections=REDIS_MAX_CONNECTIONS,
-            health_check_interval=30
+            health_check_interval=60  # Increased from 30 to reduce health check frequency
         )
         
         # Create Redis client with simpler configuration that works across Redis versions
@@ -97,8 +109,8 @@ async def get_redis_client() -> Optional[redis.Redis]:
         
         # Test the connection with timeout
         try:
-            # Use slightly longer timeout for ping in Cloud Run
-            ping_timeout = effective_timeout * 1.5
+            # Use shorter timeout for ping to fail fast
+            ping_timeout = min(effective_timeout * 1.5, 4.0)  # Cap ping timeout at 4 seconds
             await asyncio.wait_for(_redis_client.ping(), timeout=ping_timeout)
             _connection_attempts = 0  # Reset attempts on success
             _connection_error = False  # Reset error flag
@@ -113,11 +125,20 @@ async def get_redis_client() -> Optional[redis.Redis]:
     except Exception as e:
         _connection_attempts += 1
         _connection_error = True
-        backoff = min(_max_retry_delay, 2 ** _connection_attempts)  # Exponential backoff
-        logger.error(f"❌ Failed to connect to Google Cloud Redis (attempt {_connection_attempts}): {str(e)}", exc_info=True)
-        logger.info(f"Retrying connection in {backoff} seconds...")
+        
+        # **OPTIMIZATION 4: Implement progressive backoff with longer delays**
+        backoff = min(_max_retry_delay, 3 ** _connection_attempts)  # Use 3^n instead of 2^n for longer delays
+        logger.error(f"❌ Failed to connect to Google Cloud Redis (attempt {_connection_attempts}): {str(e)}")
+        
+        # Stop trying Redis after a certain number of failures to avoid wasting resources
+        if _connection_attempts >= (8 if IS_CLOUD_RUN else 4):
+            logger.error(f"Giving up on Redis after {_connection_attempts} attempts. Disabling Redis for this session.")
+            _skip_redis = True
+        else:
+            logger.info(f"Retrying connection in {backoff} seconds...")
+            await asyncio.sleep(backoff)
+            
         await _cleanup_client()
-        await asyncio.sleep(backoff)
         return None
 
 async def _check_redis_health(client: redis.Redis) -> bool:
@@ -130,8 +151,8 @@ async def _check_redis_health(client: redis.Redis) -> bool:
         bool: True if client is healthy, False otherwise
     """
     try:
-        # Use a short timeout to avoid blocking if Redis is unresponsive
-        result = await asyncio.wait_for(client.ping(), timeout=1.0)
+        # **OPTIMIZATION 5: Use shorter timeout for health checks to avoid blocking**
+        result = await asyncio.wait_for(client.ping(), timeout=0.5)  # Reduced from 1.0 to 0.5
         return result
     except (redis.RedisError, ConnectionError, TimeoutError, asyncio.TimeoutError) as e:
         logger.warning(f"Redis health check failed: {str(e)}")
@@ -153,7 +174,7 @@ async def _cleanup_client():
 
 async def close_redis_client():
     """Close the Redis client connection pool."""
-    global _redis_client, _connection_error
+    global _redis_client, _connection_error, _skip_redis
     if _redis_client:
         logger.info("Attempting to close Redis connection pool...")
         try:
@@ -164,6 +185,7 @@ async def close_redis_client():
         finally:
             _redis_client = None
             _connection_error = False
+            _skip_redis = False  # Reset skip flag for potential future use
 
 async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]], client: Optional[redis.Redis] = None, max_retries: int = None) -> Any:
     """Execute a Redis operation with retry logic.
@@ -176,9 +198,14 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
     Returns:
         The result of the operation or None if all retries fail
     """
-    # Use configured retry limit if not provided
+    # **OPTIMIZATION 6: Fast fail if Redis is disabled**
+    if _skip_redis:
+        logger.debug("Redis operations are disabled. Skipping operation.")
+        return None
+    
+    # Use configured retry limit if not provided, but reduce it for faster failure
     if max_retries is None:
-        max_retries = REDIS_RETRY_LIMIT
+        max_retries = min(REDIS_RETRY_LIMIT, 2)  # Reduce default retries from 3 to 2
         
     # Use provided client or get a new one
     redis_client = client or await get_redis_client()
@@ -191,16 +218,23 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
 
     for attempt in range(max_retries):
         try:
-            result = await operation(redis_client)
+            # **OPTIMIZATION 7: Add timeout to Redis operations to prevent hanging**
+            result = await asyncio.wait_for(operation(redis_client), timeout=5.0)
             logger.debug(f"Redis operation '{operation_name}' succeeded on attempt {attempt + 1}.")
             return result
-        except (redis.ConnectionError, redis.TimeoutError, asyncio.TimeoutError) as e:
+        except asyncio.TimeoutError:
+            logger.warning(f"Redis operation '{operation_name}' timed out on attempt {attempt + 1}")
+            if attempt == max_retries - 1:
+                logger.error(f"Redis operation '{operation_name}' failed permanently after {max_retries} attempts due to timeout")
+                return None
+        except (redis.ConnectionError, redis.TimeoutError) as e:
             logger.warning(f"Redis operation '{operation_name}' failed on attempt {attempt + 1} due to {type(e).__name__}: {str(e)}")
             if attempt == max_retries - 1:
                 logger.error(f"Redis operation '{operation_name}' failed permanently after {max_retries} attempts: {str(e)}")
                 return None
             
-            retry_delay = random.uniform(0.5, 1.5) * (2 ** attempt) # Exponential backoff with jitter
+            # Use shorter retry delay for faster recovery
+            retry_delay = random.uniform(0.1, 0.5) * (1.5 ** attempt) # Reduced delay and factor
             logger.info(f"Retrying Redis operation '{operation_name}' in {retry_delay:.2f} seconds...")
             await asyncio.sleep(retry_delay)
 
@@ -229,6 +263,11 @@ async def store_api_key(api_key: str, api_key_data: dict, expiry_seconds: int = 
     Returns:
         bool: True if successfully stored, False otherwise
     """
+    # **OPTIMIZATION 8: Fast fail if Redis is disabled**
+    if _skip_redis:
+        logger.debug("Redis operations are disabled. Skipping API key storage.")
+        return False
+        
     key_prefix = api_key[:8] # For logging sensitive data safely
     logger.debug(f"Attempting to store API key data in Redis (key prefix: {key_prefix}, expiry: {expiry_seconds}s)")
 
@@ -259,6 +298,11 @@ async def get_api_key_data(api_key: str) -> Dict[str, Any]:
     Returns:
         dict: API key metadata or empty dict if not found
     """
+    # **OPTIMIZATION 9: Fast fail if Redis is disabled**
+    if _skip_redis:
+        logger.debug("Redis operations are disabled. Skipping API key retrieval.")
+        return {}
+        
     key_prefix = api_key[:8] # For logging sensitive data safely
     logger.debug(f"Attempting to retrieve API key data from Redis (key prefix: {key_prefix})")
 
