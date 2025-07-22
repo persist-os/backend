@@ -128,22 +128,38 @@ async def move_posts_from_queue_to_main(user_id: str, instagram_account_id: str)
         return moved_post_ids
 
 async def fetch_post_insights_and_comments(user_id: str, access_token: str, post_id: str) -> Dict[str, Any]:
-    """Fetch insights and comments for a single post (Step 2 of infinite scroll)"""
+    """Fetch insights and comments for a single post using optimized batch processing (Step 2 of infinite scroll)"""
     try:
-        from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
-        from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+        from app.instagram_toolkit.batch_fetch import fetch_posts_insights_comments_batch
         
-        # Fetch insights
-        insights_data = await fetch_post_insights(post_id, access_token)
+        # Use optimized batch processing (even for single post for consistency and performance)
+        batch_result = await fetch_posts_insights_comments_batch(
+            post_ids=[post_id],
+            access_token=access_token,
+            max_concurrent_insights=3,  # Lower concurrency for single post
+            max_concurrent_comments=3,
+            include_insights=True,
+            include_comments=True,
+            media_types=None  # Let it determine optimal metrics
+        )
         
-        # Fetch comments
-        comments_data = await fetch_post_comments(post_id, access_token)
+        # Extract results from batch
+        insights_data = batch_result.insights.get(post_id, {})
+        comments_data = {"data": batch_result.comments.get(post_id, [])}
+        
+        # Log performance improvement
+        timing = batch_result.timing
+        logger.info(f"Optimized fetch completed in {timing.get('total_time', 0):.2f}s for post {post_id}")
         
         return {
             "status": "success",
             "postId": post_id,
             "insights": insights_data,
-            "comments": comments_data
+            "comments": comments_data,
+            "performance": {
+                "batch_processing_time": timing.get('total_time', 0),
+                "api_calls_made": timing.get('api_calls_made', 0)
+            }
         }
         
     except Exception as e:
