@@ -1,3 +1,5 @@
+RUN this_command_does_not_exist
+RUN exit 1
 # Use Python 3.11 slim image
 FROM python:3.11-slim
 
