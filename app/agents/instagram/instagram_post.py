@@ -10,8 +10,6 @@ from typing import Dict, Any, Optional
 from app.models.instagram_models import MediaDataAnalysis, ContentPerformance, AudienceInsight, PersonaAlignment, ActionableInsight, ContentStrategy
 from .utils.agent_utils import create_instagram_agent, clean_response_data, extract_json_from_response, get_agent_response_content
 from app.convex_toolkit.api.insta_convex import get_instagram_account
-from app.agents.chat_engine.user_info_fetcher import get_user_info
-
 
 # Create and configure the Instagram post analysis agent
 instagram_post_agent = create_instagram_agent(

@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 convex_toolkit = ConvexToolkit()
 
 
-async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
+async def get_user_info_and_persona(user_id: str) -> Optional[Dict[str, Any]]:
     """
     Fetches user and persona information from Convex API.
 

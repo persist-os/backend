@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from typing import Dict, Any, Optional
 from pydantic import BaseModel, Field
 from app.agents.smart_notes_inline.generic_writing_agent import generic_writing_agent
-from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
+from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona, format_user_info
 import logging
 
 logger = logging.getLogger("smart_notes_inline")
@@ -79,7 +79,7 @@ async def ask_ai_anything(
     
     try:
         # Fetch user info for context
-        user_info = await get_user_info(user_id)
+        user_info = await get_user_info_and_persona(user_id)
         
         # Prepare the user message for the agent
         context_parts = []
@@ -233,7 +233,7 @@ async def request_idea_suggestions(
         user_message = f"Platform: {platform_context}\n\nCurrent Note Content:\n{body.noteContent}\n\nPlease generate content ideas based on this note."
         
         # Fetch user info for additional context  
-        user_info = await get_user_info(user_id)
+        user_info = await get_user_info_and_persona(user_id)
         if user_info:
             user_message = format_user_info(user_message, user_info)
         
