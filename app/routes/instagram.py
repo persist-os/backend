@@ -46,7 +46,7 @@ from app.instagram_toolkit.webhook_manager import (
 from app.config import CONVEX_HTTP_URL
 import httpx
 from app.instagram_toolkit.refresh_demographics import refresh_instagram_demographics
-from app.utility.task_enqueue import enqueue_instagram_profile_insights_task, enqueue_instagram_post_insights_task, enqueue_instagram_post_insights_cloud_task
+from app.utility.task_enqueue import enqueue_instagram_profile_insights_task, enqueue_instagram_post_insights_task
 from app.instagram_toolkit.queue_posts_pagination import fetch_and_update_pagination
 
 # Performance monitoring constants
@@ -140,12 +140,14 @@ class PatchPostInsightsPayload(BaseModel):
     instagram_account_id: str
     post_id: str
     access_token: str
+    media_type: Optional[str] = None  # Media type for optimized metrics
 
 class PatchPostInsightsQueuePayload(BaseModel):
     user_id: str
     instagram_account_id: str
     post_id: str
     access_token: str
+    media_type: Optional[str] = None  # Media type for optimized metrics
 
 @router.post("/auth-url")
 async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
@@ -360,15 +362,19 @@ async def collect_instagram_data(payload: TaskPayload, background_tasks: Backgro
             except Exception as e:
                 logger.warning(f"Error setting up batch processing for posts: {str(e)}")
                 # Fallback to individual tasks if batch setup fails
-                for post_id in successful_posts:
-                    background_tasks.add_task(
-                        enqueue_instagram_post_insights_task,
-                        user_id=user_id,
-                        instagram_account_id=instagram_id,
-                        post_id=post_id,
-                        access_token=access_token
-                    )
-                logger.info(f"✅ Fallback: {len(successful_posts)} individual post insights tasks enqueued")
+                for post in posts_data:
+                    post_id = post.get('id')
+                    if post_id:
+                        media_type = post.get('media_type', 'IMAGE')
+                        background_tasks.add_task(
+                            enqueue_instagram_post_insights_task,
+                            user_id=user_id,
+                            instagram_account_id=instagram_id,
+                            post_id=post_id,
+                            access_token=access_token,
+                            media_type=media_type
+                        )
+                logger.info(f"✅ Fallback: {len(posts_data)} individual post insights tasks enqueued")
         else:
             logger.info("No posts to process or missing access token")
         
@@ -1341,15 +1347,18 @@ async def fetch_next_instagram_page(request: Request, background_tasks: Backgrou
             logger.info(f"[fetch_next_instagram_page] Enqueueing insights tasks for {len(moved_posts)} moved posts")
             for moved_post in moved_posts:
                 post_id = moved_post.get("postId") or moved_post.get("id")
+                media_type = moved_post.get("mediaType", "IMAGE")  # Extract media type with fallback
                 if post_id:
                     # Use the cloud task function specifically for posts moved from queue to main
                     background_tasks.add_task(
-                        enqueue_instagram_post_insights_cloud_task,
+                        enqueue_instagram_post_insights_task,
                         user_id=user_id,
                         instagram_account_id=instagram_account_id,
                         post_id=post_id,
-                        access_token=access_token
+                        access_token=access_token,
+                        media_type=media_type
                     )
+                    logger.info(f"[fetch_next_instagram_page] Enqueued insights task for post {post_id} with media type {media_type}")
             logger.info(f"[fetch_next_instagram_page] ✅ Enqueued insights tasks for {len(moved_posts)} specific moved posts")
         elif moved_count > 0 and not access_token:
             logger.warning(f"[fetch_next_instagram_page] No access token available, skipping insights tasks for moved posts")
@@ -1513,6 +1522,14 @@ async def patch_post_insights_task(payload: PatchPostInsightsPayload):
     try:
         from app.instagram_toolkit.batch_fetch import fetch_posts_insights_comments_batch
         
+        # Create media_types mapping like the test script does
+        media_types = None
+        if payload.media_type:
+            media_types = {payload.post_id: payload.media_type}
+            logger.info(f"Using media type {payload.media_type} for post {payload.post_id}")
+        else:
+            logger.info(f"No media type provided for post {payload.post_id}, using default metrics")
+        
         # Use optimized batch processing (even for single post for consistency)
         batch_result = await fetch_posts_insights_comments_batch(
             post_ids=[payload.post_id],
@@ -1521,7 +1538,7 @@ async def patch_post_insights_task(payload: PatchPostInsightsPayload):
             max_concurrent_comments=3,
             include_insights=True,
             include_comments=True,
-            media_types=None  # Let it determine optimal metrics
+            media_types=media_types  # Use proper media types mapping
         )
         
         # Build patch object with only present fields
@@ -1566,6 +1583,14 @@ async def patch_post_insights_queue_task(payload: PatchPostInsightsQueuePayload)
     try:
         from app.instagram_toolkit.batch_fetch import fetch_posts_insights_comments_batch
         
+        # Create media_types mapping like the test script does
+        media_types = None
+        if payload.media_type:
+            media_types = {payload.post_id: payload.media_type}
+            logger.info(f"Using media type {payload.media_type} for post {payload.post_id}")
+        else:
+            logger.info(f"No media type provided for post {payload.post_id}, using default metrics")
+        
         # Use optimized batch processing (even for single post for consistency)
         batch_result = await fetch_posts_insights_comments_batch(
             post_ids=[payload.post_id],
@@ -1574,7 +1599,7 @@ async def patch_post_insights_queue_task(payload: PatchPostInsightsQueuePayload)
             max_concurrent_comments=3,
             include_insights=True,
             include_comments=True,
-            media_types=None  # Let it determine optimal metrics
+            media_types=media_types  # Use proper media types mapping
         )
         
         # Build patch object with only present fields
