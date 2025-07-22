@@ -67,7 +67,8 @@ METERED_ROUTE_PREFIXES = [
     "/api/v1/smart-notes-inline/generic-writing",
     "/api/v1/smart-notes-inline/smart-note-analysis",
     "/api/v1/smart-notes-inline/note-idea-suggestions",
-    "/api/v1/smart-notes/generate-metadata"
+    "/api/v1/smart-notes/generate-metadata",
+    "/api/v1/smart-notes/refine-text"     # Text refinement (AI)
 ]
 
 def is_metered_route(path: str) -> bool:

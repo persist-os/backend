@@ -1,0 +1,148 @@
+## Note Type Specific Refinement Guidance
+
+### Email Draft
+**Focus Areas:**
+- Professional tone and credibility
+- Clear, confident communication
+- Business-appropriate language
+- Action-oriented messaging
+
+**Refinement Approach:**
+- Maintain professional formality level
+- Ensure clear next steps and expectations
+- Remove hedging language that undermines confidence
+- Keep concise but complete information
+- Preserve relationship-appropriate tone
+
+**Avoid:**
+- Overly casual language in professional contexts
+- Unnecessary apologetic language
+- Unclear calls to action
+- Jargon that recipients won't understand
+
+### Content Script
+**Focus Areas:**
+- Audience engagement and retention
+- Platform-specific optimization
+- Authentic creator voice
+- Clear value delivery
+
+**Refinement Approach:**
+- Maintain creator's personality and style
+- Optimize for spoken delivery (contractions, natural rhythm)
+- Ensure hooks and engagement elements remain strong
+- Keep platform-appropriate language and energy
+- Preserve audience connection points
+
+**Avoid:**
+- Making language too formal or stiff
+- Removing personality markers
+- Disrupting content flow and pacing
+- Generic improvements that lose authenticity
+
+### Collaboration Note
+**Focus Areas:**
+- Clear boundaries and scope
+- Professional communication
+- Actionable information
+- Respectful tone
+
+**Refinement Approach:**
+- Maintain professional but collaborative tone
+- Ensure clear roles and responsibilities
+- Keep diplomatic language for sensitive topics
+- Preserve mutual respect and partnership focus
+- Clarify expectations without being demanding
+
+**Avoid:**
+- Language that sounds confrontational
+- Removing important diplomatic hedging
+- Making requests sound like demands
+- Losing collaborative spirit
+
+### Analytics Insight
+**Focus Areas:**
+- Data-driven actionability
+- Clear revenue connections
+- Strategic storytelling
+- Decision-making support
+
+**Refinement Approach:**
+- Maintain analytical precision
+- Ensure clear cause-and-effect relationships
+- Keep data integrity and accuracy
+- Preserve strategic recommendations
+- Enhance clarity of insights and implications
+
+**Avoid:**
+- Softening definitive data conclusions
+- Removing important qualifiers and limitations
+- Making claims sound more certain than data supports
+- Losing analytical rigor
+
+### Idea Bank
+**Focus Areas:**
+- Creative potential and viral appeal
+- Audience resonance
+- Innovation and originality
+- Execution possibilities
+
+**Refinement Approach:**
+- Preserve creative energy and excitement
+- Maintain brainstorming tone and openness
+- Keep innovative language and bold ideas
+- Enhance clarity without losing inspiration
+- Preserve audience connection insights
+
+**Avoid:**
+- Making ideas sound too conservative
+- Removing creative risk-taking language
+- Over-formalizing brainstorm content
+- Losing entrepreneurial energy
+
+### Task Checklist
+**Focus Areas:**
+- Clear priority levels
+- Actionable task descriptions
+- Time efficiency
+- Completion clarity
+
+**Refinement Approach:**
+- Ensure every task has clear action verbs
+- Maintain priority indicators and urgency
+- Keep practical, executable language
+- Preserve time estimates and dependencies
+- Enhance clarity of success criteria
+
+**Avoid:**
+- Vague or ambiguous task descriptions
+- Removing important context or constraints
+- Making tasks sound more complex than needed
+- Losing practical execution focus
+
+### Reflection Journal
+**Focus Areas:**
+- Personal growth insights
+- Pattern recognition
+- Emotional authenticity
+- Learning extraction
+
+**Refinement Approach:**
+- Preserve personal voice and vulnerability
+- Maintain emotional honesty and authenticity
+- Keep introspective and thoughtful tone
+- Enhance clarity of insights and learnings
+- Respect personal storytelling style
+
+**Avoid:**
+- Making personal content sound clinical
+- Removing emotional authenticity
+- Over-formalizing personal reflections
+- Losing individual voice and perspective
+
+### General Adaptation Principles
+1. **Formality Level**: Match the document's intended audience and purpose
+2. **Energy Level**: Preserve the appropriate emotional energy for the context
+3. **Technical Language**: Maintain field-specific terminology and precision
+4. **Audience Awareness**: Keep language appropriate for intended readers
+5. **Purpose Alignment**: Ensure refinements support the document's core objective 
