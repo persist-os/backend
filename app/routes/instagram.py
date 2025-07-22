@@ -318,8 +318,8 @@ async def collect_instagram_data(payload: TaskPayload, background_tasks: Backgro
             logger.error(f"Failed to store raw Instagram posts: {store_response.get('error')}")
             return {"status": "error", "error": "We're having a moment saving your Instagram posts. No worries—your content is safe! Try refreshing and let's get back to creating."}
         
-        # Step 7: Enqueue background tasks for each post to fetch insights/comments
-        logger.info(f"Enqueueing fire-and-forget background tasks for post insights for user_id={user_id}")
+        # Step 7: Use BATCH processing for post insights instead of individual tasks
+        logger.info(f"Processing {len(posts_data)} posts with optimized batch processing for user_id={user_id}")
         
         # Get the list of post IDs that were just sent (robust to structure)
         successful_posts = []
@@ -330,17 +330,47 @@ async def collect_instagram_data(payload: TaskPayload, background_tasks: Backgro
         
         logger.info(f"✅ Raw posts stored successfully: {len(successful_posts)} posts")
         
-        # Enqueue background tasks for each post (fire-and-forget)
-        for post_id in successful_posts:
-            background_tasks.add_task(
-                enqueue_instagram_post_insights_task,
-                user_id=user_id,
-                instagram_account_id=instagram_id,
-                post_id=post_id,
-                access_token=access_token
-            )
-        
-        logger.info(f"✅ {len(successful_posts)} post insights tasks enqueued as background tasks (fire-and-forget)")
+        if successful_posts and access_token:
+            try:
+                # Use the same optimized batch approach as the test script
+                from app.instagram_toolkit.batch_fetch import fetch_posts_insights_comments_batch
+                
+                # Create media types mapping for optimized batch processing
+                media_types = {}
+                for post in posts_data:
+                    post_id = post.get('id')
+                    if post_id:
+                        media_types[post_id] = post.get('media_type', 'IMAGE')
+                
+                # Use optimized batch processing for ALL posts at once (like test script)
+                logger.info(f"   🚀 Using optimized batch processing for {len(successful_posts)} posts...")
+                
+                # Add as background task for fire-and-forget execution
+                background_tasks.add_task(
+                    process_posts_batch_background,
+                    user_id=user_id,
+                    instagram_account_id=instagram_id,
+                    post_ids=successful_posts,
+                    access_token=access_token,
+                    media_types=media_types
+                )
+                
+                logger.info(f"✅ Batch processing task enqueued for {len(successful_posts)} posts (fire-and-forget)")
+                
+            except Exception as e:
+                logger.warning(f"Error setting up batch processing for posts: {str(e)}")
+                # Fallback to individual tasks if batch setup fails
+                for post_id in successful_posts:
+                    background_tasks.add_task(
+                        enqueue_instagram_post_insights_task,
+                        user_id=user_id,
+                        instagram_account_id=instagram_id,
+                        post_id=post_id,
+                        access_token=access_token
+                    )
+                logger.info(f"✅ Fallback: {len(successful_posts)} individual post insights tasks enqueued")
+        else:
+            logger.info("No posts to process or missing access token")
         
         # Step 8: Handle pagination and prefetch next 25 posts into queue
         logger.info("Handling pagination and prefetching next page into queue...")
@@ -406,11 +436,11 @@ async def collect_instagram_data(payload: TaskPayload, background_tasks: Backgro
         return {
             "status": "success",
             "user_data": profile_data,
-            "processed": len(successful_posts),
+            "processed": len(posts_data),
             "total_fetched": len(posts_data),
             "has_more_posts": has_more,
             "next_url": next_url,
-            "message": f"Successfully processed {len(successful_posts)} posts. Post insights and comments will be loaded in the background."
+            "message": f"Successfully processed {len(posts_data)} posts. Post insights and comments will be loaded in the background."
         }
 
     except Exception as e:
@@ -472,13 +502,12 @@ async def refresh_instagram_post(
                 content={"status": "error", "error": "We couldn't find your Instagram account ID. Let's reconnect your account and get you back to creating amazing content!"}
             )
 
-        # Use the unified approach to fetch post with insights and comments
+        # Use the optimized batch approach to fetch post with insights and comments
         logger.info(f"Fetching Instagram post data with insights and comments for post {refresh_request.post_id}")
         
-        # Import the unified fetch functions
-        from app.instagram_toolkit.unified_media_fetch import create_unified_post_structure, format_insights_data, format_comments_data
-        from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
-        from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+        # Import the unified fetch functions and batch processing
+        from app.instagram_toolkit.unified_media_fetch import create_unified_post_structure, format_comments_data
+        from app.instagram_toolkit.batch_fetch import fetch_posts_insights_comments_batch
         
         # Fetch basic media data
         media_data = await fetch_media_by_id(refresh_request.post_id, access_token)
@@ -493,26 +522,34 @@ async def refresh_instagram_post(
         # Create unified post structure
         unified_post = create_unified_post_structure(media_data)
         
-        # Fetch and embed insights
+        # Use optimized batch fetch for insights and comments (even for single post)
         post_id = media_data.get("id")
         if post_id:
             try:
-                logger.info(f"Fetching insights for post {post_id}")
-                insights_data = await fetch_post_insights(post_id, access_token)
-                if "error" not in insights_data:
-                    unified_post["insights"] = format_insights_data(insights_data)
+                logger.info(f"Fetching insights and comments for post {post_id} using optimized batch processing")
+                
+                media_type = media_data.get("media_type", "IMAGE")
+                batch_result = await fetch_posts_insights_comments_batch(
+                    post_ids=[post_id],
+                    access_token=access_token,
+                    max_concurrent_insights=5,  # Lower concurrency for single post
+                    max_concurrent_comments=5,
+                    include_insights=True,
+                    include_comments=True,
+                    media_types={post_id: media_type}
+                )
+                
+                # Apply batch results
+                if post_id in batch_result.insights:
+                    unified_post["insights"] = batch_result.insights[post_id]
                     logger.info(f"Added insights to refreshed post {post_id}")
-                else:
-                    logger.warning(f"Could not fetch insights for post {post_id}: {insights_data.get('error')}")
-
-                # Fetch and embed comments
-                logger.info(f"Fetching comments for post {post_id}")
-                comments_response = await fetch_post_comments(post_id, access_token)
-                if "error" not in comments_response and comments_response.get("data"):
-                    unified_post["comments"] = format_comments_data(comments_response.get("data", []))
-                    logger.info(f"Added {len(comments_response.get('data', []))} comments to refreshed post {post_id}")
-                else:
-                    logger.warning(f"Could not fetch comments for post {post_id}")
+                
+                if post_id in batch_result.comments:
+                    unified_post["comments"] = batch_result.comments[post_id]
+                    logger.info(f"Added {len(batch_result.comments[post_id])} comments to refreshed post {post_id}")
+                
+                if batch_result.errors:
+                    logger.warning(f"Batch processing had errors for post {post_id}: {batch_result.errors}")
                     
             except Exception as e:
                 logger.warning(f"Error fetching additional data for post {post_id}: {str(e)}")
@@ -544,111 +581,6 @@ async def refresh_instagram_post(
     except Exception as e:
         logger.error(f"Error refreshing Instagram post {refresh_request.post_id}: {str(e)}")
         return JSONResponse(status_code=500, content={"status": "error", "error": "Oops! Something unexpected happened while refreshing your Instagram post. Thanks for your patience—our team is on it! Keep creating amazing content."})
-
-@router.post("/refresh-posts")
-async def refresh_instagram_posts(payload: TaskPayload):
-    """
-    Refresh Instagram posts data only.
-    
-    This endpoint:
-    1. Fetches all posts from Instagram API using fetch_media_data
-    2. Stores posts in Convex database
-    3. Updates pagination information
-    
-    Args:
-        payload: Contains user_id and token_data with instagram_account_id
-        
-    Returns:
-        Success response with posts refresh data
-    """
-    user_id = payload.user_id
-    instagram_id = payload.token_data.get("instagram_account_id")
-    
-    if not instagram_id:
-        logger.error(f"No Instagram account ID provided for user {user_id}")
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={"status": "error", "error": "We need your Instagram account ID to help you analyze your content. Let's reconnect your account and get you back to creating amazing things!"}
-        )
-
-    try:
-        logger.info(f"Starting Instagram posts refresh for user {user_id}, account {instagram_id}")
-        
-        # Get Instagram tokens
-        tokens_response = await get_instagram_tokens(user_id)
-        if not tokens_response.get("success"):
-            logger.error(f"Failed to get Instagram tokens for user {user_id}: {tokens_response.get('error')}")
-            return JSONResponse(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                content={"status": "error", "error": "Your Instagram connection needs a quick refresh! No worries—this happens to the best of us. Let's reconnect and get you back to creating."}
-            )
-        
-        access_token = tokens_response.get("data", {}).get("tokens", {}).get("accessToken")
-        if not access_token:
-            logger.error(f"No access token found for user {user_id}")
-            return JSONResponse(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                content={"status": "error", "error": "Your Instagram connection got a little lost! Let's reconnect and get you back to sharing your amazing content with the world."}
-            )
-
-        # Step 1: Fetch fresh media data from Instagram API
-        logger.info(f"Fetching fresh Instagram media data for user {user_id}")
-        media_data = await fetch_media_data(access_token)
-        
-        if 'error' in media_data:
-            logger.error(f"Error fetching Instagram media: {media_data['error']}")
-            return JSONResponse(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"status": "error", "error": "Your Instagram posts are taking a moment to load. Thanks for your patience—great content is worth waiting for!"}
-            )
-        
-        posts = media_data.get("data", [])
-        logger.info(f"Fetched {len(posts)} posts from Instagram API for user {user_id}")
-        
-        if not posts:
-            logger.warning(f"No Instagram posts found for user {user_id}")
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={"status": "error", "error": "No Instagram posts found yet—but that just means you're ahead of the curve! Keep creating amazing content and we'll be here when you're ready to analyze it."}
-            )
-
-        # Step 2: Use refresh function to get posts with insights and comments (no queue)
-        logger.info(f"Processing {len(posts)} posts with refresh function for user {user_id}")
-        
-        # Import the refresh function
-        from app.instagram_toolkit.refresh_instagram import refresh_instagram
-        
-        # Use the refresh function which handles insights and comments without queue
-        refresh_result = await refresh_instagram(
-            user_id=user_id,
-            access_token=access_token,
-            instagram_account_id=instagram_id,
-            limit=len(posts)  # Process all posts
-        )
-        
-        if not refresh_result.get('success'):
-            logger.error(f"Failed to refresh Instagram data: {refresh_result.get('error')}")
-            return JSONResponse(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={"status": "error", "error": "Your Instagram data is taking a little longer than expected to load. Thanks for your patience—great things take time! Keep creating while we work on this."}
-            )
-        
-        processed_count = refresh_result.get('processed', 0)
-        logger.info(f"Successfully processed {processed_count} posts with refresh function for user {user_id}")
-
-        # Return success response with the posts refresh data
-        return {
-            "status": "success",
-            "posts_refreshed": processed_count,
-            "message": f"Successfully refreshed {processed_count} posts with insights and comments"
-        }
-
-    except Exception as e:
-        logger.exception(f"Error during Instagram posts refresh: {str(e)}")
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"status": "error", "error": "Oops! Something unexpected happened while refreshing your Instagram posts. Thanks for your patience—our team is on it! Keep creating amazing content."}
-        )
 
 @router.post("/refresh-tracker")
 async def refresh_instagram_tracker(payload: TaskPayload):
@@ -1576,27 +1508,32 @@ async def patch_profile_insights_task(payload: PatchProfileInsightsPayload):
 async def patch_post_insights_task(payload: PatchPostInsightsPayload):
     """
     Background task to fetch post insights and comments and patch only present fields to instagramPosts.
+    Uses optimized batch processing for better performance.
     """
     try:
-        from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
-        from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+        from app.instagram_toolkit.batch_fetch import fetch_posts_insights_comments_batch
         
-        # Fetch post insights
-        insights_data = await fetch_post_insights(payload.post_id, payload.access_token)
-        
-        # Fetch post comments
-        comments_data = await fetch_post_comments(payload.post_id, payload.access_token)
+        # Use optimized batch processing (even for single post for consistency)
+        batch_result = await fetch_posts_insights_comments_batch(
+            post_ids=[payload.post_id],
+            access_token=payload.access_token,
+            max_concurrent_insights=3,  # Lower concurrency for background tasks
+            max_concurrent_comments=3,
+            include_insights=True,
+            include_comments=True,
+            media_types=None  # Let it determine optimal metrics
+        )
         
         # Build patch object with only present fields
         patch_fields = {}
         
-        # Add insights if available
-        if insights_data and isinstance(insights_data, dict) and "error" not in insights_data:
-            patch_fields["insights"] = insights_data
+        # Add insights if available (already in transformed format)
+        if payload.post_id in batch_result.insights:
+            patch_fields["insights"] = batch_result.insights[payload.post_id]
         
-        # Add comments if available
-        if comments_data and isinstance(comments_data, dict) and "error" not in comments_data:
-            patch_fields["comments"] = comments_data.get("data", [])
+        # Add comments if available (already formatted with timestamps by batch processing)
+        if payload.post_id in batch_result.comments:
+            patch_fields["comments"] = batch_result.comments[payload.post_id]
         
         if patch_fields:
             patch_result = await patch_instagram_post_fields(
@@ -1609,6 +1546,11 @@ async def patch_post_insights_task(payload: PatchPostInsightsPayload):
             return {"status": "success", "patched_fields": list(patch_fields.keys())}
         else:
             logger.info(f"No new fields to patch for user {payload.user_id}, post {payload.post_id}")
+            
+            # Log any errors from batch processing
+            if batch_result.errors:
+                logger.warning(f"Batch processing errors for post {payload.post_id}: {batch_result.errors}")
+                
         return {"status": "noop", "message": "No fields to patch"}
     except Exception as e:
         logger.error(f"Error in patch_post_insights_task: {str(e)}")
@@ -1619,27 +1561,32 @@ async def patch_post_insights_queue_task(payload: PatchPostInsightsQueuePayload)
     """
     Background task to fetch post insights and comments and patch only present fields.
     Tries queue table first, then main table if post has moved (handles race condition).
+    Uses optimized batch processing for better performance.
     """
     try:
-        from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
-        from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+        from app.instagram_toolkit.batch_fetch import fetch_posts_insights_comments_batch
         
-        # Fetch post insights
-        insights_data = await fetch_post_insights(payload.post_id, payload.access_token)
-        
-        # Fetch post comments
-        comments_data = await fetch_post_comments(payload.post_id, payload.access_token)
+        # Use optimized batch processing (even for single post for consistency)
+        batch_result = await fetch_posts_insights_comments_batch(
+            post_ids=[payload.post_id],
+            access_token=payload.access_token,
+            max_concurrent_insights=3,  # Lower concurrency for background tasks
+            max_concurrent_comments=3,
+            include_insights=True,
+            include_comments=True,
+            media_types=None  # Let it determine optimal metrics
+        )
         
         # Build patch object with only present fields
         patch_fields = {}
         
-        # Add insights if available
-        if insights_data and isinstance(insights_data, dict) and "error" not in insights_data:
-            patch_fields["insights"] = insights_data
+        # Add insights if available (already in transformed format)
+        if payload.post_id in batch_result.insights:
+            patch_fields["insights"] = batch_result.insights[payload.post_id]
         
-        # Add comments if available
-        if comments_data and isinstance(comments_data, dict) and "error" not in comments_data:
-            patch_fields["comments"] = comments_data.get("data", [])
+        # Add comments if available (already formatted with timestamps by batch processing)
+        if payload.post_id in batch_result.comments:
+            patch_fields["comments"] = batch_result.comments[payload.post_id]
         
         if patch_fields:
             # Try queue table first
@@ -1673,6 +1620,11 @@ async def patch_post_insights_queue_task(payload: PatchPostInsightsQueuePayload)
                     return {"status": "error", "error": "Post not found in queue or main table"}
         else:
             logger.info(f"No new fields to patch for user {payload.user_id}, post {payload.post_id}")
+            
+            # Log any errors from batch processing
+            if batch_result.errors:
+                logger.warning(f"Batch processing errors for post {payload.post_id}: {batch_result.errors}")
+                
             return {"status": "noop", "message": "No fields to patch"}
     except Exception as e:
         logger.error(f"Error in patch_post_insights_queue_task: {str(e)}")
@@ -1817,3 +1769,81 @@ async def refresh_instagram_posts_new(payload: Dict[str, Any] = Body(...)):
                 "error": "Internal server error. Please try again later."
             }
         )
+
+async def process_posts_batch_background(
+    user_id: str,
+    instagram_account_id: str,
+    post_ids: List[str],
+    access_token: str,
+    media_types: Dict[str, str]
+):
+    """
+    Background function to process posts using optimized batch processing.
+    This replicates the efficient approach from the test script.
+    """
+    try:
+        logger.info(f"[batch_background] Starting batch processing for {len(post_ids)} posts")
+        
+        from app.instagram_toolkit.batch_fetch import fetch_posts_insights_comments_batch
+        from app.convex_toolkit.api.insta_convex import patch_instagram_post_fields
+        
+        # Use optimized batch processing for ALL posts at once
+        batch_result = await fetch_posts_insights_comments_batch(
+            post_ids=post_ids,
+            access_token=access_token,
+            max_concurrent_insights=15,  # Higher concurrency for batch processing
+            max_concurrent_comments=12,
+            include_insights=True,
+            include_comments=True,
+            media_types=media_types
+        )
+        
+        # Log batch processing results (like test script)
+        timing = batch_result.timing
+        logger.info(f"[batch_background] ✅ Batch processing completed in {timing.get('total_time', 0):.2f}s")
+        logger.info(f"[batch_background] 📊 Performance: {timing.get('avg_time_per_post', 0):.2f}s per post")
+        logger.info(f"[batch_background] 📡 API calls made: {timing.get('api_calls_made', 0)}")
+        logger.info(f"[batch_background] 📈 Results: {len(batch_result.insights)} insights, {len(batch_result.comments)} comments")
+        
+        if batch_result.errors:
+            logger.warning(f"[batch_background] ⚠️ Batch processing errors: {len(batch_result.errors)}")
+        
+        # Apply batch results to posts (like test script)
+        patched_count = 0
+        for post_id in post_ids:
+            try:
+                # Build patch object from batch results
+                patch_fields = {}
+                
+                # Add insights if available from batch results (already transformed)
+                if post_id in batch_result.insights:
+                    patch_fields["insights"] = batch_result.insights[post_id]
+                
+                # Add comments if available from batch results (already in correct format)
+                if post_id in batch_result.comments:
+                    patch_fields["comments"] = batch_result.comments[post_id]
+                
+                if patch_fields:
+                    # Patch main table (like background endpoint)
+                    patch_result = await patch_instagram_post_fields(
+                        user_id=user_id,
+                        instagram_account_id=instagram_account_id,
+                        post_id=post_id,
+                        update_fields=patch_fields
+                    )
+                    
+                    if patch_result.get("success"):
+                        patched_count += 1
+                        logger.info(f"[batch_background] ✅ Post {post_id} patched successfully")
+                    else:
+                        logger.error(f"[batch_background] ❌ Failed to patch post {post_id}: {patch_result.get('error')}")
+                else:
+                    logger.info(f"[batch_background] ✅ Post {post_id} processed (no fields to patch)")
+                        
+            except Exception as e:
+                logger.error(f"[batch_background] ❌ Error processing post {post_id}: {str(e)}")
+        
+        logger.info(f"[batch_background] 🎉 Batch processing completed: {patched_count}/{len(post_ids)} posts patched successfully")
+                
+    except Exception as e:
+        logger.exception(f"[batch_background] Error in batch processing: {str(e)}")

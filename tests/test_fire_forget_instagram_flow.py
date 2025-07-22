@@ -236,51 +236,74 @@ async def simulate_fire_forget_instagram_flow():
         
         logger.info(f"✅ Raw posts stored successfully in MAIN table: {len(successful_posts)} posts")
         
-        # Step 7: Simulate background tasks for MAIN table post insights/comments (NEW ARCHITECTURE)
-        logger.info("\n📋 STEP 7: Simulating background tasks for MAIN table post insights/comments...")
+        # Step 7: Simulate optimized batch background tasks for MAIN table post insights/comments (NEW ARCHITECTURE)
+        logger.info("\n📋 STEP 7: Simulating optimized batch background tasks for MAIN table post insights/comments...")
         
-        # Simulate background tasks for each post IN MAIN TABLE
-        post_insights_timer = PerformanceTimer("MAIN table post insights background tasks")
+        # Simulate optimized batch background tasks for posts IN MAIN TABLE
+        post_insights_timer = PerformanceTimer("MAIN table post insights optimized batch tasks")
         
         try:
-            from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
-            from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+            from app.instagram_toolkit.batch_fetch import fetch_posts_insights_comments_batch
             from app.convex_toolkit.api.insta_convex import patch_instagram_post_fields
             
-            # Process the actual successful posts from storage (MAIN table)
-            logger.info(f"Processing {len(successful_posts)} MAIN table posts for insights/comments")
+            # Create media types mapping for optimized batch processing
+            media_types = {}
+            for post in posts_data:
+                post_id = post.get('id')
+                if post_id:
+                    media_types[post_id] = post.get('media_type', 'IMAGE')
+            
+            # Use optimized batch processing for ALL posts at once
+            logger.info(f"   🚀 Using optimized batch processing for {len(successful_posts)} posts...")
+            batch_result = await fetch_posts_insights_comments_batch(
+                post_ids=successful_posts,
+                access_token=str(TEST_ACCESS_TOKEN),
+                max_concurrent_insights=15,  # Higher concurrency for testing
+                max_concurrent_comments=12,
+                include_insights=True,
+                include_comments=True,
+                media_types=media_types
+            )
+            
+            # Log batch processing results
+            timing = batch_result.timing
+            logger.info(f"   ✅ Batch processing completed in {timing.get('total_time', 0):.2f}s")
+            logger.info(f"   📊 Performance: {timing.get('avg_time_per_post', 0):.2f}s per post")
+            logger.info(f"   📡 API calls made: {timing.get('api_calls_made', 0)}")
+            logger.info(f"   📈 Results: {len(batch_result.insights)} insights, {len(batch_result.comments)} comments")
+            
+            if batch_result.errors:
+                logger.warning(f"   ⚠️ Batch processing errors: {len(batch_result.errors)}")
+            
+            # Apply batch results to posts (simulating what optimized background tasks would do)
+            patched_count = 0
+            logger.info(f"Applying batch results to {len(successful_posts)} MAIN table posts...")
             
             for i, post_id in enumerate(successful_posts):
-                logger.info(f"Processing MAIN post {i+1}/{len(successful_posts)}: {post_id}")
+                logger.info(f"Applying batch results to MAIN post {i+1}/{len(successful_posts)}: {post_id}")
                 
-                # Copy the exact logic from patch_post_insights_task
+                # Use batch results instead of individual API calls
                 try:
-                    # Fetch post insights
-                    insights_data = await fetch_post_insights(post_id, str(TEST_ACCESS_TOKEN))
-                    
-                    # Fetch post comments
-                    comments_data = await fetch_post_comments(post_id, str(TEST_ACCESS_TOKEN))
-                    
-                    # Build patch object with only present fields
+                    # Build patch object from batch results
                     patch_fields = {}
                     
-                    # Add insights if available
-                    if insights_data and isinstance(insights_data, dict) and "error" not in insights_data:
-                        patch_fields["insights"] = insights_data
-                        logger.info(f"   ✅ Insights available: {list(insights_data.keys())}")
+                    # Add insights if available from batch results (already transformed)
+                    if post_id in batch_result.insights:
+                        patch_fields["insights"] = batch_result.insights[post_id]
+                        insight_keys = list(batch_result.insights[post_id].keys())
+                        logger.info(f"   ✅ Insights from batch: {insight_keys}")
                     else:
-                        logger.warning(f"   ⚠️ No insights available for post {post_id}")
+                        logger.warning(f"   ⚠️ No insights from batch for post {post_id}")
                     
-                    # Add comments if available
-                    if comments_data and isinstance(comments_data, dict) and "error" not in comments_data:
-                        comments_list = comments_data.get("data", [])
-                        patch_fields["comments"] = comments_list
-                        logger.info(f"   ✅ Comments available: {len(comments_list)} comments")
+                    # Add comments if available from batch results (already in correct format)
+                    if post_id in batch_result.comments:
+                        patch_fields["comments"] = batch_result.comments[post_id]
+                        logger.info(f"   ✅ Comments from batch: {len(batch_result.comments[post_id])} comments")
                     else:
-                        logger.warning(f"   ⚠️ No comments available for post {post_id}")
+                        logger.warning(f"   ⚠️ No comments from batch for post {post_id}")
                     
                     if patch_fields:
-                        # Patch MAIN table (like background endpoint)
+                        # Patch MAIN table (like optimized background endpoint)
                         patch_result = await patch_instagram_post_fields(
                             user_id=str(TEST_USER_ID),
                             instagram_account_id=str(instagram_account_id),
