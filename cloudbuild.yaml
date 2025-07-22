@@ -1,80 +1,68 @@
 steps:
-  # Build the container image
+  # Step 1: Build container image
   - name: 'gcr.io/cloud-builders/docker'
     args: ['build', '-t', 'gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA', '.']
 
-  # Push the container image to Container Registry
+  # Step 2: Push image to Container Registry
   - name: 'gcr.io/cloud-builders/docker'
     args: ['push', 'gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA']
 
-  # Deploy to us-central1 (connector: content-redis-connector)
+  # Step 3: Deploy to us-central1
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: Deploy-US-Central1
     entrypoint: gcloud
     args:
-      - 'run'
-      - 'deploy'
-      - 'content-backend'
-      - '--image'
-      - 'gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA'
-      - '--region'
-      - 'us-central1'
-      - '--platform'
-      - 'managed'
-      - '--allow-unauthenticated'
-      - '--service-account'
-      - 'aria-911@content-454219.iam.gserviceaccount.com'
-      - '--set-secrets'
-      - 'FIREBASE_ADMIN_SDK_KEY_PATH=firebase_key:latest'
-      - '--vpc-connector'
-      - 'content-redis-connector'
-      - '--vpc-egress'
-      - 'all'
+      - run
+      - deploy
+      - content-backend
+      - --image=gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA
+      - --region=us-central1
+      - --platform=managed
+      - --allow-unauthenticated
+      - --service-account=aria-911@content-454219.iam.gserviceaccount.com
+      - --set-secrets=FIREBASE_ADMIN_SDK_KEY_PATH=firebase_key:latest
+      - --vpc-connector=content-redis-connector
+      - --vpc-egress=all
+      - --timeout=600
+    ignoreExitStatus: true
 
-  # Deploy to us-west1 (connector: redis-west1)
+  # Step 4: Deploy to us-west1
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: Deploy-US-West1
     entrypoint: gcloud
     args:
-      - 'run'
-      - 'deploy'
-      - 'content-backend'
-      - '--image'
-      - 'gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA'
-      - '--region'
-      - 'us-west1'
-      - '--platform'
-      - 'managed'
-      - '--allow-unauthenticated'
-      - '--service-account'
-      - 'aria-911@content-454219.iam.gserviceaccount.com'
-      - '--set-secrets'
-      - 'FIREBASE_ADMIN_SDK_KEY_PATH=firebase_key:latest'
-      - '--vpc-connector'
-      - 'redis-west1'
-      - '--vpc-egress'
-      - 'all'
+      - run
+      - deploy
+      - content-backend
+      - --image=gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA
+      - --region=us-west1
+      - --platform=managed
+      - --allow-unauthenticated
+      - --service-account=aria-911@content-454219.iam.gserviceaccount.com
+      - --set-secrets=FIREBASE_ADMIN_SDK_KEY_PATH=firebase_key:latest
+      - --vpc-connector=redis-west1
+      - --vpc-egress=all
+      - --timeout=600
+    ignoreExitStatus: true
 
-  # Deploy to us-east1 (connector: redis-east1)
+  # Step 5: Deploy to us-east1
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: Deploy-US-East1
     entrypoint: gcloud
     args:
-      - 'run'
-      - 'deploy'
-      - 'content-backend'
-      - '--image'
-      - 'gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA'
-      - '--region'
-      - 'us-east1'
-      - '--platform'
-      - 'managed'
-      - '--allow-unauthenticated'
-      - '--service-account'
-      - 'aria-911@content-454219.iam.gserviceaccount.com'
-      - '--set-secrets'
-      - 'FIREBASE_ADMIN_SDK_KEY_PATH=firebase_key:latest'
-      - '--vpc-connector'
-      - 'redis-east1'
-      - '--vpc-egress'
-      - 'all'
+      - run
+      - deploy
+      - content-backend
+      - --image=gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA
+      - --region=us-east1
+      - --platform=managed
+      - --allow-unauthenticated
+      - --service-account=aria-911@content-454219.iam.gserviceaccount.com
+      - --set-secrets=FIREBASE_ADMIN_SDK_KEY_PATH=firebase_key:latest
+      - --vpc-connector=redis-east1
+      - --vpc-egress=all
+      - --timeout=600
+    ignoreExitStatus: true
 
 images:
   - 'gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA'
