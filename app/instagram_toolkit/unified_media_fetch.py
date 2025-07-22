@@ -69,67 +69,59 @@ async def unified_media_fetch(
                 "processed": 0
             }
         
-        # Step 2: Process each post and gather insights/comments in parallel
-        logger.info(f"Processing {len(posts_data)} posts with parallel API calls...")
+        # Step 2: Process posts with optimized batch API calls
+        logger.info(f"Processing {len(posts_data)} posts with optimized batch API calls...")
         
-        # Create tasks for parallel execution
-        async def process_post(post):
-            try:
-                post_id = post.get('id', 'unknown')
-                logger.info(f"Processing post: {post_id}")
-                
-                # Create base post structure
-                unified_post = create_unified_post_structure(post)
-                
-                # Fetch insights and comments in parallel
-                if post_id and post_id != 'unknown':
-                    insights_task = fetch_post_insights(post_id, access_token)
-                    comments_task = fetch_post_comments(post_id, access_token)
-                    
-                    # Execute both API calls in parallel
-                    insights_data, comments_response = await asyncio.gather(
-                        insights_task, 
-                        comments_task,
-                        return_exceptions=True
-                    )
-                    
-                    # Process insights
-                    if isinstance(insights_data, Exception):
-                        logger.warning(f"Failed to fetch insights for post {post_id}: {insights_data}")
-                    elif insights_data and isinstance(insights_data, dict) and not insights_data.get("error"):
-                        unified_post["insights"] = format_insights_data(insights_data)
-                    
-                    # Process comments
-                    if isinstance(comments_response, Exception):
-                        logger.warning(f"Failed to fetch comments for post {post_id}: {comments_response}")
-                    elif comments_response and isinstance(comments_response, dict) and not comments_response.get("error"):
-                        comments_data = comments_response.get("data", [])
-                        unified_post["comments"] = format_comments_data(comments_data)
-                
-                return unified_post
-                
-            except Exception as e:
-                logger.error(f"Error processing post {post.get('id', 'unknown')}: {str(e)}")
-                return None
-        
-        # Process all posts in parallel (with some concurrency control)
-        semaphore = asyncio.Semaphore(10)  # Limit concurrent requests to avoid rate limiting
-        
-        async def process_post_with_semaphore(post):
-            async with semaphore:
-                return await process_post(post)
-        
-        # Execute all post processing in parallel
-        post_tasks = [process_post_with_semaphore(post) for post in posts_data]
-        post_results = await asyncio.gather(*post_tasks, return_exceptions=True)
-        
-        # Filter out None results and exceptions
+        # Create base post structures first
         unified_posts = []
-        for result in post_results:
-            if isinstance(result, Exception):
-                logger.error(f"Post processing failed: {result}")
-            elif result is not None:
-                unified_posts.append(result)
+        post_ids = []
+        media_types = {}
+        
+        for post in posts_data:
+            post_id = post.get('id')
+            if post_id:
+                unified_post = create_unified_post_structure(post)
+                unified_posts.append(unified_post)
+                post_ids.append(post_id)
+                media_types[post_id] = post.get('media_type', 'IMAGE')
+        
+        if not post_ids:
+            logger.warning("No valid post IDs found")
+        else:
+            # Use optimized batch fetch for insights and comments
+            from .batch_fetch import fetch_posts_insights_comments_batch
+            
+            logger.info(f"Fetching insights and comments for {len(post_ids)} posts in optimized batch...")
+            batch_result = await fetch_posts_insights_comments_batch(
+                post_ids=post_ids,
+                access_token=access_token,
+                max_concurrent_insights=15,
+                max_concurrent_comments=10,
+                include_insights=True,
+                include_comments=True,
+                media_types=media_types
+            )
+            
+                         # Apply batch results to unified posts
+            for i, unified_post in enumerate(unified_posts):
+                post_id = post_ids[i]
+                
+                # Add insights if available (already transformed by batch function)
+                if post_id in batch_result.insights:
+                    unified_post["insights"] = batch_result.insights[post_id]
+                
+                # Add comments if available (already formatted with timestamps by batch function)
+                if post_id in batch_result.comments:
+                    unified_post["comments"] = batch_result.comments[post_id]
+            
+            # Log performance improvements
+            timing = batch_result.timing
+            logger.info(f"Batch processing completed in {timing.get('total_time', 0):.2f}s "
+                       f"({timing.get('avg_time_per_post', 0):.2f}s per post, "
+                       f"{timing.get('api_calls_made', 0)} API calls)")
+            
+            if batch_result.errors:
+                logger.warning(f"Batch processing had {len(batch_result.errors)} errors: {list(batch_result.errors.keys())}")
         
         # Step 3: Store all unified posts in one call
         logger.info(f"Storing {len(unified_posts)} unified posts...")

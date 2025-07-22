@@ -93,42 +93,52 @@ def extract_demographics_summary(account_data: Dict[str, Any]) -> Dict[str, Any]
     return summary
 
 
-def calculate_performance_metrics(post_data: Dict[str, Any]) -> ContentPerformance:
-    """Calculate performance metrics from post data."""
+def calculate_statistical_metrics(post_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Calculate only statistical/mathematical metrics from post data. Let AI agent assess quality/efficiency."""
     insights = post_data.get("insights", {})
     
-    # Extract metrics
+    # Extract raw metrics
     likes = insights.get("likes", 0)
     comments = insights.get("comments", 0)
     shares = insights.get("shares", 0)
     saved = insights.get("saved", 0)
     reach = insights.get("reach", 0)
     views = insights.get("views", 0)
+    impressions = insights.get("impressions", 0)
     
-    # Calculate rates
+    # Calculate statistical rates (mathematical only, no qualitative assessment)
     total_engagement = likes + comments + shares + saved
     engagement_rate = (total_engagement / reach * 100) if reach > 0 else 0
     save_rate = (saved / reach * 100) if reach > 0 else 0
     share_rate = (shares / reach * 100) if reach > 0 else 0
+    comment_rate = (comments / reach * 100) if reach > 0 else 0
+    like_rate = (likes / reach * 100) if reach > 0 else 0
     
-    # Assess comment quality (simple heuristic)
+    # Additional statistical metrics
+    reach_to_impressions_ratio = (reach / impressions * 100) if impressions > 0 else 0
     comment_count = len(post_data.get("comments", []))
-    comment_quality = "high" if comment_count > 10 else "medium" if comment_count > 5 else "low"
     
-    # Assess viral potential
-    viral_potential = "high" if share_rate > 2 else "medium" if share_rate > 0.5 else "low"
-    
-    # Assess reach efficiency
-    reach_efficiency = "high" if reach > 1000 else "medium" if reach > 500 else "low"
-    
-    return ContentPerformance(
-        engagement_rate=f"{engagement_rate:.1f}%",
-        save_rate=f"{save_rate:.1f}%",
-        share_rate=f"{share_rate:.1f}%",
-        comment_quality=comment_quality,
-        viral_potential=viral_potential,
-        reach_efficiency=reach_efficiency
-    )
+    return {
+        "raw_metrics": {
+            "likes": likes,
+            "comments": comments,
+            "shares": shares,
+            "saved": saved,
+            "reach": reach,
+            "views": views,
+            "impressions": impressions,
+            "comment_count": comment_count,
+            "total_engagement": total_engagement
+        },
+        "calculated_rates": {
+            "engagement_rate": round(engagement_rate, 2),
+            "save_rate": round(save_rate, 2),
+            "share_rate": round(share_rate, 2),
+            "comment_rate": round(comment_rate, 2),
+            "like_rate": round(like_rate, 2),
+            "reach_to_impressions_ratio": round(reach_to_impressions_ratio, 2)
+        }
+    }
 
 
 async def analyze_instagram_post(
@@ -163,8 +173,8 @@ async def analyze_instagram_post(
     # Extract demographics summary
     demographics_summary = extract_demographics_summary(account_data) if account_data else {}
     
-    # Calculate performance metrics
-    performance_metrics = calculate_performance_metrics(post_data)
+    # Calculate statistical metrics (no hardcoded qualitative assessments)
+    statistical_metrics = calculate_statistical_metrics(post_data)
     
     # Prepare the input for the agent
     agent_input = f"""Analyze this Instagram post comprehensively and provide actionable insights for content creators.
@@ -172,19 +182,36 @@ async def analyze_instagram_post(
 POST DATA:
 {json.dumps(post_data, indent=2)}
 
+STATISTICAL METRICS:
+{json.dumps(statistical_metrics, indent=2)}
+
 MEDIA TYPE: {media_type}
 
 {f"INSTAGRAM ACCOUNT DEMOGRAPHICS: {json.dumps(demographics_summary, indent=2)}" if demographics_summary else ""}
 
 {f"CREATOR PERSONA: {json.dumps(persona_data, indent=2)}" if persona_data else ""}
 
+Based on the statistical metrics provided, assess the performance contextually considering:
+- Account size and follower count
+- Content type and niche
+- Historical performance patterns (if available in demographics)
+- Industry benchmarks for similar creators
+
 Please provide your analysis in JSON format with these required fields:
 
 {{
     "content_type": "Type of content (post, reel, carousel, story)",
+    "performance_assessment": {{
+        "engagement_rate_assessment": "Assessment of engagement rate (excellent/good/average/poor) with context",
+        "save_rate_assessment": "Assessment of save rate with reasoning",
+        "share_rate_assessment": "Assessment of share rate and viral potential",
+        "comment_quality_assessment": "Assessment of comment engagement quality and depth",
+        "reach_efficiency_assessment": "Assessment of how efficiently the post reached its audience",
+        "overall_performance": "Overall performance assessment with context"
+    }},
     "audience_insights": {{
         "primary_audience": "Main audience segment (e.g., 'Women 18-24')",
-        "engagement_rate": "Engagement rate percentage",
+        "engagement_rate": "Engagement rate percentage from metrics",
         "top_performing_demographics": ["Top performing demographic segments"],
         "audience_alignment": "How well the post aligns with target audience",
         "growth_opportunities": ["Audience growth opportunities"]
@@ -243,9 +270,17 @@ Format the response as a clean JSON object without markdown formatting."""
         # Ensure all required fields are present with proper defaults
         default_data = {
             "content_type": "unknown",
+            "performance_assessment": {
+                "engagement_rate_assessment": "Unable to assess",
+                "save_rate_assessment": "Unable to assess",
+                "share_rate_assessment": "Unable to assess",
+                "comment_quality_assessment": "Unable to assess",
+                "reach_efficiency_assessment": "Unable to assess",
+                "overall_performance": "Unable to assess"
+            },
             "audience_insights": {
                 "primary_audience": "Unknown",
-                "engagement_rate": "0%",
+                "engagement_rate": f"{statistical_metrics['calculated_rates']['engagement_rate']}%",
                 "top_performing_demographics": [],
                 "audience_alignment": "Unknown",
                 "growth_opportunities": []
@@ -276,6 +311,17 @@ Format the response as a clean JSON object without markdown formatting."""
         if persona_data and "persona_alignment" in final_data:
             persona_alignment = PersonaAlignment(**final_data["persona_alignment"])
         
+        # Create performance metrics based on agent assessment and statistical data
+        performance_assessment = final_data.get("performance_assessment", {})
+        performance_metrics = ContentPerformance(
+            engagement_rate=f"{statistical_metrics['calculated_rates']['engagement_rate']}%",
+            save_rate=f"{statistical_metrics['calculated_rates']['save_rate']}%",
+            share_rate=f"{statistical_metrics['calculated_rates']['share_rate']}%",
+            comment_quality=performance_assessment.get("comment_quality_assessment", "Unable to assess"),
+            viral_potential=performance_assessment.get("share_rate_assessment", "Unable to assess"),
+            reach_efficiency=performance_assessment.get("reach_efficiency_assessment", "Unable to assess")
+        )
+        
         # Create actionable insights
         top_insights = []
         for insight_data in final_data.get("top_insights", []):
@@ -301,21 +347,34 @@ Format the response as a clean JSON object without markdown formatting."""
         )
         
     except Exception as e:
-        # If anything fails, return a basic response
+        # If anything fails, return a basic response with statistical metrics if available
         print(f"Error in Instagram post analysis: {e}")
+        
+        # Try to get statistical metrics even in error case
+        try:
+            error_statistical_metrics = calculate_statistical_metrics(post_data)
+        except:
+            error_statistical_metrics = {
+                "calculated_rates": {
+                    "engagement_rate": 0,
+                    "save_rate": 0,
+                    "share_rate": 0
+                }
+            }
+        
         return MediaDataAnalysis(
             content_type="error",
             performance_metrics=ContentPerformance(
-                engagement_rate="0%",
-                save_rate="0%",
-                share_rate="0%",
-                comment_quality="low",
-                viral_potential="low",
-                reach_efficiency="low"
+                engagement_rate=f"{error_statistical_metrics['calculated_rates']['engagement_rate']}%",
+                save_rate=f"{error_statistical_metrics['calculated_rates']['save_rate']}%",
+                share_rate=f"{error_statistical_metrics['calculated_rates']['share_rate']}%",
+                comment_quality="Error in analysis",
+                viral_potential="Error in analysis", 
+                reach_efficiency="Error in analysis"
             ),
             audience_insights=AudienceInsight(
                 primary_audience="Unknown",
-                engagement_rate="0%",
+                engagement_rate=f"{error_statistical_metrics['calculated_rates']['engagement_rate']}%",
                 top_performing_demographics=[],
                 audience_alignment="Unknown",
                 growth_opportunities=[]

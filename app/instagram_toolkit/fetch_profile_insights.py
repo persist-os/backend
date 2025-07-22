@@ -2,6 +2,7 @@ import logging
 import asyncio
 from typing import Dict, Any, List, Optional, Union
 from app.instagram_toolkit.fetch_ig_data import fetch_ig_data
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +115,147 @@ METRIC_CONFIG = {
 }
 
 
+async def _fetch_profile_insights_batch(
+    user_id: str,
+    access_token: str,
+    api_calls: List[Dict[str, Any]],
+    max_concurrent: int = 10
+) -> List[Dict[str, Any]]:
+    """
+    Execute multiple profile insights API calls in parallel while preserving all business logic.
+    
+    Args:
+        user_id: Instagram user ID
+        access_token: Instagram access token  
+        api_calls: List of API call configurations, each containing:
+            - params: API parameters for the call
+            - metric: metric name for logging
+            - breakdown: breakdown name for logging (optional)
+        max_concurrent: Maximum concurrent API calls
+        
+    Returns:
+        List of successful API responses with metric/breakdown context
+    """
+    if not api_calls:
+        return []
+    
+    start_time = time.time()
+    logger.info(f"🚀 Starting batch profile insights processing: {len(api_calls)} API calls")
+    
+    # Create semaphore for concurrency control
+    semaphore = asyncio.Semaphore(max_concurrent)
+    
+    async def execute_single_call(call_config: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Execute a single API call with proper error handling and context preservation."""
+        async with semaphore:
+            try:
+                params = call_config["params"]
+                metric = call_config["metric"]
+                breakdown = call_config.get("breakdown")
+                
+                # Log the call for debugging (same as original)
+                if breakdown:
+                    logger.info(f"Fetching metric: {metric} with breakdown: {breakdown} and params: {params}")
+                else:
+                    logger.info(f"Fetching metric: {metric} with params: {params}")
+                
+                # Make the API call
+                response = await fetch_ig_data(
+                    f"{user_id}/insights",
+                    params,
+                    access_token
+                )
+                
+                # Validate response (same logic as original)
+                success = False
+                if "error" not in response:
+                    if "data" in response and response["data"]:
+                        data_array = response["data"]
+                        if isinstance(data_array, list) and len(data_array) > 0:
+                            success = True
+                            # Log success (same as original)
+                            if breakdown:
+                                logger.info(f"✅ {metric} with {breakdown} successful ({len(data_array)} metrics)")
+                            else:
+                                logger.info(f"✅ {metric} successful ({len(data_array)} metrics)")
+                            
+                            # Return response with context for later processing
+                            return {
+                                "data": data_array,
+                                "metric": metric,
+                                "breakdown": breakdown,
+                                "success": True
+                            }
+                        else:
+                            if breakdown:
+                                logger.warning(f"⚠️ {metric} with {breakdown} failed: Empty data array")
+                            else:
+                                logger.warning(f"⚠️ {metric} failed: Empty data array")
+                    else:
+                        if breakdown:
+                            logger.warning(f"⚠️ {metric} with {breakdown} failed: No data field in response")
+                        else:
+                            logger.warning(f"⚠️ {metric} failed: No data field in response")
+                else:
+                    error_msg = response.get("error", {}).get("message", "Unknown error")
+                    if breakdown:
+                        logger.warning(f"⚠️ {metric} with {breakdown} failed: {error_msg}")
+                    else:
+                        logger.warning(f"⚠️ {metric} failed: {error_msg}")
+                
+                if not success:
+                    return {
+                        "metric": metric,
+                        "breakdown": breakdown,
+                        "success": False,
+                        "error": response.get("error", {}).get("message", "Unknown error") if "error" in response else "Empty data"
+                    }
+                    
+            except Exception as e:
+                if call_config.get("breakdown"):
+                    logger.warning(f"⚠️ {call_config['metric']} with {call_config['breakdown']} failed with exception: {str(e)}")
+                else:
+                    logger.warning(f"⚠️ {call_config['metric']} failed with exception: {str(e)}")
+                return {
+                    "metric": call_config["metric"],
+                    "breakdown": call_config.get("breakdown"),
+                    "success": False,
+                    "error": str(e)
+                }
+        
+        return None
+    
+    # Execute all API calls in parallel
+    call_tasks = [execute_single_call(call_config) for call_config in api_calls]
+    results = await asyncio.gather(*call_tasks, return_exceptions=True)
+    
+    # Process results and extract successful responses
+    successful_responses = []
+    successful_calls = 0
+    failed_calls = 0
+    
+    for result in results:
+        if isinstance(result, Exception):
+            logger.error(f"API call failed with exception: {result}")
+            failed_calls += 1
+        elif result is not None and isinstance(result, dict):
+            if result.get("success"):
+                successful_responses.extend(result["data"])
+                successful_calls += 1
+            else:
+                failed_calls += 1
+        else:
+            failed_calls += 1
+    
+    # Log performance metrics
+    total_time = time.time() - start_time
+    logger.info(f"✅ Batch profile insights completed in {total_time:.2f}s")
+    logger.info(f"📊 Results: {successful_calls} successful, {failed_calls} failed out of {len(api_calls)} total calls")
+    logger.info(f"⚡ Performance: {total_time/len(api_calls):.2f}s per call (avg), {len(api_calls)/total_time:.1f} calls/sec")
+    
+    return successful_responses
+
+
 async def fetch_profile_insights(
     access_token: str,
     metrics: Optional[List[str]] = None,
@@ -189,14 +331,9 @@ async def fetch_profile_insights(
 
         logger.info(f"Fetching {len(metrics)} metrics for user {user_id} with period={period}, timeframe={timeframe}")
 
-        combined_data = []
-        successful_calls = 0
-        failed_calls = 0
+        # Build all API calls upfront (preserving all business logic)
+        api_calls = []
         
-        # Track failed breakdowns to avoid retrying them
-        failed_breakdowns = set()
-
-        # Make individual API calls for each metric (like test_metric_compatibility.py)
         for metric in metrics:
             config = METRIC_CONFIG[metric]
             metric_type = config["default_metric_type"]
@@ -211,53 +348,14 @@ async def fetch_profile_insights(
                     "timeframe": timeframe
                 }
                 
-                try:
-                    logger.info(f"Fetching metric: {metric} with params: {params}")
-                    response = await fetch_ig_data(
-                        f"{user_id}/insights",
-                        params,
-                        access_token
-                    )
-                    
-                    # Check if the call was successful
-                    success = False
-                    if "error" not in response:
-                        if "data" in response and response["data"]:
-                            data_array = response["data"]
-                            if isinstance(data_array, list) and len(data_array) > 0:
-                                success = True
-                                combined_data.extend(data_array)
-                                successful_calls += 1
-                                logger.info(f"✅ {metric} successful ({len(data_array)} metrics)")
-                            else:
-                                success = False
-                                logger.warning(f"⚠️ {metric} failed: Empty data array")
-                        else:
-                            success = False
-                            logger.warning(f"⚠️ {metric} failed: No data field in response")
-                    else:
-                        success = False
-                        error_msg = response.get("error", {}).get("message", "Unknown error")
-                        logger.warning(f"⚠️ {metric} failed: {error_msg}")
-                    
-                    if not success:
-                        failed_calls += 1
-                    
-                    # Small delay to avoid rate limiting
-                    await asyncio.sleep(0.1)
-                        
-                except Exception as e:
-                    failed_calls += 1
-                    logger.warning(f"⚠️ {metric} failed with exception: {str(e)}")
-                    continue
+                api_calls.append({
+                    "params": params,
+                    "metric": metric,
+                    "breakdown": None
+                })
             else:
-                # Has breakdowns - make separate calls for each breakdown
+                # Has breakdowns - create separate calls for each breakdown
                 for breakdown in breakdowns:
-                    # Skip breakdowns that have previously failed
-                    if (metric, breakdown) in failed_breakdowns:
-                        logger.info(f"⏭️ Skipping {metric} with {breakdown} (previously failed)")
-                        continue
-                        
                     params = {
                         "metric": metric,
                         "period": period,
@@ -266,53 +364,21 @@ async def fetch_profile_insights(
                         "timeframe": timeframe
                     }
                     
-                    try:
-                        logger.info(f"Fetching metric: {metric} with breakdown: {breakdown} and params: {params}")
-                        response = await fetch_ig_data(
-                            f"{user_id}/insights",
-                            params,
-                            access_token
-                        )
-                        
-                        # Check if the call was successful
-                        success = False
-                        if "error" not in response:
-                            if "data" in response and response["data"]:
-                                data_array = response["data"]
-                                if isinstance(data_array, list) and len(data_array) > 0:
-                                    success = True
-                                    combined_data.extend(data_array)
-                                    successful_calls += 1
-                                    logger.info(f"✅ {metric} with {breakdown} successful ({len(data_array)} metrics)")
-                                else:
-                                    success = False
-                                    logger.warning(f"⚠️ {metric} with {breakdown} failed: Empty data array")
-                            else:
-                                success = False
-                                logger.warning(f"⚠️ {metric} with {breakdown} failed: No data field in response")
-                        else:
-                            success = False
-                            error_msg = response.get("error", {}).get("message", "Unknown error")
-                            logger.warning(f"⚠️ {metric} with {breakdown} failed: {error_msg}")
-                            
-                            # If it's a 500 error or specific error types, mark this breakdown as failed
-                            error_code = response.get("error", {}).get("code")
-                            if error_code == 1 or "500" in str(response):
-                                failed_breakdowns.add((metric, breakdown))
-                                logger.warning(f"🚫 Marking {metric} with {breakdown} as permanently failed")
-                        
-                        if not success:
-                            failed_calls += 1
-                        
-                        # Small delay to avoid rate limiting
-                        await asyncio.sleep(0.1)
-                            
-                    except Exception as e:
-                        failed_calls += 1
-                        logger.warning(f"⚠️ {metric} with {breakdown} failed with exception: {str(e)}")
-                        # Mark as failed for future runs
-                        failed_breakdowns.add((metric, breakdown))
-                        continue
+                    api_calls.append({
+                        "params": params,
+                        "metric": metric,
+                        "breakdown": breakdown
+                    })
+        
+        logger.info(f"Built {len(api_calls)} API calls for batch processing")
+        
+        # Execute all API calls in parallel using batch processing
+        combined_data = await _fetch_profile_insights_batch(
+            user_id=user_id,
+            access_token=access_token,
+            api_calls=api_calls,
+            max_concurrent=10  # Reasonable concurrency for profile insights
+        )
 
         if not combined_data:
             logger.warning("No data retrieved from any metric batch - returning empty structure")
@@ -347,6 +413,9 @@ async def fetch_profile_insights(
 
         for entry in combined_data:
             metric = entry.get("name")
+            if not metric:
+                logger.warning(f"Entry missing metric name: {entry}")
+                continue
             breakdowns = metric_to_breakdowns.get(metric, [])
             
             logger.debug(f"Processing entry for metric: {metric}, breakdowns: {breakdowns}")
@@ -396,7 +465,7 @@ async def fetch_profile_insights(
             logger.info(f"Final {breakdown_key}: {result_dict[breakdown_key]}")
 
         # Return structured results without meta/paging
-        logger.info(f"✅ Successfully fetched {len(combined_data)} metrics from {successful_calls} API calls")
+        logger.info(f"✅ Successfully processed {len(combined_data)} profile insights entries")
         
         # Log summary of what was retrieved
         if combined_data:
@@ -526,7 +595,6 @@ def process_profile_breakdown_stats(user_id: str, instagram_account_id: str, raw
     - Country: Top 15 countries per metric (HARD LIMIT)
     - Media product type: Top 15 per metric (HARD LIMIT)
     """
-    import time
     
     # Define complete breakdown sets
     AGE_GROUPS = ["13-17", "18-24", "25-34", "35-44", "45-54", "55-64", "65+"]
