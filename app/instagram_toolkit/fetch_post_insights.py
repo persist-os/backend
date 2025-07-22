@@ -160,15 +160,26 @@ def get_metrics_for_media_type(media_type: str) -> list:
     Returns:
         List of metric names available for this media type
     """
+    # Based on Instagram API errors, use only these core metrics that are universally supported
+    # Removed: impressions, profile_visits, profile_activity, follows (these cause API errors)
+    core_metrics = [
+        "reach",
+        "likes", 
+        "comments",
+        "saved",
+        "shares",
+        "total_interactions"
+    ]
+    
     if media_type == "VIDEO":
-        # Video metrics
-        return ["impressions", "reach", "likes", "comments", "saved", "shares", "total_interactions", "profile_visits", "profile_activity", "views", "follows"]
+        # Video metrics - add views for videos
+        return core_metrics + ["views"]
     elif media_type == "REELS":
-        # Reels metrics (no impressions, but has reels-specific metrics)
-        return ["reach", "likes", "comments", "saved", "shares", "total_interactions", "views", "ig_reels_avg_watch_time", "ig_reels_video_view_total_time"]
+        # Reels metrics - add reels-specific metrics and views
+        return core_metrics + ["views", "ig_reels_avg_watch_time", "ig_reels_video_view_total_time"]
     elif media_type == "CAROUSEL_ALBUM":
-        # Carousel metrics (no impressions)
-        return ["reach", "likes", "comments", "saved", "shares", "total_interactions", "profile_visits", "profile_activity", "views", "follows"]
+        # Carousel metrics - same as core
+        return core_metrics
     else:  # IMAGE
-        # Image metrics (includes impressions)
-        return ["impressions", "reach", "likes", "comments", "saved", "shares", "total_interactions", "profile_visits", "profile_activity", "views", "follows"]
+        # Image metrics - same as core
+        return core_metrics

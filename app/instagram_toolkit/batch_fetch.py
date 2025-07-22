@@ -149,12 +149,9 @@ async def _fetch_single_post_insights_optimized(
             if media_type:
                 metrics = get_metrics_for_media_type(media_type)
             else:
-                # Default comprehensive metrics if type unknown
+                # Default core metrics if type unknown - removed problematic metrics
                 metrics = [
-                    "impressions", "reach", "likes", "comments", "saves", "shares",
-                    "profile_visits", "website_clicks", "follows", "video_views",
-                    "total_interactions", "ig_reels_avg_watch_time", 
-                    "ig_reels_video_view_total_time"
+                    "reach", "likes", "comments", "saved", "shares", "total_interactions"
                 ]
             
             # Build optimized endpoint
