@@ -21,7 +21,7 @@ from .gmail_labeling import (
     learn_from_user_behavior
 )
 from ..convex_toolkit.api.gmail_profile import store_all_gmail_data
-from ..agents.chat_engine.user_info_fetcher import get_user_info
+from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona
 from ..utility.gmail_ai_filter import filter_relevant_gmail_messages_with_gemini
 from ..rate_limiter.gmail_cache import (
     get_cached_gmail_data,
@@ -248,7 +248,7 @@ class GmailService:
     async def get_user_persona(self, user_id: str) -> Optional[str]:
         """Get user persona for personalized classification."""
         try:
-            user_info = await get_user_info(user_id)
+            user_info = await get_user_info_and_persona(user_id)
             return user_info.get("persona") if user_info else None
         except Exception as e:
             logger.warning(f"[GMAIL SERVICE] Failed to get persona for {user_id}: {e}")

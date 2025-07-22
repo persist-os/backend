@@ -1,18 +1,11 @@
-from fastapi import APIRouter, HTTPException, status, Request, BackgroundTasks, Depends
+from fastapi import APIRouter, HTTPException, status, Request, BackgroundTasks
 from fastapi.responses import JSONResponse
 from typing import Dict, Any, Optional
 import logging
 from pydantic import BaseModel, Field
 from app.agents.youtube.runner import run_youtube_agent
-from app.convex_toolkit.api.youtube_convex import store_youtube_channel_data, store_youtube_video_data, get_youtube_token
-from app.convex_toolkit.api.youtube_analysis import store_video_analysis, get_video_analysis, get_all_video_analyses
-from app.youtube_toolkit.credentials import rebuild_google_credentials
-from app.youtube_toolkit.channel import fetch_youtube_profile
 from app.utility.json_to_markdown import clean_analysis_insights
-from app.auth.auth_service import AuthService
-from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
-from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
+from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona, format_user_info
 
 # Set up logging for YouTube analysis routes
 logger = logging.getLogger(__name__)
@@ -71,7 +64,7 @@ async def analyze_youtube_video(
         
         # Fetch user and persona context
         logger.info(f"Fetching user and persona context for user_id: {video_request.user_id}")
-        user_info = await get_user_info(video_request.user_id)
+        user_info = await get_user_info_and_persona(video_request.user_id)
         
         if user_info:
             logger.info(f"User info retrieved successfully. Structure: {type(user_info)}")

@@ -25,6 +25,12 @@ request_counters = {"total": 0, "allowed": 0, "blocked": 0, "errors": 0, "auth_f
 # Global rate limiter instance - initialized with default in-memory
 _rate_limiter: Optional[RateLimiter] = RateLimiter(InMemoryRateLimitStrategy())
 _redis_client: Optional[redis.Redis] = None
+_redis_initialized = False  # Track if Redis initialization has been attempted
+_metered_request_seen = False  # Track if we've seen any metered requests
+
+# Global batch sync worker tracking
+batch_worker_task = None
+batch_shutdown_event = None
 
 # Constants
 REDIS_SHORT_TIMEOUT = 2.0  # Short timeout for Redis operations
@@ -61,7 +67,8 @@ METERED_ROUTE_PREFIXES = [
     "/api/v1/smart-notes-inline/generic-writing",
     "/api/v1/smart-notes-inline/smart-note-analysis",
     "/api/v1/smart-notes-inline/note-idea-suggestions",
-    "/api/v1/smart-notes/generate-metadata"
+    "/api/v1/smart-notes/generate-metadata",
+    "/api/v1/smart-notes/refine-text"     # Text refinement (AI)
 ]
 
 def is_metered_route(path: str) -> bool:
@@ -70,6 +77,96 @@ def is_metered_route(path: str) -> bool:
     ONLY these prefixes are considered for quota, rate limiting, and Stripe usage.
     """
     return any(path.startswith(prefix) for prefix in METERED_ROUTE_PREFIXES)
+
+def _is_public_path(path: str, method: str = None) -> bool:
+    """Checks if the path is considered public (no auth/rate limiting needed)."""
+    # Allow all OPTIONS requests for CORS preflight
+    if method == "OPTIONS":
+        return True
+
+    # Updated list of common public paths
+    public_prefixes = [
+        "/docs",
+        "/redoc",
+        "/favicon.ico",
+        "/openapi.json",
+        "/static",
+        "/health",
+        "/instagram/auth-url",
+        "/instagram/full-profile-collect",
+        "/instagram/batch-analyze-task",  # Background task endpoint
+        "/instagram/oauth/callback",
+        "/instagram/webhook",  # Instagram webhook endpoints
+        "/instagram/patch-post-insights",  # ADDED for Cloud Tasks
+        "/instagram/patch-profile-insights",  # ADDED for Cloud Tasks
+        "/youtube/oauth/callback",
+        "/youtube/full-profile-collect",
+        "/youtube/batch-analyze-task",   # Background task endpoint
+        "/gmail/full-profile-collect",
+        "/gmail/smart-refresh",     # Background task endpoint
+        "/gmail/oauth/callback",
+        "/gmail/batch-analyze-task",  # Gmail batch analysis background endpoint
+        "/email-campaigns",  # Email campaigns background task endpoints
+        "/api/v1/subscription",
+        "/subscription",
+        "/api/v1/subscription/webhook",
+        "/api/v1/test",  # Test endpoints (no auth required)
+        "/.well-known/appspecific/com.chrome.devtools.json",
+    ]
+
+    # Allow API key creation without authentication
+    if path == "/api-keys" or path == "/api/v1/api-keys" or path == "/api/v1/api-keys/":
+        logger.debug(f"Allowing API key creation endpoint: {path}")
+        return True
+
+    # --- CUSTOM BYPASS ROUTES ---
+    gmail_bypass_routes = [
+        "/gmail/messages",
+        "/gmail/send",
+        "/gmail/message/",  # for /gmail/message/{message_id}
+        "/gmail/labels",
+        "/gmail/test",
+        "/api/v1/gmail/messages",
+        "/api/v1/gmail/send",
+        "/api/v1/gmail/message/",  # for /api/v1/gmail/message/{message_id}
+        "/api/v1/gmail/labels",
+        "/api/v1/gmail/test",
+    ]
+    # Exact match or prefix match for routes with path params
+    for bypass in gmail_bypass_routes:
+        if path == bypass or path.startswith(bypass):
+            logger.debug(f"Bypassing auth/rate limit for: {path}")
+            return True
+
+    return path == "/" or any(path.startswith(prefix) for prefix in public_prefixes)
+
+async def _lazy_init_redis():
+    """Lazy initialization of Redis client only when first metered request is seen."""
+    global _redis_client, _rate_limiter, _redis_initialized
+    
+    if _redis_initialized:
+        return _redis_client
+    
+    _redis_initialized = True
+    logger.info("Lazy initializing Redis client for first metered request...")
+    
+    try:
+        redis_client_task = get_redis_client()
+        _redis_client = await asyncio.wait_for(redis_client_task, timeout=5.0)
+        if _redis_client:
+            # Create the Redis-based rate limiter 
+            redis_rate_limiter = await create_rate_limiter(_redis_client)
+            # Only replace the default if Redis connection succeeded
+            _rate_limiter = redis_rate_limiter
+            logger.info("Redis-based rate limiter initialized successfully via lazy loading.")
+        else:
+            logger.warning("Redis client not available during lazy init. Continuing with in-memory rate limiter.")
+    except asyncio.TimeoutError:
+        logger.error("Timeout connecting to Redis during lazy init. Continuing with in-memory rate limiter.")
+    except Exception as redis_error:
+        logger.error(f"Redis connection failed during lazy init: {redis_error}. Continuing with in-memory rate limiter.")
+    
+    return _redis_client
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -83,25 +180,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     """
     def __init__(self, app: FastAPI):
         super().__init__(app)
-        # Note: Rate limiter and Redis client will be initialized during startup
-        # Telemetry reporter will be started in the FastAPI startup event
+        # Note: Rate limiter and Redis client will be lazily initialized when needed
 
     async def dispatch(self, request: Request, call_next) -> Response:
-        # Store request on self for _is_public_path to access
-        self.request = request
-        logger.info(f"[USAGE] RateLimitMiddleware dispatch called for {request.method} {request.url.path}")
-        logger.info(f"[USAGE] Using rate limiter: {type(_rate_limiter).__name__}")
-        # Use the globally configured rate limiter, which will be set during startup
-        current_rate_limiter = _rate_limiter
-        if not current_rate_limiter:
-            logger.debug("Rate limiter not initialized yet. Allowing request.")
-            return await call_next(request)
-
         path = request.url.path
         method = request.method
-
-        if self._is_public_path(path):
-            logger.info(f"[USAGE] Skipping rate limit for public path: {method} {path}")
+        
+        # **OPTIMIZATION 1: Check public paths FIRST - bypass ALL processing for public routes**
+        if _is_public_path(path, method):
+            logger.debug(f"[USAGE] Skipping ALL processing for public path: {method} {path}")
             # For OPTIONS requests, add CORS headers
             if method == "OPTIONS":
                 response = Response(status_code=204)
@@ -110,6 +197,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
                 return response
             return await call_next(request)
+
+        # **OPTIMIZATION 2: Only initialize rate limiter for non-public routes**
+        logger.info(f"[USAGE] RateLimitMiddleware dispatch called for {method} {path}")
+        current_rate_limiter = _rate_limiter
+        if not current_rate_limiter:
+            logger.debug("Rate limiter not initialized yet. Allowing request.")
+            return await call_next(request)
+
+        logger.info(f"[USAGE] Using rate limiter: {type(current_rate_limiter).__name__}")
 
         # --- AUTHENTICATION FOR ALL NON-PUBLIC ROUTES ---
         user_id = None
@@ -134,6 +230,19 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if not is_metered_route(path):
             logger.info(f"[USAGE] Skipping ALL usage/rate/quota logic for non-metered path: {method} {path}")
             return await call_next(request)
+
+        # **OPTIMIZATION 3: Lazy initialize Redis only when first metered request is seen**
+        global _metered_request_seen, batch_worker_task, batch_shutdown_event
+        if not _metered_request_seen:
+            _metered_request_seen = True
+            redis_client = await _lazy_init_redis()
+            # Re-get the potentially updated rate limiter
+            current_rate_limiter = _rate_limiter
+            
+            # Start batch sync worker only if Redis is available
+            if redis_client and batch_shutdown_event and not batch_worker_task:
+                batch_worker_task = asyncio.create_task(batch_sync_worker(redis_client, batch_shutdown_event))
+                logger.info("Batch sync worker started after lazy Redis initialization.")
 
         # Metered route: apply quota, billing, rate limiting, etc.
         request_counters["total"] += 1
@@ -198,77 +307,22 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         """
         return await rate_limiter.check_rate_limit(rate_limit_key, request.url.path)
 
-    def _is_public_path(self, path: str) -> bool:
-        """Checks if the path is considered public (no auth/rate limiting needed)."""
-        # Allow all OPTIONS requests for CORS preflight
-        if hasattr(self, 'request') and self.request.method == "OPTIONS":
-            return True
-
-        # Updated list of common public paths
-        public_prefixes = [
-            "/docs",
-            "/redoc",
-            "/favicon.ico",
-            "/openapi.json",
-            "/static",
-            "/health",
-            "/instagram/auth-url",
-            "/instagram/full-profile-collect",
-            "/instagram/batch-analyze-task",  # Background task endpoint
-            "/instagram/oauth/callback",
-            "/instagram/webhook",  # Instagram webhook endpoints
-            "/instagram/patch-post-insights",  # ADDED for Cloud Tasks
-            "/instagram/patch-profile-insights",  # ADDED for Cloud Tasks
-            "/youtube/oauth/callback",
-            "/youtube/full-profile-collect",
-            "/youtube/batch-analyze-task",   # Background task endpoint
-            "/gmail/full-profile-collect",
-            "/gmail/smart-refresh",     # Background task endpoint
-            "/gmail/oauth/callback",
-            "/gmail/batch-analyze-task",  # Gmail batch analysis background endpoint
-            "/email-campaigns",  # Email campaigns background task endpoints
-            "/api/v1/subscription",
-            "/subscription",
-            "/api/v1/subscription/webhook",
-            "/api/v1/test",  # Test endpoints (no auth required)
-            "/.well-known/appspecific/com.chrome.devtools.json",
-        ]
-
-        # Allow API key creation without authentication
-        if path == "/api-keys" or path == "/api/v1/api-keys" or path == "/api/v1/api-keys/":
-            logger.debug(f"Allowing API key creation endpoint: {path}")
-            return True
-
-        # --- CUSTOM BYPASS ROUTES ---
-        gmail_bypass_routes = [
-            "/gmail/messages",
-            "/gmail/send",
-            "/gmail/message/",  # for /gmail/message/{message_id}
-            "/gmail/labels",
-            "/gmail/test",
-            "/api/v1/gmail/messages",
-            "/api/v1/gmail/send",
-            "/api/v1/gmail/message/",  # for /api/v1/gmail/message/{message_id}
-            "/api/v1/gmail/labels",
-            "/api/v1/gmail/test",
-        ]
-        # Exact match or prefix match for routes with path params
-        for bypass in gmail_bypass_routes:
-            if path == bypass or path.startswith(bypass):
-                logger.debug(f"Bypassing auth/rate limit for: {path}")
-                return True
-
-        return path == "/" or any(path.startswith(prefix) for prefix in public_prefixes)
-
     async def _start_telemetry_reporter(self):
-        """Background task to report telemetry data periodically."""
+        """Background task to report telemetry data periodically - only runs if Redis is active."""
         while True:
             await asyncio.sleep(60) # Report every 60 seconds
             try:
-                # Log telemetry data (could also send to monitoring system)
-                logger.info(f"Rate Limit Telemetry (last 60s): {request_counters}")
-                # Optionally reset counters here if reporting interval totals
-                # for key in request_counters: request_counters[key] = 0
+                # **OPTIMIZATION 4: Only report telemetry if we're actually using Redis**
+                if _redis_client and _metered_request_seen:
+                    # Log telemetry data (could also send to monitoring system)
+                    logger.info(f"Rate Limit Telemetry (last 60s): {request_counters}")
+                    try:
+                        await _redis_client.ping()
+                        logger.debug("Redis connection is healthy")
+                    except Exception as e:
+                        logger.warning(f"Redis ping failed: {str(e)}")
+                else:
+                    logger.debug("Skipping telemetry - Redis not active or no metered requests seen")
             except Exception as e:
                 logger.error(f"Error in telemetry reporter: {e}")
 
@@ -384,73 +438,34 @@ async def track_usage(rate_limiter, user_id: str, route: str, meter_name: str = 
 
 def configure_rate_limiter(app: FastAPI):
     """Configures rate limiting middleware and initializes resources on startup/shutdown."""
-    global _redis_client
+    global _redis_client, batch_worker_task, batch_shutdown_event
     from app.rate_limiter.batch_sync import batch_sync_worker
     import asyncio
     # Add the middleware BEFORE the startup event
     app.add_middleware(RateLimitMiddleware)
     logger.info("Rate limiter middleware added successfully.")
 
-    # Batch sync shutdown event
+    # Initialize batch sync shutdown event
     batch_shutdown_event = asyncio.Event()
-    batch_worker_task = None
 
     @app.on_event("startup")
     async def startup_event():
-        """Initialize Redis client, rate limiter strategy, and telemetry reporter on application startup."""
-        global _rate_limiter, _redis_client
-        logger.info("Rate limiter startup sequence initiated.")
+        """Initialize minimal components on startup - Redis will be lazily initialized when needed."""
+        global _rate_limiter
+        logger.info("Rate limiter startup sequence initiated - using lazy Redis initialization.")
+        
         # Always ensure a default rate limiter is set immediately
         _rate_limiter = RateLimiter(InMemoryRateLimitStrategy())
-        logger.info("Default in-memory rate limiter initialized as fallback.")
+        logger.info("Default in-memory rate limiter initialized. Redis will be initialized lazily when first metered request is received.")
         
-        # Start the telemetry reporter in a background task
-        # We don't need to access the middleware instance directly
+        # **OPTIMIZATION 5: Start telemetry reporter but make it conditional**
         async def telemetry_reporter():
-            while True:
-                try:
-                    # Report telemetry every 60 seconds
-                    await asyncio.sleep(60)
-                    if _redis_client:
-                        # Report Redis metrics if available
-                        try:
-                            await _redis_client.ping()
-                            logger.debug("Redis connection is healthy")
-                        except Exception as e:
-                            logger.warning(f"Redis ping failed: {str(e)}")
-                except asyncio.CancelledError:
-                    logger.info("Telemetry reporter shutting down...")
-                    break
-                except Exception as e:
-                    logger.error(f"Error in telemetry reporter: {str(e)}")
-                    await asyncio.sleep(5)  # Prevent tight loop on errors
+            middleware_instance = RateLimitMiddleware(app)
+            await middleware_instance._start_telemetry_reporter()
         
-        # Start the telemetry reporter
+        # Start the conditional telemetry reporter
         app.state.telemetry_task = asyncio.create_task(telemetry_reporter())
-        logger.info("Telemetry reporter started.")
-        try:
-            # Attempt to get Redis client with timeout
-            try:
-                redis_client_task = get_redis_client()
-                _redis_client = await asyncio.wait_for(redis_client_task, timeout=5.0)
-                if _redis_client:
-                    # Create the Redis-based rate limiter 
-                    redis_rate_limiter = await create_rate_limiter(_redis_client)
-                    # Only replace the default if Redis connection succeeded
-                    _rate_limiter = redis_rate_limiter
-                    logger.info("Redis-based rate limiter initialized successfully.")
-                    # Start batch sync worker for Redis ➜ Convex
-                    nonlocal batch_worker_task
-                    batch_worker_task = asyncio.create_task(batch_sync_worker(_redis_client, batch_shutdown_event))
-                    logger.info("Batch sync worker started.")
-                else:
-                    logger.warning("Redis client not available. Using default in-memory rate limiter.")
-            except asyncio.TimeoutError:
-                logger.error("Timeout connecting to Redis during startup. Using default in-memory rate limiter.")
-            except Exception as redis_error:
-                logger.error(f"Redis connection failed during startup: {redis_error}. Using default in-memory rate limiter.")
-        except Exception as e:
-            logger.error(f"Error during rate limiter startup: {e}. Using default in-memory rate limiter.")
+        logger.info("Conditional telemetry reporter started (will only report when Redis is active).")
 
     @app.on_event("shutdown")
     async def shutdown_event():
@@ -470,7 +485,7 @@ def configure_rate_limiter(app: FastAPI):
             except Exception as e:
                 logger.error(f"Error shutting down telemetry reporter: {e}")
         
-        # Signal batch sync worker to shut down
+        # Signal batch sync worker to shut down (if it was started)
         batch_shutdown_event.set()
         if batch_worker_task:
             try:

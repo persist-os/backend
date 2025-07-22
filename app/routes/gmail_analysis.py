@@ -8,27 +8,21 @@ Note: Status tracking is handled via Convex real-time subscriptions.
 The frontend uses useQuery hooks to get real-time status updates directly
 from the database without polling REST endpoints.
 """
-from fastapi import APIRouter, HTTPException, Body, Request
+from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from typing import Dict, Any, Optional, List
-from app.agents.gmail_agent import create_gmail_agent, load_gmail_prompts, InboxAnalysis
-from app.gmail_toolkit.core import GmailToolkit
-from app.convex_toolkit.api.gmail_convex import store_gmail_thread
-from app.convex_toolkit.core import ConvexToolkit
 from app.convex_toolkit.api.base import call_convex_api
 import logging
-import os
 import httpx
-import uuid
 from datetime import datetime
 from app.utility.util_functions import load_prompt
 from app.utility.task_enqueue import enqueue_batch_analysis_task
 from app.config import CONVEX_HTTP_URL
-from app.agents.gmail.gmail_batch_analysis_agent import create_gmail_batch_agent, GmailBatchInsight
+from app.agents.gmail.gmail_batch_analysis_agent import create_gmail_batch_agent
 import asyncio
 from app.utility.util_functions import extract_agent_output
-from app.agents.chat_engine.user_info_fetcher import get_user_info, format_user_info
+from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona, format_user_info
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
 
@@ -547,7 +541,7 @@ async def analyze_gmail_data(user_id: str, email: str, threads: list, max_thread
         }
 
         # Fetch user info and inject into context
-        user_info = await get_user_info(user_id)
+        user_info = await get_user_info_and_persona(user_id)
         context = {"user_id": user_id, "gmail_account_id": email, "threads": limited_threads, "user_info": user_info}
         agent = create_gmail_batch_agent(prompts, context)
 
