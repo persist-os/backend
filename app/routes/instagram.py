@@ -1362,77 +1362,27 @@ async def fetch_next_instagram_page(request: Request):
         
         # Step 3: Enqueue Cloud Tasks for insights ONLY for posts that were just moved (if we have access token)
         if moved_count > 0 and moved_posts and access_token:
-            logger.info(f"[fetch_next_instagram_page] Enqueueing Cloud Tasks for {len(moved_posts)} moved posts")
-            
-            # For fetch-next-page, we can use batch processing if we have multiple posts
-            if len(moved_posts) > 3:
-                # Use batch processing for better performance when we have multiple posts
-                logger.info(f"[fetch_next_instagram_page] Using batch processing for {len(moved_posts)} posts")
-                
-                # Extract post IDs and media types
-                moved_post_ids = []
-                moved_media_types = {}
-                for moved_post in moved_posts:
-                    post_id = moved_post.get("postId") or moved_post.get("id")
-                    if post_id:
-                        moved_post_ids.append(post_id)
-                        moved_media_types[post_id] = moved_post.get("mediaType", "IMAGE")
-                
-                if moved_post_ids:
-                    try:
-                        batch_task_result = enqueue_instagram_posts_batch_insights_task(
-                            user_id=user_id,
-                            instagram_account_id=instagram_account_id,
-                            post_ids=moved_post_ids,
-                            access_token=access_token,
-                            media_types=moved_media_types
-                        )
-                        
-                        if batch_task_result.get("success"):
-                            logger.info(f"[fetch_next_instagram_page] ✅ Batch Cloud Task enqueued for {len(moved_post_ids)} moved posts: {batch_task_result.get('task_id')}")
-                        else:
-                            logger.error(f"[fetch_next_instagram_page] Failed to enqueue batch Cloud Task: {batch_task_result.get('error')}")
-                    except Exception as batch_error:
-                        logger.warning(f"[fetch_next_instagram_page] Batch processing failed, falling back to individual tasks: {str(batch_error)}")
-                        # Fallback to individual tasks if batch fails
-                        for moved_post in moved_posts:
-                            post_id = moved_post.get("postId") or moved_post.get("id")
-                            media_type = moved_post.get("mediaType", "IMAGE")
-                            if post_id:
-                                try:
-                                    individual_task_result = enqueue_instagram_post_insights_task(
-                                        user_id=user_id,
-                                        instagram_account_id=instagram_account_id,
-                                        post_id=post_id,
-                                        access_token=access_token,
-                                        media_type=media_type
-                                    )
-                                    if individual_task_result.get("success"):
-                                        logger.info(f"[fetch_next_instagram_page] Individual Cloud Task enqueued for post {post_id}")
-                                except Exception as individual_error:
-                                    logger.warning(f"[fetch_next_instagram_page] Failed to enqueue individual task for post {post_id}: {str(individual_error)}")
-            else:
-                # Use individual tasks for small numbers of posts
-                logger.info(f"[fetch_next_instagram_page] Using individual Cloud Tasks for {len(moved_posts)} posts")
-                tasks_enqueued = 0
-                for moved_post in moved_posts:
-                    post_id = moved_post.get("postId") or moved_post.get("id")
-                    media_type = moved_post.get("mediaType", "IMAGE")  # Extract media type with fallback
-                    if post_id:
-                        try:
-                            individual_task_result = enqueue_instagram_post_insights_task(
-                                user_id=user_id,
-                                instagram_account_id=instagram_account_id,
-                                post_id=post_id,
-                                access_token=access_token,
-                                media_type=media_type
-                            )
-                            if individual_task_result.get("success"):
-                                tasks_enqueued += 1
-                                logger.info(f"[fetch_next_instagram_page] Cloud Task enqueued for post {post_id} with media type {media_type}")
-                        except Exception as individual_error:
-                            logger.warning(f"[fetch_next_instagram_page] Failed to enqueue task for post {post_id}: {str(individual_error)}")
-                logger.info(f"[fetch_next_instagram_page] ✅ {tasks_enqueued}/{len(moved_posts)} individual Cloud Tasks enqueued")
+            logger.info(f"[fetch_next_instagram_page] Enqueueing batch Cloud Task for {len(moved_posts)} moved posts")
+            # Prepare post IDs and media types for batch
+            moved_post_ids = []
+            moved_media_types = {}
+            for moved_post in moved_posts:
+                post_id = moved_post.get("postId") or moved_post.get("id")
+                if post_id:
+                    moved_post_ids.append(post_id)
+                    moved_media_types[post_id] = moved_post.get("mediaType", "IMAGE")
+            if moved_post_ids:
+                batch_task_result = enqueue_instagram_posts_batch_insights_task(
+                    user_id=user_id,
+                    instagram_account_id=instagram_account_id,
+                    post_ids=moved_post_ids,
+                    access_token=access_token,
+                    media_types=moved_media_types
+                )
+                if batch_task_result.get("success"):
+                    logger.info(f"[fetch_next_instagram_page] ✅ Batch Cloud Task enqueued for {len(moved_post_ids)} moved posts: {batch_task_result.get('task_id')}")
+                else:
+                    logger.error(f"[fetch_next_instagram_page] Failed to enqueue batch Cloud Task: {batch_task_result.get('error')}")
         elif moved_count > 0 and not access_token:
             logger.warning(f"[fetch_next_instagram_page] No access token available, skipping insights tasks for moved posts")
         
