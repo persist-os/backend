@@ -1,12 +1,11 @@
-from fastapi import APIRouter, Request, HTTPException, status, Body, Query, BackgroundTasks
+from fastapi import APIRouter, Request, HTTPException, status, Body, Query
 from typing import Dict, Any, Optional, List
 from pydantic import BaseModel, Field
 from app.instagram_toolkit.fetch_media_data import fetch_media_data
 from app.instagram_toolkit.fetch_user_data import fetch_user_data
 from app.instagram_toolkit.fetch_profile_insights import fetch_profile_insights
-from app.instagram_toolkit.fetch_stories import fetch_stories
-from app.instagram_toolkit.fetch_post_insights import fetch_post_insights
-from app.instagram_toolkit.fetch_post_comments import fetch_post_comments
+
+
 from app.instagram_toolkit.fetch_media_by_id import fetch_media_by_id
 from app.convex_toolkit.api.insta_convex import (
     store_unified_instagram_posts,
@@ -34,7 +33,7 @@ import asyncio
 import json
 import time
 from fastapi.responses import JSONResponse
-from app.agents.instagram.batch_analysis import analyze_post_batch
+
 from app.agents.instagram.runner import analyze_post, user_analytics
 from app.utility.json_to_markdown import clean_instagram_post_insights, clean_instagram_activity_insights
 from app.utility.instagram_auth import create_instagram_auth_url
@@ -46,7 +45,7 @@ from app.instagram_toolkit.webhook_manager import (
 from app.config import CONVEX_HTTP_URL
 import httpx
 from app.instagram_toolkit.refresh_demographics import refresh_instagram_demographics
-from app.utility.task_enqueue import enqueue_instagram_profile_insights_task, enqueue_instagram_post_insights_task
+from app.utility.task_enqueue import enqueue_instagram_profile_insights_task, enqueue_instagram_post_insights_task, enqueue_instagram_posts_batch_insights_task
 from app.instagram_toolkit.queue_posts_pagination import fetch_and_update_pagination
 
 # Performance monitoring constants
@@ -149,6 +148,14 @@ class PatchPostInsightsQueuePayload(BaseModel):
     access_token: str
     media_type: Optional[str] = None  # Media type for optimized metrics
 
+class PatchPostsBatchInsightsPayload(BaseModel):
+    user_id: str
+    instagram_account_id: str
+    post_ids: List[str]
+    access_token: str
+    media_types: Optional[Dict[str, str]] = None  # Dict mapping post_id to media_type for optimized metrics
+    enqueued_at: Optional[str] = None
+
 @router.post("/auth-url")
 async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
     """
@@ -184,7 +191,7 @@ async def get_instagram_auth_url(request: Dict[str, Any] = Body(...)):
         )
 
 @background_router.post("/instagram/full-profile-collect")
-async def collect_instagram_data(payload: TaskPayload, background_tasks: BackgroundTasks):
+async def collect_instagram_data(payload: TaskPayload):
     """
     Uses the Instagram Toolkit to fetch the Instagram profile and all posts for the user,
     and stores all data in Convex. Uses token data from the task payload.
@@ -246,18 +253,21 @@ async def collect_instagram_data(payload: TaskPayload, background_tasks: Backgro
         logger.info(f"   • Status: {store_result.get('status')}")
         logger.info(f"   • Account ID: {store_result.get('instagramAccountId')}")
 
-        # Step 4: Fire-and-forget background task to fetch and patch profile insights
-        logger.info(f"Enqueueing fire-and-forget background task for profile insights for user_id={user_id}")
+        # Step 4: Fire-and-forget Cloud Task to fetch and patch profile insights
+        logger.info(f"Enqueueing fire-and-forget Cloud Task for profile insights for user_id={user_id}")
         
-        # Add the Cloud Task enqueueing as a background task (truly fire-and-forget)
-        background_tasks.add_task(
-            enqueue_instagram_profile_insights_task,
+        # Enqueue Cloud Task directly (not FastAPI background task)
+        profile_task_result = enqueue_instagram_profile_insights_task(
             user_id=user_id,
             instagram_account_id=instagram_id,
             access_token=access_token
         )
         
-        logger.info("✅ Profile insights task enqueued as background task (fire-and-forget)")
+        if profile_task_result.get("success"):
+            logger.info(f"✅ Profile insights Cloud Task enqueued: {profile_task_result.get('task_id')}")
+        else:
+            logger.error(f"Failed to enqueue profile insights Cloud Task: {profile_task_result.get('error')}")
+            # Don't fail the entire request, just log the error
 
         # Step 5: Fetch initial 25 posts (same as working script)
         logger.info(f"Fetching initial 25 posts for user_id={user_id}")
@@ -347,9 +357,8 @@ async def collect_instagram_data(payload: TaskPayload, background_tasks: Backgro
                 # Use optimized batch processing for ALL posts at once (like test script)
                 logger.info(f"   🚀 Using optimized batch processing for {len(successful_posts)} posts...")
                 
-                # Add as background task for fire-and-forget execution
-                background_tasks.add_task(
-                    process_posts_batch_background,
+                # Enqueue Cloud Task for batch processing (not FastAPI background task)
+                batch_task_result = enqueue_instagram_posts_batch_insights_task(
                     user_id=user_id,
                     instagram_account_id=instagram_id,
                     post_ids=successful_posts,
@@ -357,24 +366,33 @@ async def collect_instagram_data(payload: TaskPayload, background_tasks: Backgro
                     media_types=media_types
                 )
                 
-                logger.info(f"✅ Batch processing task enqueued for {len(successful_posts)} posts (fire-and-forget)")
+                if batch_task_result.get("success"):
+                    logger.info(f"✅ Batch processing Cloud Task enqueued for {len(successful_posts)} posts: {batch_task_result.get('task_id')}")
+                else:
+                    logger.error(f"Failed to enqueue batch processing Cloud Task: {batch_task_result.get('error')}")
+                    # Don't fail the entire request, just log the error
                 
             except Exception as e:
                 logger.warning(f"Error setting up batch processing for posts: {str(e)}")
-                # Fallback to individual tasks if batch setup fails
+                # Fallback to individual Cloud Tasks if batch setup fails
+                fallback_tasks_enqueued = 0
                 for post in posts_data:
                     post_id = post.get('id')
                     if post_id:
                         media_type = post.get('media_type', 'IMAGE')
-                        background_tasks.add_task(
-                            enqueue_instagram_post_insights_task,
-                            user_id=user_id,
-                            instagram_account_id=instagram_id,
-                            post_id=post_id,
-                            access_token=access_token,
-                            media_type=media_type
-                        )
-                logger.info(f"✅ Fallback: {len(posts_data)} individual post insights tasks enqueued")
+                        try:
+                            individual_task_result = enqueue_instagram_post_insights_task(
+                                user_id=user_id,
+                                instagram_account_id=instagram_id,
+                                post_id=post_id,
+                                access_token=access_token,
+                                media_type=media_type
+                            )
+                            if individual_task_result.get("success"):
+                                fallback_tasks_enqueued += 1
+                        except Exception as individual_error:
+                            logger.warning(f"Failed to enqueue individual task for post {post_id}: {str(individual_error)}")
+                logger.info(f"✅ Fallback: {fallback_tasks_enqueued}/{len(posts_data)} individual post insights Cloud Tasks enqueued")
         else:
             logger.info("No posts to process or missing access token")
         
@@ -1285,7 +1303,7 @@ async def get_posts_with_recent_comments(
         )
 
 @router.post("/fetch-next-page")
-async def fetch_next_instagram_page(request: Request, background_tasks: BackgroundTasks):
+async def fetch_next_instagram_page(request: Request):
     """
     Fetch next page of Instagram posts for infinite scrolling.
     
@@ -1342,24 +1360,79 @@ async def fetch_next_instagram_page(request: Request, background_tasks: Backgrou
         except Exception as e:
             logger.warning(f"[fetch_next_instagram_page] Exception getting access token: {str(e)}")
         
-        # Step 3: Enqueue insights tasks ONLY for posts that were just moved (if we have access token)
+        # Step 3: Enqueue Cloud Tasks for insights ONLY for posts that were just moved (if we have access token)
         if moved_count > 0 and moved_posts and access_token:
-            logger.info(f"[fetch_next_instagram_page] Enqueueing insights tasks for {len(moved_posts)} moved posts")
-            for moved_post in moved_posts:
-                post_id = moved_post.get("postId") or moved_post.get("id")
-                media_type = moved_post.get("mediaType", "IMAGE")  # Extract media type with fallback
-                if post_id:
-                    # Use the cloud task function specifically for posts moved from queue to main
-                    background_tasks.add_task(
-                        enqueue_instagram_post_insights_task,
-                        user_id=user_id,
-                        instagram_account_id=instagram_account_id,
-                        post_id=post_id,
-                        access_token=access_token,
-                        media_type=media_type
-                    )
-                    logger.info(f"[fetch_next_instagram_page] Enqueued insights task for post {post_id} with media type {media_type}")
-            logger.info(f"[fetch_next_instagram_page] ✅ Enqueued insights tasks for {len(moved_posts)} specific moved posts")
+            logger.info(f"[fetch_next_instagram_page] Enqueueing Cloud Tasks for {len(moved_posts)} moved posts")
+            
+            # For fetch-next-page, we can use batch processing if we have multiple posts
+            if len(moved_posts) > 3:
+                # Use batch processing for better performance when we have multiple posts
+                logger.info(f"[fetch_next_instagram_page] Using batch processing for {len(moved_posts)} posts")
+                
+                # Extract post IDs and media types
+                moved_post_ids = []
+                moved_media_types = {}
+                for moved_post in moved_posts:
+                    post_id = moved_post.get("postId") or moved_post.get("id")
+                    if post_id:
+                        moved_post_ids.append(post_id)
+                        moved_media_types[post_id] = moved_post.get("mediaType", "IMAGE")
+                
+                if moved_post_ids:
+                    try:
+                        batch_task_result = enqueue_instagram_posts_batch_insights_task(
+                            user_id=user_id,
+                            instagram_account_id=instagram_account_id,
+                            post_ids=moved_post_ids,
+                            access_token=access_token,
+                            media_types=moved_media_types
+                        )
+                        
+                        if batch_task_result.get("success"):
+                            logger.info(f"[fetch_next_instagram_page] ✅ Batch Cloud Task enqueued for {len(moved_post_ids)} moved posts: {batch_task_result.get('task_id')}")
+                        else:
+                            logger.error(f"[fetch_next_instagram_page] Failed to enqueue batch Cloud Task: {batch_task_result.get('error')}")
+                    except Exception as batch_error:
+                        logger.warning(f"[fetch_next_instagram_page] Batch processing failed, falling back to individual tasks: {str(batch_error)}")
+                        # Fallback to individual tasks if batch fails
+                        for moved_post in moved_posts:
+                            post_id = moved_post.get("postId") or moved_post.get("id")
+                            media_type = moved_post.get("mediaType", "IMAGE")
+                            if post_id:
+                                try:
+                                    individual_task_result = enqueue_instagram_post_insights_task(
+                                        user_id=user_id,
+                                        instagram_account_id=instagram_account_id,
+                                        post_id=post_id,
+                                        access_token=access_token,
+                                        media_type=media_type
+                                    )
+                                    if individual_task_result.get("success"):
+                                        logger.info(f"[fetch_next_instagram_page] Individual Cloud Task enqueued for post {post_id}")
+                                except Exception as individual_error:
+                                    logger.warning(f"[fetch_next_instagram_page] Failed to enqueue individual task for post {post_id}: {str(individual_error)}")
+            else:
+                # Use individual tasks for small numbers of posts
+                logger.info(f"[fetch_next_instagram_page] Using individual Cloud Tasks for {len(moved_posts)} posts")
+                tasks_enqueued = 0
+                for moved_post in moved_posts:
+                    post_id = moved_post.get("postId") or moved_post.get("id")
+                    media_type = moved_post.get("mediaType", "IMAGE")  # Extract media type with fallback
+                    if post_id:
+                        try:
+                            individual_task_result = enqueue_instagram_post_insights_task(
+                                user_id=user_id,
+                                instagram_account_id=instagram_account_id,
+                                post_id=post_id,
+                                access_token=access_token,
+                                media_type=media_type
+                            )
+                            if individual_task_result.get("success"):
+                                tasks_enqueued += 1
+                                logger.info(f"[fetch_next_instagram_page] Cloud Task enqueued for post {post_id} with media type {media_type}")
+                        except Exception as individual_error:
+                            logger.warning(f"[fetch_next_instagram_page] Failed to enqueue task for post {post_id}: {str(individual_error)}")
+                logger.info(f"[fetch_next_instagram_page] ✅ {tasks_enqueued}/{len(moved_posts)} individual Cloud Tasks enqueued")
         elif moved_count > 0 and not access_token:
             logger.warning(f"[fetch_next_instagram_page] No access token available, skipping insights tasks for moved posts")
         
@@ -1655,6 +1728,88 @@ async def patch_post_insights_queue_task(payload: PatchPostInsightsQueuePayload)
         logger.error(f"Error in patch_post_insights_queue_task: {str(e)}")
         return {"status": "error", "error": str(e)}
 
+@background_router.post("/instagram/patch-posts-batch-insights")
+async def patch_posts_batch_insights_task(payload: PatchPostsBatchInsightsPayload):
+    """
+    Background task to fetch post insights and comments for multiple posts using optimized batch processing.
+    This replicates the efficient approach from the test script for better performance.
+    """
+    try:
+        logger.info(f"[batch_background] Starting batch processing for {len(payload.post_ids)} posts")
+        
+        from app.instagram_toolkit.batch_fetch import fetch_posts_insights_comments_batch
+        from app.convex_toolkit.api.insta_convex import patch_instagram_post_fields
+        
+        # Use optimized batch processing for ALL posts at once (like test script)
+        batch_result = await fetch_posts_insights_comments_batch(
+            post_ids=payload.post_ids,
+            access_token=payload.access_token,
+            max_concurrent_insights=15,  # Higher concurrency for batch processing
+            max_concurrent_comments=12,
+            include_insights=True,
+            include_comments=True,
+            media_types=payload.media_types  # Use proper media types mapping
+        )
+        
+        # Log batch processing results (like test script)
+        timing = batch_result.timing
+        logger.info(f"[batch_background] ✅ Batch processing completed in {timing.get('total_time', 0):.2f}s")
+        logger.info(f"[batch_background] 📊 Performance: {timing.get('avg_time_per_post', 0):.2f}s per post")
+        logger.info(f"[batch_background] 📡 API calls made: {timing.get('api_calls_made', 0)}")
+        logger.info(f"[batch_background] 📈 Results: {len(batch_result.insights)} insights, {len(batch_result.comments)} comments")
+        
+        if batch_result.errors:
+            logger.warning(f"[batch_background] ⚠️ Batch processing errors: {len(batch_result.errors)}")
+        
+        # Apply batch results to posts (like test script)
+        patched_count = 0
+        for post_id in payload.post_ids:
+            try:
+                # Build patch object from batch results
+                patch_fields = {}
+                
+                # Add insights if available from batch results (already transformed)
+                if post_id in batch_result.insights:
+                    patch_fields["insights"] = batch_result.insights[post_id]
+                
+                # Add comments if available from batch results (already in correct format)
+                if post_id in batch_result.comments:
+                    patch_fields["comments"] = batch_result.comments[post_id]
+                
+                if patch_fields:
+                    # Patch main table (like background endpoint)
+                    patch_result = await patch_instagram_post_fields(
+                        user_id=payload.user_id,
+                        instagram_account_id=payload.instagram_account_id,
+                        post_id=post_id,
+                        update_fields=patch_fields
+                    )
+                    
+                    if patch_result.get("success"):
+                        patched_count += 1
+                        logger.info(f"[batch_background] ✅ Post {post_id} patched successfully")
+                    else:
+                        logger.error(f"[batch_background] ❌ Failed to patch post {post_id}: {patch_result.get('error')}")
+                else:
+                    logger.info(f"[batch_background] ✅ Post {post_id} processed (no fields to patch)")
+                        
+            except Exception as e:
+                logger.error(f"[batch_background] ❌ Error processing post {post_id}: {str(e)}")
+        
+        logger.info(f"[batch_background] 🎉 Batch processing completed: {patched_count}/{len(payload.post_ids)} posts patched successfully")
+        
+        return {
+            "status": "success",
+            "posts_processed": len(payload.post_ids),
+            "posts_patched": patched_count,
+            "total_time": timing.get('total_time', 0),
+            "api_calls_made": timing.get('api_calls_made', 0)
+        }
+                
+    except Exception as e:
+        logger.exception(f"[batch_background] Error in batch processing: {str(e)}")
+        return {"status": "error", "error": str(e)}
+
 @router.post("/refresh-demographics")
 async def refresh_instagram_demographics_route(
     payload: RefreshDemographicsRequest
@@ -1795,80 +1950,3 @@ async def refresh_instagram_posts_new(payload: Dict[str, Any] = Body(...)):
             }
         )
 
-async def process_posts_batch_background(
-    user_id: str,
-    instagram_account_id: str,
-    post_ids: List[str],
-    access_token: str,
-    media_types: Dict[str, str]
-):
-    """
-    Background function to process posts using optimized batch processing.
-    This replicates the efficient approach from the test script.
-    """
-    try:
-        logger.info(f"[batch_background] Starting batch processing for {len(post_ids)} posts")
-        
-        from app.instagram_toolkit.batch_fetch import fetch_posts_insights_comments_batch
-        from app.convex_toolkit.api.insta_convex import patch_instagram_post_fields
-        
-        # Use optimized batch processing for ALL posts at once
-        batch_result = await fetch_posts_insights_comments_batch(
-            post_ids=post_ids,
-            access_token=access_token,
-            max_concurrent_insights=15,  # Higher concurrency for batch processing
-            max_concurrent_comments=12,
-            include_insights=True,
-            include_comments=True,
-            media_types=media_types
-        )
-        
-        # Log batch processing results (like test script)
-        timing = batch_result.timing
-        logger.info(f"[batch_background] ✅ Batch processing completed in {timing.get('total_time', 0):.2f}s")
-        logger.info(f"[batch_background] 📊 Performance: {timing.get('avg_time_per_post', 0):.2f}s per post")
-        logger.info(f"[batch_background] 📡 API calls made: {timing.get('api_calls_made', 0)}")
-        logger.info(f"[batch_background] 📈 Results: {len(batch_result.insights)} insights, {len(batch_result.comments)} comments")
-        
-        if batch_result.errors:
-            logger.warning(f"[batch_background] ⚠️ Batch processing errors: {len(batch_result.errors)}")
-        
-        # Apply batch results to posts (like test script)
-        patched_count = 0
-        for post_id in post_ids:
-            try:
-                # Build patch object from batch results
-                patch_fields = {}
-                
-                # Add insights if available from batch results (already transformed)
-                if post_id in batch_result.insights:
-                    patch_fields["insights"] = batch_result.insights[post_id]
-                
-                # Add comments if available from batch results (already in correct format)
-                if post_id in batch_result.comments:
-                    patch_fields["comments"] = batch_result.comments[post_id]
-                
-                if patch_fields:
-                    # Patch main table (like background endpoint)
-                    patch_result = await patch_instagram_post_fields(
-                        user_id=user_id,
-                        instagram_account_id=instagram_account_id,
-                        post_id=post_id,
-                        update_fields=patch_fields
-                    )
-                    
-                    if patch_result.get("success"):
-                        patched_count += 1
-                        logger.info(f"[batch_background] ✅ Post {post_id} patched successfully")
-                    else:
-                        logger.error(f"[batch_background] ❌ Failed to patch post {post_id}: {patch_result.get('error')}")
-                else:
-                    logger.info(f"[batch_background] ✅ Post {post_id} processed (no fields to patch)")
-                        
-            except Exception as e:
-                logger.error(f"[batch_background] ❌ Error processing post {post_id}: {str(e)}")
-        
-        logger.info(f"[batch_background] 🎉 Batch processing completed: {patched_count}/{len(post_ids)} posts patched successfully")
-                
-    except Exception as e:
-        logger.exception(f"[batch_background] Error in batch processing: {str(e)}")
