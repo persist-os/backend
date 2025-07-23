@@ -300,47 +300,272 @@ Format the response as a clean JSON object without markdown formatting."""
         
         # Merge cleaned data with defaults
         final_data = {**default_data, **cleaned_data}
-        
-        # Create nested objects
-        audience_insights = AudienceInsight(**final_data.get("audience_insights", {}))
-        content_strategy = ContentStrategy(**final_data.get("content_strategy", {}))
-        
-        # Create persona alignment if persona data was provided
+
+        # --- FRIENDLY FALLBACKS FOR ALL FIELDS ---
+        def friendly_fallback(value, fallback):
+            if value in [None, "", "Unknown", "Unable to assess", "Error in analysis"]:
+                return fallback
+            return value
+
+        # Audience Insights
+        ai = final_data.get("audience_insights", {})
+        audience_insights = AudienceInsight(
+            primary_audience=friendly_fallback(
+                ai.get("primary_audience"),
+                "Not enough data to identify your primary audience yet. Keep posting and engaging to unlock this insight!"
+            ),
+            engagement_rate=friendly_fallback(
+                ai.get("engagement_rate"),
+                f"{statistical_metrics['calculated_rates']['engagement_rate']}%"
+            ),
+            top_performing_demographics=ai.get("top_performing_demographics", []),
+            audience_alignment=friendly_fallback(
+                ai.get("audience_alignment"),
+                "No audience alignment data yet. Post more and interact to see this insight!"
+            ),
+            growth_opportunities=ai.get("growth_opportunities", [
+                "Keep posting to unlock growth tips!"
+            ])
+        )
+
+        # Content Strategy
+        cs = final_data.get("content_strategy", {})
+        content_strategy = ContentStrategy(
+            content_themes=cs.get("content_themes", []),
+            posting_timing=friendly_fallback(
+                cs.get("posting_timing"),
+                "Post consistently and check back for optimal timing recommendations."
+            ),
+            caption_strategies=cs.get("caption_strategies", [
+                "Add a caption to your post to help us understand your content and provide better insights."
+            ]),
+            visual_elements=cs.get("visual_elements", []),
+            hashtag_strategy=friendly_fallback(
+                cs.get("hashtag_strategy"),
+                "Use relevant hashtags to increase discoverability."
+            )
+        )
+
+        # Persona Alignment
         persona_alignment = None
         if persona_data and "persona_alignment" in final_data:
-            persona_alignment = PersonaAlignment(**final_data["persona_alignment"])
-        
-        # Create performance metrics based on agent assessment and statistical data
+            pa = final_data["persona_alignment"]
+            persona_alignment = PersonaAlignment(
+                content_pillar_alignment=friendly_fallback(
+                    pa.get("content_pillar_alignment"),
+                    "No content pillar alignment detected. Try aligning your post with your main themes."
+                ),
+                tone_consistency=friendly_fallback(
+                    pa.get("tone_consistency"),
+                    "No tone detected. Add a caption or more content to express your brand's voice."
+                ),
+                goal_progression=friendly_fallback(
+                    pa.get("goal_progression"),
+                    "No goal progression detected. Set clear goals and post regularly to track progress."
+                ),
+                unique_value_showcase=friendly_fallback(
+                    pa.get("unique_value_showcase"),
+                    "Showcase what makes your content unique to stand out!"
+                ),
+                audience_connection=friendly_fallback(
+                    pa.get("audience_connection"),
+                    "No audience connection detected. Engage with your followers to build connections."
+                )
+            )
+
+        # Performance Metrics
         performance_assessment = final_data.get("performance_assessment", {})
         performance_metrics = ContentPerformance(
-            engagement_rate=f"{statistical_metrics['calculated_rates']['engagement_rate']}%",
-            save_rate=f"{statistical_metrics['calculated_rates']['save_rate']}%",
-            share_rate=f"{statistical_metrics['calculated_rates']['share_rate']}%",
-            comment_quality=performance_assessment.get("comment_quality_assessment", "Unable to assess"),
-            viral_potential=performance_assessment.get("share_rate_assessment", "Unable to assess"),
-            reach_efficiency=performance_assessment.get("reach_efficiency_assessment", "Unable to assess")
+            engagement_rate=friendly_fallback(
+                f"{statistical_metrics['calculated_rates']['engagement_rate']}%",
+                "No engagement data yet."
+            ),
+            save_rate=friendly_fallback(
+                f"{statistical_metrics['calculated_rates']['save_rate']}%",
+                "No save data yet."
+            ),
+            share_rate=friendly_fallback(
+                f"{statistical_metrics['calculated_rates']['share_rate']}%",
+                "No share data yet."
+            ),
+            comment_quality=friendly_fallback(
+                performance_assessment.get("comment_quality_assessment"),
+                "No comments yet. Encourage your audience to interact!"
+            ),
+            viral_potential=friendly_fallback(
+                performance_assessment.get("share_rate_assessment"),
+                "No shares yet. Share your post to reach more people!"
+            ),
+            reach_efficiency=friendly_fallback(
+                performance_assessment.get("reach_efficiency_assessment"),
+                "No reach data yet. Use hashtags and captions to boost reach."
+            )
         )
-        
-        # Create actionable insights
+
+        # Top Insights
         top_insights = []
         for insight_data in final_data.get("top_insights", []):
             try:
                 top_insights.append(ActionableInsight(**insight_data))
             except Exception as e:
                 print(f"Warning: Could not parse insight: {e}")
-        
+        if not top_insights:
+            top_insights = [
+                ActionableInsight(
+                    insight_type="content",
+                    title="Add More Content for Better Insights",
+                    description="Posts with captions, hashtags, and engagement allow us to provide richer, more personalized analysis.",
+                    impact="high",
+                    action_steps=[
+                        "Write a descriptive caption.",
+                        "Use relevant hashtags.",
+                        "Encourage your audience to interact."
+                    ],
+                    expected_outcome="More actionable insights and growth tips tailored to your content."
+                )
+            ]
+
+        # Engagement Patterns
+        engagement_patterns = final_data.get("engagement_patterns", {})
+        if not engagement_patterns:
+            engagement_patterns = {
+                "no_engagement": "No engagement patterns detected yet. Post more and interact to see patterns here!"
+            }
+
+        # Key Phrases
+        key_phrases = final_data.get("key_phrases", [])
+
+        # Summary
+        summary = final_data.get("summary", "Analysis completed")
+        if summary in [None, "", "Unknown", "Unable to assess", "Error in analysis"] or summary.startswith("Error occurred during analysis"):
+            summary = "We couldn't analyze this post due to limited data, but here's how you can get more insights next time!"
+
+        # Creator Recommendations
+        creator_recommendations = final_data.get("creator_recommendations", [])
+        if not creator_recommendations or any(
+            rec in [None, "", "Unknown", "Unable to assess", "Error in analysis", "Please try again"] for rec in creator_recommendations
+        ):
+            creator_recommendations = [
+                "Add a caption to your post to help us understand your content.",
+                "Engage with your audience—likes, comments, and shares unlock deeper insights.",
+                "Keep posting regularly to build up enough data for personalized recommendations."
+            ]
+
+        # --- DATA-AWARE FALLBACKS: supplement AI output if too generic ---
+        def is_generic_analysis(audience_insights, performance_metrics, content_strategy, summary, top_insights):
+            # Heuristic: if most fields are empty, fallback, or generic, treat as generic
+            generic_values = [
+                None, "", "Unknown", "Unable to assess", "Error in analysis",
+                "Not enough data to identify your primary audience yet. Keep posting and engaging to unlock this insight!",
+                "No engagement data yet.",
+                "No audience alignment data yet. Post more and interact to see this insight!",
+                "Keep posting to unlock growth tips!",
+                "No comments yet. Encourage your audience to interact!",
+                "No shares yet. Share your post to reach more people!",
+                "No reach data yet. Use hashtags and captions to boost reach.",
+                "Post consistently and check back for optimal timing recommendations.",
+                "Add a caption to your post to help us understand your content and provide better insights.",
+                "Use relevant hashtags to increase discoverability.",
+                "We couldn't analyze this post due to limited data, but here's how you can get more insights next time!"
+            ]
+            # If all major fields are generic, treat as generic
+            return (
+                (audience_insights.primary_audience in generic_values) and
+                (performance_metrics.engagement_rate in generic_values) and
+                (content_strategy.caption_strategies == ["Add a caption to your post to help us understand your content and provide better insights."] or not content_strategy.caption_strategies) and
+                (summary in generic_values or summary.startswith("We couldn't analyze")) and
+                (not top_insights or all(
+                    getattr(insight, 'title', None) in [None, "", "Add More Content for Better Insights"] for insight in top_insights
+                ))
+            )
+
+        def generate_data_aware_insights(post_data, profile_data):
+            insights = []
+            caption = post_data.get("caption", "")
+            like_count = post_data.get("like_count", 0)
+            reach = post_data.get("insights", {}).get("reach", 0)
+            shares = post_data.get("insights", {}).get("shares", 0)
+            comments_count = post_data.get("comments_count", 0)
+            hashtags = [w for w in caption.split() if w.startswith("#")]
+            bio = profile_data.get("profileData", {}).get("biography", "") if profile_data else ""
+            followers = profile_data.get("profileData", {}).get("followers_count", 0) if profile_data else 0
+
+            if caption:
+                if hashtags:
+                    insights.append("Great job including hashtags in your caption—this helps with discoverability!")
+                else:
+                    insights.append("Try adding relevant hashtags to your caption to increase your reach.")
+                if len(caption) > 60:
+                    insights.append("Your caption is detailed. Consider adding a call-to-action or a question to encourage comments.")
+                else:
+                    insights.append("Short captions are easy to read. Try asking a question to boost engagement.")
+            else:
+                insights.append("Add a caption to your post to help us understand your content and provide better insights.")
+            if like_count > 0:
+                insights.append(f"Your post received {like_count} likes. To boost engagement, reply to comments or share your post in stories.")
+            if shares > 0:
+                insights.append(f"Your post was shared {shares} times! Encourage your audience to share more by including shareable tips or stories.")
+            if reach > 0:
+                if reach < 100:
+                    insights.append("Your reach is still growing. Use hashtags and post at optimal times to expand your audience.")
+                else:
+                    insights.append(f"Your post reached {reach} accounts. Keep up the good work!")
+            if comments_count == 0:
+                insights.append("Encourage your audience to comment by asking questions or prompting discussion in your caption.")
+            if bio:
+                insights.append("Your bio is set! Make sure it clearly communicates your value to new visitors.")
+            if followers < 20:
+                insights.append("As your follower count grows, you'll unlock more detailed audience insights.")
+            if not insights:
+                insights.append("Keep posting and engaging to unlock more personalized insights!")
+            return insights
+
+        # If the analysis is too generic, supplement with data-aware insights
+        if is_generic_analysis(audience_insights, performance_metrics, content_strategy, summary, top_insights):
+            data_aware_insights = generate_data_aware_insights(post_data, account_data)
+            # Replace top_insights and creator_recommendations with data-aware ones
+            top_insights = [
+                ActionableInsight(
+                    insight_type="content",
+                    title="Personalized Tip",
+                    description=insight,
+                    impact="medium",
+                    action_steps=[],
+                    expected_outcome="Improved engagement and reach"
+                ) for insight in data_aware_insights
+            ]
+            creator_recommendations = data_aware_insights
+            summary = "Here's what you can do next based on your current post and profile data!"
+
+        # --- FRIENDLY FALLBACK FOR ERROR CASES ---
+        if final_data.get("content_type") == "error" or (isinstance(summary, str) and summary.startswith("Error occurred during analysis")):
+            return MediaDataAnalysis(
+                content_type="post",
+                performance_metrics=performance_metrics,
+                audience_insights=audience_insights,
+                persona_alignment=persona_alignment,
+                content_strategy=content_strategy,
+                top_insights=top_insights,
+                engagement_patterns=engagement_patterns,
+                key_phrases=key_phrases,
+                summary=summary,
+                creator_recommendations=creator_recommendations,
+                post_context=post_data,
+                audience_context=demographics_summary
+            )
+
         # Create and return MediaDataAnalysis instance
         return MediaDataAnalysis(
-            content_type=final_data.get("content_type", "unknown"),
+            content_type=friendly_fallback(final_data.get("content_type", "post"), "post"),
             performance_metrics=performance_metrics,
             audience_insights=audience_insights,
             persona_alignment=persona_alignment,
             content_strategy=content_strategy,
             top_insights=top_insights,
-            engagement_patterns=final_data.get("engagement_patterns", {}),
-            key_phrases=final_data.get("key_phrases", []),
-            summary=final_data.get("summary", "Analysis completed"),
-            creator_recommendations=final_data.get("creator_recommendations", []),
+            engagement_patterns=engagement_patterns,
+            key_phrases=key_phrases,
+            summary=summary,
+            creator_recommendations=creator_recommendations,
             post_context=post_data,
             audience_context=demographics_summary
         )

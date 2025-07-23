@@ -65,10 +65,11 @@ def create_instagram_agent(
 def clean_response_data(data: Dict[str, Any]) -> Dict[str, Any]:
     """
     Clean response data by removing additionalProperties fields that cause validation errors.
+    Also coerces known list fields (like top_performing_demographics) to lists if not already.
     """
     if not isinstance(data, dict):
         return data
-    
+
     cleaned = {}
     for key, value in data.items():
         # Skip additionalProperties fields
@@ -81,7 +82,17 @@ def clean_response_data(data: Dict[str, Any]) -> Dict[str, Any]:
             cleaned[key] = [clean_response_data(item) if isinstance(item, dict) else item for item in value]
         else:
             cleaned[key] = value
-    
+
+    # --- Begin: Type coercion for known list fields ---
+    # Handle audience_insights.top_performing_demographics
+    if "audience_insights" in cleaned and isinstance(cleaned["audience_insights"], dict):
+        ai = cleaned["audience_insights"]
+        tpd = ai.get("top_performing_demographics")
+        if not isinstance(tpd, list):
+            ai["top_performing_demographics"] = [] if tpd is None or tpd == "" else [tpd] if isinstance(tpd, str) else []
+        cleaned["audience_insights"] = ai
+    # --- End: Type coercion for known list fields ---
+
     return cleaned
 
 
