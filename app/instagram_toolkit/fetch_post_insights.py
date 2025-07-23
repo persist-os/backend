@@ -168,15 +168,16 @@ def get_metrics_for_media_type(media_type: str) -> list:
         "comments",
         "saved",
         "shares",
-        "total_interactions"
+        "total_interactions",
+        "views"
     ]
     
     if media_type == "VIDEO":
         # Video metrics - add views for videos
-        return core_metrics + ["views"]
+        return core_metrics
     elif media_type == "REELS":
         # Reels metrics - add reels-specific metrics and views
-        return core_metrics + ["views", "ig_reels_avg_watch_time", "ig_reels_video_view_total_time"]
+        return core_metrics + ["ig_reels_avg_watch_time", "ig_reels_video_view_total_time"]
     elif media_type == "CAROUSEL_ALBUM":
         # Carousel metrics - same as core
         return core_metrics
