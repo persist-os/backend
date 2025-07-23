@@ -223,6 +223,7 @@ Based on the statistical metrics provided, assess the performance contextually c
 - Content type and niche
 - Historical performance patterns (if available in demographics)
 - Industry benchmarks for similar creators
+- The number of views (if available): Provide a contextual assessment of the views metric, including what it means for this post type and how it compares to reach, engagement, and typical performance for similar content.
 
 Please provide your analysis in JSON format with these required fields:
 
@@ -234,6 +235,7 @@ Please provide your analysis in JSON format with these required fields:
         "share_rate_assessment": "Assessment of share rate and viral potential",
         "comment_quality_assessment": "Assessment of comment engagement quality and depth",
         "reach_efficiency_assessment": "Assessment of how efficiently the post reached its audience",
+        "views_assessment": "Assessment of the views metric (if available), including what a high or low view count means for this post type and how it relates to other metrics like reach and engagement.",
         "overall_performance": "Overall performance assessment with context"
     }},
     "audience_insights": {{
