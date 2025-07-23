@@ -99,6 +99,7 @@ def _is_public_path(path: str, method: str = None) -> bool:
         "/instagram/webhook",  # Instagram webhook endpoints
         "/instagram/patch-post-insights",  # ADDED for Cloud Tasks
         "/instagram/patch-profile-insights",  # ADDED for Cloud Tasks
+        "/instagram/patch-posts-batch-insights",  # ADDED for Cloud Tasks (batch)
         "/youtube/oauth/callback",
         "/youtube/full-profile-collect",
         "/youtube/batch-analyze-task",   # Background task endpoint
