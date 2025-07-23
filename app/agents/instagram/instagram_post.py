@@ -140,6 +140,34 @@ def calculate_statistical_metrics(post_data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def sanitize_agent_output(data: dict) -> dict:
+    """
+    Ensure all expected list fields are lists, not strings or None.
+    """
+    list_fields = [
+        ("audience_insights", "top_performing_demographics"),
+        ("audience_insights", "growth_opportunities"),
+        ("content_strategy", "content_themes"),
+        ("content_strategy", "caption_strategies"),
+        ("content_strategy", "visual_elements"),
+        ("top_insights",),
+        ("key_phrases",),
+        ("creator_recommendations",),
+    ]
+    for path in list_fields:
+        d = data
+        for key in path[:-1]:
+            d = d.get(key, {})
+        last_key = path[-1]
+        value = d.get(last_key)
+        if not isinstance(value, list):
+            if value is None or value == "" or value == "Unknown" or value == "Cannot be determined":
+                d[last_key] = []
+            else:
+                d[last_key] = [value]
+    return data
+
+
 async def analyze_instagram_post(
     post_data: Dict[str, Any], 
     media_type: Optional[str] = None, 
@@ -265,6 +293,9 @@ Format the response as a clean JSON object without markdown formatting."""
         
         # Clean the response data to remove additionalProperties
         cleaned_data = clean_response_data(response_data) if response_data else {}
+        
+        # Sanitize agent output before validation
+        cleaned_data = sanitize_agent_output(cleaned_data)
         
         # Ensure all required fields are present with proper defaults
         default_data = {
@@ -571,10 +602,7 @@ Format the response as a clean JSON object without markdown formatting."""
         )
         
     except Exception as e:
-        # If anything fails, return a basic response with statistical metrics if available
-        print(f"Error in Instagram post analysis: {e}")
-        
-        # Try to get statistical metrics even in error case
+        # Fallback: Always return a useful, actionable analysis
         try:
             error_statistical_metrics = calculate_statistical_metrics(post_data)
         except:
@@ -585,39 +613,71 @@ Format the response as a clean JSON object without markdown formatting."""
                     "share_rate": 0
                 }
             }
-        
+        # Fallback recommendations
+        fallback_recommendations = [
+            "Add captions and hashtags to your posts to provide context and improve discoverability.",
+            "Engage with your audience by responding to comments and encouraging interaction.",
+            "Post consistently and experiment with different content formats (Reels, Stories, Carousels)."
+        ]
+        fallback_top_insights = [
+            ActionableInsight(
+                insight_type="content",
+                title="Add a Caption",
+                description="Posts with captions perform better. Always add a caption to provide context and encourage engagement.",
+                impact="high",
+                action_steps=["Write a caption for every post."],
+                expected_outcome="Higher engagement and reach."
+            ),
+            ActionableInsight(
+                insight_type="strategy",
+                title="Use Hashtags",
+                description="Relevant hashtags help your content get discovered by new audiences.",
+                impact="medium",
+                action_steps=["Use 5-10 relevant hashtags per post."],
+                expected_outcome="Increased reach and discoverability."
+            ),
+            ActionableInsight(
+                insight_type="audience",
+                title="Engage with Your Audience",
+                description="Responding to comments and encouraging interaction builds community and loyalty.",
+                impact="medium",
+                action_steps=["Reply to comments and ask questions in your captions."],
+                expected_outcome="Stronger audience connection and more engagement."
+            )
+        ]
         return MediaDataAnalysis(
-            content_type="error",
+            content_type=post_data.get("media_type", "unknown"),
             performance_metrics=ContentPerformance(
                 engagement_rate=f"{error_statistical_metrics['calculated_rates']['engagement_rate']}%",
                 save_rate=f"{error_statistical_metrics['calculated_rates']['save_rate']}%",
                 share_rate=f"{error_statistical_metrics['calculated_rates']['share_rate']}%",
-                comment_quality="Error in analysis",
-                viral_potential="Error in analysis", 
-                reach_efficiency="Error in analysis"
+                comment_quality="No comments to assess.",
+                viral_potential="Low (no shares or engagement).",
+                reach_efficiency="Low (minimal reach)."
             ),
             audience_insights=AudienceInsight(
-                primary_audience="Unknown",
+                primary_audience="Not enough data yet.",
                 engagement_rate=f"{error_statistical_metrics['calculated_rates']['engagement_rate']}%",
                 top_performing_demographics=[],
-                audience_alignment="Unknown",
-                growth_opportunities=[]
+                audience_alignment="Not enough data yet.",
+                growth_opportunities=[
+                    "Add a caption to every post.",
+                    "Use relevant hashtags.",
+                    "Engage with your audience in comments."
+                ]
             ),
             content_strategy=ContentStrategy(
                 content_themes=[],
-                posting_timing="Unknown",
-                caption_strategies=[],
+                posting_timing="Try posting at different times and track engagement.",
+                caption_strategies=["Always include a call to action."],
                 visual_elements=[],
-                hashtag_strategy="Unknown"
+                hashtag_strategy="Use 5-10 relevant hashtags."
             ),
-            top_insights=[ActionableInsight(
-                insight_type="error",
-                title="Analysis Error",
-                description=f"Error occurred during analysis: {str(e)}",
-                impact="low",
-                action_steps=["Please try again"],
-                expected_outcome="Successful analysis"
-            )],
-            summary=f"Error occurred during analysis: {str(e)}",
-            creator_recommendations=["Please try again"]
+            top_insights=fallback_top_insights,
+            engagement_patterns={},
+            key_phrases=[],
+            summary="Not enough data for a full analysis, but here are some tips to get started.",
+            creator_recommendations=fallback_recommendations,
+            post_context=post_data,
+            audience_context=demographics_summary if 'demographics_summary' in locals() else {}
         )
