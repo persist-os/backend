@@ -14,9 +14,9 @@ requests-mock>=1.11.0
 sqlalchemy>=2.0.23
 youtube_transcript_api>=0.6.1
 youtube-comment-downloader>=0.1.0
-google-api-python-client
-google-auth-httplib2
-google-auth-oauthlib
+google-api-python-client==2.110.0
+google-auth-httplib2==0.2.0
+google-auth-oauthlib==1.2.0
 pycountry>=23.11.1
 crawl4ai>=0.1.0
 azure-ai-inference
@@ -39,3 +39,4 @@ email-validator
 notion-client
 resend
 jinja2
+pendulum>=3.0.0

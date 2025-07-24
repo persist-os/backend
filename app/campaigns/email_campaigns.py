@@ -2,16 +2,19 @@
 Email campaign tasks for HeyContent.
 Handles welcome emails, persona completion emails, and other email campaigns.
 Uses AI to generate personalized email content based on user personas.
+Enhanced with Pendulum for timezone-aware email scheduling.
 """
 
 import logging
-from typing import Dict, Any, Optional
-from datetime import datetime
+from typing import Dict, Any, Optional, Union
+import pendulum
+from pendulum import DateTime
 
 from app.utility.email_sender import send_email
 from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
 from app.agents.email_campaigns.email_agent import email_campaign_agent
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona
+from app.gmail_toolkit.time_utils import GmailTimeProcessor
 import httpx
 
 logger = logging.getLogger(__name__)
@@ -21,6 +24,64 @@ class EmailCampaignSender:
     
     def __init__(self):
         self.logger = logging.getLogger(__name__)
+        
+    def _get_user_time_processor(self, user_timezone: Optional[str] = None) -> GmailTimeProcessor:
+        """Get a time processor with optional user timezone."""
+        return GmailTimeProcessor(user_timezone)
+        
+    async def schedule_email_campaign(
+        self,
+        user_id: str,
+        user_name: str,
+        user_email: str,
+        campaign_type: str,
+        send_at: Union[str, DateTime, None] = None,
+        user_timezone: Optional[str] = None,
+        persona_data: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        """
+        Schedule an email campaign with timezone awareness.
+        
+        Args:
+            user_id: The user's ID
+            user_name: The user's name  
+            user_email: The user's email address
+            campaign_type: Type of campaign ('welcome', 'persona_welcome', etc.)
+            send_at: When to send (human-readable string, DateTime, or None for optimal time)
+            user_timezone: User's timezone (e.g., "America/New_York")
+            persona_data: Optional persona data for personalization
+            
+        Returns:
+            Dict containing scheduling result
+        """
+        try:
+            time_processor = self._get_user_time_processor(user_timezone)
+            
+            # Calculate optimal send time
+            scheduled_time = time_processor.schedule_email_send_time(send_at)
+            
+            self.logger.info(f"[SCHEDULE_EMAIL] Scheduling {campaign_type} for user {user_id} at {scheduled_time}")
+            
+            # For now, send immediately (future: implement actual scheduling)
+            if campaign_type == "welcome":
+                result = await self.send_welcome_email(user_id, user_name, user_email)
+            elif campaign_type == "persona_welcome":
+                result = await self.send_persona_welcome_email(user_id, user_name, user_email, persona_data)
+            else:
+                return {"success": False, "error": f"Unknown campaign type: {campaign_type}"}
+            
+            # Add scheduling metadata
+            result["scheduled_time"] = scheduled_time.to_iso8601_string()
+            result["user_timezone"] = user_timezone or "UTC"
+            
+            return result
+            
+        except Exception as e:
+            self.logger.error(f"Error scheduling email campaign: {e}")
+            return {
+                "success": False,
+                "error": f"Failed to schedule email campaign: {str(e)}"
+            }
         
     async def send_welcome_email(self, user_id: str, user_name: str, user_email: str) -> Dict[str, Any]:
         """
