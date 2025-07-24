@@ -123,15 +123,11 @@ def _is_public_path(path: str, method: str = None) -> bool:
     # --- CUSTOM BYPASS ROUTES ---
     gmail_bypass_routes = [
         "/gmail/messages",
-        "/gmail/send",
         "/gmail/message/",  # for /gmail/message/{message_id}
         "/gmail/labels",
-        "/gmail/test",
         "/api/v1/gmail/messages",
-        "/api/v1/gmail/send",
         "/api/v1/gmail/message/",  # for /api/v1/gmail/message/{message_id}
         "/api/v1/gmail/labels",
-        "/api/v1/gmail/test",
     ]
     # Exact match or prefix match for routes with path params
     for bypass in gmail_bypass_routes:

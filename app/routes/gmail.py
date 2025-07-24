@@ -1,18 +1,24 @@
-from fastapi import APIRouter, HTTPException, Depends, Body, Request
+from fastapi import APIRouter, HTTPException, Depends, Body, Request, status
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 import logging
+import base64
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 from app.utility.gmail_auth import (
     get_auth_url,
     get_credentials_from_tokens,
     build_gmail_service
 )
-from app.convex_toolkit.api.gmail_convex import get_gmail_token, store_all_gmail_data
-import base64
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
+from app.convex_toolkit.api.gmail_convex import store_all_gmail_data
 from app.gmail_toolkit.core import GmailToolkit
+from app.gmail_toolkit.token_handler import get_validated_gmail_tokens
+from app.gmail_toolkit.email_sender import send_gmail_message
+from app.models.gmail import EmailMessage, EmailResponse
 from app.agents.gmail_agent import create_gmail_agent, load_gmail_prompts, InboxAnalysis
+from app.models.gmail import EmailDraftRequest, EmailDraftResponse
+from app.convex_toolkit.api.smart_note_convex import update_note
+from app.utility.email_draft_formatter import format_email_draft_content
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
 
@@ -22,19 +28,18 @@ gmail_toolkit = GmailToolkit()
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+def get_user_id(request: Request) -> str:
+    """Extract user ID from request state with proper error handling."""
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, 
+            detail="User ID not found in request state (authentication failed)"
+        )
+    return user_id
+
 class AuthResponse(BaseModel):
     auth_url: str
-
-class EmailMessage(BaseModel):
-    to: str
-    subject: str
-    body: str
-    is_html: bool = False
-
-class EmailResponse(BaseModel):
-    id: str
-    thread_id: str
-    label_ids: List[str]
 
 class InboxAnalysisRequest(BaseModel):
     user_id: str
@@ -84,29 +89,12 @@ async def collect_gmail_data(payload: TaskPayload, request: Request):
     
     logger.info(f"Starting Gmail data collection for user_id={payload.user_id}, max_messages={payload.max_messages}, max_threads={payload.max_threads}")
     try:
-        # Get tokens from Convex
-        logger.info(f"Fetching Gmail tokens from Convex for user_id={payload.user_id}")
-        tokens_result = await get_gmail_token(payload.user_id)
-        if not tokens_result.get('success', True) or not tokens_result.get('data'):
-            logger.error(f"No Gmail credentials found in Convex for user_id={payload.user_id}")
-            return {"status": "error", "error": "No Gmail credentials found in Convex. User may need to authorize Gmail access first."}
-        tokens = tokens_result['data']
-        logger.info(f"Raw tokens fetched from Convex: {tokens}")
-        # Convex returns tokens as 'token' inside 'data', so extract if present
-        if 'token' in tokens:
-            tokens = tokens['token']
-            logger.info(f"Extracted 'token' subfield from Convex response: {tokens}")
-        # Normalize Convex keys (camelCase) to expected snake_case
-        normalized_tokens = {
-            'access_token': tokens.get('access_token') or tokens.get('accessToken'),
-            'refresh_token': tokens.get('refresh_token') or tokens.get('refreshToken'),
-            'expiry_date': tokens.get('expiry_date') or tokens.get('expiryDate'),
-            'scope': tokens.get('scope', ''),
-            'token_type': tokens.get('token_type') or tokens.get('tokenType', 'Bearer'),
-        }
-        if not normalized_tokens['access_token'] or not normalized_tokens['refresh_token']:
-            logger.error(f"Token data missing required keys: {normalized_tokens}")
-            return {"status": "error", "error": "Gmail token data missing required fields from Convex. User may need to re-authorize Gmail access."}
+        # Get and validate tokens using the new token handler
+        normalized_tokens, error_msg = await get_validated_gmail_tokens(payload.user_id)
+        if error_msg:
+            logger.error(f"Token validation failed for user_id={payload.user_id}: {error_msg}")
+            return {"status": "error", "error": error_msg}
+        
         # Create credentials from tokens
         logger.info(f"Creating credentials from tokens for user_id={payload.user_id}")
         credentials = get_credentials_from_tokens(
@@ -181,24 +169,24 @@ async def collect_gmail_data(payload: TaskPayload, request: Request):
         return {"status": "error", "error": str(e)}
 
 @router.get("/test")
-async def test_gmail_connection(user_id: str):
+async def test_gmail_connection(request: Request):
     """
     Test the Gmail connection by fetching the user's profile.
     """
+    user_id = get_user_id(request)
     logger.info(f"Testing Gmail connection for user_id={user_id}")
     try:
-        # Get tokens from Convex
-        logger.info(f"Fetching Gmail tokens from Convex for user_id={user_id}")
-        tokens = await get_gmail_token(user_id)
-        if not tokens:
-            logger.error(f"No Gmail credentials found in Convex for user_id={user_id}")
-            raise HTTPException(status_code=401, detail="No Gmail credentials found in Convex")
+        # Get and validate tokens using the new token handler
+        normalized_tokens, error_msg = await get_validated_gmail_tokens(user_id)
+        if error_msg:
+            logger.error(f"Token validation failed for user_id={user_id}: {error_msg}")
+            raise HTTPException(status_code=401, detail=error_msg)
         
         # Create credentials from tokens
         logger.info(f"Creating credentials from tokens for user_id={user_id}")
         credentials = get_credentials_from_tokens(
-            access_token=tokens['access_token'],
-            refresh_token=tokens['refresh_token']
+            access_token=normalized_tokens['access_token'],
+            refresh_token=normalized_tokens['refresh_token']
         )
         
         # Build Gmail service
@@ -221,59 +209,182 @@ async def test_gmail_connection(user_id: str):
 
 
 @router.post("/send", response_model=EmailResponse)
-async def send_email(user_id: str, message: EmailMessage):
+async def send_email(message: EmailMessage, request: Request):
     """
     Send an email using Gmail API.
     """
+    user_id = get_user_id(request)
     logger.info(f"Sending email from user_id={user_id} to {message.to}, subject: {message.subject}")
+    
     try:
-        # Get tokens from Convex
-        logger.info(f"Fetching Gmail tokens from Convex for user_id={user_id}")
-        tokens = await get_gmail_token(user_id)
-        if not tokens:
-            logger.error(f"No Gmail credentials found in Convex for user_id={user_id}")
-            raise HTTPException(status_code=401, detail="No Gmail credentials found in Convex")
+        # Use the new modular email sender
+        result = await send_gmail_message(user_id, message)
+        
+        if result["success"]:
+            return EmailResponse(**result["data"])
+        else:
+            status_code = result.get("status_code", 500)
+            raise HTTPException(status_code=status_code, detail=result["error"])
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Unexpected error sending email for user_id={user_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/drafts/create-with-note", response_model=EmailDraftResponse)
+async def create_email_draft_with_smart_note(
+    request: EmailDraftRequest,
+    http_request: Request
+):
+    """
+    Create a Gmail draft and corresponding smart note.
+    
+    Creates both a Gmail draft using the Gmail API and a smart note in Convex 
+    with type="email_draft" that stores the draft content and metadata.
+    """
+    user_id = get_user_id(http_request)
+    
+    logger.info(f"Creating email draft for user_id={user_id} to {request.to}, subject: {request.subject}")
+    
+    try:
+        # Get and validate Gmail tokens
+        normalized_tokens, error_msg = await get_validated_gmail_tokens(user_id)
+        if error_msg:
+            logger.error(f"Token validation failed for user_id={user_id}: {error_msg}")
+            return EmailDraftResponse(
+                success=False,
+                error=f"Gmail authentication failed: {error_msg}"
+            )
         
         # Create credentials from tokens
         logger.info(f"Creating credentials from tokens for user_id={user_id}")
         credentials = get_credentials_from_tokens(
-            access_token=tokens['access_token'],
-            refresh_token=tokens['refresh_token']
+            access_token=normalized_tokens['access_token'],
+            refresh_token=normalized_tokens['refresh_token']
         )
         
         # Build Gmail service
         logger.info(f"Building Gmail service for user_id={user_id}")
         service = build_gmail_service(credentials)
         
-        # Create message
-        logger.info(f"Creating email message: to={message.to}, subject={message.subject}, is_html={message.is_html}")
-        mime_message = MIMEMultipart()
-        mime_message['to'] = message.to
-        mime_message['subject'] = message.subject
+        # Create MIME message with HTML body
+        logger.info(f"Creating MIME message: to={request.to}, subject={request.subject}")
+        message = MIMEMultipart('alternative')
+        message['To'] = request.to
+        message['Subject'] = request.subject
         
-        # Add body
-        if message.is_html:
-            mime_message.attach(MIMEText(message.body, 'html'))
+        # Add HTML body
+        html_part = MIMEText(request.body, 'html')
+        message.attach(html_part)
+        
+        # Check for valid thread ID (not None, empty, or placeholder)
+        valid_thread_id = (
+            request.thread_id and 
+            request.thread_id.strip() and 
+            request.thread_id.strip().lower() not in ['string', 'null', 'none']
+        )
+        
+        if valid_thread_id:
+            logger.info(f"Creating reply draft for thread: {request.thread_id}")
         else:
-            mime_message.attach(MIMEText(message.body, 'plain'))
+            logger.info("Creating new draft (no thread reference)")
         
-        # Encode message
-        logger.info("Encoding email message")
-        raw_message = base64.urlsafe_b64encode(mime_message.as_bytes()).decode()
+        # Encode message for Gmail API
+        raw_message = base64.urlsafe_b64encode(message.as_bytes()).decode()
         
-        # Send message
-        logger.info("Sending email via Gmail API")
-        sent_message = service.users().messages().send(
+        # Create Gmail draft
+        logger.info("Creating Gmail draft via API")
+        draft_body = {
+            'message': {
+                'raw': raw_message
+            }
+        }
+        
+        # Only add threadId if we have a valid thread ID
+        if valid_thread_id:
+            draft_body['message']['threadId'] = request.thread_id.strip()
+        
+        draft_result = service.users().drafts().create(
             userId='me',
-            body={'raw': raw_message}
+            body=draft_body
         ).execute()
         
-        logger.info(f"Email sent successfully: message_id={sent_message['id']}, thread_id={sent_message['threadId']}")
-        return EmailResponse(
-            id=sent_message['id'],
-            thread_id=sent_message['threadId'],
-            label_ids=sent_message['labelIds']
+        gmail_draft_id = draft_result['id']
+        gmail_message_id = draft_result['message']['id']
+        
+        logger.info(f"Gmail draft created successfully: draft_id={gmail_draft_id}, message_id={gmail_message_id}")
+        
+        # Format smart note content with draft metadata
+        note_content = format_email_draft_content(
+            to=request.to,
+            subject=request.subject,
+            html_body=request.body,
+            draft_id=gmail_draft_id,
+            thread_id=request.thread_id.strip() if valid_thread_id else None
         )
+        
+        # Create smart note title
+        note_title = f"Email Draft: {request.subject}"
+        if len(note_title) > 100:  # Truncate long subjects
+            note_title = note_title[:97] + "..."
+        
+        # Prepare tags
+        tags = ["draft"]
+        if request.partnership_context:
+            tags.append("partnership")
+            brand_name = request.partnership_context.get("brandName")
+            if brand_name:
+                tags.append(brand_name.lower())
+        
+        # Create smart note using existing Convex integration
+        logger.info(f"Creating smart note for draft: {note_title}")
+        note_result = await update_note(
+            note_id=None,  # Create new note
+            updates={
+                "title": note_title,
+                "content": note_content,
+                "type": "email_draft",
+                "platform": "gmail",
+                "tags": tags
+            },
+            user_id=user_id
+        )
+        
+        if not note_result.get("success"):
+            # Gmail draft was created but smart note failed - log warning but don't fail completely
+            logger.warning(f"Gmail draft created but smart note creation failed: {note_result.get('error')}")
+            return EmailDraftResponse(
+                success=False,
+                error=f"Gmail draft created but note creation failed: {note_result.get('error')}",
+                data={
+                    "gmail_draft_id": gmail_draft_id,
+                    "draft_url": f"https://mail.google.com/mail/u/0/#drafts/{gmail_draft_id}"
+                }
+            )
+        
+        smart_note_id = note_result.get("noteId")
+        
+        logger.info(f"Successfully created draft and note: draft_id={gmail_draft_id}, note_id={smart_note_id}")
+        
+        return EmailDraftResponse(
+            success=True,
+            data={
+                "smart_note_id": smart_note_id,
+                "gmail_draft_id": gmail_draft_id,
+                "gmail_message_id": gmail_message_id,
+                "draft_url": f"https://mail.google.com/mail/u/0/#drafts/{gmail_draft_id}",
+                "note_title": note_title,
+                "tags": tags
+            }
+        )
+        
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.exception(f"Error sending email for user_id={user_id}: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception(f"Unexpected error creating email draft for user_id={user_id}: {str(e)}")
+        return EmailDraftResponse(
+            success=False,
+            error=f"Failed to create email draft: {str(e)}"
+        )
