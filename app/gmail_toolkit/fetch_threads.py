@@ -268,38 +268,21 @@ async def build_smart_gmail_query(
                     # Handle raw timestamp response
                     last_fetch_timestamp = response
             
-            # Calculate since_date with fallback logic
-            if last_fetch_timestamp and isinstance(last_fetch_timestamp, (int, float)):
-                # Check if timestamp is stale (older than 20 days)
-                twenty_days_ago = datetime.now() - timedelta(days=20)
-                
-                # Safely convert timestamp to datetime
-                try:
-                    last_fetch_date = datetime.fromtimestamp(last_fetch_timestamp / 1000)
-                except (ValueError, OSError) as e:
-                    logger.warning(f"Invalid timestamp {last_fetch_timestamp} for user {user_id}: {e}. Using 20-day window.")
-                    last_fetch_date = None
-                
-                if last_fetch_date and last_fetch_date < twenty_days_ago:
-                    # Stale timestamp - use 20-day window
-                    since_date = twenty_days_ago
-                    logger.info(f"Stale timestamp detected for user {user_id}, using 20-day window")
-                elif last_fetch_date:
-                    # Add 1-hour buffer to avoid missing recent emails due to timezone issues
-                    since_date = last_fetch_date - timedelta(hours=1)
-                    logger.info(f"Using incremental fetch for user {user_id} since {since_date}")
-                else:
-                    # Invalid timestamp - use 20-day window
-                    since_date = datetime.now() - timedelta(days=20)
-                    logger.info(f"Invalid timestamp for user {user_id}, using 20-day window")
-            else:
-                # No timestamp - use 20-day window for first connection
-                since_date = datetime.now() - timedelta(days=20)
-                logger.info(f"No timestamp found for user {user_id}, using 20-day window")
+            # Use Pendulum-based sliding window with timezone awareness
+            from app.gmail_toolkit.time_utils import create_sliding_window_query
             
-            # Format date for Gmail API (YYYY/MM/DD)
-            date_filter = since_date.strftime("after:%Y/%m/%d")
-            query_parts.append(date_filter)
+            try:
+                date_filter = create_sliding_window_query(last_fetch_timestamp)
+                query_parts.append(date_filter)
+                logger.info(f"Using Pendulum-based sliding window query: {date_filter}")
+            except Exception as e:
+                logger.error(f"Error creating sliding window query: {e}")
+                # Fallback to simple 20-day window
+                import pendulum
+                fallback_date = pendulum.now("UTC").subtract(days=20)
+                fallback_filter = f"after:{fallback_date.format('YYYY/MM/DD')}"
+                query_parts.append(fallback_filter)
+                logger.warning(f"Using fallback query: {fallback_filter}")
             
         except Exception as e:
             logger.error(f"Error building date filter for user {user_id}: {e}")

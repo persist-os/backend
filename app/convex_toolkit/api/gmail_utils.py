@@ -70,7 +70,7 @@ def extract_subject(message: Dict[str, Any]) -> str:
 
 def extract_date(message: Dict[str, Any]) -> int:
     """
-    Extract and convert date from Gmail message to timestamp.
+    Extract and convert date from Gmail message to timestamp using Pendulum.
     
     Args:
         message: Gmail message dictionary
@@ -79,29 +79,16 @@ def extract_date(message: Dict[str, Any]) -> int:
         int: Unix timestamp in milliseconds, or current time if not found
     """
     try:
-        # Try to get date from internalDate first (Unix timestamp in ms)
-        if 'internalDate' in message:
-            return int(message['internalDate'])
-            
-        # Then try payload.headers
-        payload = message.get('payload', {})
-        headers = payload.get('headers', [])
-        if isinstance(headers, list):
-            for h in headers:
-                if h.get('name', '').lower() == 'date' and h.get('value'):
-                    try:
-                        # Try to parse the date string
-                        from email.utils import parsedate_to_datetime
-                        dt = parsedate_to_datetime(h['value'])
-                        return int(dt.timestamp() * 1000)
-                    except (ValueError, TypeError):
-                        continue
+        # Use the new Pendulum-based Gmail time processor
+        from app.gmail_toolkit.time_utils import extract_gmail_timestamp
+        return extract_gmail_timestamp(message)
                         
     except Exception as e:
         logger.error(f"Error extracting date: {str(e)}", exc_info=True)
         
     # Return current time as fallback
-    return int(datetime.utcnow().timestamp() * 1000)
+    import pendulum
+    return int(pendulum.now("UTC").timestamp() * 1000)
 
 def normalize_gmail_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """
