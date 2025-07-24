@@ -1,173 +1,216 @@
-from typing import Any, Dict
+"""
+Gmail Toolkit for Agno AI Framework.
+
+This module provides an Agno toolkit wrapper around the Gmail service functionality.
+It serves as a simple adapter between the Agno framework and the core Gmail service.
+
+Follows main.md guidelines:
+- Thin wrapper that delegates to the main service
+- No business logic duplication
+- Clear, focused interface for AI agents
+"""
+
+from typing import Any, Dict, Optional, List
+import logging
 
 from agno.tools import Toolkit
-from agno.utils.log import logger
 
-from app.gmail_toolkit.fetch_threads import fetch_threads
-from app.gmail_toolkit.fetch_attachments import fetch_attachments
-from app.gmail_toolkit.credentials import get_gmail_credentials
+from .gmail_service import GmailService
+from .fetch_threads import fetch_threads
+from .fetch_attachments import fetch_attachments
+
+logger = logging.getLogger(__name__)
+
 
 class GmailToolkit(Toolkit):
     """
-    A toolkit for interacting with the Gmail API.
+    Agno toolkit wrapper for Gmail functionality.
     
-    Provides methods to fetch emails, threads, and attachments using user-specific credentials obtained via Convex.
+    Provides AI agents with access to Gmail operations through a clean interface.
+    Delegates actual processing to GmailService to avoid code duplication.
     
-    Requires the following environment variables to be set:
-        - GOOGLE_CLIENT_ID: Your Google Cloud project's OAuth 2.0 Client ID.
-        - GOOGLE_CLIENT_SECRET: Your Google Cloud project's OAuth 2.0 Client Secret.
-    Requires the user to have authenticated via OAuth with the necessary scopes:
-        - https://mail.google.com/
+    Required environment variables:
+        - GOOGLE_CLIENT_ID: OAuth 2.0 Client ID
+        - GOOGLE_CLIENT_SECRET: OAuth 2.0 Client Secret
+        
+    Required OAuth scopes for users:
         - https://www.googleapis.com/auth/gmail.readonly
+        - https://www.googleapis.com/auth/gmail.modify
+        - https://www.googleapis.com/auth/gmail.send
     """
+    
     def __init__(self):
-        """Initializes the GmailToolkit and registers its methods."""
+        """Initialize the Gmail toolkit and register agent methods."""
         super().__init__(name="gmail_toolkit")
-        self._credentials_cache = {}  # user_id -> Credentials
+        self.gmail_service = GmailService()
+        
+        # Register methods for AI agents
         self.register(self.get_emails)
         self.register(self.get_threads)
         self.register(self.get_attachments)
+        self.register(self.send_email)
 
-    async def _get_cached_credentials(self, user_id: str):
-        """Helper method to get cached credentials or fetch new ones."""
-        if user_id in self._credentials_cache:
-            return self._credentials_cache[user_id]
-        creds = await get_gmail_credentials(user_id)
-        self._credentials_cache[user_id] = creds
-        return creds
-
-    async def get_emails(self, user_id: str, label_ids: list = None, max_results: int = 100) -> str:
+    async def get_emails(self, user_id: str, label_ids: List[str] = None, max_results: int = 100) -> List[Dict[str, Any]]:
         """
-        Fetch emails from the Gmail API using optimized thread fetching.
+        Fetch emails for an AI agent.
         
-        Note: This method now uses fetch_threads internally for better performance
-        and quota optimization. Returns flattened messages from threads.
+        Provides a simplified interface for AI agents to get email messages.
+        Uses the optimized fetch_threads under the hood and flattens the results.
 
         Args:
-            user_id (str): The ID of the user to fetch emails for.
-            label_ids (list): A list of label IDs to filter emails by. Defaults to None.
-            max_results (int): The maximum number of emails to return. Defaults to 100.
-
+            user_id: The user's ID
+            label_ids: List of label IDs to filter by (optional)
+            max_results: Maximum number of emails to return
+            
         Returns:
-            str: JSON string of emails or error message.
+            List of email message dictionaries or error information
         """
         try:
-            credentials = await self._get_cached_credentials(user_id)
-            if not credentials:
-                return f"Error: No credentials found for user {user_id}"
+            logger.info(f"[GMAIL TOOLKIT] Fetching emails for user {user_id}")
             
-            # Use fetch_threads for better performance and quota optimization
-            threads = await fetch_threads(user_id=user_id, max_results=max_results, label_ids=label_ids)
+            # Use fetch_threads for optimized performance
+            threads = await fetch_threads(
+                user_id=user_id, 
+                max_results=max_results, 
+                label_ids=label_ids
+            )
             
             # Flatten messages from threads for backward compatibility
             all_messages = []
             for thread in threads:
                 all_messages.extend(thread.get("messages", []))
             
-            # Apply the same filtering that was in fetch_emails for consistency
-            filtered_messages = []
-            for msg in all_messages:
-                if self._is_personal_actionable(msg):
-                    filtered_messages.append(msg)
+            logger.info(f"[GMAIL TOOLKIT] Retrieved {len(all_messages)} messages from {len(threads)} threads")
+            return all_messages
             
-            return filtered_messages
         except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Error in get_emails for user {user_id}: {str(e)}")
-            return f"Error: {str(e)}"
+            logger.error(f"[GMAIL TOOLKIT] Error fetching emails for user {user_id}: {e}")
+            return [{"error": str(e)}]
 
-    async def get_threads(self, user_id: str, label_ids: list = None, max_results: int = 100, refresh_mode: bool = False) -> str:
+    async def get_threads(self, user_id: str, label_ids: List[str] = None, max_results: int = 100, refresh_mode: bool = False) -> List[Dict[str, Any]]:
         """
-        Fetch threads from the Gmail API.
+        Fetch Gmail threads for an AI agent.
 
         Args:
-            user_id (str): The ID of the user to fetch threads for.
-            label_ids (list): A list of label IDs to filter threads by. Defaults to None.
-            max_results (int): The maximum number of threads to return. Defaults to 100.
-            refresh_mode (bool): If True, applies time-based filtering for quota optimization. Defaults to False.
-
+            user_id: The user's ID
+            label_ids: List of label IDs to filter by (optional)
+            max_results: Maximum number of threads to return
+            refresh_mode: If True, applies time-based filtering for quota optimization
+            
         Returns:
-            str: JSON string of threads or error message.
+            List of thread dictionaries or error information
         """
         try:
-            credentials = await self._get_cached_credentials(user_id)
-            if not credentials:
-                return f"Error: No credentials found for user {user_id}"
-            # Call fetch_threads with the correct parameter order - passing user_id not credentials as first parameter
-            threads = await fetch_threads(user_id=user_id, max_results=max_results, label_ids=label_ids, refresh_mode=refresh_mode)
+            logger.info(f"[GMAIL TOOLKIT] Fetching threads for user {user_id}")
+            
+            threads = await fetch_threads(
+                user_id=user_id, 
+                max_results=max_results, 
+                label_ids=label_ids, 
+                refresh_mode=refresh_mode
+            )
+            
+            logger.info(f"[GMAIL TOOLKIT] Retrieved {len(threads)} threads")
             return threads
+            
         except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Error in fetch_threads for user {user_id}: {str(e)}")
-            return f"Error: {str(e)}"
+            logger.error(f"[GMAIL TOOLKIT] Error fetching threads for user {user_id}: {e}")
+            return [{"error": str(e)}]
 
-    async def get_attachments(self, user_id: str, message_id: str) -> str:
+    async def get_attachments(self, user_id: str, message_id: str, attachment_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """
-        Fetch attachments from the Gmail API.
+        Fetch email attachments for an AI agent.
 
         Args:
-            user_id (str): The ID of the user to fetch attachments for.
-            message_id (str): The ID of the message to fetch attachments from.
-
+            user_id: The user's ID
+            message_id: The message ID to fetch attachments from
+            attachment_id: Specific attachment ID (optional - returns all if None)
+            
         Returns:
-            str: JSON string of attachments or error message.
+            List of attachment dictionaries or error information
         """
         try:
-            # fetch_attachments handles credential retrieval internally
-            attachments = await fetch_attachments(user_id, message_id)
+            logger.info(f"[GMAIL TOOLKIT] Fetching attachments for user {user_id}, message {message_id}")
+            
+            attachments = await fetch_attachments(
+                user_id=user_id, 
+                message_id=message_id, 
+                attachment_id=attachment_id
+            )
+            
+            logger.info(f"[GMAIL TOOLKIT] Retrieved {len(attachments)} attachments")
             return attachments
+            
         except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Error in get_attachments for user {user_id}: {str(e)}")
-            return f"Error: {str(e)}"
+            logger.error(f"[GMAIL TOOLKIT] Error fetching attachments for user {user_id}: {e}")
+            return [{"error": str(e)}]
 
-    def _is_personal_actionable(self, msg: Dict[str, Any]) -> bool:
+    async def send_email(self, user_id: str, to: str, subject: str, body: str, thread_id: Optional[str] = None, is_html: bool = True) -> Dict[str, Any]:
         """
-        Hard filter helper to only allow personal/actionable emails.
-        Migrated from legacy fetch_emails.py for backward compatibility.
+        Send an email using Gmail API for an AI agent.
+        
+        Args:
+            user_id: The user's ID
+            to: Recipient email address
+            subject: Email subject line
+            body: Email body content
+            thread_id: Thread ID to reply to (optional, not yet supported)
+            is_html: Whether the body contains HTML content
+            
+        Returns:
+            Dictionary with send result or error information
         """
-        # Gmail system labels to exclude
-        EXCLUDED_LABELS = set([
-            'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS',
-            'SPAM', 'TRASH', 'CATEGORY_NEWS', 'CATEGORY_NOTIFICATIONS', 'CATEGORY_ADS',
-        ])
-        labels = set(msg.get('labelIds', []))
-        # Exclude if any excluded label is present
-        if labels & EXCLUDED_LABELS:
-            return False
-        # Exclude if from a known notification or no-reply address
-        headers = {h['name'].lower(): h['value'] for h in msg.get('payload', {}).get('headers', []) if 'name' in h and 'value' in h}
-        sender = headers.get('from', '').lower()
-        if any(x in sender for x in ['no-reply', 'noreply', 'notification', 'newsletter', 'update', 'alert', 'do-not-reply']):
-            return False
-        # Exclude if subject contains typical notification/newsletter words
-        subject = headers.get('subject', '').lower()
-        if any(x in subject for x in ['newsletter', 'notification', 'update', 'alert', 'receipt', 'invoice', 'statement', 'promotion', 'social', 'forum', 'digest', 'summary', 'unsubscribe']):
-            return False
-        return True
-
-    async def get_thread(self, user_id: str, thread_id: str) -> dict:
-        """
-        Fetch a single Gmail thread for a user by thread_id.
-        Returns the full thread data as a dict, or an error dict on failure.
-        """
-        from googleapiclient.discovery import build
         try:
-            credentials = await self._get_cached_credentials(user_id)
-            if not credentials:
-                return {"error": f"No credentials found for user {user_id}"}
+            logger.info(f"[GMAIL TOOLKIT] Sending email for user {user_id} to {to}")
+            
+            # Delegate to the Gmail service
+            result = await self.gmail_service.send_email(
+                user_id=user_id,
+                to=to,
+                subject=subject,
+                body=body,
+                thread_id=thread_id,
+                is_html=is_html
+            )
+            
+            logger.info(f"[GMAIL TOOLKIT] Email send result: {result['status']}")
+            return result
+            
+        except Exception as e:
+            logger.error(f"[GMAIL TOOLKIT] Error sending email for user {user_id}: {e}")
+            return {"status": "error", "error": str(e)}
+
+    async def get_thread(self, user_id: str, thread_id: str) -> Dict[str, Any]:
+        """
+        Fetch a single Gmail thread by ID for an AI agent.
+        
+        Args:
+            user_id: The user's ID
+            thread_id: The Gmail thread ID to fetch
+            
+        Returns:
+            Thread data dictionary or error information
+        """
+        try:
+            logger.info(f"[GMAIL TOOLKIT] Fetching thread {thread_id} for user {user_id}")
+            
+            from googleapiclient.discovery import build
+            from .credentials import get_gmail_credentials
+            
+            # Get credentials and build service
+            credentials = await get_gmail_credentials(user_id)
             service = build('gmail', 'v1', credentials=credentials)
+            
+            # Fetch the thread
             thread = service.users().threads().get(
                 userId='me',
                 id=thread_id,
                 format='full'
             ).execute()
+            
+            logger.info(f"[GMAIL TOOLKIT] Retrieved thread {thread_id}")
             return thread
+            
         except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Error in get_thread for user {user_id}, thread {thread_id}: {e}")
+            logger.error(f"[GMAIL TOOLKIT] Error fetching thread {thread_id} for user {user_id}: {e}")
             return {"error": str(e)}

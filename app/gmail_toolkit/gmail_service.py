@@ -1,8 +1,17 @@
 """
-Core Gmail processing service for Cloud Run.
+Gmail Service - Core Gmail processing and orchestration.
 
-Provides high-level Gmail processing operations with caching, error handling,
-and optimized batch processing for partnership opportunity discovery.
+This module provides the main Gmail service for processing emails, including:
+- Email fetching with caching and quota optimization
+- AI-powered message classification 
+- Gmail labeling and organization
+- Email sending capabilities
+- User behavior learning
+
+Follows the main.md architecture guidelines:
+- Modular design with clear separation of concerns
+- Proper error handling and logging
+- Reusable components that avoid code duplication
 """
 
 import os
@@ -256,4 +265,170 @@ class GmailService:
     
     async def cleanup_cache(self, user_id: str) -> None:
         """Clean up cache for user to free memory."""
-        await clear_gmail_cache(user_id) 
+        await clear_gmail_cache(user_id)
+    
+    async def smart_refresh_workflow(
+        self, 
+        user_id: str, 
+        max_threads: int = None
+    ) -> Dict[str, Any]:
+        """
+        Complete Gmail processing workflow for partnership opportunity discovery.
+        
+        This is the main orchestration method that:
+        1. Learns from user behavior and label changes
+        2. Fetches only unprocessed emails (with caching and quota optimization)
+        3. Classifies messages using AI + user persona
+        4. Stores categorized emails in Convex
+        5. Applies Gmail labels and marks messages as processed
+        
+        Args:
+            user_id: The user's ID
+            max_threads: Maximum number of threads to process (uses default if None)
+            
+        Returns:
+            Dict with processing results and statistics
+        """
+        try:
+            logger.info(f"[GMAIL SERVICE] Starting smart refresh workflow for {user_id}")
+            
+            # Step 1: Learn from user behavior first
+            learning_result = await self.process_user_learning(user_id)
+            learned_count = learning_result.get("feedback_count", 0)
+            
+            # Step 2: Get Gmail data with caching and quota optimization
+            gmail_data = await self.get_gmail_data_with_fallback(user_id, max_threads, refresh_mode=True)
+            
+            unprocessed_messages = gmail_data["unprocessed_messages"]
+            if not unprocessed_messages:
+                return {
+                    "status": "success",
+                    "step": "complete",
+                    "processed_count": 0,
+                    "labeled_count": 0,
+                    "stored_count": 0,
+                    "learned_signals": learned_count,
+                    "message": f"✨ All caught up! {f'Learned from {learned_count} of your label changes.' if learned_count > 0 else 'No new emails to process.'}"
+                }
+            
+            # Step 3: Get persona and classify messages
+            persona = await self.get_user_persona(user_id)
+            category_mapping = await self.classify_messages_batch(unprocessed_messages, persona)
+            
+            # Step 4: Store categorized data in Convex
+            stored_messages, stored_threads, convex_result = await self.store_processed_data(
+                user_id, gmail_data["account"], gmail_data["threads"], category_mapping
+            )
+            
+            # Step 5: Apply Gmail labels
+            labeled_count = await self.apply_category_labels(gmail_data["service"], category_mapping)
+            
+            # Step 6: Mark all messages as processed
+            all_processed_ids = [msg["id"] for msg in unprocessed_messages]
+            await self.mark_as_processed(gmail_data["service"], all_processed_ids)
+            
+            # Step 7: Generate response with statistics
+            category_counts = self._get_category_counts(category_mapping)
+            message = self._generate_completion_message(learned_count, labeled_count, len(stored_messages))
+            
+            return {
+                "status": "success",
+                "step": "complete",
+                "processed_count": len(all_processed_ids),
+                "labeled_count": labeled_count,
+                "stored_count": len(stored_messages),
+                "learned_signals": learned_count,
+                "category_breakdown": category_counts,
+                "account_email": gmail_data["account"].get('email'),
+                "message": message
+            }
+            
+        except Exception as e:
+            logger.exception(f"[GMAIL SERVICE] Smart refresh workflow failed for {user_id}")
+            await self.cleanup_cache(user_id)
+            raise e
+    
+    def _get_category_counts(self, category_mapping: Dict[str, str]) -> Dict[str, int]:
+        """Get count breakdown by category for statistics."""
+        category_counts = {}
+        for category in category_mapping.values():
+            category_counts[category] = category_counts.get(category, 0) + 1
+        return category_counts
+    
+    def _generate_completion_message(self, learned_count: int, labeled_count: int, stored_count: int) -> str:
+        """Generate user-friendly completion message."""
+        message_parts = []
+        if learned_count > 0:
+            message_parts.append(f"✅ Learned from {learned_count} of your label changes")
+        if labeled_count > 0:
+            message_parts.append(f"🔍 Found {labeled_count} new opportunities")
+        if stored_count > 0:
+            message_parts.append(f"💾 Saved {stored_count} partnership emails")
+        
+        if not message_parts:
+            message_parts.append("📧 Analyzed new emails")
+        
+        return " • ".join(message_parts)
+    
+    async def send_email(self, user_id: str, to: str, subject: str, body: str, thread_id: Optional[str] = None, is_html: bool = True) -> Dict[str, Any]:
+        """
+        Send an email using Gmail API via the modular email sender.
+        
+        Args:
+            user_id: User ID
+            to: Recipient email address
+            subject: Email subject line
+            body: Email body content
+            thread_id: Thread ID to reply to (currently not supported by endpoint)
+            is_html: Whether the body contains HTML content
+            
+        Returns:
+            Dict with success status and email send result
+        """
+        try:
+            logger.info(f"[GMAIL SERVICE] Sending email for user {user_id} to {to}")
+            
+            # Use the new modular email sender directly
+            from .email_sender import send_gmail_message, EmailMessage
+            
+            # Create email message
+            email_message = EmailMessage(
+                to=to,
+                subject=subject,
+                body=body,
+                is_html=is_html
+            )
+            
+            # Send email using the modular sender
+            result = await send_gmail_message(user_id, email_message)
+            
+            if result["success"]:
+                data = result["data"]
+                logger.info(f"[GMAIL SERVICE] Email sent successfully: message_id={data.get('id')}, thread_id={data.get('thread_id')}")
+                
+                return {
+                    "status": "success",
+                    "message": "Email sent successfully",
+                    "data": {
+                        "message_id": data.get("id"),
+                        "thread_id": data.get("thread_id"),
+                        "label_ids": data.get("label_ids", []),
+                        "recipient": to,
+                        "subject": subject
+                    }
+                }
+            else:
+                logger.error(f"[GMAIL SERVICE] Error sending email for user {user_id}: {result['error']}")
+                return {
+                    "status": "error",
+                    "message": f"Failed to send email: {result['error']}",
+                    "error": result['error']
+                }
+                    
+        except Exception as e:
+            logger.error(f"[GMAIL SERVICE] Exception sending email for user {user_id}: {e}")
+            return {
+                "status": "error", 
+                "message": f"Failed to send email: {str(e)}",
+                "error": str(e)
+            } 

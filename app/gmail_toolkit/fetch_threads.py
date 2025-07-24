@@ -1,5 +1,16 @@
 """
-Fetch threads from Gmail API for a user.
+Gmail Thread Fetching - Pure thread fetching functionality.
+
+This module provides focused thread fetching from the Gmail API with:
+- Optimized batch fetching with threading
+- Smart query building with time-based filtering  
+- Content filtering for partnership discovery
+- Clean thread data processing
+
+Follows main.md architecture patterns:
+- Single responsibility (only fetches threads)
+- No business logic duplication
+- Pure function approach where possible
 """
 from typing import Any, Dict, List, Optional, Tuple
 from googleapiclient.discovery import build

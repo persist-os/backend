@@ -7,11 +7,10 @@ from app.utility.gmail_auth import (
     get_credentials_from_tokens,
     build_gmail_service
 )
-from app.convex_toolkit.api.gmail_convex import get_gmail_token, store_all_gmail_data
-import base64
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
+from app.convex_toolkit.api.gmail_convex import store_all_gmail_data
 from app.gmail_toolkit.core import GmailToolkit
+from app.gmail_toolkit.token_handler import get_validated_gmail_tokens
+from app.gmail_toolkit.email_sender import send_gmail_message, EmailMessage, EmailResponse
 from app.agents.gmail_agent import create_gmail_agent, load_gmail_prompts, InboxAnalysis
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
@@ -24,17 +23,6 @@ logger.setLevel(logging.INFO)
 
 class AuthResponse(BaseModel):
     auth_url: str
-
-class EmailMessage(BaseModel):
-    to: str
-    subject: str
-    body: str
-    is_html: bool = False
-
-class EmailResponse(BaseModel):
-    id: str
-    thread_id: str
-    label_ids: List[str]
 
 class InboxAnalysisRequest(BaseModel):
     user_id: str
@@ -84,29 +72,12 @@ async def collect_gmail_data(payload: TaskPayload, request: Request):
     
     logger.info(f"Starting Gmail data collection for user_id={payload.user_id}, max_messages={payload.max_messages}, max_threads={payload.max_threads}")
     try:
-        # Get tokens from Convex
-        logger.info(f"Fetching Gmail tokens from Convex for user_id={payload.user_id}")
-        tokens_result = await get_gmail_token(payload.user_id)
-        if not tokens_result.get('success', True) or not tokens_result.get('data'):
-            logger.error(f"No Gmail credentials found in Convex for user_id={payload.user_id}")
-            return {"status": "error", "error": "No Gmail credentials found in Convex. User may need to authorize Gmail access first."}
-        tokens = tokens_result['data']
-        logger.info(f"Raw tokens fetched from Convex: {tokens}")
-        # Convex returns tokens as 'token' inside 'data', so extract if present
-        if 'token' in tokens:
-            tokens = tokens['token']
-            logger.info(f"Extracted 'token' subfield from Convex response: {tokens}")
-        # Normalize Convex keys (camelCase) to expected snake_case
-        normalized_tokens = {
-            'access_token': tokens.get('access_token') or tokens.get('accessToken'),
-            'refresh_token': tokens.get('refresh_token') or tokens.get('refreshToken'),
-            'expiry_date': tokens.get('expiry_date') or tokens.get('expiryDate'),
-            'scope': tokens.get('scope', ''),
-            'token_type': tokens.get('token_type') or tokens.get('tokenType', 'Bearer'),
-        }
-        if not normalized_tokens['access_token'] or not normalized_tokens['refresh_token']:
-            logger.error(f"Token data missing required keys: {normalized_tokens}")
-            return {"status": "error", "error": "Gmail token data missing required fields from Convex. User may need to re-authorize Gmail access."}
+        # Get and validate tokens using the new token handler
+        normalized_tokens, error_msg = await get_validated_gmail_tokens(payload.user_id)
+        if error_msg:
+            logger.error(f"Token validation failed for user_id={payload.user_id}: {error_msg}")
+            return {"status": "error", "error": error_msg}
+        
         # Create credentials from tokens
         logger.info(f"Creating credentials from tokens for user_id={payload.user_id}")
         credentials = get_credentials_from_tokens(
@@ -187,18 +158,17 @@ async def test_gmail_connection(user_id: str):
     """
     logger.info(f"Testing Gmail connection for user_id={user_id}")
     try:
-        # Get tokens from Convex
-        logger.info(f"Fetching Gmail tokens from Convex for user_id={user_id}")
-        tokens = await get_gmail_token(user_id)
-        if not tokens:
-            logger.error(f"No Gmail credentials found in Convex for user_id={user_id}")
-            raise HTTPException(status_code=401, detail="No Gmail credentials found in Convex")
+        # Get and validate tokens using the new token handler
+        normalized_tokens, error_msg = await get_validated_gmail_tokens(user_id)
+        if error_msg:
+            logger.error(f"Token validation failed for user_id={user_id}: {error_msg}")
+            raise HTTPException(status_code=401, detail=error_msg)
         
         # Create credentials from tokens
         logger.info(f"Creating credentials from tokens for user_id={user_id}")
         credentials = get_credentials_from_tokens(
-            access_token=tokens['access_token'],
-            refresh_token=tokens['refresh_token']
+            access_token=normalized_tokens['access_token'],
+            refresh_token=normalized_tokens['refresh_token']
         )
         
         # Build Gmail service
@@ -226,54 +196,19 @@ async def send_email(user_id: str, message: EmailMessage):
     Send an email using Gmail API.
     """
     logger.info(f"Sending email from user_id={user_id} to {message.to}, subject: {message.subject}")
+    
     try:
-        # Get tokens from Convex
-        logger.info(f"Fetching Gmail tokens from Convex for user_id={user_id}")
-        tokens = await get_gmail_token(user_id)
-        if not tokens:
-            logger.error(f"No Gmail credentials found in Convex for user_id={user_id}")
-            raise HTTPException(status_code=401, detail="No Gmail credentials found in Convex")
+        # Use the new modular email sender
+        result = await send_gmail_message(user_id, message)
         
-        # Create credentials from tokens
-        logger.info(f"Creating credentials from tokens for user_id={user_id}")
-        credentials = get_credentials_from_tokens(
-            access_token=tokens['access_token'],
-            refresh_token=tokens['refresh_token']
-        )
-        
-        # Build Gmail service
-        logger.info(f"Building Gmail service for user_id={user_id}")
-        service = build_gmail_service(credentials)
-        
-        # Create message
-        logger.info(f"Creating email message: to={message.to}, subject={message.subject}, is_html={message.is_html}")
-        mime_message = MIMEMultipart()
-        mime_message['to'] = message.to
-        mime_message['subject'] = message.subject
-        
-        # Add body
-        if message.is_html:
-            mime_message.attach(MIMEText(message.body, 'html'))
+        if result["success"]:
+            return EmailResponse(**result["data"])
         else:
-            mime_message.attach(MIMEText(message.body, 'plain'))
-        
-        # Encode message
-        logger.info("Encoding email message")
-        raw_message = base64.urlsafe_b64encode(mime_message.as_bytes()).decode()
-        
-        # Send message
-        logger.info("Sending email via Gmail API")
-        sent_message = service.users().messages().send(
-            userId='me',
-            body={'raw': raw_message}
-        ).execute()
-        
-        logger.info(f"Email sent successfully: message_id={sent_message['id']}, thread_id={sent_message['threadId']}")
-        return EmailResponse(
-            id=sent_message['id'],
-            thread_id=sent_message['threadId'],
-            label_ids=sent_message['labelIds']
-        )
+            status_code = result.get("status_code", 500)
+            raise HTTPException(status_code=status_code, detail=result["error"])
+            
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.exception(f"Error sending email for user_id={user_id}: {str(e)}")
+        logger.exception(f"Unexpected error sending email for user_id={user_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
