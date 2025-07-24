@@ -1,67 +1,91 @@
 """
-Credential management for Gmail API access.
-Handles fetching and constructing Google API credentials from Convex tokens.
+Gmail credential management utilities.
+
+Handles constructing Google API credentials from validated OAuth tokens.
+Uses token_handler.py for token fetching and validation to avoid duplication.
 """
+
 import os
+import logging
 from google.oauth2.credentials import Credentials
-from agno.utils.log import logger
-from app.convex_toolkit import ConvexToolkit
+from typing import Dict, Any
+
+from .token_handler import get_validated_gmail_tokens
+
+logger = logging.getLogger(__name__)
+
+# Gmail API scopes
+GMAIL_SCOPES = [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.modify", 
+    "https://www.googleapis.com/auth/gmail.send"
+]
+
+
+def create_credentials_from_tokens(tokens: Dict[str, Any]) -> Credentials:
+    """
+    Create Google OAuth2 Credentials from validated token dictionary.
+    
+    Args:
+        tokens: Validated token dictionary with required fields
+        
+    Returns:
+        Google OAuth2 Credentials object
+        
+    Raises:
+        ValueError: If environment variables or tokens are invalid
+    """
+    # Get OAuth client credentials from environment
+    client_id = os.environ.get("GOOGLE_CLIENT_ID")
+    client_secret = os.environ.get("GOOGLE_CLIENT_SECRET")
+    
+    if not client_id or not client_secret:
+        raise ValueError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables must be set.")
+    
+    # Create credentials object
+    credentials = Credentials(
+        token=tokens['access_token'],
+        refresh_token=tokens['refresh_token'],
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=client_id,
+        client_secret=client_secret,
+        scopes=GMAIL_SCOPES
+    )
+    
+    logger.debug(f"Created credentials with access token: {tokens['access_token'][:10]}...")
+    return credentials
+
 
 async def get_gmail_credentials(user_id: str) -> Credentials:
     """
-    Retrieves authenticated Gmail API credentials for a given user.
-    Fetches OAuth tokens stored in Convex for the specified user_id and constructs a google.oauth2.credentials.Credentials object.
-    """
-    logger.info(f"Attempting to get Gmail token for user {user_id} from Convex.")
-    convex_toolkit = ConvexToolkit()
-    try:
-        # Get tokens from Convex
-        token_response = await convex_toolkit.get_gmail_token(user_id)
-        logger.info(f"Got token response: {token_response}")
+    Get authenticated Gmail API credentials for a user.
+    
+    This is the main entry point for obtaining Gmail credentials. It:
+    1. Fetches and validates tokens using token_handler
+    2. Creates Google Credentials object
+    
+    Args:
+        user_id: The user's ID
         
-        # First, check for the nested structure with 'token' key
-        if isinstance(token_response, dict) and token_response.get("success") and isinstance(token_response.get("data"), dict):
-            token_data = token_response.get("data")
-            
-            # First try direct access
-            access_token = token_data.get("accessToken")
-            refresh_token = token_data.get("refreshToken")
-            
-            # If not found, look in nested token structure
-            if not access_token and "token" in token_data and isinstance(token_data["token"], dict):
-                token = token_data["token"]
-                access_token = token.get("accessToken")
-                refresh_token = token.get("refreshToken")
-                
-            if not access_token:
-                logger.error(f"No access token found in response: {token_data}")
-                raise ValueError(f"No access token found for user {user_id}")
-                
-            # Create and return credentials object
-            client_id = os.environ.get("GOOGLE_CLIENT_ID")
-            client_secret = os.environ.get("GOOGLE_CLIENT_SECRET")
-            if not client_id or not client_secret:
-                raise ValueError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables must be set.")
-                
-            credentials = Credentials(
-                token=access_token,
-                refresh_token=refresh_token,
-                token_uri="https://oauth2.googleapis.com/token",
-                client_id=client_id,
-                client_secret=client_secret,
-                scopes=[
-                    "https://www.googleapis.com/auth/gmail.readonly",
-                    "https://www.googleapis.com/auth/gmail.modify",
-                    "https://www.googleapis.com/auth/gmail.send"
-                ]
-            )
-            
-            logger.info(f"Successfully created credentials for user {user_id}")
-            return credentials
-                
-        # If we get here, something is wrong with the token response
-        logger.error(f"Invalid token response format: {token_response}")
-        raise ValueError(f"Could not get valid Gmail tokens for user {user_id}")            
+    Returns:
+        Google OAuth2 Credentials object
+        
+    Raises:
+        ValueError: If tokens are invalid or credentials cannot be created
+    """
+    logger.info(f"Getting Gmail credentials for user {user_id}")
+    
+    # Get validated tokens using the token handler
+    tokens, error_msg = await get_validated_gmail_tokens(user_id)
+    if error_msg:
+        logger.error(f"Failed to get valid tokens for user {user_id}: {error_msg}")
+        raise ValueError(f"Cannot create credentials: {error_msg}")
+    
+    # Create and return credentials
+    try:
+        credentials = create_credentials_from_tokens(tokens)
+        logger.info(f"Successfully created credentials for user {user_id}")
+        return credentials
     except Exception as e:
-        logger.exception(f"Error getting Gmail credentials: {e}")
-        raise ValueError(f"Error getting Gmail credentials: {e}")
+        logger.exception(f"Failed to create credentials for user {user_id}: {e}")
+        raise ValueError(f"Error creating Gmail credentials: {e}")

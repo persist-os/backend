@@ -20,7 +20,6 @@ from fastapi.responses import JSONResponse
 import logging
 from typing import Dict, Any, Optional
 
-from ..gmail_toolkit.processing import GmailProcessor
 from ..gmail_toolkit.gmail_service import GmailService
 from ..utility.health_monitor import get_system_health, get_performance_metrics
 from ..gmail_toolkit.gmail_labeling import (
@@ -34,7 +33,6 @@ router = APIRouter(prefix="/gmail", tags=["Gmail"])
 logger = logging.getLogger(__name__)
 
 # Initialize services
-gmail_processor = GmailProcessor()
 gmail_service = GmailService()
 
 # ==============================================================================
@@ -81,7 +79,7 @@ async def smart_refresh_emails(request: Request):
         if not user_id:
             raise HTTPException(status_code=400, detail="No user_id provided")
         
-        result = await gmail_processor.smart_refresh_workflow(user_id, max_threads)
+        result = await gmail_service.smart_refresh_workflow(user_id, max_threads)
         return result
         
     except Exception as e:
