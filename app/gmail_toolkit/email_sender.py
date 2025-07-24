@@ -10,27 +10,12 @@ import logging
 from typing import Dict, Any, Optional
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from pydantic import BaseModel
 
 from app.utility.gmail_auth import get_credentials_from_tokens, build_gmail_service
+from app.models.gmail import EmailMessage, EmailResponse
 from .token_handler import get_validated_gmail_tokens
 
 logger = logging.getLogger(__name__)
-
-
-class EmailMessage(BaseModel):
-    """Email message data model."""
-    to: str
-    subject: str
-    body: str
-    is_html: bool = False
-
-
-class EmailResponse(BaseModel):
-    """Email sending response model."""
-    id: str
-    thread_id: str
-    label_ids: list[str]
 
 
 def create_mime_message(message: EmailMessage) -> MIMEMultipart:

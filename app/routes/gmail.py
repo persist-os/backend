@@ -13,7 +13,8 @@ from app.utility.gmail_auth import (
 from app.convex_toolkit.api.gmail_convex import store_all_gmail_data
 from app.gmail_toolkit.core import GmailToolkit
 from app.gmail_toolkit.token_handler import get_validated_gmail_tokens
-from app.gmail_toolkit.email_sender import send_gmail_message, EmailMessage, EmailResponse
+from app.gmail_toolkit.email_sender import send_gmail_message
+from app.models.gmail import EmailMessage, EmailResponse
 from app.agents.gmail_agent import create_gmail_agent, load_gmail_prompts, InboxAnalysis
 from app.models.gmail import EmailDraftRequest, EmailDraftResponse
 from app.convex_toolkit.api.smart_note_convex import update_note
@@ -168,10 +169,11 @@ async def collect_gmail_data(payload: TaskPayload, request: Request):
         return {"status": "error", "error": str(e)}
 
 @router.get("/test")
-async def test_gmail_connection(user_id: str):
+async def test_gmail_connection(request: Request):
     """
     Test the Gmail connection by fetching the user's profile.
     """
+    user_id = get_user_id(request)
     logger.info(f"Testing Gmail connection for user_id={user_id}")
     try:
         # Get and validate tokens using the new token handler
@@ -207,10 +209,11 @@ async def test_gmail_connection(user_id: str):
 
 
 @router.post("/send", response_model=EmailResponse)
-async def send_email(user_id: str, message: EmailMessage):
+async def send_email(message: EmailMessage, request: Request):
     """
     Send an email using Gmail API.
     """
+    user_id = get_user_id(request)
     logger.info(f"Sending email from user_id={user_id} to {message.to}, subject: {message.subject}")
     
     try:

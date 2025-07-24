@@ -389,7 +389,8 @@ class GmailService:
             logger.info(f"[GMAIL SERVICE] Sending email for user {user_id} to {to}")
             
             # Use the new modular email sender directly
-            from .email_sender import send_gmail_message, EmailMessage
+            from .email_sender import send_gmail_message
+            from app.models.gmail import EmailMessage
             
             # Create email message
             email_message = EmailMessage(
