@@ -8,6 +8,7 @@ import json
 import aiohttp
 from datetime import datetime
 import io
+import httpx
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -48,16 +49,90 @@ async def submit_feedback(
             screenshot = locals().get(f'screenshot_{i}')
             if screenshot and screenshot.filename and screenshot.size > 0:
                 content = await screenshot.read()
-                screenshot_files.append({
-                    "name": screenshot.filename,
-                    "size": len(content),
-                    "type": screenshot.content_type or "image/png",
-                    "content": content
-                })
-                logger.info(f"Processed screenshot {i}: {screenshot.filename} ({len(content)} bytes)")
+                
+                # Upload screenshot to cloud storage and get URL
+                try:
+                    import aiohttp
+                    import base64
+                    
+                    # Create form data for the cloud function
+                    form_data = aiohttp.FormData()
+                    form_data.add_field('file', content, filename=screenshot.filename, content_type=screenshot.content_type or "image/png")
+                    
+                    # Upload to cloud function
+                    async with aiohttp.ClientSession() as session:
+                        async with session.post(
+                            'https://us-central1-content-454219.cloudfunctions.net/save_image',
+                            data=form_data
+                        ) as response:
+                            if response.status == 200:
+                                result = await response.json()
+                                if result.get('success') and result.get('data', {}).get('url'):
+                                    screenshot_files.append({
+                                        "name": screenshot.filename,
+                                        "size": len(content),
+                                        "type": screenshot.content_type or "image/png",
+                                        "url": result['data']['url']
+                                    })
+                                    logger.info(f"Uploaded screenshot {i}: {screenshot.filename} -> {result['data']['url']}")
+                                else:
+                                    logger.error(f"Cloud function returned error for screenshot {i}: {result}")
+                                    # Fallback: store without URL
+                                    screenshot_files.append({
+                                        "name": screenshot.filename,
+                                        "size": len(content),
+                                        "type": screenshot.content_type or "image/png"
+                                    })
+                            else:
+                                logger.error(f"Failed to upload screenshot {i}: HTTP {response.status}")
+                                # Fallback: store without URL
+                                screenshot_files.append({
+                                    "name": screenshot.filename,
+                                    "size": len(content),
+                                    "type": screenshot.content_type or "image/png"
+                                })
+                except Exception as e:
+                    logger.error(f"Error uploading screenshot {i}: {e}")
+                    # Fallback: store without URL
+                    screenshot_files.append({
+                        "name": screenshot.filename,
+                        "size": len(content),
+                        "type": screenshot.content_type or "image/png"
+                    })
             else:
                 logger.info(f"No screenshot {i} or empty file")
         
+        # Auto-assign priority based on content
+        def get_priority_for_feedback(feedback_type: str, feedback_description: str) -> str:
+            urgent_keywords = ['crash', 'broken', 'urgent', 'critical', 'error', 'fail', 'not working']
+            high_keywords = ['bug', 'issue', 'problem']
+            low_keywords = ['suggestion', 'nice to have', 'feature request', 'praise']
+            
+            text = feedback_description.lower()
+            
+            if any(keyword in text for keyword in urgent_keywords):
+                return 'urgent'
+            elif feedback_type == 'bug' or any(keyword in text for keyword in high_keywords):
+                return 'high'
+            elif feedback_type == 'praise' or any(keyword in text for keyword in low_keywords):
+                return 'low'
+            else:
+                return 'medium'
+
+        # Auto-assign team member based on type and priority
+        def get_assignee_for_feedback(feedback_type: str, priority: str) -> str:
+            if priority == 'urgent':
+                return 'shreyash'  # Lead developer for urgent issues
+            elif feedback_type == 'bug':
+                return 'dev1'  # Developer for bugs
+            elif feedback_type == 'feature_request':
+                return 'designer'  # Designer for features
+            else:
+                return 'dev2'  # Default assignment
+
+        auto_priority = get_priority_for_feedback(type, description)
+        auto_assignee = get_assignee_for_feedback(type, auto_priority)
+
         # Store feedback in database (you can extend this to use Convex or another database)
         feedback_data = {
             "id": f"feedback_{timestamp}_{user_id or 'anonymous'}",
@@ -71,8 +146,22 @@ async def submit_feedback(
             "timestamp": timestamp,
             "screenshots": screenshot_files,
             "userId": user_id,
+            "priority": auto_priority,
+            "assignedTo": auto_assignee,
             "createdAt": datetime.now().isoformat()
         }
+        
+        # Store in Convex database
+        try:
+            logger.info("Attempting to save feedback to Convex")
+            discord_message_id = await save_to_convex(feedback_data)
+            logger.info("Feedback saved to Convex successfully")
+            # Update feedback_data with Discord message ID if we have it
+            if discord_message_id:
+                feedback_data["discordMessageId"] = discord_message_id
+        except Exception as e:
+            logger.error(f"Failed to save feedback to Convex: {e}")
+            # Don't fail the request if Convex fails
         
         # TODO: Store in your preferred database (Convex, PostgreSQL, etc.)
         # For now, we'll just log it
@@ -190,6 +279,65 @@ async def send_to_discord_with_files(feedback_data: dict, webhook_url: str):
             if response.status != 204:
                 logger.error(f"Discord webhook failed: {response.status} - {await response.text()}")
                 raise Exception(f"Discord webhook failed with status {response.status}")
+
+async def save_to_convex(feedback_data: dict) -> str:
+    """
+    Save feedback to Convex database.
+    Returns Discord message ID if available.
+    """
+    try:
+        # Import the convex toolkit
+        from app.convex_toolkit.api.base import call_convex_api
+        
+        # Prepare the data for Convex
+        convex_data = {
+            "type": feedback_data['type'],
+            "title": feedback_data['title'],
+            "description": feedback_data['description'],
+            "userEmail": feedback_data['userEmail'],
+            "userName": feedback_data['userName'],
+            "page": feedback_data['page'],
+            "userAgent": feedback_data['userAgent'],
+            "timestamp": feedback_data['timestamp'],
+            "userId": feedback_data.get('userId'),
+            "priority": feedback_data.get('priority', 'medium'),
+            "assignedTo": feedback_data.get('assignedTo'),
+            "screenshots": [
+                {
+                    "name": s['name'],
+                    "size": s['size'],
+                    "type": s['type'],
+                    **({"url": s['url']} if s.get('url') else {})
+                }
+                for s in feedback_data['screenshots']
+            ],
+        }
+        
+        # Only add discordMessageId if it's not None/null
+        discord_message_id = feedback_data.get('discordMessageId')
+        if discord_message_id:
+            convex_data["discordMessageId"] = discord_message_id
+
+        # Call Convex mutation using the toolkit
+        logger.info(f"Sending data to Convex: {convex_data}")
+        result = await call_convex_api(
+            path="api/feedback/createFeedback",
+            method="POST",
+            args=convex_data
+        )
+        
+        logger.info(f"Convex response: {result}")
+        
+        if result.get("success"):
+            logger.info(f"Feedback saved to Convex successfully")
+            return feedback_data.get('discordMessageId', '')
+        else:
+            logger.error(f"Convex API failed: {result.get('error')}")
+            return ''
+                
+    except Exception as e:
+        logger.error(f"Error saving to Convex: {e}")
+        return ''
 
 async def send_to_discord(feedback_data: dict, webhook_url: str):
     """
