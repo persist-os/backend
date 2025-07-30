@@ -98,6 +98,18 @@ class EmailCampaignSender:
         try:
             self.logger.info(f"[WELCOME_EMAIL] Starting welcome email generation for user {user_id} ({user_email})")
             
+            # Check if user has unsubscribed from emails
+            from app.convex_toolkit.api.users import get_user_by_email
+            user_data = await get_user_by_email(user_email)
+            if user_data and user_data.get('emailUnsubscribed'):
+                self.logger.info(f"[WELCOME_EMAIL] User {user_email} has unsubscribed from emails, skipping send")
+                return {
+                    "success": False,
+                    "message": "User has unsubscribed from emails",
+                    "user_id": user_id,
+                    "email_type": "welcome_email"
+                }
+            
             # Generate personalized email content using AI
             self.logger.info(f"[WELCOME_EMAIL] Calling AI agent to generate email content for {user_name}")
             email_content = email_campaign_agent.generate_welcome_email(
@@ -192,6 +204,18 @@ class EmailCampaignSender:
         """
         try:
             self.logger.info(f"[PERSONA_EMAIL] Starting persona welcome email generation for user {user_id} ({user_email})")
+            
+            # Check if user has unsubscribed from emails
+            from app.convex_toolkit.api.users import get_user_by_email
+            user_data = await get_user_by_email(user_email)
+            if user_data and user_data.get('emailUnsubscribed'):
+                self.logger.info(f"[PERSONA_EMAIL] User {user_email} has unsubscribed from emails, skipping send")
+                return {
+                    "success": False,
+                    "message": "User has unsubscribed from emails",
+                    "user_id": user_id,
+                    "email_type": "persona_welcome_email"
+                }
             
             # Fetch full user info with persona if persona_data not provided
             if not persona_data:
