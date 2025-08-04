@@ -99,7 +99,6 @@ class EmailCampaignSender:
             self.logger.info(f"[WELCOME_EMAIL] Starting welcome email generation for user {user_id} ({user_email})")
             
             # Check if user has unsubscribed from emails
-            from app.convex_toolkit.api.users import get_user_by_email
             user_data = await get_user_by_email(user_email)
             if user_data and user_data.get('emailUnsubscribed'):
                 self.logger.info(f"[WELCOME_EMAIL] User {user_email} has unsubscribed from emails, skipping send")
