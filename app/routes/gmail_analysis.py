@@ -149,6 +149,10 @@ class GmailRefreshRequest(BaseModel):
     thread_id: str = Field(..., description="The Gmail thread ID to refresh")
     email_id: Optional[str] = Field(None, description="The Gmail message ID to refresh (optional)")
 
+class ThreadAnalysisRequest(BaseModel):
+    user_id: str = Field(..., description="The ID of the user")
+    thread_id: str = Field(..., description="The Gmail thread ID to analyze")
+
 @router.post("/account-insights", response_model=Dict[str, Any])
 async def get_gmail_account_insights(request: GmailInsightsRequest):
     """
@@ -688,3 +692,142 @@ async def analyze_gmail_data(user_id: str, email: str, threads: list, max_thread
                 {"label": "Action Required", "value": "Retry"}
             ]
         }]
+
+@router.post("/thread-analysis", response_model=Dict[str, Any])
+async def analyze_gmail_thread(request: ThreadAnalysisRequest):
+    """
+    Analyze a specific Gmail thread and generate AI insights.
+    
+    This endpoint fetches a single Gmail thread by ID and generates
+    strategic insights using the existing Gmail batch analysis agent.
+    """
+    try:
+        logger.info(f"Starting thread analysis for user {request.user_id}, thread {request.thread_id}")
+        
+        # Import the Gmail toolkit to get the thread
+        from app.gmail_toolkit.core import GmailToolkit
+        
+        gmail_toolkit = GmailToolkit()
+        
+        # Fetch the specific thread
+        thread_data = await gmail_toolkit.get_thread(request.user_id, request.thread_id)
+        
+        if "error" in thread_data:
+            logger.error(f"Failed to fetch thread {request.thread_id}: {thread_data['error']}")
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "status": "error",
+                    "error": f"Thread not found or access denied: {thread_data['error']}"
+                }
+            )
+        
+        # Convert the single thread to the format expected by the analysis function
+        # The thread data comes from Gmail API, so we need to format it like the batch analysis expects
+        formatted_thread = {
+            "id": thread_data.get("id"),
+            "threadId": thread_data.get("id"),
+            "data": {
+                "subject": None,
+                "date": None,
+                "messages": thread_data.get("messages", [])
+            }
+        }
+        
+        # Try to get subject and date from the first message
+        if thread_data.get("messages"):
+            first_message = thread_data["messages"][0]
+            # Extract subject from headers
+            for header in first_message.get("payload", {}).get("headers", []):
+                if header.get("name") == "Subject":
+                    formatted_thread["data"]["subject"] = header.get("value")
+                    break
+            
+            # Get date from headers
+            for header in first_message.get("payload", {}).get("headers", []):
+                if header.get("name") == "Date":
+                    formatted_thread["data"]["date"] = header.get("value")
+                    break
+        
+        # Create a list with just this thread for the analysis function
+        threads = [formatted_thread]
+        
+        # Get the user's Gmail account ID (email) from their profile
+        # We'll get this from the Gmail service which fetches the account profile
+        from app.gmail_toolkit.gmail_service import GmailService
+        from app.gmail_toolkit.credentials import get_gmail_credentials
+        from googleapiclient.discovery import build
+        
+        try:
+            # Get Gmail credentials and build service
+            credentials = await get_gmail_credentials(request.user_id)
+            service = build('gmail', 'v1', credentials=credentials)
+            
+            # Get Gmail profile to get the email address
+            account = service.users().getProfile(userId='me').execute()
+            gmail_account_id = account.get('emailAddress') or account.get('email')
+            
+            if not gmail_account_id:
+                logger.error(f"Could not get Gmail account email for user {request.user_id}")
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "status": "error",
+                        "error": "Could not retrieve Gmail account email. Please ensure your Gmail account is connected."
+                    }
+                )
+                
+            logger.info(f"Retrieved Gmail account email: {gmail_account_id}")
+            
+        except Exception as e:
+            logger.error(f"Failed to get Gmail account email for user {request.user_id}: {str(e)}")
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "status": "error",
+                    "error": "Could not retrieve Gmail account email. Please ensure your Gmail account is connected and try again."
+                }
+            )
+        
+        # Use the existing analysis function
+        insights = await analyze_gmail_data(request.user_id, gmail_account_id, threads, 1)
+        
+        if not insights:
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "status": "error",
+                    "error": "Failed to generate insights for the thread"
+                }
+            )
+        
+        # Return the first insight (since we only analyzed one thread)
+        insight = insights[0] if insights else {
+            "platform": "gmail",
+            "title": "Thread Analysis Complete",
+            "impact": "Analysis completed for the specified thread",
+            "whyNow": ["Thread analysis requested"],
+            "actionSteps": ["Review the generated insights"],
+            "expectedOutcome": "Better understanding of the thread content",
+            "sourceDetails": [f"Thread ID: {request.thread_id}"],
+            "relatedItems": [],
+            "threadDetails": [{"threadId": request.thread_id}],
+            "confidence": 100,
+            "timing": "immediate"
+        }
+        
+        logger.info(f"Successfully analyzed thread {request.thread_id}")
+        
+        return {
+            "status": "success",
+            "thread_id": request.thread_id,
+            "insight": insight
+        }
+        
+    except Exception as e:
+        error_msg = f"An unexpected error occurred while analyzing thread: {str(e)}"
+        logger.error(error_msg)
+        return JSONResponse(
+            status_code=500,
+            content={"status": "error", "error": error_msg}
+        )
