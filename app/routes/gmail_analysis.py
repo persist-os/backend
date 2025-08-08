@@ -816,6 +816,28 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest):
             "timing": "immediate"
         }
         
+        # Store analysis in Convex
+        try:
+            from app.convex_toolkit.api.base import call_convex_api
+            
+            convex_result = await call_convex_api(
+                "/api/mutation/storeGmailThreadAnalysis",
+                method="POST",
+                args={
+                    "userId": request.user_id,
+                    "threadId": request.thread_id,
+                    "analysis": insight
+                }
+            )
+            
+            if convex_result.get("success"):
+                logger.info(f"Successfully stored analysis in Convex for thread {request.thread_id}")
+            else:
+                logger.warning(f"Failed to store analysis in Convex for thread {request.thread_id}: {convex_result.get('error')}")
+                
+        except Exception as e:
+            logger.error(f"Error storing analysis in Convex for thread {request.thread_id}: {str(e)}")
+        
         logger.info(f"Successfully analyzed thread {request.thread_id}")
         
         return {
