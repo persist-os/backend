@@ -62,6 +62,7 @@ METERED_ROUTE_PREFIXES = [
     "/api/v1/youtube/refresh",             # YouTube refresh (AI, metered)
     "/api/v1/gmail/account-insights",      # Gmail account insights (AI)
     "/api/v1/gmail/smart-refresh",         # Gmail smart refresh (AI)
+    "/api/v1/gmail/thread-analysis",       # Gmail thread analysis (AI)
     "/api/v1/ambient_insights/generate",   # Ambient insights generation (AI)
     "/api/v1/content_hub/generate",        # Content hub insights generation
     "/api/v1/smart-notes-inline/generic-writing",
