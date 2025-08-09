@@ -8,7 +8,7 @@ Note: Status tracking is handled via Convex real-time subscriptions.
 The frontend uses useQuery hooks to get real-time status updates directly
 from the database without polling REST endpoints.
 """
-from fastapi import APIRouter
+from fastapi import APIRouter, Request, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from typing import Dict, Any, Optional, List
@@ -150,7 +150,6 @@ class GmailRefreshRequest(BaseModel):
     email_id: Optional[str] = Field(None, description="The Gmail message ID to refresh (optional)")
 
 class ThreadAnalysisRequest(BaseModel):
-    user_id: str = Field(..., description="The ID of the user")
     thread_id: str = Field(..., description="The Gmail thread ID to analyze")
 
 @router.post("/account-insights", response_model=Dict[str, Any])
@@ -693,8 +692,87 @@ async def analyze_gmail_data(user_id: str, email: str, threads: list, max_thread
             ]
         }]
 
+def get_user_id(request: Request) -> str:
+    """Extract user ID from request state (set by authentication middleware)."""
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not authenticated"
+        )
+    return user_id
+
+def extract_thread_summary_from_insight(insight: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract thread summary from sourceDetails and add as top-level field."""
+    if not isinstance(insight, dict):
+        return insight
+    
+    # Check if this has a raw_response field (from agent string response)
+    if 'raw_response' in insight:
+        import json
+        import re
+        
+        raw_response = insight['raw_response']
+        
+        # Clean up markdown code blocks
+        cleaned_response = re.sub(r'```json\s*', '', raw_response)
+        cleaned_response = re.sub(r'```\s*$', '', cleaned_response)
+        cleaned_response = cleaned_response.strip()
+        
+        try:
+            # Parse the JSON
+            parsed_data = json.loads(cleaned_response)
+            
+            # If it's an array, take the first item
+            if isinstance(parsed_data, list) and len(parsed_data) > 0:
+                actual_insight = parsed_data[0]
+            elif isinstance(parsed_data, dict):
+                actual_insight = parsed_data
+            else:
+                return insight
+            
+            # Now extract thread summary from the actual insight
+            return extract_thread_summary_from_actual_insight(actual_insight)
+            
+        except (json.JSONDecodeError, Exception) as e:
+            logger.warning(f"Failed to parse raw_response: {e}")
+            return insight
+    else:
+        # Handle direct insight format
+        return extract_thread_summary_from_actual_insight(insight)
+
+def extract_thread_summary_from_actual_insight(insight: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract thread summary from sourceDetails in the actual insight data."""
+    if not isinstance(insight, dict):
+        return insight
+    
+    # Make a copy to avoid modifying the original
+    cleaned_insight = insight.copy()
+    
+    source_details = insight.get('sourceDetails', [])
+    if isinstance(source_details, list):
+        thread_summary = None
+        cleaned_source_details = []
+        
+        for detail in source_details:
+            if isinstance(detail, str) and detail.startswith('Thread Summary: '):
+                # Extract the summary text after "Thread Summary: "
+                thread_summary = detail[len('Thread Summary: '):]
+            else:
+                # Keep all other source details
+                cleaned_source_details.append(detail)
+        
+        # Add threadSummary as top-level field if found
+        if thread_summary:
+            cleaned_insight['threadSummary'] = thread_summary
+        
+        # Update sourceDetails with cleaned list
+        cleaned_insight['sourceDetails'] = cleaned_source_details
+    
+    return cleaned_insight
+
 @router.post("/thread-analysis", response_model=Dict[str, Any])
-async def analyze_gmail_thread(request: ThreadAnalysisRequest):
+async def analyze_gmail_thread(request: ThreadAnalysisRequest, http_request: Request):
     """
     Analyze a specific Gmail thread and generate AI insights.
     
@@ -702,7 +780,9 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest):
     strategic insights using the existing Gmail batch analysis agent.
     """
     try:
-        logger.info(f"Starting thread analysis for user {request.user_id}, thread {request.thread_id}")
+        # Extract user_id from authenticated request
+        user_id = get_user_id(http_request)
+        logger.info(f"Starting thread analysis for user {user_id}, thread {request.thread_id}")
         
         # Import the Gmail toolkit to get the thread
         from app.gmail_toolkit.core import GmailToolkit
@@ -710,7 +790,7 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest):
         gmail_toolkit = GmailToolkit()
         
         # Fetch the specific thread
-        thread_data = await gmail_toolkit.get_thread(request.user_id, request.thread_id)
+        thread_data = await gmail_toolkit.get_thread(user_id, request.thread_id)
         
         if "error" in thread_data:
             logger.error(f"Failed to fetch thread {request.thread_id}: {thread_data['error']}")
@@ -760,7 +840,7 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest):
         
         try:
             # Get Gmail credentials and build service
-            credentials = await get_gmail_credentials(request.user_id)
+            credentials = await get_gmail_credentials(user_id)
             service = build('gmail', 'v1', credentials=credentials)
             
             # Get Gmail profile to get the email address
@@ -768,7 +848,7 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest):
             gmail_account_id = account.get('emailAddress') or account.get('email')
             
             if not gmail_account_id:
-                logger.error(f"Could not get Gmail account email for user {request.user_id}")
+                logger.error(f"Could not get Gmail account email for user {user_id}")
                 return JSONResponse(
                     status_code=400,
                     content={
@@ -780,7 +860,7 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest):
             logger.info(f"Retrieved Gmail account email: {gmail_account_id}")
             
         except Exception as e:
-            logger.error(f"Failed to get Gmail account email for user {request.user_id}: {str(e)}")
+            logger.error(f"Failed to get Gmail account email for user {user_id}: {str(e)}")
             return JSONResponse(
                 status_code=400,
                 content={
@@ -790,7 +870,7 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest):
             )
         
         # Use the existing analysis function
-        insights = await analyze_gmail_data(request.user_id, gmail_account_id, threads, 1)
+        insights = await analyze_gmail_data(user_id, gmail_account_id, threads, 1)
         
         if not insights:
             return JSONResponse(
@@ -816,6 +896,9 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest):
             "timing": "immediate"
         }
         
+        # Extract thread summary and clean the insight
+        cleaned_insight = extract_thread_summary_from_insight(insight)
+        
         # Store analysis in Convex
         try:
             from app.convex_toolkit.api.base import call_convex_api
@@ -824,9 +907,9 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest):
                 "/api/mutation/storeGmailThreadAnalysis",
                 method="POST",
                 args={
-                    "userId": request.user_id,
+                    "userId": user_id,
                     "threadId": request.thread_id,
-                    "analysis": insight
+                    "analysis": cleaned_insight
                 }
             )
             
@@ -840,11 +923,8 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest):
         
         logger.info(f"Successfully analyzed thread {request.thread_id}")
         
-        return {
-            "status": "success",
-            "thread_id": request.thread_id,
-            "insight": insight
-        }
+        # Return the cleaned insight directly (no wrapper)
+        return cleaned_insight
         
     except Exception as e:
         error_msg = f"An unexpected error occurred while analyzing thread: {str(e)}"
