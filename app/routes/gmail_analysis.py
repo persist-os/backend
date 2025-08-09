@@ -702,8 +702,8 @@ def get_user_id(request: Request) -> str:
         )
     return user_id
 
-def extract_thread_summary_from_insight(insight: Dict[str, Any]) -> Dict[str, Any]:
-    """Extract thread summary from sourceDetails and add as top-level field."""
+def clean_insight_response(insight: Dict[str, Any]) -> Dict[str, Any]:
+    """Clean and parse insight response from AI agent."""
     if not isinstance(insight, dict):
         return insight
     
@@ -725,51 +725,18 @@ def extract_thread_summary_from_insight(insight: Dict[str, Any]) -> Dict[str, An
             
             # If it's an array, take the first item
             if isinstance(parsed_data, list) and len(parsed_data) > 0:
-                actual_insight = parsed_data[0]
+                return parsed_data[0]
             elif isinstance(parsed_data, dict):
-                actual_insight = parsed_data
+                return parsed_data
             else:
                 return insight
-            
-            # Now extract thread summary from the actual insight
-            return extract_thread_summary_from_actual_insight(actual_insight)
-            
+                
         except (json.JSONDecodeError, Exception) as e:
             logger.warning(f"Failed to parse raw_response: {e}")
             return insight
-    else:
-        # Handle direct insight format
-        return extract_thread_summary_from_actual_insight(insight)
-
-def extract_thread_summary_from_actual_insight(insight: Dict[str, Any]) -> Dict[str, Any]:
-    """Extract thread summary from sourceDetails in the actual insight data."""
-    if not isinstance(insight, dict):
-        return insight
     
-    # Make a copy to avoid modifying the original
-    cleaned_insight = insight.copy()
-    
-    source_details = insight.get('sourceDetails', [])
-    if isinstance(source_details, list):
-        thread_summary = None
-        cleaned_source_details = []
-        
-        for detail in source_details:
-            if isinstance(detail, str) and detail.startswith('Thread Summary: '):
-                # Extract the summary text after "Thread Summary: "
-                thread_summary = detail[len('Thread Summary: '):]
-            else:
-                # Keep all other source details
-                cleaned_source_details.append(detail)
-        
-        # Add threadSummary as top-level field if found
-        if thread_summary:
-            cleaned_insight['threadSummary'] = thread_summary
-        
-        # Update sourceDetails with cleaned list
-        cleaned_insight['sourceDetails'] = cleaned_source_details
-    
-    return cleaned_insight
+    # Return as-is if no raw_response (already in correct format)
+    return insight
 
 @router.post("/thread-analysis", response_model=Dict[str, Any])
 async def analyze_gmail_thread(request: ThreadAnalysisRequest, http_request: Request):
@@ -889,6 +856,7 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest, http_request: Req
             "whyNow": ["Thread analysis requested"],
             "actionSteps": ["Review the generated insights"],
             "expectedOutcome": "Better understanding of the thread content",
+            "threadSummary": "Thread analysis was requested but no specific insights were generated.",
             "sourceDetails": [f"Thread ID: {request.thread_id}"],
             "relatedItems": [],
             "threadDetails": [{"threadId": request.thread_id}],
@@ -896,8 +864,8 @@ async def analyze_gmail_thread(request: ThreadAnalysisRequest, http_request: Req
             "timing": "immediate"
         }
         
-        # Extract thread summary and clean the insight
-        cleaned_insight = extract_thread_summary_from_insight(insight)
+        # Clean the insight response (parse raw_response if needed)
+        cleaned_insight = clean_insight_response(insight)
         
         # Store analysis in Convex
         try:
