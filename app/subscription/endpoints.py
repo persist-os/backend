@@ -25,9 +25,14 @@ from app.subscription.models.subscription_models import (
 
 # Import service layer
 from app.subscription.subscription_service import (
-    create_customer, create_subscription, cancel_subscription,
-    update_payment_method, get_subscription_status,
-    create_checkout_session, create_customer_portal_session, handle_webhook_event, report_usage,
+    cancel_subscription,
+    report_usage,
+    get_subscription_from_db,
+    convex_get_usage_summary,
+    get_last_reported_overage,
+    get_price_info,
+    create_customer, create_subscription, get_subscription_status,
+    update_payment_method, create_checkout_session, create_customer_portal_session, handle_webhook_event, 
     get_usage_summary, check_rate_limit, list_plans
 )
 
@@ -61,19 +66,11 @@ async def get_rate_limiter():
     
     async with _rate_limiter_lock:
         if _rate_limiter is None:
-            redis_url = os.getenv("REDIS_URL")
-            if redis_url:
-                _redis_client = aioredis.from_url(redis_url)
-                redis_client = _redis_client
-            else:
-                redis_client = None
-            
             _rate_limiter = await create_stripe_rate_limiter(
                 requests_per_window=1000,  # Default limit, overridden per-user based on plan
                 window_minutes=60,         # 1 hour window
                 stripe_event_name="api_requests",  # Match the Stripe meter name
-                report_to_stripe=True,     # Enable Stripe reporting
-                redis_client=redis_client   # Redis client for distributed rate limiting
+                report_to_stripe=True      # Enable Stripe reporting
             )
     
     return _rate_limiter
@@ -144,6 +141,81 @@ async def list_plans_route(response: Response, request: Request):
         logger.error(f"Unexpected error listing plans: {str(e)}")
         response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
         return {"success": False, "error": "Internal server error"}
+
+
+@router.get("/usage-debug", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
+async def usage_debug(user_id: str, meter_name: str = "api_requests"):
+    """Return computed usage and overage details without reporting to Stripe.
+
+    Helpful for verifying whether pressing the Force Usage Billing button should
+    create a positive overage delta.
+    """
+    try:
+        sub = await get_subscription_from_db(user_id)
+        if not sub:
+            return {"success": False, "error": "No subscription found for this user"}
+
+        raw_plan = (sub.get("planId") or sub.get("plan") or "").lower().strip()
+        raw_interval = (sub.get("interval") or "").lower().strip()
+
+        # Normalize interval text first
+        if raw_interval in ("month", "monthly"):
+            interval_key = "monthly"
+        elif raw_interval in ("year", "yearly", "annual", "annually"):
+            interval_key = "yearly"
+        else:
+            interval_key = raw_interval or None
+
+        # Derive plan/interval from composite plan ids like 'monthly_pro' or 'pro_monthly'
+        plan_key = None
+        if raw_plan:
+            tokens = [t for t in raw_plan.replace("-", "_").split("_") if t]
+            if len(tokens) >= 2:
+                # Try forms: interval_plan or plan_interval
+                if tokens[0] in ("monthly", "month", "year", "yearly", "annual", "annually"):
+                    # interval_plan
+                    plan_key = tokens[-1]
+                    if interval_key is None:
+                        interval_key = "monthly" if tokens[0] in ("month", "monthly") else "yearly"
+                elif tokens[-1] in ("monthly", "month", "year", "yearly", "annual", "annually"):
+                    # plan_interval
+                    plan_key = tokens[0]
+                    if interval_key is None:
+                        interval_key = "monthly" if tokens[-1] in ("month", "monthly") else "yearly"
+        
+        # Fallbacks if still missing
+        plan_key = plan_key or raw_plan or None
+        interval_key = interval_key or "monthly"
+        price_info = get_price_info(plan_key, interval_key)
+        included_requests = int(price_info.get("included_requests", 0))
+
+        try:
+            usage_summary = await convex_get_usage_summary(user_id, None)
+            usage_total = int(usage_summary.get("total", 0) if usage_summary else 0)
+        except Exception as e:
+            logger.error(f"usage-debug: convex usage error: {e}")
+            usage_total = 0
+
+        last_reported = await get_last_reported_overage(user_id, meter_name, None)
+        overage = max(usage_total - included_requests, 0)
+        last_reported = int(last_reported or 0)
+        delta = max(overage - last_reported, 0)
+
+        return {
+            "success": True,
+            "data": {
+                "plan": plan_key,
+                "interval": interval_key,
+                "included_requests": included_requests,
+                "usage_total": usage_total,
+                "last_reported_overage": last_reported,
+                "overage": overage,
+                "delta": delta,
+            },
+        }
+    except Exception as e:
+        logger.error(f"usage-debug failure: {e}")
+        return {"success": False, "error": "Failed to compute usage debug info"}
 
 @router.post("", response_model=SubscriptionResponse, status_code=status.HTTP_201_CREATED)
 async def create_subscription_route(req: CreateSubscriptionRequest, response: Response, request: Request):
@@ -505,4 +577,83 @@ async def stripe_webhook_route(request: Request, response: Response):
 @router.post("/report-usage", response_model=SubscriptionResponse, status_code=status.HTTP_200_OK)
 async def report_usage_route(req: ReportUsageRequest, response: Response, request: Request):
     request.state.is_public = True
-    return {"success": False, "error": "Not implemented"}
+    """Report usage for a user's subscription.
+
+    Even if included requests remain, this endpoint logs usage and, if overage exists,
+    reports the delta to Stripe metered billing. The service layer determines whether
+    an overage delta should be sent to Stripe based on Convex usage and included requests.
+    """
+    try:
+        # If force=true, bypass overage logic and directly send a Stripe meter event
+        if getattr(req, "force", False):
+            import requests
+            import time
+            # Resolve Stripe customer id
+            sub = await get_subscription_from_db(req.user_id)
+            stripe_customer_id = None
+            if isinstance(sub, dict):
+                stripe_customer_id = sub.get("stripe_customer_id") or sub.get("stripeCustomerId")
+            elif isinstance(sub, str):
+                stripe_customer_id = sub
+            if not stripe_customer_id:
+                response.status_code = status.HTTP_400_BAD_REQUEST
+                return {"success": False, "error": "No Stripe customer ID for user"}
+
+            event_name = req.meter_name or "api_requests"
+            event_timestamp = getattr(req, "timestamp", None) or int(time.time())
+
+            stripe_api_key = os.getenv("STRIPE_API_KEY")
+            if not stripe_api_key:
+                response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+                return {"success": False, "error": "STRIPE_API_KEY not configured"}
+
+            headers = {"Authorization": f"Bearer {stripe_api_key}"}
+            data = {
+                "event_name": event_name,
+                "timestamp": event_timestamp,
+                "payload[stripe_customer_id]": stripe_customer_id,
+                "payload[value]": req.quantity or 1,
+            }
+            r = requests.post("https://api.stripe.com/v1/billing/meter_events", headers=headers, data=data)
+            try:
+                r.raise_for_status()
+            except requests.HTTPError as e:
+                logger.error(f"Stripe API error (force usage): {e} | {r.status_code} | {r.text}")
+                response.status_code = status.HTTP_502_BAD_GATEWAY
+                return {"success": False, "error": f"Stripe error: {e}", "stripe_status": r.status_code, "stripe_body": r.text}
+            meter_event = r.json()
+            return {
+                "success": True,
+                "message": f"Forced usage event sent to Stripe: {event_name} x{data['payload[value]']}",
+                "data": {
+                    "usage_record_id": meter_event.get("id"),
+                    "quantity": data["payload[value]"],
+                    "stripe_customer_id": stripe_customer_id,
+                    "meter_name": event_name,
+                    "forced": True,
+                },
+            }
+
+        # Default path: use service which calculates overage delta and conditionally reports
+        limiter = await get_rate_limiter()
+        result = await report_usage(
+            user_id=req.user_id,
+            quantity=req.quantity or 1,
+            meter_name=req.meter_name or "api_requests",
+            timestamp=getattr(req, "timestamp", None),
+            rate_limiter=limiter,
+            route=str(request.url.path),
+        )
+
+        return {
+            "success": True,
+            "message": result.get("message", "Usage reported"),
+            "data": result,
+        }
+    except HTTPException as e:
+        response.status_code = e.status_code
+        return {"success": False, "error": e.detail}
+    except Exception as e:
+        logger.error(f"Unexpected error reporting usage: {str(e)}")
+        response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+        return {"success": False, "error": "Internal server error"}

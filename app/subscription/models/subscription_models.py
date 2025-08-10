@@ -116,6 +116,7 @@ class ReportUsageRequest(BaseModel):
     quantity: int = Field(1, description="Quantity to report")
     timestamp: Optional[int] = Field(None, description="Timestamp for the usage event")
     meter_name: str = Field("api_requests", description="Name of the meter to report usage for")
+    force: bool = Field(False, description="If true, bypass overage logic and force-send a Stripe meter event with given quantity")
     
     @validator('quantity')
     def validate_quantity(cls, v):
