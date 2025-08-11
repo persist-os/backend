@@ -312,10 +312,14 @@ async def update_subscription_in_db(subscription_id: str, data: Dict[str, Any]) 
             "current_period_start": "currentPeriodStart",
             "current_period_end": "currentPeriodEnd",
             "cancel_at_period_end": "cancelAtPeriodEnd",
+            "canceled_at": "canceledAt",
             "plan_id": "planId",
+            "plan": "plan",
             "interval": "interval",
             "price_id": "priceId",
+            "metered_price_id": "meteredPriceId",
             "included_requests": "includedRequests",
+            "used_requests": "usedRequests",
             "subscription_item_id": "subscriptionItemId",
             # Add more fields as needed
         }
