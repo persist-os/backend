@@ -1,9 +1,18 @@
 """
-Convex API functions for Stripe subscription management
-"""
-"""
-Production-ready Convex API functions for Stripe subscription management.
-All async/await, robust error handling, logging, and structured error propagation.
+Stripe Subscription Management - Convex Integration
+
+This module provides the backend interface between Stripe webhooks and the Convex database.
+It handles subscription lifecycle events, customer management, and data synchronization.
+
+Key Responsibilities:
+- Process Stripe webhook data and convert to Convex-compatible format
+- Manage customer and subscription records in Convex
+- Handle subscription updates, cancellations, and plan changes
+- Provide subscription lookup and user resolution functions
+
+Flow: Stripe Webhook → Backend Handler → This Module → Convex Database
+
+Production-ready with async/await, error handling, and structured logging.
 """
 import json
 import logging
@@ -288,14 +297,18 @@ async def save_subscription_to_db(
 
 async def update_subscription_in_db(subscription_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Update subscription details in Convex database
+    Update an existing subscription in the Convex database
+    
+    This function processes subscription updates from Stripe webhooks and applies
+    them to the user's subscription record. It handles field format conversion
+    and ensures data consistency between Stripe and Convex.
     
     Args:
-        subscription_id: Stripe subscription ID
-        data: Data to update
+        subscription_id: Stripe subscription ID to identify the subscription
+        data: Subscription data to update (from Stripe webhook)
         
     Returns:
-        Dict with operation result
+        Dict containing success status and any error messages
     """
     try:
         url = f"{CONVEX_HTTP_URL}/api/stripe/subscriptions/{subscription_id}"
@@ -303,41 +316,41 @@ async def update_subscription_in_db(subscription_id: str, data: Dict[str, Any]) 
         # Log the data being sent to Convex
         logger.info(f"Updating subscription {subscription_id} with data: {data}")
         
-        # IMPORTANT: The Convex API expects a flattened data structure in the format expected by updateSubscriptionFromStripe
-        # Format data according to what the Convex API expects
-        
-        # Map incoming snake_case fields to Convex API camelCase fields
+        # Map Stripe fields to Convex schema fields
         convex_field_mapping = {
+            # Subscription status and timing
             "status": "status",
             "current_period_start": "currentPeriodStart",
             "current_period_end": "currentPeriodEnd",
             "cancel_at_period_end": "cancelAtPeriodEnd",
             "canceled_at": "canceledAt",
+            
+            # Plan configuration
             "plan_id": "planId",
             "plan": "plan",
             "interval": "interval",
             "price_id": "priceId",
             "metered_price_id": "meteredPriceId",
+            
+            # Usage and tracking
             "included_requests": "includedRequests",
             "used_requests": "usedRequests",
             "subscription_item_id": "subscriptionItemId",
-            # Add more fields as needed
         }
         
-        # Create the data payload that matches what the Convex mutation expects
+        # Create payload for Convex mutation
         payload = {"data": {}}
         
-        # Map fields from our data to the expected Convex format
+        # Convert fields from snake_case to camelCase
         for backend_field, convex_field in convex_field_mapping.items():
             if backend_field in data and data[backend_field] is not None:
                 payload["data"][convex_field] = data[backend_field]
         
-        # Handle special case for status
+        # Handle status field (already in correct format)
         if "status" in data:
             payload["data"]["status"] = data["status"]
 
-        # DO NOT include last_synced_at in the payload! Convex sets lastSyncedAt internally.
-        # (Removed: payload["data"]["last_synced_at"] = int(datetime.now().timestamp()))
+        # Note: Convex sets lastSyncedAt internally
         
         logger.info(f"Mapped fields to Convex format: {json.dumps(payload)}")
         logger.debug(f"Original data: {data}")
