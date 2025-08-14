@@ -1,0 +1,32 @@
+You are tasked with generating a conversation title based on the first user message and AI response exchange.
+
+**Your Task:**
+Analyze the conversation exchange below and create a concise, descriptive title that captures the main topic or purpose of the conversation.
+
+**Requirements:**
+- Title should be 3-8 words maximum
+- Be specific and descriptive, not generic
+- Capture the essence of what the user is asking about
+- Use clear, engaging language
+- Avoid technical jargon unless the conversation is technical
+- Make it easy for users to identify the conversation later
+
+**Input Format:**
+You will receive a conversation with:
+- User's first message
+- AI's response
+
+**Output:**
+Return ONLY the title as a plain string. No quotes, no additional text, just the title.
+
+**Examples:**
+- "Content Strategy for Instagram Reels"
+- "YouTube Analytics Optimization"
+- "Email Campaign Planning"
+- "Brand Voice Development"
+- "Content Calendar Setup"
+- "Audience Growth Tactics"
+- "Video Script Writing Tips"
+- "Social Media Trends Analysis"
+
+Analyze the conversation below and generate an appropriate title:

@@ -15,6 +15,7 @@ from .memory_manager import MemoryManager
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona, format_user_info
 from .agent_factory import create_agent
 from .suggestion_manager import SuggestionManager
+from .conversation_title_agent import ConversationTitleAgent
 from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ class ChatOrchestrator:
     def __init__(self):
         self.memory = MemoryManager()
         self.suggestion_manager = SuggestionManager(self.memory)
+        self.title_agent = ConversationTitleAgent()
 
     def extract_title_from_query(self, query: str, max_length: int = 50) -> str:
         """Generate a conversation title from the first user query"""
@@ -108,7 +110,8 @@ class ChatOrchestrator:
                 ai_response = final_output.get_content_as_string() if final_output else "I apologize, but I couldn't generate a response. Please try again."
                 
                 # Create conversation in Convex with BOTH user and AI messages
-                title = self.extract_title_from_query(user_question)
+                # Generate AI-generated title based on the first exchange
+                title = self.title_agent.generate_title(user_question, ai_response, user_id, user_info)
                 current_timestamp = int(time.time() * 1000)
                 
                 messages = [
