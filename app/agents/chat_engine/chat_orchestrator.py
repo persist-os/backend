@@ -15,6 +15,7 @@ from .memory_manager import MemoryManager
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona, format_user_info
 from .agent_factory import create_agent
 from .suggestion_manager import SuggestionManager
+from .conversation_title_agent import ConversationTitleAgent
 from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ class ChatOrchestrator:
     def __init__(self):
         self.memory = MemoryManager()
         self.suggestion_manager = SuggestionManager(self.memory)
+        self.title_agent = ConversationTitleAgent()
 
     def extract_title_from_query(self, query: str, max_length: int = 50) -> str:
         """Generate a conversation title from the first user query"""
@@ -68,6 +70,7 @@ class ChatOrchestrator:
                 'response': str,
                 'status': str,
                 'session_id': str,
+                'user_message': str,  # Cleaned user message for UI display
                 'suggestions': List[str] (optional)
             }
 
@@ -93,7 +96,7 @@ class ChatOrchestrator:
                 agent = create_agent(user_id, None, user_info)
                 mem_key = self.memory.get_key(user_id, None)
                 
-                # Format user message with context for the agent
+                # Format user message with context for the agent (but don't save this to database)
                 user_message_for_agent = format_user_info(input_text, user_info)
                 
                 # Get conversation context for agent
@@ -108,12 +111,15 @@ class ChatOrchestrator:
                 ai_response = final_output.get_content_as_string() if final_output else "I apologize, but I couldn't generate a response. Please try again."
                 
                 # Create conversation in Convex with BOTH user and AI messages
-                title = self.extract_title_from_query(user_question)
+                # Store raw user message in content, context in separate field
+                title = self.title_agent.generate_title(user_question, ai_response, user_id, user_info)
                 current_timestamp = int(time.time() * 1000)
                 
+                # Store raw user message in content, assembled context separately
                 messages = [
                     {
-                        "content": user_question,
+                        "content": user_question,  # Raw user message only
+                        "context": user_message_for_agent,  # Assembled context with user info
                         "role": "user",
                         "timestamp": current_timestamp
                     },
@@ -144,7 +150,7 @@ class ChatOrchestrator:
                         "session_id": None
                     }
                 
-                # Update memory with the conversation
+                # Update memory with the conversation (use context for AI, raw for storage)
                 await self.memory.append(mem_key, "User", input_text, user_id)
                 await self.memory.append(mem_key, "Assistant", ai_response, user_id)
                 
@@ -154,7 +160,8 @@ class ChatOrchestrator:
                 result = {
                     "response": ai_response,
                     "status": "success", 
-                    "session_id": conversation_id  # Return REAL Convex conversation ID
+                    "session_id": conversation_id,  # Return REAL Convex conversation ID
+                    "user_message": user_question  # Echo back cleaned user message for UI
                 }
                 
             else:
@@ -190,15 +197,18 @@ class ChatOrchestrator:
                 
                 # Add user message to existing conversation
                 current_timestamp = int(time.time() * 1000)
+                
+                # Store raw user message in content, assembled context separately
                 user_message_obj = {
-                    "content": user_question,
+                    "content": user_question,  # Raw user message only
+                    "context": format_user_info(input_text, user_info),  # Assembled context with user info
                     "role": "user",
                     "timestamp": current_timestamp
                 }
                 
                 add_user_result = await add_message_to_conversation(user_id, session_id, user_message_obj)
                 
-                # Update memory with user message
+                # Update memory with user message (use context for AI, raw for storage)
                 await self.memory.append(mem_key, "User", input_text, user_id)
                 
                 # Get conversation transcript for context - this now includes loaded history
@@ -239,7 +249,8 @@ class ChatOrchestrator:
                 result = {
                     "response": ai_response,
                     "status": "success",
-                    "session_id": session_id  # Echo back the SAME conversation ID
+                    "session_id": session_id,  # Echo back the SAME conversation ID
+                    "user_message": user_question  # Echo back cleaned user message for UI
                 }
             
             # Add suggestions if requested

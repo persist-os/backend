@@ -71,6 +71,7 @@ class MemoryManager:
             for msg in messages:
                 role = msg.get("role", "")
                 content = msg.get("content", "")
+                context = msg.get("context", "")  # New context field for AI processing
                 
                 # Convert role to our format
                 if role == "user":
@@ -80,8 +81,12 @@ class MemoryManager:
                 else:
                     speaker = role.capitalize()
                 
-                if content:  # Only add non-empty messages
-                    transcript_entries.append(f"{speaker}: {content}")
+                # For AI processing, use context if available (contains user info), otherwise use content
+                # This ensures the AI has full context while keeping content clean for UI
+                message_for_ai = context if context and role == "user" else content
+                
+                if message_for_ai:  # Only add non-empty messages
+                    transcript_entries.append(f"{speaker}: {message_for_ai}")
             
             # Set the full transcript
             self.memory[mem_key] = "\n".join(transcript_entries) + "\n"
