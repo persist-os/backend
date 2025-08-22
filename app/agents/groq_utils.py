@@ -39,7 +39,7 @@ def get_groq_client():
 
 def summarize_with_groq(text: str) -> str:
     """
-    Summarizes text using Groq's llama-3.1-8b-instant model.
+    Summarizes text using Groq's openai/gpt-oss-20b model.
     
     Args:
         text: The text to summarize
