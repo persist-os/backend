@@ -281,31 +281,39 @@ async def report_usage(
         # Get subscription data
         subscription_data = await get_subscription_from_db(user_id)
         if not subscription_data:
-            return {"success": False, "error": "No subscription found for this user"}
-        
-        # Always use price_config.py for included_requests
-        plan_id = subscription_data.get("planId") or subscription_data.get("plan")
-        interval = subscription_data.get("interval") or "monthly"
-        
-        if plan_id and interval:
-            if plan_id.startswith("monthly_"):
-                plan_key = plan_id.replace("monthly_", "")
-                interval_key = "monthly"
-            elif plan_id.startswith("yearly_"):
-                plan_key = plan_id.replace("yearly_", "")
-                interval_key = "yearly"
-            else:
-                plan_key = plan_id
-                interval_key = interval
-            
-            plan_info = get_price_info(plan_key, interval_key)
-            included_requests = plan_info["included_requests"]
-            
-            db_included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
-            if db_included_requests is not None and db_included_requests != included_requests:
-                logger.warning(f"[report_usage] Overriding included_requests from DB ({db_included_requests}) with config value ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
+            # No subscription found - treat as free tier user
+            included_requests = 50  # Default free tier limit
+            logger.info(f"[report_usage] No subscription found for user {user_id}, treating as free tier with {included_requests} requests")
         else:
-            included_requests = 0
+            # Always use price_config.py for included_requests
+            plan_id = subscription_data.get("planId") or subscription_data.get("plan")
+            interval = subscription_data.get("interval") or "monthly"
+            
+            if plan_id and interval:
+                if plan_id.startswith("monthly_"):
+                    plan_key = plan_id.replace("monthly_", "")
+                    interval_key = "monthly"
+                elif plan_id.startswith("yearly_"):
+                    plan_key = plan_id.replace("yearly_", "")
+                    interval_key = "yearly"
+                else:
+                    plan_key = plan_id
+                    interval_key = interval
+                
+                try:
+                    plan_info = get_price_info(plan_key, interval_key)
+                    included_requests = plan_info["included_requests"]
+                except ValueError:
+                    # If plan not found in config, use default free tier
+                    included_requests = 50
+                    logger.warning(f"[report_usage] Plan {plan_key} not found in config for user {user_id}, using default free tier limit")
+                
+                db_included_requests = subscription_data.get("includedRequests") or subscription_data.get("included_requests")
+                if db_included_requests is not None and db_included_requests != included_requests:
+                    logger.warning(f"[report_usage] Overriding included_requests from DB ({db_included_requests}) with config value ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
+            else:
+                included_requests = 50  # Default free tier limit
+                logger.info(f"[report_usage] No valid plan_id/interval for user {user_id}, using default free tier limit")
         
         client = get_async_client()
         
