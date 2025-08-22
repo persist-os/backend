@@ -13,6 +13,7 @@ class SubscriptionInterval(str, Enum):
 
 class SubscriptionPlanType(str, Enum):
     """Subscription plan types"""
+    FREE_MONTHLY = "monthly_free"
     BASIC_MONTHLY = "monthly_basic"
     PRO_MONTHLY = "monthly_pro"
     BASIC_YEARLY = "yearly_basic"
