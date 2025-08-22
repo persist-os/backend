@@ -62,6 +62,35 @@ async def close_async_client() -> None:
         _async_client = None
 
 
+async def check_user_exists_in_convex(user_id: str) -> bool:
+    """
+    Check if a user exists in the Convex database
+    
+    Args:
+        user_id: User ID to check
+        
+    Returns:
+        True if user exists, False otherwise
+    """
+    try:
+        url = f"{CONVEX_HTTP_URL}/api/users/{user_id}"
+        client = get_async_client()
+        response = await client.get(url)
+        
+        if response.status_code == 200:
+            logger.info(f"User {user_id} exists in Convex")
+            return True
+        elif response.status_code == 404:
+            logger.warning(f"User {user_id} not found in Convex")
+            return False
+        else:
+            logger.error(f"Unexpected response checking user existence: {response.status_code}")
+            return False
+            
+    except Exception as e:
+        logger.error(f"Error checking if user {user_id} exists in Convex: {str(e)}")
+        return False
+
 # Subscription-related Convex API functions
 
 async def save_customer(user_id: str, stripe_customer_id: str) -> Dict[str, Any]:
@@ -142,7 +171,8 @@ async def save_subscription_to_db(
     interval: str = "month",
     price_id: str = None,
     used_requests: int = 0,
-    subscription_item_id: str = None
+    subscription_item_id: str = None,
+    canceled_at: Optional[int] = None
 ) -> Dict[str, Any]:
     """
     Save subscription details to Convex database
@@ -163,11 +193,29 @@ async def save_subscription_to_db(
         subscription_item_id: Stripe subscription item ID for metered billing
         
     Returns:
-        Dict with operation result
+        Dict containing operation result
     """
     try:
+        # Debug logging to see what we received
+        logger.info(f"Debug save_subscription_to_db called with:")
+        logger.info(f"  user_id: {user_id}")
+        logger.info(f"  stripe_subscription_id: {stripe_subscription_id}")
+        logger.info(f"  stripe_customer_id: {stripe_customer_id}")
+        logger.info(f"  status: {status}")
+        logger.info(f"  current_period_start: {current_period_start} (type: {type(current_period_start)})")
+        logger.info(f"  current_period_end: {current_period_end} (type: {type(current_period_end)})")
+        logger.info(f"  cancel_at_period_end: {cancel_at_period_end}")
+        logger.info(f"  plan_id: {plan_id}")
+        logger.info(f"  interval: {interval}")
+        logger.info(f"  price_id: {price_id}")
+        logger.info(f"  included_requests: {included_requests}")
+        logger.info(f"  used_requests: {used_requests}")
+        
         # Validate plan_id against normalized planIds
         known_normalized = [f"{interval}_{plan}" for plan, intervals in PRICE_CONFIG.items() for interval in intervals]
+        logger.info(f"Debug: known_normalized plans: {known_normalized}")
+        logger.info(f"Debug: checking if '{plan_id}' is in known_normalized: {plan_id in known_normalized}")
+        
         if plan_id not in known_normalized:
             error_msg = f"Invalid plan_id: {plan_id}. Known normalized planIds: {known_normalized}"
             logger.error(error_msg)
@@ -205,6 +253,17 @@ async def save_subscription_to_db(
             logger.error(f"Invalid plan configuration: {e}")
             return {"success": False, "error": f"Invalid plan configuration: {e}"}
 
+        # Check if user exists in Convex before trying to save subscription
+        logger.info(f"Checking if user {user_id} exists in Convex before saving subscription...")
+        user_exists = await check_user_exists_in_convex(user_id)
+        
+        if not user_exists:
+            error_msg = f"User {user_id} not found in Convex database. Cannot save subscription data."
+            logger.error(error_msg)
+            return {"success": False, "error": error_msg}
+        
+        logger.info(f"User {user_id} exists in Convex, proceeding to save subscription data")
+
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/subscription"
         
         # Validate and sanitize required fields for Convex
@@ -224,56 +283,44 @@ async def save_subscription_to_db(
             "stripeSubscriptionId": stripe_subscription_id,
             "stripeCustomerId": stripe_customer_id,
             "status": status,
-            "planId": normalized_plan,  # This is what Convex expects (monthly_pro, etc.)
-            "plan": normalized_plan,    # Add this line to match Convex schema
+            "plan": normalized_plan,    # Convex expects "plan", not "planId"
             "priceId": price_id,
-            "meteredPriceId": metered_price_id,  # Always include meteredPriceId
             "currentPeriodStart": current_period_start,
             "currentPeriodEnd": current_period_end,
             "cancelAtPeriodEnd": cancel_at_period_end,
-            "includedRequests": included_requests
+            "includedRequests": included_requests,
+            "meteredPriceId": metered_price_id  # Add missing field that Convex expects
         }
-
+        
+        # Only add canceledAt if it has a value (not None)
+        if canceled_at is not None:
+            payload["canceledAt"] = canceled_at
+            
         # Add subscription_item_id if provided (for backward compatibility)
         if subscription_item_id:
             payload["subscriptionItemId"] = subscription_item_id
             
-        # Add subscription items array for dual pricing structure
-        subscription_items = []
-        
-        # Add flat fee item (main subscription)
-        flat_item = {
-            "stripeItemId": subscription_item_id or f"si_flat_{stripe_subscription_id}",  # Use provided or generate
-            "priceId": price_id,
-            "type": "flat_fee",
-            "meterName": None,
-            "quantity": 1
-        }
-        subscription_items.append(flat_item)
-        
-        # Add metered item for overage billing if metered_price_id exists
-        if 'metered_price_id' in locals() and metered_price_id:
-            metered_item = {
-                "stripeItemId": f"si_metered_{stripe_subscription_id}",  # Generate for metered item
-                "priceId": metered_price_id,
-                "type": "metered",
-                "meterName": "api_requests",
-                "quantity": None  # Metered items don't have fixed quantity
-            }
-            subscription_items.append(metered_item)
-            
-        payload["items"] = subscription_items
+        # Note: We don't send metered pricing data to Convex since the HTTP endpoint
+        # doesn't expect it. The backend handles metered billing separately through
+        # Stripe webhooks and usage tracking.
+        # 
+        # For plans with metered billing (basic/pro), the backend will:
+        # 1. Create the subscription with both flat and metered prices in Stripe
+        # 2. Track usage through the metered price ID
+        # 3. Handle overage billing through Stripe's metered billing system
+        # 4. Update Convex only with the basic subscription fields
         
         logger.info(f"Flattened payload structure to match Convex expectations")
-        logger.debug(f"planId: {normalized_plan}, status: {status}, stripeSubscriptionId: {stripe_subscription_id}")
+        logger.debug(f"plan: {normalized_plan}, status: {status}, stripeSubscriptionId: {stripe_subscription_id}")
         logger.debug(f"currentPeriodStart: {current_period_start}, currentPeriodEnd: {current_period_end}")
         logger.debug(f"cancelAtPeriodEnd: {cancel_at_period_end}")
         logger.debug(f"includedRequests: {included_requests}")
         logger.debug(f"stripeCustomerId: {stripe_customer_id}")
         logger.debug(f"priceId: {price_id}")
+        logger.debug(f"meteredPriceId: {metered_price_id} (handled by backend, not sent to Convex)")
         
         # Validate all required fields are present and not None
-        for field in ["userId", "stripeSubscriptionId", "stripeCustomerId", "status", "planId", "currentPeriodStart", "currentPeriodEnd"]:
+        for field in ["userId", "stripeSubscriptionId", "stripeCustomerId", "status", "plan", "currentPeriodStart", "currentPeriodEnd"]:
             if field not in payload or payload[field] is None:
                 error_msg = f"Missing required field: {field}"
                 logger.error(error_msg)

@@ -4,6 +4,19 @@ Update this file when adding new plans or changing Stripe price IDs.
 
 # Stripe subscription structure with both flat fee and metered billing components
 PRICE_CONFIG = {
+    "free": {
+        "monthly": {
+            "product_id": "prod_SuXmmezMW8Wb86",  # From your Stripe dashboard
+            "lookup_key": "monthly_free",
+            "currency": "usd",
+            "interval": "month",
+            "flat_fee": 0,  # $0/month
+            "included_requests": 50,
+            "overage_rate": 0,  # No overage charges
+            "flat_price_id": "price_1RyihLHUK9gLy34mGGLtbIW2",  # Actual Stripe price ID from your dashboard
+            "metered_price_id": None  # No metered billing for free tier
+        },
+    },
     "basic": {
         "monthly": {
             "product_id": "prod_SPMlrQ9DHksCPU",

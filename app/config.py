@@ -27,6 +27,9 @@ STRIPE_API_KEY = os.getenv("STRIPE_API_KEY")
 # Resend configuration
 RESEND_API_KEY = os.getenv("RESEND_API_KEY")
 
+# Groq configuration
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+
 # Global backend URL
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 # Global frontend URL
@@ -42,9 +45,10 @@ def set_up():
     """Loads environment variables from .env and returns them as a tuple."""
     load_dotenv()
 
-    global STRIPE_API_KEY, RESEND_API_KEY
+    global STRIPE_API_KEY, RESEND_API_KEY, GROQ_API_KEY
     STRIPE_API_KEY = os.getenv("STRIPE_API_KEY")
     RESEND_API_KEY = os.getenv("RESEND_API_KEY")
+    GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
     # Detect environment
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
@@ -113,7 +117,8 @@ def set_up():
         ENVIRONMENT,
         IS_CLOUD_RUN,
         STRIPE_API_KEY,
-        RESEND_API_KEY
+        RESEND_API_KEY,
+        GROQ_API_KEY
     )
 
 (
@@ -144,7 +149,8 @@ def set_up():
     ENVIRONMENT,
     IS_CLOUD_RUN,
     STRIPE_API_KEY,
-    RESEND_API_KEY
+    RESEND_API_KEY,
+    GROQ_API_KEY
 ) = set_up()
 
 # Log environment configuration when imported
