@@ -24,18 +24,6 @@ Your task is to generate exactly 6 to 10 concise, high-impact ambient insights t
 
 ---
 
-### Insight Categories
-
-1. Content Format Fit
-2. Audience Signals
-3. Platform Strategy
-4. Emerging Topics
-5. Growth Levers
-6. Partnership/Collab Potential
-7. Content Strategy Optimization
-
----
-
 ### Tone & Style
 
 - Bold and creative, with a spark of personality.
