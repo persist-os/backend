@@ -1,7 +1,7 @@
 from typing import Dict, List, Optional, Any, Tuple
 import asyncio
 import time
-from app.agents.gemini_flash_utils import get_gemini_flash_client, summarize_with_gemini_flash
+from app.agents.groq_utils import get_groq_client, summarize_with_groq
 from app.agents.chat_engine.agent_factory import create_agent
 from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_conversation_by_id
 from agno.utils.log import logger
@@ -23,7 +23,7 @@ class MemoryManager:
         # Maps memory keys to convex conversation IDs
         self.convex_conversation_ids: Dict[str, str] = {}
         self.summarize_threshold = summarize_threshold
-        self.client = get_gemini_flash_client()
+        self.client = get_groq_client()
 
     def get_key(self, user_id: str, session_id: str = None) -> str:
         """
@@ -155,4 +155,4 @@ class MemoryManager:
         """
         if len(text) <= self.summarize_threshold:
             return text
-        return summarize_with_gemini_flash(text)
+        return summarize_with_groq(text)

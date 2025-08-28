@@ -31,7 +31,7 @@ def get_groq_client():
     
     try:
         return Groq(
-            id="openai/gpt-oss-20b",
+            id="openai/gpt-oss-120b",
             api_key=api_key
         )
     except Exception as e:

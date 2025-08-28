@@ -3,16 +3,15 @@ import uuid
 from typing import Optional, Union, Dict, Any
 
 from agno.agent import Agent
-from agno.models.google import Gemini
-from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
+from agno.models.groq import Groq
 from app.utility import load_prompts
-from app.agents.gemini_flash_utils import get_gemini_flash_client
+from app.agents.groq_utils import get_groq_client
 
 def create_agent(user_id: str, session_id: Optional[str] = None,
                  user_info: Optional[Union[str, Dict[str, Any]]] = None,
                  agent_type: str = "chat") -> Agent:
     """
-    Creates a configured Gemini agent instance with contextual prompts and metadata.
+    Creates a configured Groq agent instance with contextual prompts and metadata.
 
     Parameters:
         user_id (str): User identifier for agent context.
@@ -21,11 +20,11 @@ def create_agent(user_id: str, session_id: Optional[str] = None,
         agent_type (str): Type of agent to create (e.g., "chat", "conversation_title").
 
     Returns:
-        Agent: Ready-to-run Agno agent using Gemini Flash.
+        Agent: Ready-to-run Agno agent using Groq llama-3.1-8b-instant.
 
     Side effects:
         - Loads prompt templates.
-        - Initializes Gemini model client.
+        - Initializes Groq model client.
     """
     prompts = load_prompts(type=agent_type)
     context = {
@@ -42,16 +41,10 @@ def create_agent(user_id: str, session_id: Optional[str] = None,
         except Exception:
             context["user_info"] = user_info
 
-    client = get_gemini_flash_client()
+    model = get_groq_client()
 
     return Agent(
-        model=Gemini(
-            id="gemini-2.0-flash",
-            vertexai=True,
-            project_id=GOOGLE_PROJECT_ID,
-            location=GOOGLE_LOCATION,
-            client=client
-        ),
+        model=model,
         user_id=user_id,
         description=prompts['description'],
         instructions=prompts['instructions'],
