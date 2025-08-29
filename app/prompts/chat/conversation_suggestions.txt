@@ -1,4 +1,4 @@
-Generate {n} natural questions that a content creator would ask to continue this conversation:
+Generate {n} natural questions that a user would ask to continue this conversation:
 
 {conversation_summary}
 
@@ -10,26 +10,26 @@ CRITICAL RULES:
 - Never use placeholders like [platform] or [content type] - reference specific things mentioned
 - No bullet points, numbers, or formatting - just the raw questions
 
-CONTENT CREATOR FOCUSED QUESTION TYPES:
-- Asking for specific content improvement advice about something discussed
-- Wanting to understand audience engagement patterns mentioned
-- Seeking clarification on content strategy recommendations
-- Asking for next steps to implement content ideas
-- Exploring ways to optimize content performance
-- Understanding how to adapt content for different platforms
-- Asking about audience growth tactics related to the discussion
-- Seeking insights on content formats or hooks that were mentioned
+USER FOCUSED QUESTION TYPES:
+- Asking for specific improvement advice about something discussed
+- Wanting to understand patterns or behaviors mentioned
+- Seeking clarification on recommendations
+- Asking for next steps to implement ideas
+- Exploring ways to improve performance
+- Understanding how to adapt approaches for different situations
+- Asking about growth or development tactics related to the discussion
+- Seeking insights on methods or strategies that were mentioned
 
 AVOID GENERIC QUESTIONS:
 - Don't suggest technical implementation questions
 - Don't ask about unrelated topics
 - Don't generate questions about basic definitions
-- Stay focused on content creation, strategy, and audience growth
+- Stay focused on personal development, strategy, and growth
 
 OUTPUT FORMAT:
 Just write the actual questions, one per line, nothing else.
 
-EXAMPLE (if conversation was about improving YouTube cooking videos):
-How do I make my cooking video intros more engaging?
-What's the best way to get people to comment on my recipes?
-Should I focus more on quick tips or full recipe walkthroughs? 
+EXAMPLE (if conversation was about improving public speaking):
+How do I make my speech openings more engaging?
+What's the best way to get people to ask questions after my talk?
+Should I focus more on personal stories or data in my presentations? 

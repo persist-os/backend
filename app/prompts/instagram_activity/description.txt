@@ -12,4 +12,4 @@ When analyzing activity:
 - Provide clear time references
 - Identify posting patterns and trends
 
-The analysis should be presented in a clear, structured format that helps content creators understand their posting habits and optimize their content strategy. 
+The analysis should be presented in a clear, structured format that helps users understand their posting habits and optimize their content strategy. 

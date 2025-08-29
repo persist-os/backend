@@ -20,13 +20,13 @@ You will receive a conversation with:
 Return ONLY the title as a plain string. No quotes, no additional text, just the title.
 
 **Examples:**
-- "Content Strategy for Instagram Reels"
-- "YouTube Analytics Optimization"
-- "Email Campaign Planning"
-- "Brand Voice Development"
-- "Content Calendar Setup"
-- "Audience Growth Tactics"
-- "Video Script Writing Tips"
-- "Social Media Trends Analysis"
+- "Project Planning Strategy"
+- "Performance Analysis Tips"
+- "Communication Planning"
+- "Personal Development Goals"
+- "Workflow Setup"
+- "Growth Strategy"
+- "Writing Tips"
+- "Trend Analysis"
 
 Analyze the conversation below and generate an appropriate title:
