@@ -15,6 +15,11 @@ from .core import RateLimiter, create_rate_limiter, InMemoryRateLimitStrategy
 from .redis_client import get_redis_client, execute_with_retry
 from app.auth.auth_service import auth_service
 from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
+from app.convex_toolkit.api.stripe_convex_usage import (
+    get_usage_summary as convex_get_usage_summary,
+)
+from app.convex_toolkit.api.stripe_convex import get_subscription_from_db
+from app.subscription.utility.price_config import get_price_info
 import uuid
 
 logger = logging.getLogger("rate_limiter")
@@ -271,6 +276,81 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         request_counters["allowed"] += 1
         logger.debug(f"Rate limit allowed for user {user_id}, path: {method} {path}. Remaining: {remaining}")
         
+        # --- FREE-TIER ENFORCEMENT: Block requests after free quota is exhausted ---
+        try:
+            # Determine included requests based on subscription
+            included_requests = 50  # Default free tier
+            plan_key = "free"
+            interval_key = "monthly"
+
+            try:
+                subscription_data = await get_subscription_from_db(user_id)
+            except Exception as sub_e:
+                subscription_data = None
+                logger.warning(f"Failed to fetch subscription for user {user_id}: {sub_e}")
+
+            if subscription_data:
+                # Extract plan and interval
+                plan_id = subscription_data.get("planId") or subscription_data.get("plan")
+                interval = subscription_data.get("interval") or "monthly"
+                if isinstance(plan_id, str):
+                    if plan_id.startswith("monthly_"):
+                        plan_key = plan_id.replace("monthly_", "")
+                        interval_key = "monthly"
+                    elif plan_id.startswith("yearly_"):
+                        plan_key = plan_id.replace("yearly_", "")
+                        interval_key = "yearly"
+                    else:
+                        plan_key = plan_id
+                        interval_key = interval
+                try:
+                    price_info = get_price_info(plan_key, interval_key)
+                    included_requests = int(price_info.get("included_requests", 50))
+                except Exception as price_e:
+                    logger.warning(f"Price config lookup failed for user {user_id} ({plan_key}, {interval_key}): {price_e}. Using default 50.")
+                    included_requests = 50
+
+            # Only enforce hard cap for free tier users
+            if included_requests <= 50:
+                # Fetch current period usage total from Convex
+                try:
+                    import httpx
+                    async with httpx.AsyncClient() as client:
+                        usage_summary = await convex_get_usage_summary(user_id, client)
+                    # Convex returns keys like total/total_usage
+                    current_usage = int(
+                        usage_summary.get("total")
+                        or usage_summary.get("total_usage")
+                        or 0
+                    )
+                except Exception as usage_e:
+                    logger.error(f"Failed to load usage summary for user {user_id}: {usage_e}")
+                    current_usage = 0
+
+                # If user already reached free quota, block this request
+                # 50th request is last allowed → block when current_usage >= included_requests
+                if current_usage >= included_requests:
+                    request_counters["blocked"] += 1
+                    logger.info(
+                        f"Blocking request for user {user_id}: free tier limit reached ({current_usage}/{included_requests})"
+                    )
+                    return JSONResponse(
+                        status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                        content={
+                            "error": "Free tier limit reached. Please upgrade to continue.",
+                            "code": "FREE_LIMIT_EXCEEDED",
+                            "included": included_requests,
+                            "used": current_usage,
+                            "upgrade_path": "/dashboard/subscribe-tab/subscription",
+                        },
+                        headers={
+                            "X-Free-Tier-Limit": str(included_requests),
+                            "X-Free-Tier-Used": str(current_usage),
+                        },
+                    )
+        except Exception as gate_e:
+            logger.error(f"Error during free-tier enforcement for user {user_id}: {gate_e}")
+
         # Process the request and get the response
         response = await call_next(request)
         
