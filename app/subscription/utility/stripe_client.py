@@ -368,11 +368,17 @@ async def get_subscription_status(user_id: str):
             "user_id": user_id,
             "status": "inactive",
             "is_subscribed": False,
-            "plan_type": fallback_tier,
-            "plan_name": fallback_plan_name,
+            "plan_type": "none",  # No subscription = no plan
+            "plan_name": "No Plan",
             "current_period_end": None,
             "cancel_at_period_end": False,
-            "quotas": fallback_quotas,
+            "quotas": {
+                "api_requests": {
+                    "included": 0,
+                    "overage_rate": 0,
+                    "currency": "usd"
+                }
+            },
             "price": None
         }
 

@@ -145,6 +145,10 @@ async def add_security_headers(request: Request, call_next):
 from app.rate_limiter.middleware import configure_rate_limiter
 configure_rate_limiter(app)
 
+# --- Subscription Enforcement Setup (must be after rate limiter to access user_id) ---
+from app.subscription.middleware import SubscriptionEnforcementMiddleware
+app.add_middleware(SubscriptionEnforcementMiddleware)
+
 # --- Shutdown hook for Redis ---
 @app.on_event("shutdown")
 async def shutdown_event():
