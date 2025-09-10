@@ -374,6 +374,31 @@ async def update_payment_method_route(req: UpdatePaymentMethodRequest, response:
             "error": f"Internal server error: {str(e)}"
         }
 
+@router.get("/status", response_model=SubscriptionStatus, status_code=status.HTTP_200_OK)
+async def get_current_user_status_route(response: Response, request: Request):
+    """Get subscription status for the current authenticated user
+    
+    This endpoint retrieves the current subscription status for the authenticated user,
+    including plan type, quotas, and billing information.
+    
+    Returns:
+        SubscriptionStatus with subscription details
+    """
+    # Get user_id from request state (set by auth middleware)
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        response.status_code = status.HTTP_401_UNAUTHORIZED
+        return {
+            "success": False,
+            "error": "User not authenticated",
+            "is_subscribed": False,
+            "plan_type": "none",
+            "current_period_end": None
+        }
+    
+    # Call the existing status route logic
+    return await get_status_route(user_id, response, request)
+
 @router.get("/status/{user_id}", response_model=SubscriptionStatus, status_code=status.HTTP_200_OK)
 async def get_status_route(user_id: str, response: Response, request: Request):
     request.state.is_public = True
