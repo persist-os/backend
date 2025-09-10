@@ -94,16 +94,21 @@ class InsightTeam:
             "user_id": user_id
         }
     
-    def _handle_team_response(self, response) -> str:
+    def _handle_team_response(self, response):
         """
-        Handle the team response using the same pattern as the original system.
+        Handle the team response, returning the response object directly if it's already structured.
         
         Args:
             response: Team response object
             
         Returns:
-            str: Response text content
+            AmbientInsightsResponse or str: Response object or text content
         """
+        # If it's already an AmbientInsightsResponse object, return it directly
+        if hasattr(response, 'status') and hasattr(response, 'insights'):
+            return response
+        
+        # Otherwise, extract text content for parsing
         if hasattr(response, 'content'):
             return response.content
         elif hasattr(response, 'text'):
@@ -135,8 +140,12 @@ class InsightTeam:
             # Extract content from result
             response_content = self._handle_team_response(result)
             
-            # Parse the response
-            if isinstance(response_content, str):
+            # Handle the response based on its type
+            if hasattr(response_content, 'status') and hasattr(response_content, 'insights'):
+                # It's already an AmbientInsightsResponse object
+                logger.info(f"Successfully generated {len(response_content.insights) if response_content.insights else 0} insights via team routing for user {user_id}")
+                return response_content
+            elif isinstance(response_content, str):
                 try:
                     parsed_response = AmbientInsightsResponse.parse_raw(response_content)
                     logger.info(f"Successfully generated {len(parsed_response.insights) if parsed_response.insights else 0} insights via team routing for user {user_id}")
@@ -150,7 +159,7 @@ class InsightTeam:
                         error=f"Parsing error: {str(parse_error)}"
                     )
             else:
-                logger.warning(f"Unexpected non-string response type: {type(response_content)}")
+                logger.warning(f"Unexpected response type: {type(response_content)}")
                 return AmbientInsightsResponse(
                     status="error",
                     insights=None,

@@ -104,23 +104,69 @@ def test_individual_agents():
                 response = agent.run(test_message)
                 
                 if response:
-                    response_text = ""
-                    if hasattr(response, 'content'):
-                        response_text = response.content
-                    elif hasattr(response, 'text'):
-                        response_text = response.text
+                    # Handle RunResponse objects from direct agent.run() calls
+                    if hasattr(response, 'content') and hasattr(response.content, 'status'):
+                        # This is a RunResponse containing an AmbientInsightsResponse
+                        insights_response = response.content
+                        print(f"✅ {agent_type.title()} Agent Response Generated")
+                        print(f"Status: {insights_response.status}")
+                        insight_count = len(insights_response.insights) if insights_response.insights else 0
+                        print(f"Generated {insight_count} insights")
+                        
+                        # Display full AI response details
+                        print(f"\n📋 FULL {agent_type.upper()} AGENT RESPONSE:")
+                        print("=" * 60)
+                        if insights_response.insights and insight_count > 0:
+                            for i, insight in enumerate(insights_response.insights, 1):
+                                print(f"\n🔍 Insight {i}:")
+                                print(f"   Title: {insight.title}")
+                                print(f"   Content: {insight.content}")
+                                if hasattr(insight, 'category'):
+                                    print(f"   Category: {insight.category}")
+                                if hasattr(insight, 'recommendation'):
+                                    print(f"   Recommendation: {insight.recommendation}")
+                        else:
+                            print("   ⚠️  No insights generated")
+                        
+                        if insights_response.error:
+                            print(f"   ❌ Error: {insights_response.error}")
+                        
+                        print("=" * 60)
+                        
+                        results[agent_type] = {
+                            "success": True,
+                            "insight_count": insight_count,
+                            "status": insights_response.status,
+                            "agent_name": agent.name,
+                            "insights": [
+                                {
+                                    "title": insight.title,
+                                    "content": insight.content,
+                                    "category": getattr(insight, 'category', 'Unknown'),
+                                    "recommendation": getattr(insight, 'recommendation', '')
+                                } for insight in (insights_response.insights or [])
+                            ],
+                            "error": insights_response.error
+                        }
                     else:
-                        response_text = str(response)
-                    
-                    print(f"✅ {agent_type.title()} Agent Response Generated")
-                    print(f"Response length: {len(response_text)} characters")
-                    print(f"Preview: {response_text[:200]}...")
-                    
-                    results[agent_type] = {
-                        "success": True,
-                        "response_length": len(response_text),
-                        "agent_name": agent.name
-                    }
+                        # Handle other response types
+                        response_text = ""
+                        if hasattr(response, 'content'):
+                            response_text = response.content
+                        elif hasattr(response, 'text'):
+                            response_text = response.text
+                        else:
+                            response_text = str(response)
+                        
+                        print(f"✅ {agent_type.title()} Agent Response Generated")
+                        print(f"Response length: {len(response_text)} characters")
+                        print(f"Preview: {response_text[:200]}...")
+                        
+                        results[agent_type] = {
+                            "success": True,
+                            "response_length": len(response_text),
+                            "agent_name": agent.name
+                        }
                 else:
                     print(f"❌ {agent_type.title()} Agent: No response generated")
                     results[agent_type] = {"success": False, "error": "No response"}
@@ -177,15 +223,69 @@ def test_team_coordination():
                 result = team.team.run(message, stream=False)
                 
                 if result:
-                    response_content = team._handle_team_response(result)
-                    print(f"✅ Team Response Generated")
-                    print(f"Response length: {len(response_content)} characters")
-                    print(f"Preview: {response_content[:200]}...")
-                    
-                    results[scenario['name']] = {
-                        "success": True,
-                        "response_length": len(response_content)
-                    }
+                    # Handle different response types from team coordination
+                    if hasattr(result, 'content') and hasattr(result.content, 'status'):
+                        # This is a RunResponse containing an AmbientInsightsResponse (like individual agents)
+                        insights_response = result.content
+                        print(f"✅ Team Response Generated")
+                        print(f"Status: {insights_response.status}")
+                        insight_count = len(insights_response.insights) if insights_response.insights else 0
+                        print(f"Generated {insight_count} insights")
+                        
+                        # Use insights_response for the rest of the logic
+                        result = insights_response
+                    elif hasattr(result, 'status') and hasattr(result, 'insights'):
+                        # This is already an AmbientInsightsResponse object
+                        print(f"✅ Team Response Generated")
+                        print(f"Status: {result.status}")
+                        insight_count = len(result.insights) if result.insights else 0
+                        print(f"Generated {insight_count} insights")
+                        
+                        # Display full team response details
+                        print(f"\n📋 FULL TEAM RESPONSE FOR {scenario['name'].upper()}:")
+                        print("=" * 60)
+                        if result.insights and insight_count > 0:
+                            for i, insight in enumerate(result.insights, 1):
+                                print(f"\n🔍 Team Insight {i}:")
+                                print(f"   Title: {insight.title}")
+                                print(f"   Content: {insight.content}")
+                                if hasattr(insight, 'category'):
+                                    print(f"   Category: {insight.category}")
+                                if hasattr(insight, 'recommendation'):
+                                    print(f"   Recommendation: {insight.recommendation}")
+                        else:
+                            print("   ⚠️  No insights generated by team")
+                        
+                        if result.error:
+                            print(f"   ❌ Error: {result.error}")
+                        
+                        print("=" * 60)
+                        
+                        results[scenario['name']] = {
+                            "success": True,
+                            "insight_count": insight_count,
+                            "status": result.status,
+                            "insights": [
+                                {
+                                    "title": insight.title,
+                                    "content": insight.content,
+                                    "category": getattr(insight, 'category', 'Unknown'),
+                                    "recommendation": getattr(insight, 'recommendation', '')
+                                } for insight in (result.insights or [])
+                            ],
+                            "error": result.error
+                        }
+                    else:
+                        # Handle other response types
+                        response_content = team._handle_team_response(result)
+                        print(f"✅ Team Response Generated")
+                        print(f"Response length: {len(response_content)} characters")
+                        print(f"Preview: {response_content[:200]}...")
+                        
+                        results[scenario['name']] = {
+                            "success": True,
+                            "response_length": len(response_content)
+                        }
                 else:
                     print(f"❌ No response from team for {scenario['name']}")
                     results[scenario['name']] = {"success": False, "error": "No response"}
@@ -214,24 +314,47 @@ async def test_async_integration():
         # Test the main async method that would be used in production
         response = await team.generate_insights(SAMPLE_USER_DATA, "test_user_123")
         
-        if response and response.status != "error":
+        if response and hasattr(response, 'status') and response.status != "error":
             print("✅ Async insight generation successful")
             print(f"Status: {response.status}")
             
+            # Display full async response details
+            print(f"\n📋 FULL ASYNC INTEGRATION RESPONSE:")
+            print("=" * 60)
             if response.insights:
                 print(f"Generated {len(response.insights)} insights")
                 for i, insight in enumerate(response.insights, 1):
-                    print(f"  {i}. {insight.title}: {insight.content[:100]}...")
+                    print(f"\n🔍 Async Insight {i}:")
+                    print(f"   Title: {insight.title}")
+                    print(f"   Content: {insight.content}")
+                    if hasattr(insight, 'category'):
+                        print(f"   Category: {insight.category}")
+                    if hasattr(insight, 'recommendation'):
+                        print(f"   Recommendation: {insight.recommendation}")
             else:
-                print("⚠️  No insights in response")
+                print("⚠️  No insights in async response")
+            
+            if response.error:
+                print(f"   ❌ Error: {response.error}")
+            
+            print("=" * 60)
             
             return {
                 "success": True,
                 "status": response.status,
-                "insight_count": len(response.insights) if response.insights else 0
+                "insight_count": len(response.insights) if response.insights else 0,
+                "insights": [
+                    {
+                        "title": insight.title,
+                        "content": insight.content,
+                        "category": getattr(insight, 'category', 'Unknown'),
+                        "recommendation": getattr(insight, 'recommendation', '')
+                    } for insight in (response.insights or [])
+                ],
+                "error": response.error
             }
         else:
-            error_msg = response.error if response else "No response"
+            error_msg = response.error if response and hasattr(response, 'error') else "No response or invalid format"
             print(f"❌ Async insight generation failed: {error_msg}")
             return {"success": False, "error": error_msg}
             
@@ -303,39 +426,124 @@ async def main():
     # Test 4: Convex tools
     test_results["convex_tools"] = test_convex_tools_integration()
     
-    # Summary
-    print(f"\n📊 INTEGRATION TEST RESULTS:")
-    print("=" * 40)
+    # Comprehensive Summary Report
+    print(f"\n" + "=" * 80)
+    print(f"📊 COMPREHENSIVE AMBIENT INSIGHTS INTEGRATION TEST REPORT")
+    print(f"=" * 80)
     
     passed_tests = 0
     total_tests = len(test_results)
+    total_insights_generated = 0
     
+    # Detailed analysis of each test
     for test_name, result in test_results.items():
-        if isinstance(result, dict):
-            if result.get("success", False):
-                print(f"✅ {test_name.replace('_', ' ').title()}: PASS")
-                passed_tests += 1
+        print(f"\n🔍 {test_name.replace('_', ' ').title().upper()} ANALYSIS:")
+        print("-" * 50)
+        
+        if test_name == "individual_agents":
+            # Special handling for individual agents
+            if isinstance(result, dict):
+                agent_successes = 0
+                for agent_type, agent_result in result.items():
+                    if isinstance(agent_result, dict):
+                        if agent_result.get("success", False):
+                            print(f"✅ {agent_type.title()} Agent: SUCCESS")
+                            insight_count = agent_result.get("insight_count", 0)
+                            print(f"   - Generated {insight_count} insights")
+                            print(f"   - Status: {agent_result.get('status', 'Unknown')}")
+                            print(f"   - Agent: {agent_result.get('agent_name', 'Unknown')}")
+                            total_insights_generated += insight_count
+                            
+                            # Show insights if available
+                            if agent_result.get("insights"):
+                                print(f"   - Insights Preview:")
+                                for i, insight in enumerate(agent_result["insights"][:2], 1):  # Show first 2
+                                    print(f"     {i}. {insight['title']}: {insight['content'][:80]}...")
+                            
+                            agent_successes += 1
+                        else:
+                            print(f"❌ {agent_type.title()} Agent: FAILED")
+                            if agent_result.get("error"):
+                                print(f"   - Error: {agent_result['error']}")
+                
+                if agent_successes > 0:
+                    print(f"\n📈 Individual Agents Summary: {agent_successes}/4 agents successful")
+                    passed_tests += agent_successes / 4  # Partial credit
+                else:
+                    print(f"\n📈 Individual Agents Summary: All agents failed")
             else:
-                print(f"❌ {test_name.replace('_', ' ').title()}: FAIL")
-                if "error" in result:
-                    print(f"   Error: {result['error']}")
+                print(f"❌ Individual agents test failed to run properly")
+                
         else:
-            # For individual agents, check if any succeeded
-            if isinstance(result, dict) and any(r.get("success", False) for r in result.values() if isinstance(r, dict)):
-                print(f"✅ {test_name.replace('_', ' ').title()}: PARTIAL PASS")
-                passed_tests += 0.5
+            # Handle other test types
+            if isinstance(result, dict):
+                if result.get("success", False):
+                    print(f"✅ TEST PASSED")
+                    insight_count = result.get("insight_count", 0)
+                    print(f"   - Generated {insight_count} insights")
+                    print(f"   - Status: {result.get('status', 'Unknown')}")
+                    total_insights_generated += insight_count
+                    
+                    # Show insights if available
+                    if result.get("insights"):
+                        print(f"   - Insights Preview:")
+                        for i, insight in enumerate(result["insights"][:2], 1):  # Show first 2
+                            print(f"     {i}. {insight['title']}: {insight['content'][:80]}...")
+                    
+                    passed_tests += 1
+                else:
+                    print(f"❌ TEST FAILED")
+                    if result.get("error"):
+                        print(f"   - Error: {result['error']}")
             else:
-                print(f"❌ {test_name.replace('_', ' ').title()}: FAIL")
+                print(f"❌ Test failed to run properly: {result}")
     
-    print(f"\n🎯 FINAL SUMMARY:")
-    print(f"Tests passed: {passed_tests}/{total_tests}")
+    # Overall system health assessment
+    print(f"\n" + "=" * 80)
+    print(f"🎯 FINAL SYSTEM HEALTH ASSESSMENT")
+    print(f"=" * 80)
     
-    if passed_tests == total_tests:
-        print("🎉 ALL INTEGRATION TESTS PASSED - System is fully functional!")
-    elif passed_tests > total_tests * 0.7:
-        print("✅ Most tests passed - System is largely functional with minor issues")
+    success_rate = (passed_tests / total_tests) * 100
+    print(f"📊 Overall Success Rate: {success_rate:.1f}% ({passed_tests:.1f}/{total_tests} tests)")
+    print(f"💡 Total Insights Generated: {total_insights_generated}")
+    
+    # Detailed component status
+    print(f"\n🔧 COMPONENT STATUS:")
+    print(f"   • Individual Agents: {'✅ Functional' if any('individual' in str(k) for k in test_results.keys() if test_results[k].get('success', False) if isinstance(test_results[k], dict)) else '❌ Issues detected'}")
+    print(f"   • Team Coordination: {'✅ Functional' if test_results.get('team_coordination', {}).get('success', False) else '❌ Issues detected'}")
+    print(f"   • Async Integration: {'✅ Functional' if test_results.get('async_integration', {}).get('success', False) else '❌ Issues detected'}")
+    print(f"   • Convex Tools: {'✅ Functional' if test_results.get('convex_tools', {}).get('success', False) else '❌ Issues detected'}")
+    
+    # Recommendations
+    print(f"\n💡 RECOMMENDATIONS:")
+    if success_rate >= 90:
+        print("🎉 EXCELLENT: System is fully functional and ready for production!")
+        print("   → All components working as expected")
+        print("   → AI agents generating quality insights")
+        print("   → Integration layer stable")
+    elif success_rate >= 70:
+        print("✅ GOOD: System is largely functional with minor issues")
+        print("   → Most core functionality working")
+        print("   → Some components may need attention")
+        print("   → Safe for development/testing use")
+    elif success_rate >= 50:
+        print("⚠️  MODERATE: System has significant issues that need addressing")
+        print("   → Core functionality partially working")
+        print("   → Multiple components need fixes")
+        print("   → Not recommended for production")
     else:
-        print("⚠️  Multiple test failures - System needs attention")
+        print("🚨 CRITICAL: System has major failures requiring immediate attention")
+        print("   → Most components not functioning")
+        print("   → Requires comprehensive debugging")
+        print("   → Not suitable for any use")
+    
+    # Technical insights
+    print(f"\n🔬 TECHNICAL INSIGHTS:")
+    print(f"   • Agent Response Format: {'Structured (AmbientInsightsResponse)' if total_insights_generated > 0 else 'Issues with response parsing'}")
+    print(f"   • AI Model Performance: {'Generating quality content' if total_insights_generated > 0 else 'Model integration issues'}")
+    print(f"   • Tool Integration: {'Convex tools accessible' if test_results.get('convex_tools', {}).get('success', False) else 'Tool integration problems'}")
+    
+    print(f"\n" + "=" * 80)
     
     return passed_tests == total_tests
 

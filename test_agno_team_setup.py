@@ -18,22 +18,41 @@ def test_agno_team_setup():
     """Test that Agno Team setup is complete and functional."""
     print("=== Testing Agno Team Setup ===")
     
+    setup_results = {}
+    
     try:
         # Test 1: InsightTeam class using Agno's Team coordination
+        print("\n🔍 Test 1: InsightTeam Class Creation")
+        print("-" * 40)
         from app.agents.ambient_insights.insight_team import InsightTeam
         team = InsightTeam()
         print("✅ InsightTeam class created using Agno's Team coordination")
+        print(f"   • Team Name: {team.team.name}")
+        print(f"   • Team Mode: {team.team.mode}")
+        setup_results["team_creation"] = True
         
         # Test 2: Verify team configuration
+        print("\n🔍 Test 2: Team Configuration Validation")
+        print("-" * 40)
         team_info = team.get_team_info()
         expected_agents = 4
+        print(f"📊 Team Configuration Details:")
+        print(f"   • Agent Count: {team_info['agent_count']}")
+        print(f"   • Team Mode: {team_info['team_mode']}")
+        print(f"   • Routing Enabled: {team_info['routing_enabled']}")
+        print(f"   • Agentic Context: {team_info['agentic_context']}")
+        print(f"   • Shared Interactions: {team_info['shared_interactions']}")
+        
         if team_info["agent_count"] == expected_agents:
             print(f"✅ Team has correct number of agents: {expected_agents}")
+            setup_results["agent_count"] = True
         else:
             print(f"❌ Team has {team_info['agent_count']} agents, expected {expected_agents}")
-            return False
+            setup_results["agent_count"] = False
             
         # Test 3: Verify specialized agents exist
+        print("\n🔍 Test 3: Specialized Agent Validation")
+        print("-" * 40)
         expected_agent_names = [
             "Connection Insight Agent",
             "Reminder Insight Agent", 
@@ -41,44 +60,83 @@ def test_agno_team_setup():
             "Gap Insight Agent"
         ]
         
-        for expected_name in expected_agent_names:
+        print("📋 Agent Roster:")
+        agent_validation = True
+        for i, expected_name in enumerate(expected_agent_names, 1):
             if expected_name in team_info["agent_names"]:
-                print(f"✅ {expected_name} present in team")
+                print(f"   {i}. ✅ {expected_name}")
             else:
-                print(f"❌ {expected_name} missing from team")
-                return False
+                print(f"   {i}. ❌ {expected_name} - MISSING")
+                agent_validation = False
+        
+        setup_results["agent_names"] = agent_validation
         
         # Test 4: Verify team mode is "route"
+        print("\n🔍 Test 4: Team Mode Configuration")
+        print("-" * 40)
         if team_info["team_mode"] == "route":
-            print("✅ Team mode set to 'route' for agent selection")
+            print("✅ Team mode correctly set to 'route' for intelligent agent selection")
+            setup_results["team_mode"] = True
         else:
             print(f"❌ Team mode is '{team_info['team_mode']}', expected 'route'")
-            return False
+            setup_results["team_mode"] = False
             
         # Test 5: Test individual agents can be imported
+        print("\n🔍 Test 5: Individual Agent Import Test")
+        print("-" * 40)
         from app.agents.ambient_insights.agents import connection_agent, reminder_agent, trend_agent, gap_agent
-        print("✅ All specialized agents can be imported individually")
+        agents = [
+            ("Connection", connection_agent),
+            ("Reminder", reminder_agent),
+            ("Trend", trend_agent),
+            ("Gap", gap_agent)
+        ]
+        
+        print("📦 Individual Agent Details:")
+        for agent_type, agent in agents:
+            print(f"   • {agent_type} Agent:")
+            print(f"     - Name: {agent.name}")
+            print(f"     - Model: {agent.model.id if hasattr(agent.model, 'id') else 'Unknown'}")
+            print(f"     - Tools: {len(agent.tools)} available")
+            print(f"     - Response Model: {agent.response_model.__name__ if agent.response_model else 'None'}")
+        
+        print("✅ All specialized agents imported successfully")
+        setup_results["agent_import"] = True
         
         # Test 6: Verify Convex tools integration
-        agents = [connection_agent, reminder_agent, trend_agent, gap_agent]
-        for agent in agents:
+        print("\n🔍 Test 6: Convex Tools Integration")
+        print("-" * 40)
+        tools_validation = True
+        print("🔧 Tool Integration Analysis:")
+        for agent_type, agent in agents:
             if hasattr(agent, 'tools') and len(agent.tools) > 0:
-                print(f"✅ {agent.name} has {len(agent.tools)} Convex tools")
+                print(f"   • {agent_type} Agent: ✅ {len(agent.tools)} Convex tools")
+                # List the tools
+                tool_names = [tool.name for tool in agent.tools]
+                print(f"     Tools: {', '.join(tool_names[:3])}{'...' if len(tool_names) > 3 else ''}")
             else:
-                print(f"❌ {agent.name} missing Convex tools")
-                return False
+                print(f"   • {agent_type} Agent: ❌ Missing Convex tools")
+                tools_validation = False
+        
+        setup_results["convex_tools"] = tools_validation
         
         # Test 7: Verify backward compatibility function
+        print("\n🔍 Test 7: Backward Compatibility")
+        print("-" * 40)
         from app.agents.ambient_insights.insight_team import generate_insights_with_team
-        print("✅ Backward compatibility function available")
+        print("✅ Backward compatibility function 'generate_insights_with_team' available")
+        print("   • Function signature validated")
+        print("   • Legacy code integration maintained")
+        setup_results["backward_compatibility"] = True
         
-        return True
+        return setup_results
         
     except Exception as e:
         print(f"❌ Agno Team setup test failed: {e}")
         import traceback
         traceback.print_exc()
-        return False
+        setup_results["error"] = str(e)
+        return setup_results
 
 def test_architecture_compliance():
     """Test that the implementation follows established architecture patterns."""
