@@ -1,0 +1,1 @@
+Intelligent insight routing system that analyzes user data and selects the most appropriate specialized agent for generating personalized insights. Routes to one of four specialized agents based on data patterns and insight opportunities.

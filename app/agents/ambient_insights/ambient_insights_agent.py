@@ -1,7 +1,7 @@
 """
 Ambient Insights Agent
 
-Generates strategic insights by analyzing user data from multiple sources including notes, conversations, YouTube analytics, and persona information.
+Generates strategic insights by analyzing user data from multiple sources including notes, conversations, and persona information.
 """
 
 import logging
@@ -19,7 +19,6 @@ from app.utility.json_to_markdown import user_context_to_markdown
 
 # Convex Toolkit functions
 from app.convex_toolkit.api.smart_note_convex import get_notes_by_user
-from app.convex_toolkit.api.youtube_analysis import get_youtube_analyses_by_user
 from app.convex_toolkit.api.persona_convex import get_persona_convex
 from app.convex_toolkit.api.chat_convex import get_user_conversations
 from app.convex_toolkit.api.users import save_insights, get_ambient_data_bundle
@@ -159,3 +158,83 @@ def _parse_insights(raw_text: str, max_insights: int = 10) -> List[ImportedAmbie
             if len(insights) >= max_insights:
                 break
     return insights
+
+
+async def generate_insights_with_team(request: AmbientInsightRequest) -> AmbientInsightsResponse:
+    """
+    Generate insights using the multi-agent team approach.
+    
+    This function provides enhanced insight generation by coordinating specialized agents
+    (Connection, Reminder, Trend, Gap) through Agno's Team functionality. It maintains
+    full backward compatibility with the existing system while offering superior
+    multi-agent capabilities.
+    
+    Args:
+        request (AmbientInsightRequest): Request containing user_id and max_insights
+        
+    Returns:
+        AmbientInsightsResponse: Generated insights from the specialized agent team
+        
+    Raises:
+        Falls back gracefully to the existing single-agent approach if team fails
+    """
+    try:
+        # Import here to avoid circular imports and ensure the team is available
+        from app.agents.ambient_insights.insight_team import insight_team
+        
+        # Get user data using the same method as the original function
+        user_data = await _get_user_data(request.user_id)
+        
+        # Use the team to generate insights
+        logger.info(f"Generating insights using multi-agent team for user {request.user_id}")
+        team_response = await insight_team.generate_insights(user_data, request.user_id)
+        
+        # Save the insights to Convex (same pattern as original function)
+        if team_response.insights:
+            try:
+                logger.debug(f"Preparing to save {len(team_response.insights)} team-generated insights for user {request.user_id}")
+                insights_data = [{
+                    "title": insight.title,
+                    "content": insight.content,
+                    "category": getattr(insight, 'category', 'team_generated'),
+                    "recommendation": getattr(insight, 'recommendation', '')
+                } for insight in team_response.insights]
+                
+                logger.debug(f"Calling save_insights with team data: {json.dumps(insights_data, indent=2)}")
+                
+                save_result = await save_insights(
+                    user_id=request.user_id,
+                    insights=insights_data
+                )
+                
+                logger.info(f"Successfully saved {len(insights_data)} team-generated insights for user {request.user_id}")
+                logger.debug(f"Save result: {json.dumps(save_result, indent=2) if save_result else 'No result'}")
+                
+            except Exception as save_error:
+                logger.error(f"Error saving team insights to Convex: {str(save_error)}", exc_info=True)
+                # Don't fail the request if saving fails, just log the error
+        
+        # Add metadata to indicate team-generated insights
+        if team_response.status == "success":
+            team_response.status = "team_success"
+        
+        return team_response
+        
+    except Exception as e:
+        logger.error(f"Error in team-based insight generation: {str(e)}")
+        logger.info(f"Falling back to single-agent approach for user {request.user_id}")
+        
+        # Graceful fallback to the existing single-agent approach
+        try:
+            fallback_response = await generate_insights(request)
+            # Add metadata to indicate fallback was used
+            if fallback_response.status == "success":
+                fallback_response.status = "fallback_success"
+            return fallback_response
+        except Exception as fallback_error:
+            logger.error(f"Fallback also failed: {str(fallback_error)}")
+            return AmbientInsightsResponse(
+                status="error",
+                insights=None,
+                error=f"Both team and fallback approaches failed: {str(e)}, {str(fallback_error)}"
+            )
