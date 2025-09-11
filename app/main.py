@@ -2,21 +2,17 @@ from fastapi.applications import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
-from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, APIKeyHeader, HTTPAuthorizationCredentials
 import os
 import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
 
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, instagram, instagram_batch_analysis, instagram_oauth_callback, instagram_delete, instagram_webhooks, markdown, platform_metadata, prompt_playground, ambient_insights, content_hub, email_test, email_campaigns, feedback
+from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
 from app.routes import smart_notes_inline, onboarding
-from app.routes import youtube_batch_tasks
 from app.routes.text_refinement import router as text_refinement_router
 
 from app.subscription import endpoints as subscription_endpoints
-from app.routes.youtube_refresh import router as youtube_refresh_router
-from app.routes.gmail_refresh import router as gmail_refresh_router
 from app.docs_config import setup_docs
 from contextlib import asynccontextmanager
 import httpx
@@ -72,8 +68,8 @@ async def lifespan(app: FastAPI):
     await app.state.async_client.aclose()
 
 app = FastAPI(
-    title="Content Backend",
-    description="AI-powered content creation and optimization platform",
+    title="HeyContext Backend",
+    description="Living Projects with AI",
     version="0.0.1",
     docs_url="/docs",
     redoc_url="/redoc",
@@ -86,9 +82,6 @@ app = FastAPI(
 # Custom OpenAPI schema with security settings
 setup_docs(app)
 
-# --- Mount Static Files ---
-static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
-app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 # --- CORS Configuration ---
 origins = [
@@ -102,6 +95,7 @@ origins = [
     "http://backend.hicontent.co", 
     "backend.hicontent.co",
     "https://www.heycontent.co", "http://www.heycontent.co",
+    "https://www.heycontext.co", "http://www.heycontext.co",
     # Allow all origins in development mode for easier testing
     #"*"
 ]
@@ -176,55 +170,14 @@ app.include_router(text_refinement_router, tags=["Text Refinement"])
 # Utilities
 app.include_router(markdown.router, prefix="/api/v1", tags=["Markdown"])
 
-# Social media - Instagram (Consolidated)
-app.include_router(instagram.router, prefix="/api/v1/instagram", tags=["Instagram"])  # All API endpoints
-app.include_router(instagram_batch_analysis.router, prefix="/api/v1", tags=["Instagram"])  # Batch analysis - restored separate file
-app.include_router(instagram.background_router)  # Background tasks - no prefix (/instagram/full-profile-collect)
-app.include_router(instagram_batch_analysis.background_router)  # Batch analysis background tasks
-app.include_router(instagram_oauth_callback.router)  # Auth endpoints - no prefix (/instagram/oauth/callback)
-app.include_router(instagram_delete.router)  # Webhook endpoints - no prefix (/instagram/delete, /instagram/deauthorize)
-app.include_router(instagram_webhooks.router)  # Instagram webhook endpoints - no prefix (/instagram/webhook)
-
-# Social media - YouTube
-app.include_router(youtube.router)
-app.include_router(youtube_analysis.router, prefix="/api/v1", tags=["Youtube"])
-app.include_router(youtube_batch_analysis.router, prefix="/api/v1", tags=["Youtube"])
-app.include_router(youtube_batch_tasks.background_router)  # YouTube batch analysis background tasks
-app.include_router(youtube_channel_insights.router, prefix="/api/v1", tags=["Youtube"])
-app.include_router(youtube_oauth_callback.router)
-app.include_router(youtube_refresh_router, prefix="/api/v1", tags=["Youtube"])
-
-# Social media - Gmail
-app.include_router(gmail.router)
-app.include_router(gmail_analysis.router, prefix="/api/v1", tags=["Gmail"])
-app.include_router(gmail_analysis.background_router)  # Gmail batch analysis background tasks
-app.include_router(gmail_oauth_callback.router)
-app.include_router(gmail_refresh_router, prefix="/api/v1", tags=["Gmail"])
-
 # API
 app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
-
-# Platform metadata endpoints
-app.include_router(platform_metadata.router, prefix="/api/v1", tags=["Platform Metadata"])
 
 # Subscription
 app.include_router(subscription_endpoints.router, prefix="/api/v1", tags=["Subscription"])
 
-# Prompt Playground
-app.include_router(prompt_playground.router, prefix="/api/v1")
-
 # Ambient Insights
 app.include_router(ambient_insights.router, prefix="/api/v1")
-
-# Content Hub
-app.include_router(content_hub.router, prefix="/api/v1")
-
-# Test endpoints
-app.include_router(email_test.router, prefix="/api/v1", tags=["Test"])
-
-# --- Email Campaigns ---
-app.include_router(email_campaigns.background_router)  # No prefix for background tasks
-app.include_router(email_campaigns.testing_router, prefix="/api/v1", tags=["Email Testing"])  # Test endpoints with prefix
-
+                   
 # --- Feedback System ---
 app.include_router(feedback.router, prefix="/api/v1/feedback", tags=["Feedback"])

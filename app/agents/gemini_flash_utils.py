@@ -50,11 +50,11 @@ def summarize_with_gemini_flash(text: str) -> str:
                 location=location,
                 client=client
             ),
-            add_datetime_to_instructions=True,
+            add_datetime_to_context=True,
         )
         
         response = agent.run(
-            message=prompt,
+            input=prompt,
             stream=False,
             add_to_memory=False
         )

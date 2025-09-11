@@ -19,7 +19,6 @@ from app.utility.json_to_markdown import user_context_to_markdown
 
 # Convex Toolkit functions
 from app.convex_toolkit.api.smart_note_convex import get_notes_by_user
-from app.convex_toolkit.api.youtube_analysis import get_youtube_analyses_by_user
 from app.convex_toolkit.api.persona_convex import get_persona_convex
 from app.convex_toolkit.api.chat_convex import get_user_conversations
 from app.convex_toolkit.api.users import save_insights, get_ambient_data_bundle
@@ -57,7 +56,7 @@ def create_agent(prompts: Dict[str, str], context: Dict[str, Any]) -> Agent:
         instructions=prompts['instructions'],
         description=prompts['description'],
         context=context,
-        response_model=AmbientInsightsResponse,
+        output_schema=AmbientInsightsResponse,
         parse_response=True,
         debug_mode=True
     )
