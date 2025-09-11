@@ -83,7 +83,7 @@ class IntentAnalyzer:
             
             # Generate intent analysis response using the agent
             response = agent.run(
-                message=prompt,
+                input=prompt,
                 stream=False,
                 add_to_memory=False
             )

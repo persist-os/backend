@@ -83,7 +83,7 @@ def create_agent(prompts: Dict[str, str]) -> Agent:
         model=model,
         instructions=prompts['instructions'],
         description=prompts['description'],
-        response_model=CrossPlatformInsight,
+        output_schema=CrossPlatformInsight,
         parse_response=True,
         debug_mode=True
     )

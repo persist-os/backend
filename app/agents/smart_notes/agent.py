@@ -26,7 +26,7 @@ audience_platform_agent = Agent(
     markdown=True,
     description=load_prompt("smart_note_team/audience_platform/description"),
     instructions=load_prompt("smart_note_team/audience_platform/instructions"),
-    add_datetime_to_instructions=True,
+    add_datetime_to_context=True,
     debug_mode=True
 )
 
@@ -43,7 +43,7 @@ pillar_intent_agent = Agent(
     markdown=True,
     description=load_prompt("smart_note_team/content_pillar_intent/description"),
     instructions=load_prompt("smart_note_team/content_pillar_intent/instructions"),
-    add_datetime_to_instructions=True,
+    add_datetime_to_context=True,
     debug_mode=True
 )
 
@@ -60,7 +60,7 @@ style_format_agent = Agent(
     markdown=True,
     description=load_prompt("smart_note_team/style_format_environment/description"),
     instructions=load_prompt("smart_note_team/style_format_environment/instructions"),
-    add_datetime_to_instructions=True,
+    add_datetime_to_context=True,
     debug_mode=True
 )
 
@@ -77,7 +77,7 @@ timing_trend_agent = Agent(
     markdown=True,
     description=load_prompt("smart_note_team/timing_and_trend/description"),
     instructions=load_prompt("smart_note_team/timing_and_trend/instructions"),
-    add_datetime_to_instructions=True,
+    add_datetime_to_context=True,
     debug_mode=True
 )
 
@@ -94,7 +94,7 @@ brand_optimization_agent = Agent(
     markdown=True,
     description=load_prompt("smart_note_team/brand_optimization/description"),
     instructions=load_prompt("smart_note_team/brand_optimization/instructions"),
-    add_datetime_to_instructions=True,
+    add_datetime_to_context=True,
     debug_mode=True
 )
 
@@ -111,7 +111,7 @@ content_remix_agent = Agent(
     markdown=True,
     description=load_prompt("smart_note_team/content_remix/description"),
     instructions=load_prompt("smart_note_team/content_remix/instructions"),
-    add_datetime_to_instructions=True,
+    add_datetime_to_context=True,
     debug_mode=True
 )
 
@@ -128,6 +128,6 @@ clarity_friction_agent = Agent(
     markdown=True,
     description=load_prompt("smart_note_team/fallback_clarity/description"),
     instructions=load_prompt("smart_note_team/fallback_clarity/instructions"),
-    add_datetime_to_instructions=True,
+    add_datetime_to_context=True,
     debug_mode=True
 )

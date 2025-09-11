@@ -60,7 +60,7 @@ def create_batch_analysis_agent() -> Agent:
         ),
         description="You are an expert video content analyst specializing in identifying patterns, trends, and optimization opportunities across multiple video analyses. Your goal is to provide actionable insights that help content creators improve their content strategy.",
         instructions=prompts,
-        response_model=BatchAnalysisResponse,
+        output_schema=BatchAnalysisResponse,
         parse_response=True,
         debug_mode=True
     )

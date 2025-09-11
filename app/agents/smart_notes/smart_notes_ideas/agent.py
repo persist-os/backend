@@ -47,10 +47,10 @@ idea_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client
     ),
-    response_model=SmartNoteIdeasResponse, 
+    output_schema=SmartNoteIdeasResponse, 
     parse_response=True,
     description=description,
     instructions=instructions,
-    add_datetime_to_instructions=True,
+    add_datetime_to_context=True,
     debug_mode=True
 )

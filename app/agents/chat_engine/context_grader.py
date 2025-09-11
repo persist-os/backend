@@ -58,7 +58,7 @@ Content:
             
             # Generate grading response using the agent
             response = agent.run(
-                message=full_prompt,
+                input=full_prompt,
                 stream=False,
                 add_to_memory=False
             )

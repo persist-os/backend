@@ -9,7 +9,7 @@ import queue
 import logging
 from fastapi import Request, Depends, HTTPException, status
 
-from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, instagram, instagram_batch_analysis, instagram_oauth_callback, instagram_delete, instagram_webhooks, markdown, platform_metadata, prompt_playground, ambient_insights, content_hub, email_test, email_campaigns, feedback
+from app.routes import chat, smart_note, api_keys, gmail, gmail_oauth_callback, gmail_analysis, youtube, youtube_oauth_callback, youtube_analysis, youtube_batch_analysis, youtube_channel_insights, instagram, instagram_batch_analysis, instagram_oauth_callback, instagram_delete, instagram_webhooks, markdown, platform_metadata, ambient_insights, content_hub, feedback
 from app.routes import smart_notes_inline, onboarding
 from app.routes import youtube_batch_tasks
 from app.routes.text_refinement import router as text_refinement_router
@@ -210,21 +210,11 @@ app.include_router(platform_metadata.router, prefix="/api/v1", tags=["Platform M
 # Subscription
 app.include_router(subscription_endpoints.router, prefix="/api/v1", tags=["Subscription"])
 
-# Prompt Playground
-app.include_router(prompt_playground.router, prefix="/api/v1")
-
 # Ambient Insights
 app.include_router(ambient_insights.router, prefix="/api/v1")
 
 # Content Hub
 app.include_router(content_hub.router, prefix="/api/v1")
-
-# Test endpoints
-app.include_router(email_test.router, prefix="/api/v1", tags=["Test"])
-
-# --- Email Campaigns ---
-app.include_router(email_campaigns.background_router)  # No prefix for background tasks
-app.include_router(email_campaigns.testing_router, prefix="/api/v1", tags=["Email Testing"])  # Test endpoints with prefix
 
 # --- Feedback System ---
 app.include_router(feedback.router, prefix="/api/v1/feedback", tags=["Feedback"])

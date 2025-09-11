@@ -25,7 +25,7 @@ def analyze_post_batch(analyses: List[Dict[str, Any]]) -> BatchAnalysisResponse:
     agent = create_instagram_agent(
         name="Instagram Batch Analysis Agent",
         prompt_key="batch_instagram_analysis",
-        response_model=BatchAnalysisResponse,
+        output_schema=BatchAnalysisResponse,
         parse_response=True,
         debug_mode=True
     )

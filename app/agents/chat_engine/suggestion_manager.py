@@ -62,7 +62,7 @@ class SuggestionManager:
             agent = create_agent(user_id=user_id, session_id=session_id)
             
             response = agent.run(
-                message=prompt,
+                input=prompt,
                 stream=False,
                 add_to_memory=False
             )
@@ -85,7 +85,7 @@ class SuggestionManager:
             
     async def get_conversation_suggestions_answers(self, key: str, user_id: str, session_id: str = None, n: int = 3, conversation_history: List[Dict[str, str]] = None) -> List[str]:
         """
-        Generates n suggestions for how a user might respond to the AI's last message.
+        Generates n suggestions for how a user might respond to the AI's last input.
         
         Parameters:
             key (str): The conversation key
@@ -134,7 +134,7 @@ class SuggestionManager:
             agent = create_agent(user_id=user_id, session_id=session_id)
             
             response = agent.run(
-                message=prompt,
+                input=prompt,
                 stream=False,
                 add_to_memory=False
             )

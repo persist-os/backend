@@ -15,7 +15,7 @@ from .utils.activity_utils import validate_activity_data, log_activity_data
 instagram_activity_agent = create_instagram_agent(
     name="Instagram Activity Analysis Agent",
     prompt_key="instagram_activity",
-    response_model=None,  # No response model for this agent
+    output_schema=None,  # No response model for this agent
     parse_response=False,
     debug_mode=True
 )

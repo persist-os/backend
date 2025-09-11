@@ -28,8 +28,8 @@ persona_agent = Agent(
     ),
     description=description,
     instructions=instructions,
-    add_datetime_to_instructions=True,
+    add_datetime_to_context=True,
     debug_mode=True,
-    response_model=PersonaModel,
+    output_schema=PersonaModel,
     parse_response=True
 )

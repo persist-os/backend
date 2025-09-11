@@ -21,7 +21,7 @@ def get_groq_client():
     agent = Agent(
         model=model,
         instructions="Summarize the following text concisely while preserving key information and context.",
-        add_datetime_to_instructions=False,
+        add_datetime_to_context=False,
         debug_mode=False
     )
     """
@@ -55,7 +55,7 @@ def summarize_with_groq(text: str) -> str:
         agent = Agent(
             model=model,
             instructions="Summarize the following text concisely while preserving key information and context.",
-            add_datetime_to_instructions=False,
+            add_datetime_to_context=False,
             debug_mode=False
         )
         

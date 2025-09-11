@@ -48,7 +48,7 @@ def create_gmail_batch_agent(prompts: Dict[str, str], context: Dict[str, Any]):
         ),
         description=prompts['description'],
         context=context,
-        response_model=list,  # Use plain list for a flat array of insights
+        output_schema=list,  # Use plain list for a flat array of insights
         parse_response=True,
         debug_mode=True
     ) 

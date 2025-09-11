@@ -31,7 +31,6 @@ from .gmail_labeling import (
 )
 from ..convex_toolkit.api.gmail_profile import store_all_gmail_data
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona
-from ..utility.gmail_ai_filter import filter_relevant_gmail_messages_with_gemini
 from ..rate_limiter.gmail_cache import (
     get_cached_gmail_data,
     cache_gmail_data, 
@@ -103,40 +102,23 @@ class GmailService:
         return gmail_data
     
     async def classify_messages_batch(
-        self, 
-        messages: List[Dict], 
+        self,
+        messages: List[Dict],
         persona: str = None
     ) -> Dict[str, str]:
         """
         Classify messages in batches optimized for Cloud Run.
         Handles large volumes efficiently with memory management.
+
+        Note: AI classification is currently disabled.
         """
         if not messages:
             return {}
-        
+
         logger.info(f"[GMAIL SERVICE] Classifying {len(messages)} messages in batches of {self.batch_size}")
-        
-        # For large datasets, process in smaller batches
-        if len(messages) > self.batch_size:
-            all_results = {}
-            for i in range(0, len(messages), self.batch_size):
-                batch = messages[i:i+self.batch_size]
-                batch_num = i//self.batch_size + 1
-                total_batches = (len(messages) + self.batch_size - 1)//self.batch_size
-                
-                logger.info(f"[GMAIL SERVICE] Processing batch {batch_num}/{total_batches}")
-                
-                try:
-                    batch_results = await filter_relevant_gmail_messages_with_gemini(batch, persona=persona)
-                    all_results.update(batch_results)
-                except Exception as e:
-                    logger.error(f"[GMAIL SERVICE] Error processing batch {batch_num}: {e}")
-                    # Continue with other batches rather than failing completely
-                    continue
-            
-            return all_results
-        else:
-            return await filter_relevant_gmail_messages_with_gemini(messages, persona=persona)
+
+        # Return empty classification mapping - AI filter removed
+        return {}
     
     async def process_user_learning(self, user_id: str) -> Dict[str, Any]:
         """Learn from user label changes to improve future classifications."""

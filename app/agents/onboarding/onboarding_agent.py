@@ -80,7 +80,7 @@ def generate_onboarding_response(messages: List[Dict[str, str]]) -> str:
                 location=GOOGLE_LOCATION,
                 client=client
             ),
-            add_datetime_to_instructions=False,
+            add_datetime_to_context=False,
             debug_mode=False
         )
         

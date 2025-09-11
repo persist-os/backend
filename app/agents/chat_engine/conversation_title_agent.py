@@ -46,7 +46,7 @@ class ConversationTitleAgent:
             
             # Run the agent to generate the title
             result = agent.run(
-                message=conversation_context,
+                input=conversation_context,
                 stream=False,
                 add_to_memory=False
             )

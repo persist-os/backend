@@ -34,12 +34,12 @@ text_refinement_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client,
     ),
-    response_model=RefinementResponse,
+    output_schema=RefinementResponse,
     parse_response=True,
     markdown=True,
     description=load_prompt("text_refinement/description"),
     instructions=load_prompt("text_refinement/instructions"),
-    add_datetime_to_instructions=True,
+    add_datetime_to_context=True,
     debug_mode=True
 )
 
@@ -303,9 +303,9 @@ Please refine the selected text according to the following specifications:
             if isinstance(agent_output, RefinementResponse):
                 # Agent output is already a RefinementResponse object - perfect!
                 refined_response = agent_output
-            elif hasattr(response, 'response_model') and response.response_model:
-                # Response has a response_model attribute
-                refined_response = response.response_model
+            elif hasattr(response, 'output_schema') and response.output_schema:
+                # Response has a output_schema attribute
+                refined_response = response.output_schema
             elif isinstance(agent_output, dict):
                 # Agent output is a dictionary - create RefinementResponse from it
                 refined_response = RefinementResponse(**agent_output)

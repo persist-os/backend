@@ -20,7 +20,7 @@ client = get_gemini_flash_client()
 def create_instagram_agent(
     name: str,
     prompt_key: str,
-    response_model: Optional[Any] = None,
+    output_schema: Optional[Any] = None,
     parse_response: bool = True,
     debug_mode: bool = False
 ) -> Agent:
@@ -30,7 +30,7 @@ def create_instagram_agent(
     Args:
         name: Agent name
         prompt_key: Key for loading prompts
-        response_model: Optional response model
+        output_schema: Optional response model
         parse_response: Whether to parse response
         debug_mode: Whether to enable debug mode
         
@@ -56,8 +56,8 @@ def create_instagram_agent(
         "debug_mode": debug_mode
     }
     
-    if response_model:
-        agent_config["response_model"] = response_model
+    if output_schema:
+        agent_config["output_schema"] = output_schema
     
     return Agent(**agent_config)
 

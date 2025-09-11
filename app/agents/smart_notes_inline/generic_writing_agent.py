@@ -27,11 +27,11 @@ generic_writing_agent = Agent(
         location=GOOGLE_LOCATION,
         client=client,
     ),
-    response_model=GenericWritingResponse,
+    output_schema=GenericWritingResponse,
     parse_response=True,
     markdown=True,
     description=load_prompt("smart_notes_inline/description"),
     instructions=load_prompt("smart_notes_inline/instructions"),
-    add_datetime_to_instructions=True,
+    add_datetime_to_context=True,
     debug_mode=True
 ) 

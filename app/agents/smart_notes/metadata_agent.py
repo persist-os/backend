@@ -34,8 +34,8 @@ class NoteMetadataAgent(Agent):
             ),
             instructions=prompts.get("instructions"),
             description=prompts.get("description"),
-            add_datetime_to_instructions=True,
-            response_model=NoteMetadata,
+            add_datetime_to_context=True,
+            output_schema=NoteMetadata,
             parse_response=True,
             debug_mode=True
         )
