@@ -54,7 +54,7 @@ def summarize_with_gemini_flash(text: str) -> str:
         )
         
         response = agent.run(
-            message=prompt,
+            input=prompt,
             stream=False,
             add_to_memory=False
         )

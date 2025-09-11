@@ -104,7 +104,7 @@ class ChatOrchestrator:
                 
                 # Generate AI response
                 final_output = agent.run(
-                    message=conversation_context,
+                    input=conversation_context,
                     stream=False,
                     add_to_memory=False
                 )
@@ -228,7 +228,7 @@ class ChatOrchestrator:
                 # Generate AI response using full conversation context
                 agent = create_agent(user_id, session_id, user_info)
                 final_output = agent.run(
-                    message=transcript,
+                    input=transcript,
                     stream=False,
                     add_to_memory=False
                 )
