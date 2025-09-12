@@ -159,49 +159,23 @@ class ProjectFingerprintRunner:
                     else:
                         fingerprint_data = result.content
                 except (json.JSONDecodeError, TypeError):
-                    fingerprint_data = {"name": "Unnamed Project", "description": "AI-generated project fingerprint"}
+                    raise Exception("Failed to parse fingerprint data from agent response")
         elif isinstance(result, ProjectFingerprintResponse):
             # Direct Pydantic model
             fingerprint_data = result.dict()
         elif isinstance(result, dict):
             fingerprint_data = result
         else:
-            # Fallback for unknown types
-            logger.warning(f"Unexpected result type: {type(result)}, using defaults")
-            fingerprint_data = {
-                "name": "Unnamed Project",
-                "description": "AI-generated project fingerprint",
-                "domain": "General",
-                "complexity_level": 5,
-                "collaboration_style": "Unknown",
-                "time_horizon": "Unknown",
-                "primary_pattern": "Unknown",
-                "core_intention": "Discover and define the project goals"
-            }
+            # No fallbacks allowed - raise exception for unknown types
+            raise Exception(f"Unexpected result type from agent: {type(result)}")
         
-        # Provide sensible defaults for missing fields (Agno v2.0 compatibility)
-        defaults = {
-            'name': 'Unnamed Project',
-            'description': 'AI-generated project fingerprint',
-            'domain': 'General',
-            'complexity_level': 5,
-            'collaboration_style': 'Unknown',
-            'time_horizon': 'Unknown',
-            'primary_pattern': 'Unknown',
-            'core_intention': 'Discover and define the project goals',
-            'decision_making': 'Unknown',
-            'energy_patterns': 'Unknown',
-            'measurement_approach': 'Unknown',
-            'sharing_intention': 'Unknown',
-            'base_personality': 'Neutral',
-            'project_voice': 'Neutral',
-        }
+        # Validate required fields - no fallbacks allowed
+        required_fields = ['name', 'description', 'domain']
+        for field in required_fields:
+            if field not in fingerprint_data or not fingerprint_data[field]:
+                raise Exception(f"Missing required fingerprint field: {field}")
         
-        for key, value in defaults.items():
-            if key not in fingerprint_data or fingerprint_data[key] is None:
-                fingerprint_data[key] = value
-        
-        # Ensure list fields are arrays
+        # Ensure list fields are arrays (only if they exist)
         list_fields = [
             'working_style', 'personal_growth', 'tangible_deliverables',
             'intangible_benefits', 'motivation_style', 'stability_zones',
@@ -210,7 +184,7 @@ class ProjectFingerprintRunner:
         ]
         
         for field in list_fields:
-            if field not in fingerprint_data or not isinstance(fingerprint_data[field], list):
+            if field in fingerprint_data and not isinstance(fingerprint_data[field], list):
                 fingerprint_data[field] = []
         
         return fingerprint_data
@@ -255,8 +229,8 @@ class ProjectFingerprintRunner:
         except Exception as e:
             logger.error(f"Failed to save fingerprint to Convex: {str(e)}")
             logger.error(traceback.format_exc())
-            # Return a fallback ID so the process can continue
-            return f"fp_fallback_{int(datetime.now().timestamp())}"
+            # Re-raise the exception - no fallbacks allowed
+            raise Exception(f"Failed to save fingerprint to Convex: {str(e)}")
 
 
 # Create a global instance for easy access
