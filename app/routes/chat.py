@@ -358,6 +358,7 @@ async def chat_with_agent(
         
         print(f"[chat_with_agent] Query: '{request.query}', is_persona_trigger: {is_persona_trigger}, is_persona_update_trigger: {is_persona_update_trigger}")
         
+        # Check for special flows first
         if is_persona_trigger or is_persona_update_trigger or is_persona_session:
             if is_persona_trigger:
                 print(f"[chat_with_agent] Detected persona creation trigger, routing to persona agent")
@@ -444,6 +445,15 @@ async def chat_with_agent(
                         "error": str(e)
                     }
                 }
+        # Check if this is a project discovery flow
+        elif _is_project_discovery_flow(request.query, request.session_id):
+            print(f"[chat_with_agent] DEBUG: About to check project discovery flow")
+            print(f"[chat_with_agent] DEBUG: request.session_id='{request.session_id}'")
+            print(f"[chat_with_agent] DEBUG: request.query='{request.query}'")
+            print(f"[chat_with_agent] 🎯 Detected project discovery flow")
+            print(f"[chat_with_agent] Query: {request.query}")
+            print(f"[chat_with_agent] Session ID: {request.session_id}")
+            result = await _handle_project_discovery_flow(request, authenticated_user_id)
         else:
             # Check if this is a Gmail-specific context
             is_gmail_context = (request.content_context and 
@@ -1203,5 +1213,128 @@ def merge_content_context(existing_context: Optional[Dict[str, Any]], resolved_m
     merged_context['mentions'] = resolved_mentions
     
     return merged_context
+
+# === PROJECT DISCOVERY HELPER METHODS ===
+
+def _is_project_discovery_flow(query: str, session_id: Optional[str]) -> bool:
+    """
+    Check if this is a project discovery flow.
+    
+    Args:
+        query: The user's query
+        session_id: The session ID
+        
+    Returns:
+        bool: True if this is a project discovery flow
+    """
+    # Check if session is already a project discovery session
+    is_project_session = session_id and session_id.startswith("project_discovery_")
+    
+    # Debug logging
+    print(f"[_is_project_discovery_flow] DEBUG: session_id='{session_id}', is_project_session={is_project_session}")
+    
+    # For new sessions, we'll let the frontend determine this
+    # The frontend will create project discovery sessions when "new project" is clicked
+    return is_project_session
+
+async def _handle_project_discovery_flow(request: ChatRequest, user_id: str) -> Dict[str, Any]:
+    """
+    Handle project discovery flow using the 2-agent system.
+    
+    Args:
+        request: The chat request
+        user_id: The authenticated user ID
+        
+    Returns:
+        dict: Response with constellation updates and next question
+    """
+    try:
+        from app.agents.project_discovery.project_conversation_analyzer import project_conversation_analyzer
+        from app.agents.project_discovery.fingerprint_canvas_agent import fingerprint_canvas_agent
+        from app.convex_toolkit.api.projects_convex import create_project_convex
+        from app.convex_toolkit.api.fingerprint_convex import create_fingerprint_convex
+        
+        # Get or create fingerprint for this project
+        fingerprint_id = None
+        if hasattr(request, 'session_data') and request.session_data:
+            fingerprint_id = request.session_data.get('fingerprint_id')
+        
+        if not fingerprint_id:
+            # Create a project first
+            project_response = await create_project_convex(
+                user_id=user_id,
+                name="Project Discovery",
+                description="Auto-generated project for discovery"
+            )
+            
+            if not project_response.get('success'):
+                raise Exception(f"Failed to create project: {project_response.get('message', 'Unknown error')}")
+            
+            project_id = project_response.get('data')
+            print(f"[_handle_project_discovery_flow] Created project_id: {project_id}")
+            
+            # Extract just the ID string from the response
+            if isinstance(project_id, dict):
+                project_id = project_id.get('data')
+            
+            # Create new fingerprint
+            fingerprint_response = await create_fingerprint_convex(
+                project_id=project_id,
+                user_id=user_id,
+                name="Project Discovery",
+                description="Auto-generated project fingerprint"
+            )
+            fingerprint_id = fingerprint_response.get('data', {}).get('_id')
+        
+        # Agent 1: Analyze + Write (with feedback from Agent 2)
+        analyzer = project_conversation_analyzer()
+        
+        # Agent 2: Read + Update (get ready fields for feedback)
+        manager = fingerprint_canvas_agent()
+        constellation = await manager.update_constellation(
+            fingerprint_id=fingerprint_id,
+            user_id=user_id
+        )
+        
+        # Agent 1: Analyze with feedback from Agent 2
+        result = await analyzer.analyze_message(
+            message=request.query,
+            fingerprint_id=fingerprint_id,
+            user_id=user_id,
+            ready_fields=constellation.get("ready_fields", [])  # Feedback loop!
+        )
+        
+        # Generate session ID if needed
+        session_id = request.session_id or f"project_discovery_{user_id}_{int(time.time())}"
+        
+        return {
+            "response": result["response"],
+            "chat_response": result["response"],
+            "status": "success",
+            "session_id": session_id,
+            "metadata": {
+                "is_project_discovery_flow": True,
+                "constellation_updates": constellation["constellation_state"],
+                "completion_percentage": constellation["completion_percentage"],
+                "fingerprint_id": fingerprint_id,
+                "discovered_fields": result["discovered_fields"],
+                "remaining_fields": result["remaining_fields"]
+            }
+        }
+        
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        print(f"[_handle_project_discovery_flow] Error: {str(e)}")
+        
+        return {
+            "response": "I'm having trouble with project discovery. Please try again.",
+            "status": "error",
+            "session_id": request.session_id or f"error_{int(time.time())}",
+            "metadata": {
+                "is_project_discovery_flow": True,
+                "error": str(e)
+            }
+        }
 
 # === CHAT MODELS ===
