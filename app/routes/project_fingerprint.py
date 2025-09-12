@@ -104,6 +104,15 @@ async def generate_fingerprint(
             for msg in request.conversation_transcript
         ]
         
+        # Debug logging
+        logger.info(f"Fingerprint generation request details:")
+        logger.info(f"  Project ID: {request.project_id}")
+        logger.info(f"  Project Name: {request.project_name}")
+        logger.info(f"  Project Description: {request.project_description}")
+        logger.info(f"  Conversation Length: {len(conversation_data)}")
+        logger.info(f"  User ID: {user_id}")
+        logger.info(f"  First few messages: {conversation_data[:3] if conversation_data else 'No messages'}")
+        
         # Prepare user context
         user_context = {
             "user_id": user_id,

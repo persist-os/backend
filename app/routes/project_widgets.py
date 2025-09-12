@@ -155,15 +155,21 @@ async def generate_widgets(
         user_id = await auth_service.authenticate_request(http_request)
         logger.info(f"Generating widgets for project {request.project_id} by user {user_id}")
 
-        # If no fingerprint data provided, fetch it from Convex
+        # If no fingerprint data provided, fetch it from Convex by project ID
         fingerprint_data = request.fingerprint_data
-        if not fingerprint_data and request.fingerprint_id:
+        if not fingerprint_data:
             try:
-                from app.convex_toolkit.api.project_fingerprint import get_fingerprint
-                fingerprint_data = await get_fingerprint(request.fingerprint_id, user_id)
-                logger.info(f"Retrieved fingerprint data from Convex: {fingerprint_data is not None}")
+                from app.convex_toolkit.api.project_fingerprint import get_fingerprint_by_project
+                fingerprint_data = await get_fingerprint_by_project(request.project_id, user_id)
+                logger.info(f"Retrieved fingerprint data by project from Convex: {fingerprint_data is not None}")
+                
+                if not fingerprint_data:
+                    return GenerateWidgetsResponse(
+                        success=False,
+                        error="No fingerprint found for this project. Please complete the project discovery first."
+                    )
             except Exception as e:
-                logger.error(f"Failed to fetch fingerprint data: {str(e)}")
+                logger.error(f"Failed to fetch fingerprint data by project: {str(e)}")
                 return GenerateWidgetsResponse(
                     success=False,
                     error=f"Failed to fetch fingerprint data: {str(e)}"
