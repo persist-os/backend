@@ -29,7 +29,7 @@ persona_agent = Agent(
     description=description,
     instructions=instructions,
     add_datetime_to_context=True,
-    debug_mode=True,
+    debug_mode=False,
     output_schema=PersonaModel,
     parse_response=True
 )

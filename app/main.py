@@ -11,6 +11,7 @@ from fastapi import Request, Depends, HTTPException, status
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
 from app.routes import smart_notes_inline, onboarding
 from app.routes.text_refinement import router as text_refinement_router
+from app.routes.project_fingerprint import router as project_fingerprint_router
 
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
@@ -135,6 +136,39 @@ async def add_security_headers(request: Request, call_next):
         response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; script-src 'self';"
     return response
 
+# --- Debug logging for project fingerprint payloads (captures even on 422) ---
+@app.middleware("http")
+async def log_project_fingerprint_payload(request: Request, call_next):
+    try:
+        if request.url.path == "/api/v1/project-fingerprint/generate" and request.method == "POST":
+            raw = await request.body()
+            try:
+                import json
+                data = json.loads(raw.decode() or "{}")
+                transcript = data.get("conversation_transcript", [])
+                preview = {
+                    "keys": list(data.keys()),
+                    "project_id": data.get("project_id"),
+                    "project_name": data.get("project_name"),
+                    "transcript_len": len(transcript) if isinstance(transcript, list) else "n/a",
+                    "first": (transcript[0] if isinstance(transcript, list) and len(transcript) > 0 else None),
+                    "last": (transcript[-1] if isinstance(transcript, list) and len(transcript) > 0 else None),
+                    "roles_ok": (all(isinstance(m.get("role"), str) for m in transcript) if isinstance(transcript, list) else None),
+                    "contents_ok": (all(isinstance(m.get("content"), str) for m in transcript) if isinstance(transcript, list) else None),
+                    "timestamps_ok": (all((m.get("timestamp") is None) or isinstance(m.get("timestamp"), (int, float)) for m in transcript) if isinstance(transcript, list) else None),
+                }
+                logging.getLogger("app.routes.project_fingerprint").info(f"[generate:payload] {preview}")
+            except Exception as e:
+                logging.getLogger("app.routes.project_fingerprint").warning(f"[generate:payload] parse error: {e}; raw_len={len(raw)}")
+
+            async def receive():
+                return {"type": "http.request", "body": raw, "more_body": False}
+            request._receive = receive  # type: ignore[attr-defined]
+    except Exception:
+        pass
+    response = await call_next(request)
+    return response
+
 # --- Rate Limiter Setup ---
 from app.rate_limiter.middleware import configure_rate_limiter
 configure_rate_limiter(app)
@@ -181,3 +215,10 @@ app.include_router(ambient_insights.router, prefix="/api/v1")
                    
 # --- Feedback System ---
 app.include_router(feedback.router, prefix="/api/v1/feedback", tags=["Feedback"])
+
+# Project Fingerprint routes
+app.include_router(project_fingerprint_router, tags=["Project Fingerprint"])
+
+# Project Widgets routes
+from app.routes.project_widgets import router as project_widgets_router
+app.include_router(project_widgets_router, tags=["Project Widgets"])

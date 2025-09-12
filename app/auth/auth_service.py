@@ -8,6 +8,7 @@ from app.auth.api_keys.validation_utility import (
     validate_api_key_direct,
     get_api_key_from_bearer_header
 )
+from app.auth.api_keys.jwt_utils import validate_firebase_jwt
 
 
 class AuthService:
@@ -30,31 +31,39 @@ class AuthService:
         Raises:
             HTTPException: If authentication fails
         """
-        # Try to get API key from request
+        # Accept either Firebase ID token (JWT) or our proprietary API key
+        auth_header = request.headers.get("Authorization", "")
+        token = auth_header.split(" ", 1)[1] if auth_header.startswith("Bearer ") else None
+
+        # 1) Try Firebase JWT first (tokens typically start with 'eyJ')
+        if token and not token.startswith("heycontent_"):
+            is_valid_jwt, firebase_user_id = await validate_firebase_jwt(token)
+            if is_valid_jwt and firebase_user_id:
+                return firebase_user_id
+            # fall through to API key path if JWT invalid
+
+        # 2) Fallback to API key in Bearer header
         api_key = await get_api_key_from_bearer_header(request)
-        
         if not api_key:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Missing API key or token"
             )
-            
-        # Validate the API key
+
         is_valid, key_data = await validate_api_key_with_cache(api_key)
-        
         if not is_valid or not key_data:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid API key or token"
             )
-            
+
         user_id = key_data.get("user_id")
         if not user_id:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid user identification"
             )
-            
+
         return user_id
     
     @staticmethod
