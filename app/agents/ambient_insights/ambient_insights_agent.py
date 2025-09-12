@@ -55,7 +55,7 @@ def create_agent(prompts: Dict[str, str], context: Dict[str, Any]) -> Agent:
         model=model,
         instructions=prompts['instructions'],
         description=prompts['description'],
-        context=context,
+        dependencies=context,
         output_schema=AmbientInsightsResponse,
         parse_response=True,
         debug_mode=False
