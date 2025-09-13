@@ -47,12 +47,46 @@ class ChatOrchestrator:
                 return parts[-1].strip()
         return input_text
 
+    def _prepend_notepad_content(self, user_message: str, notepad_context: Optional[Dict[str, Any]]) -> str:
+        """
+        Prepends notepad content to the user message to ensure AI model sees it explicitly.
+        
+        Args:
+            user_message: The original user message
+            notepad_context: Optional notepad context containing title and content
+            
+        Returns:
+            Enhanced user message with notepad content prepended
+        """
+        if not notepad_context or not notepad_context.get('content'):
+            return user_message
+        
+        notepad_title = notepad_context.get('title', 'Untitled Note')
+        notepad_content = notepad_context.get('content', '')
+        
+        # Create enhanced message with notepad content
+        enhanced_message = f"""[CURRENT NOTEPAD CONTENT]
+Title: {notepad_title}
+Content: {notepad_content}
+[END NOTEPAD CONTENT]
+
+User message: {user_message}"""
+        
+        print(f"[ChatOrchestrator] 📝 NOTEPAD CONTENT PREPENDED TO MESSAGE:")
+        print(f"  - Notepad title: {notepad_title}")
+        print(f"  - Notepad content length: {len(notepad_content)}")
+        print(f"  - Enhanced message length: {len(enhanced_message)}")
+        print(f"  - Enhanced message preview: {enhanced_message[:200]}...")
+        
+        return enhanced_message
+
     async def process_message(self, input_text: str, user_id: str,
                         user_info: Optional[str] = None,
                         is_first_message: bool = False,
                         session_id: Optional[str] = None,
                         include_suggestions: bool = True,
-                        use_vector_search: bool = True) -> Dict[str, Any]:
+                        use_vector_search: bool = True,
+                        notepad_context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
         Handles the full message-processing pipeline with proper Convex integration.
 
@@ -64,6 +98,7 @@ class ChatOrchestrator:
             session_id (str, optional): Session identifier (conversation ID for continuing chats).
             include_suggestions (bool): Whether to include follow-up suggestions (default: True)
             use_vector_search (bool): Whether to use vector search for context (default: True)
+            notepad_context (dict, optional): Current notepad content and title for context
 
         Returns:
             dict: {
@@ -93,14 +128,17 @@ class ChatOrchestrator:
                     user_info = None # Explicitly clear user_info if search is disabled
                 
                 # Generate AI response first
-                agent = create_agent(user_id, None, user_info)
+                agent = create_agent(user_id, None, user_info, "chat", notepad_context)
                 mem_key = self.memory.get_key(user_id, None)
                 
                 # Format user message with context for the agent (but don't save this to database)
                 user_message_for_agent = format_user_info(input_text, user_info)
                 
+                # Prepend notepad content to user message if available
+                enhanced_user_message = self._prepend_notepad_content(user_message_for_agent, notepad_context)
+                
                 # Get conversation context for agent
-                conversation_context = f"User: {user_message_for_agent}"
+                conversation_context = f"User: {enhanced_user_message}"
                 
                 # Generate AI response
                 final_output = agent.run(
@@ -222,13 +260,16 @@ class ChatOrchestrator:
                         "session_id": session_id
                     }
                 
-                logger.info(f"[ChatOrchestrator] Using transcript with {len(transcript)} characters for LLM context")
-                logger.debug(f"[ChatOrchestrator] Transcript preview: {transcript[:200]}...")
+                # Prepend notepad content to transcript if available
+                enhanced_transcript = self._prepend_notepad_content(transcript, notepad_context)
+                
+                logger.info(f"[ChatOrchestrator] Using transcript with {len(enhanced_transcript)} characters for LLM context")
+                logger.debug(f"[ChatOrchestrator] Enhanced transcript preview: {enhanced_transcript[:200]}...")
                 
                 # Generate AI response using full conversation context
-                agent = create_agent(user_id, session_id, user_info)
+                agent = create_agent(user_id, session_id, user_info, "chat", notepad_context)
                 final_output = agent.run(
-                    input=transcript,
+                    input=enhanced_transcript,
                     stream=False,
                     add_to_memory=False
                 )

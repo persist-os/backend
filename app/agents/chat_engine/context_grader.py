@@ -25,7 +25,8 @@ class ContextGrader:
             # Create agent for grading using the factory
             agent = create_agent(
                 user_id="context_grader",
-                session_id=f"bulk_grading_{hash(query)}_{len(items)}"
+                session_id=f"bulk_grading_{hash(query)}_{len(items)}",
+                notepad_context=None
             )
             
             # Format content items for the prompt

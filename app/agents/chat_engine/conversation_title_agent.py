@@ -39,7 +39,7 @@ class ConversationTitleAgent:
         """
         try:
             # Create agent using the factory with user context and conversation_title type
-            agent = create_agent(user_id or "system", None, user_info, "conversation_title")
+            agent = create_agent(user_id or "system", None, user_info, "conversation_title", None)
             
             # Prepare the conversation context for the agent
             conversation_context = f"User: {user_message}\n\nAI: {ai_response}"
