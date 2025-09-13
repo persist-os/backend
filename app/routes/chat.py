@@ -456,17 +456,6 @@ async def chat_with_agent(
                     }
                 }
         else:
-            # Check if this is a Gmail-specific context
-            is_gmail_context = (request.content_context and 
-                              request.content_context.get('platform') == 'gmail')
-            
-            # Check if this is an Instagram-specific context
-            is_instagram_context = (request.content_context and 
-                                  request.content_context.get('platform') == 'instagram')
-            
-            # Check if this is a YouTube-specific context
-            is_youtube_context = (request.content_context and 
-                                request.content_context.get('platform') == 'youtube')
             # Add ai-insights context detection
             is_ai_insights_context = (
                 request.content_context and 
@@ -508,27 +497,6 @@ async def chat_with_agent(
                             context_part += f"Tags: {', '.join(tags)}\n" if tags else ""
                             context_part += f"Content: {content}\n"
                             
-                        elif platform == 'instagram':
-                            caption = mention.get('caption', '')
-                            media_type = mention.get('mediaType', '')
-                            insights = mention.get('insights', {})
-                            analysis = mention.get('analysis', '')
-                            context_part += f"Media Type: {media_type}\n"
-                            context_part += f"Caption: {caption}\n"
-                            if insights:
-                                context_part += f"Insights: {json.dumps(insights, indent=2)}\n"
-                            if analysis:
-                                context_part += f"Analysis: {analysis}\n"
-                                
-                        elif platform == 'youtube':
-                            description = mention.get('description', '')
-                            statistics = mention.get('statistics', {})
-                            analysis = mention.get('analysis', '')
-                            context_part += f"Description: {description}\n"
-                            if statistics:
-                                context_part += f"Statistics: {json.dumps(statistics, indent=2)}\n"
-                            if analysis:
-                                context_part += f"Analysis: {analysis}\n"
                         
                         context_parts.append(context_part)
                     
@@ -552,7 +520,8 @@ Please help them understand and work with this content, considering the relation
                         is_first_message=request.is_first_message,
                         session_id=request.session_id,
                         user_info=user_context,
-                        use_vector_search=request.use_vector_search
+                        use_vector_search=request.use_vector_search,
+                        notepad_context=request.notepad_context
                     )
                     
                     # Add mentions-specific metadata
@@ -568,350 +537,6 @@ Please help them understand and work with this content, considering the relation
                     traceback.print_exc()
                     result = {
                         "response": "I encountered an error processing the referenced content. Please try again.",
-                        "status": "error",
-                        "session_id": request.session_id,
-                        "metadata": {"error": str(e)}
-                    }
-            elif is_gmail_context:
-                print(f"[chat_with_agent] Detected Gmail context, routing to Gmail discussion agent")
-                
-                # Debug logging for Gmail context
-                print(f"[chat_with_agent] 🔍 [GMAIL DEBUG] Full content context received:")
-                print(f"  - Platform: {request.content_context.get('platform')}")
-                print(f"  - Content ID: {request.content_context.get('contentId')}")
-                print(f"  - Has convex_data: {bool(request.content_context.get('convex_data'))}")
-                print(f"  - Has content: {bool(request.content_context.get('content'))}")
-                print(f"  - Content context keys: {list(request.content_context.keys())}")
-                
-                try:
-                    # Extract Gmail context data from Convex
-                    convex_data = request.content_context.get('convex_data', {})
-                    gmail_data = convex_data.get('data', {})  # Gmail content is in the 'data' field
-                    
-                    # Extract key information
-                    thread_id = request.content_context.get('contentId', '')
-                    subject = gmail_data.get('subject', '')
-                    snippet = gmail_data.get('snippet', '')
-                    messages = gmail_data.get('messages', [])
-                    from_sender = messages[0].get('from', '') if messages else gmail_data.get('from', '')
-                    message_count = len(messages)
-                    
-                    # Build messages summary from cleaned data
-                    messages_summary = []
-                    if messages:  # Use the messages variable we extracted above
-                        for i, msg in enumerate(messages):
-                            messages_summary.append(f"Message {i+1}:")
-                            messages_summary.append(f"  From: {msg.get('from', 'Unknown')}")
-                            messages_summary.append(f"  To: {msg.get('to', 'Unknown')}")
-                            messages_summary.append(f"  Date: {msg.get('date', 'Unknown')}")
-                            messages_summary.append(f"  Subject: {msg.get('subject', 'No subject')}")
-                            if msg.get('body'):
-                                # Truncate body if too long
-                                body = msg['body'][:500] + "..." if len(msg['body']) > 500 else msg['body']
-                                messages_summary.append(f"  Body: {body}")
-                            elif msg.get('snippet'):
-                                messages_summary.append(f"  Snippet: {msg['snippet']}")
-                            messages_summary.append("")
-                    
-                    # Create context message for Gmail discussion
-                    context_message = f"""Gmail Thread Context:
-Thread ID: {thread_id}
-Subject: {subject}
-From: {from_sender}
-Message Count: {message_count}
-Snippet: {snippet}
-
-Messages:
-{chr(10).join(messages_summary) if messages_summary else 'No messages available'}
-
-Please help me discuss this Gmail thread. You can analyze the content, suggest responses, or help me understand the conversation flow."""
-                    
-                    print(f"[chat_with_agent] 🔍 [GMAIL DEBUG] Extracted: subject='{subject}', from='{from_sender}', messages={message_count}")
-                    
-                    # Use the general chat agent with Gmail context
-                    result = await chat_agent.process_message(
-                        input_text=context_message,
-                        user_id=request.user_id,
-                        is_first_message=request.is_first_message,
-                        session_id=request.session_id,
-                        user_info=user_context,
-                        use_vector_search=request.use_vector_search
-                    )
-                    
-                    # Add Gmail-specific metadata
-                    if 'metadata' not in result:
-                        result['metadata'] = {}
-                    result['metadata']['platform_context'] = 'gmail'
-                    result['metadata']['content_id'] = thread_id
-                    result['metadata']['subject'] = subject
-                    result['metadata']['from'] = from_sender
-                    result['metadata']['has_full_data'] = convex_data is not None
-                    result['metadata']['message_count'] = message_count
-                    
-                except Exception as e:
-                    print(f"[chat_with_agent] ❌ [GMAIL ERROR] Failed to process Gmail context: {str(e)}")
-                    print(f"[chat_with_agent] ❌ [GMAIL ERROR] Error details: {type(e).__name__}")
-                    import traceback
-                    print(f"[chat_with_agent] ❌ [GMAIL ERROR] Traceback: {traceback.format_exc()}")
-                    
-                    # Fallback response
-                    result = {
-                        "response": "I encountered an error processing this Gmail content. Please try again.",
-                        "status": "error",
-                        "session_id": request.session_id,
-                        "metadata": {"error": str(e)}
-                    }
-            elif is_instagram_context:
-                print(f"[chat_with_agent] Detected Instagram context, routing to Instagram discussion agent")
-                
-                # Debug logging for Instagram context
-                print(f"[chat_with_agent] 🔍 [INSTAGRAM DEBUG] Full content context received:")
-                print(f"  - Platform: {request.content_context.get('platform')}")
-                print(f"  - Content ID: {request.content_context.get('contentId')}")
-                print(f"  - Has convex_data: {bool(request.content_context.get('convex_data'))}")
-                print(f"  - Has content: {bool(request.content_context.get('content'))}")
-                print(f"  - Content context keys: {list(request.content_context.keys())}")
-                
-                if request.content_context.get('convex_data'):
-                    convex_data = request.content_context.get('convex_data')
-                    print(f"[chat_with_agent] 🔍 [CONVEX DATA DEBUG] Instagram convex data:")
-                    print(f"  - Has data: {bool(convex_data.get('data'))}")
-                    print(f"  - Data keys: {list(convex_data.get('data', {}).keys()) if convex_data.get('data') else 'none'}")
-                    print(f"  - Has comments: {bool(convex_data.get('data', {}).get('comments'))}")
-                    print(f"  - Comments length: {len(convex_data.get('data', {}).get('comments', []))}")
-                    print(f"  - Comments sample: {convex_data.get('data', {}).get('comments', [])[:2] if convex_data.get('data', {}).get('comments') else 'none'}")
-                    print(f"  - Has insights: {bool(convex_data.get('data', {}).get('insights'))}")
-                    print(f"  - Insights keys: {list(convex_data.get('data', {}).get('insights', {}).keys()) if convex_data.get('data', {}).get('insights') else 'none'}")
-                    print(f"  - Full convex data structure: {json.dumps(convex_data, indent=2, default=str)}")
-                
-                try:
-                    # Extract Instagram context data from the new Zustand store format
-                    convex_data = request.content_context.get('convex_data')
-                    instagram_data = convex_data or request.content_context.get('content', {})
-                    
-                    # Extract key information
-                    post_id = request.content_context.get('contentId', '')
-                    caption = instagram_data.get('data', {}).get('caption', '') if convex_data else instagram_data.get('caption', '')
-                    media_type = instagram_data.get('data', {}).get('mediaType', '') if convex_data else instagram_data.get('mediaType', '')
-                    permalink = instagram_data.get('data', {}).get('permalink', '') if convex_data else instagram_data.get('permalink', '')
-                    insights = instagram_data.get('data', {}).get('insights', {}) if convex_data else instagram_data.get('insights', {})
-                    children = instagram_data.get('data', {}).get('children', []) if convex_data else instagram_data.get('children', [])
-                    comments = instagram_data.get('data', {}).get('comments', []) if convex_data else instagram_data.get('comments', [])
-                    analysis = instagram_data.get('analysisMarkdown') or instagram_data.get('analysis', {})
-                    
-                    print(f"[chat_with_agent] 🔍 [EXTRACTED DATA DEBUG] Instagram extracted data:")
-                    print(f"  - Post ID: {post_id}")
-                    print(f"  - Caption: {caption[:100]}...")
-                    print(f"  - Media Type: {media_type}")
-                    print(f"  - Permalink: {permalink}")
-                    print(f"  - Comments count: {len(comments) if comments else 0}")
-                    print(f"  - Comments sample: {comments[:2] if comments else 'none'}")
-                    print(f"  - Children count: {len(children) if children else 0}")
-                    print(f"  - Insights keys: {list(insights.keys()) if insights else 'none'}")
-                    print(f"  - Analysis: {analysis[:100] if analysis else 'none'}...")
-                    
-                    # Format Instagram data for the agent
-                    instagram_context = {
-                        'post_id': post_id,
-                        'platform': 'instagram',
-                        'caption': caption,
-                        'media_type': media_type,
-                        'permalink': permalink,
-                        'insights': insights,
-                        'children': children,
-                        'comments': comments,
-                        'analysis': analysis,
-                        'has_full_data': convex_data is not None
-                    }
-                    
-                    # Create context message for Instagram
-                    context_message = f"""
-I'm discussing this Instagram post with the user:
-
-**Post ID:** {post_id}
-**Media Type:** {media_type}
-**Caption:** {caption}
-**Permalink:** {permalink}
-
-**Performance Metrics:**
-{json.dumps(insights, indent=2)}
-
-**Carousel Children:** {len(children) if children else 0} items
-**Comments:** {len(comments) if comments else 0} comments
-
-**Comments Details:**
-{json.dumps(comments, indent=2) if comments else 'No comments available'}
-
-**Analysis:** {analysis if analysis else 'No analysis available'}
-
-**User's Question:** {request.query}
-
-Please help them understand and work with this Instagram post content. Consider the performance metrics, engagement patterns, and any analysis available.
-"""
-                    
-                    print(f"[chat_with_agent] 🔍 [CONTEXT MESSAGE DEBUG] Context message length: {len(context_message)}")
-                    print(f"[chat_with_agent] 🔍 [CONTEXT MESSAGE DEBUG] Context message preview: {context_message[:500]}...")
-                    
-                    # For now, use the general chat agent with Instagram context
-                    # In the future, we could create a dedicated Instagram agent
-                    result = await chat_agent.process_message(
-                        input_text=context_message,
-                        user_id=request.user_id,
-                        is_first_message=request.is_first_message,
-                        session_id=request.session_id,
-                        user_info=user_context,
-                        use_vector_search=request.use_vector_search
-                    )
-                    
-                    # Add Instagram-specific metadata
-                    if 'metadata' not in result:
-                        result['metadata'] = {}
-                    result['metadata']['platform_context'] = 'instagram'
-                    result['metadata']['content_id'] = post_id
-                    result['metadata']['media_type'] = media_type
-                    result['metadata']['has_full_data'] = convex_data is not None
-                    result['metadata']['comments_count'] = len(comments) if comments else 0
-                    
-                except Exception as e:
-                    print(f"[chat_with_agent] Error in Instagram agent processing: {str(e)}")
-                    import traceback
-                    traceback.print_exc()
-                    result = {
-                        "response": "I encountered an error processing this Instagram content. Please try again.",
-                        "status": "error",
-                        "session_id": request.session_id,
-                        "metadata": {"error": str(e)}
-                    }
-            elif is_youtube_context:
-                print(f"[chat_with_agent] Detected YouTube context, routing to YouTube discussion agent")
-                
-                # Debug logging for YouTube context
-                print(f"[chat_with_agent] 🔍 [YOUTUBE DEBUG] Full content context received:")
-                print(f"  - Platform: {request.content_context.get('platform')}")
-                print(f"  - Content ID: {request.content_context.get('contentId')}")
-                print(f"  - Has convex_data: {bool(request.content_context.get('convex_data'))}")
-                print(f"  - Has content: {bool(request.content_context.get('content'))}")
-                print(f"  - Content context keys: {list(request.content_context.keys())}")
-                
-                if request.content_context.get('convex_data'):
-                    convex_data = request.content_context.get('convex_data')
-                    print(f"[chat_with_agent] 🔍 [CONVEX DATA DEBUG] YouTube convex data:")
-                    print(f"  - Has data: {bool(convex_data.get('data'))}")
-                    print(f"  - Data keys: {list(convex_data.get('data', {}).keys()) if convex_data.get('data') else 'none'}")
-                    print(f"  - Has comments: {bool(convex_data.get('data', {}).get('comments'))}")
-                    print(f"  - Comments length: {len(convex_data.get('data', {}).get('comments', []))}")
-                    print(f"  - Comments sample: {convex_data.get('data', {}).get('comments', [])[:2] if convex_data.get('data', {}).get('comments') else 'none'}")
-                    print(f"  - Has insights: {bool(convex_data.get('data', {}).get('insights'))}")
-                    print(f"  - Insights keys: {list(convex_data.get('data', {}).get('insights', {}).keys()) if convex_data.get('data', {}).get('insights') else 'none'}")
-                    print(f"  - Full convex data structure: {json.dumps(convex_data, indent=2, default=str)}")
-                
-                try:
-                    # Extract YouTube context data from the new Zustand store format
-                    convex_data = request.content_context.get('convex_data')
-                    youtube_data = convex_data or request.content_context.get('content', {})
-                    
-                    # Extract key information according to Convex schema
-                    video_id = request.content_context.get('contentId', '')
-                    title = youtube_data.get('snippet', {}).get('title', '') if convex_data else youtube_data.get('title', '')
-                    description = youtube_data.get('snippet', {}).get('description', '') if convex_data else youtube_data.get('description', '')
-                    published_at = youtube_data.get('snippet', {}).get('published_at', '') if convex_data else youtube_data.get('published_at', '')
-                    channel = youtube_data.get('snippet', {}).get('channel', {}) if convex_data else youtube_data.get('channel', {})
-                    statistics = youtube_data.get('statistics', {}) if convex_data else youtube_data.get('statistics', {})
-                    comments = youtube_data.get('comments', {}).get('comments', []) if convex_data else youtube_data.get('comments', [])
-                    analysis = youtube_data.get('analysisMarkdown') or youtube_data.get('analysis', {})
-                    
-                    print(f"[chat_with_agent] 🔍 [EXTRACTED DATA DEBUG] YouTube extracted data:")
-                    print(f"  - Video ID: {video_id}")
-                    print(f"  - Title: {title[:100]}...")
-                    print(f"  - Description: {description[:100]}...")
-                    print(f"  - Published: {published_at}")
-                    print(f"  - Channel: {channel}")
-                    print(f"  - Comments count: {len(comments) if comments else 0}")
-                    print(f"  - Comments sample: {comments[:2] if comments else 'none'}")
-                    print(f"  - Statistics: {statistics}")
-                    print(f"  - Analysis: {analysis[:100] if analysis else 'none'}...")
-                    
-                    # Defensive extraction for channel
-                    if isinstance(channel, dict):
-                        channel_title = channel.get('title', 'Unknown')
-                        channel_id = channel.get('id', 'Unknown ID')
-                    elif isinstance(channel, str):
-                        channel_title = channel
-                        channel_id = 'Unknown ID'
-                    else:
-                        channel_title = 'Unknown'
-                        channel_id = 'Unknown ID'
-
-                    # Format YouTube data for the agent
-                    youtube_context = {
-                        'video_id': video_id,
-                        'platform': 'youtube',
-                        'title': title,
-                        'description': description,
-                        'published_at': published_at,
-                        'channel': channel,
-                        'statistics': statistics,
-                        'comments': comments,
-                        'analysis': analysis,
-                        'has_full_data': convex_data is not None
-                    }
-                    
-                    # Create context message for YouTube
-                    context_message = f"""
-I'm discussing this YouTube video with the user:
-
-**Video ID:** {video_id}
-**Title:** {youtube_context['title']}
-**Description:** {youtube_context['description']}
-**Published:** {published_at}
-**Channel:** {channel_title} ({channel_id})
-
-**Performance Statistics:**
-{json.dumps(statistics, indent=2)}
-
-**Comments:** {len(comments) if comments else 0} comments
-
-**Comments Details:**
-{json.dumps(comments, indent=2) if comments else 'No comments available'}
-
-**Analysis:** {analysis if analysis else 'No analysis available'}
-
-**User's Question:** {request.query}
-
-Please help them understand and work with this YouTube video content. Consider the performance metrics, engagement patterns, and any analysis available.
-"""
-                    
-                    print(f"[chat_with_agent] 🔍 [CONTEXT MESSAGE DEBUG] Context message length: {len(context_message)}")
-                    print(f"[chat_with_agent] 🔍 [CONTEXT MESSAGE DEBUG] Context message preview: {context_message[:500]}...")
-                    
-                    # For now, use the general chat agent with YouTube context
-                    # In the future, we could create a dedicated YouTube agent
-                    result = await chat_agent.process_message(
-                        input_text=context_message,
-                        user_id=request.user_id,
-                        is_first_message=request.is_first_message,
-                        session_id=request.session_id,
-                        user_info=user_context,
-                        use_vector_search=request.use_vector_search
-                    )
-                    
-                    # Add YouTube-specific metadata
-                    if 'metadata' not in result:
-                        result['metadata'] = {}
-                    result['metadata']['platform_context'] = 'youtube'
-                    result['metadata']['content_id'] = video_id
-                    result['metadata']['title'] = youtube_context['title']
-                    result['metadata']['channel'] = channel_title
-                    result['metadata']['channel_id'] = channel_id
-                    result['metadata']['has_full_data'] = convex_data is not None
-                    result['metadata']['comments_count'] = len(comments) if comments else 0
-                    
-                except Exception as e:
-                    print(f"[chat_with_agent] Error in YouTube agent processing: {str(e)}")
-                    import traceback
-                    traceback.print_exc()
-                    result = {
-                        "response": "I encountered an error processing this YouTube content. Please try again.",
                         "status": "error",
                         "session_id": request.session_id,
                         "metadata": {"error": str(e)}
@@ -969,7 +594,8 @@ Source Details: {', '.join(full_insight.get('sourceDetails', []))}
                     is_first_message=request.is_first_message,
                     session_id=request.session_id,
                     user_info=user_context,
-                    use_vector_search=request.use_vector_search if request.use_vector_search is not None else True
+                    use_vector_search=request.use_vector_search if request.use_vector_search is not None else True,
+                    notepad_context=request.notepad_context
                 )
                 
                 print(f"[chat_with_agent] 🔍 [AI INSIGHTS DEBUG] Agent response:")
@@ -991,7 +617,8 @@ Source Details: {', '.join(full_insight.get('sourceDetails', []))}
                     is_first_message=request.is_first_message,
                     session_id=request.session_id,
                     user_info=user_context,
-                    use_vector_search=request.use_vector_search if request.use_vector_search is not None else True
+                    use_vector_search=request.use_vector_search if request.use_vector_search is not None else True,
+                    notepad_context=request.notepad_context
                 )
             
             # Ensure metadata exists and is a dictionary
@@ -1033,7 +660,7 @@ async def parse_and_resolve_mentions(message: str, user_id: str) -> Tuple[List[D
     Parse @ mentions from message and resolve content using existing backend functions.
     
     Args:
-        message: The user message containing @ mentions like @[note:123]@, @[youtube:456]@
+        message: The user message containing @ mentions like @[note:123]@
         user_id: User ID for authorization
     
     Returns:
@@ -1078,7 +705,7 @@ async def resolve_content_by_id(content_id: str, user_id: str) -> Optional[Dict[
     Resolve a single content ID to actual content data using existing backend functions.
     
     Args:
-        content_id: Content ID like 'note:123', 'youtube:456', 'instagram:789'
+        content_id: Content ID like 'note:123'
         user_id: User ID for authorization
     
     Returns:
@@ -1113,50 +740,6 @@ async def resolve_content_by_id(content_id: str, user_id: str) -> Optional[Dict[
                     'createdAt': note.get('_creationTime', 0),
                     'userId': note.get('userId', user_id)
                 }
-        
-        elif content_type == 'instagram':
-            result = await get_instagram_post(user_id, actual_id)
-            if result.get('success') and result.get('post'):
-                post = result['post']
-                post_data = post.get('data', {})
-                return {
-                    'platform': 'instagram',
-                    'contentId': actual_id,
-                    'title': f"Instagram Post - {post_data.get('caption', 'No caption')[:50]}...",
-                    'caption': post_data.get('caption', ''),
-                    'mediaType': post_data.get('media_type', ''),
-                    'permalink': post_data.get('permalink', ''),
-                    'insights': post_data.get('insights', {}),
-                    'comments': post_data.get('comments', []),
-                    'analysis': post.get('analysisMarkdown') or post.get('analysis', ''),
-                    'createdAt': post_data.get('timestamp', 0),
-                    'userId': user_id
-                }
-        
-        elif content_type == 'youtube':
-            result = await get_youtube_video_details(user_id, actual_id)
-            if result.get('success') and result.get('data', {}).get('video'):
-                video = result['data']['video']
-                snippet = video.get('snippet', {})
-                return {
-                    'platform': 'youtube',
-                    'contentId': actual_id,
-                    'title': snippet.get('title', 'Untitled Video'),
-                    'description': snippet.get('description', ''),
-                    'published_at': snippet.get('published_at', ''),
-                    'channel': snippet.get('channel', {}),
-                    'statistics': video.get('statistics', {}),
-                    'comments': video.get('comments', {}).get('comments', []),
-                    'analysis': video.get('analysisMarkdown') or video.get('analysis', ''),
-                    'createdAt': snippet.get('published_at', 0),
-                    'userId': user_id
-                }
-        
-        elif content_type == 'gmail':
-            # Note: get_gmail_thread_by_id might need to be implemented
-            # For now, we'll skip Gmail resolution or use get_gmail_threads with filtering
-            print(f"[resolve_content_by_id] Gmail content resolution not yet implemented for: {actual_id}")
-            return None
         
         elif content_type == 'insight':
             # Insights have format: insight:analysisId:index

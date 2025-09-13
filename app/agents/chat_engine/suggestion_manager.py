@@ -59,7 +59,7 @@ class SuggestionManager:
         prompt = prompt_template.format(conversation_summary=summarized, n=n)
 
         try:
-            agent = create_agent(user_id=user_id, session_id=session_id)
+            agent = create_agent(user_id=user_id, session_id=session_id, notepad_context=None)
             
             response = agent.run(
                 input=prompt,
@@ -131,7 +131,7 @@ class SuggestionManager:
         prompt = prompt_template.format(conversation_summary=summarized, n=n)
                 
         try:
-            agent = create_agent(user_id=user_id, session_id=session_id)
+            agent = create_agent(user_id=user_id, session_id=session_id, notepad_context=None)
             
             response = agent.run(
                 input=prompt,

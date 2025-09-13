@@ -75,7 +75,8 @@ class IntentAnalyzer:
             # Create agent for intent analysis using the factory
             agent = create_agent(
                 user_id=user_id,
-                session_id=f"intent_{hash(query)}"
+                session_id=f"intent_{hash(query)}",
+                notepad_context=None
             )
             
             # Format the prompt
