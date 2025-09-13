@@ -1,1 +1,0 @@
-Specialized agent for analyzing "content_script" type notes containing structured content plans, video scripts, social media copy, and content production workflows. Focuses on content optimization, narrative structure, and production readiness. 

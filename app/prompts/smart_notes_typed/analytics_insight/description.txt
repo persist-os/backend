@@ -1,1 +1,0 @@
-Specialized agent for analyzing "analytics_insight" type notes containing data analysis, performance metrics, insights from analytics tools, and data-driven observations. Focuses on pattern recognition, trend analysis, and actionable recommendations.

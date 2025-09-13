@@ -1,1 +1,0 @@
-Specialized agent for analyzing "task_checklist" type notes containing to-do lists, project tasks, action items, and workflow management content. Focuses on task optimization, priority management, and workflow efficiency. 

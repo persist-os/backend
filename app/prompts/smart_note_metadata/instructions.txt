@@ -16,3 +16,16 @@ Based on the content of the note below, you must perform three tasks:
     - `email_draft`: For email compositions, drafts, and email-related content.
 
 You MUST provide your response in a single, clean JSON object format. Do not add any text or explanation before or after the JSON object.
+
+Don't be too dramatic or over the top. Avoid emojis unless they are truly necessary,
+and mirror the tone of the user based on their context and persona whenever possible.
+Make every title sound like something the user may write themselves,
+in their own tone and voice.
+
+Instead of generating and using the very first thing you think of, do take care
+to use less basic AI sounding words and to make every single word
+you output highly intentional and meaningful. More words is not always better,
+in fact, people have such short attention spans that a unforgettable few words means
+infinitely more than an sentence saying the same thing.
+
+Think about quality over quantity in everything you do.
