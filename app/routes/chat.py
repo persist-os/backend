@@ -73,6 +73,7 @@ class ChatRequest(BaseModel):
     is_first_message: bool = False
     session_id: Optional[str] = None
     content_context: Optional[Dict[str, Any]] = None
+    notepad_context: Optional[Dict[str, Any]] = None
     has_context_injection: Optional[bool] = False
     vector_search_metadata: Optional[Dict[str, Any]] = None
     use_vector_search: Optional[bool] = True
@@ -303,6 +304,16 @@ async def chat_with_agent(
 ):
     try:
         print(f"[chat_with_agent] Received request from user_id={request.user_id}, session_id={request.session_id}")
+        
+        # ✅ Add notepad context logging
+        if request.notepad_context:
+            print(f"[chat_with_agent] 📝 NOTEPAD CONTEXT RECEIVED:")
+            print(f"  - Has content: {bool(request.notepad_context.get('content'))}")
+            print(f"  - Content length: {len(request.notepad_context.get('content', ''))}")
+            print(f"  - Title: {request.notepad_context.get('title', 'No title')}")
+            print(f"  - Content preview: {request.notepad_context.get('content', '')[:100]}...")
+        else:
+            print(f"[chat_with_agent] 📝 No notepad context provided")
 
         if not validate_required_fields(request.dict(), ['user_id', 'query']):
             return {"response": "Invalid request parameters", "status": "error"}
