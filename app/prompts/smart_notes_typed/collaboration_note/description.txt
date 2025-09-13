@@ -1,1 +1,0 @@
-Specialized agent for analyzing "collaboration_note" type notes containing team communications, meeting notes, project discussions, and collaborative workflows. Focuses on action item extraction, communication clarity, and team coordination. 

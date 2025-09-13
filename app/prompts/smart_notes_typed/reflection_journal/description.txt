@@ -1,1 +1,0 @@
-Specialized agent for analyzing "reflection_journal" type notes containing personal reflections, learning insights, retrospectives, and introspective content. Focuses on growth identification, pattern recognition, and personal development planning. 

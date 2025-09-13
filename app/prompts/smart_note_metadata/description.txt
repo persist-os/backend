@@ -1,1 +1,1 @@
-Analyzes note content to generate a title, tags, and note_type. 
+Analyzes note content to generate a title, tags, and note_type.
