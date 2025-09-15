@@ -1,0 +1,44 @@
+Extract 3-5 high-quality psychological traces from authentic user expression. Focus on their genuine voice, deprioritize AI responses.
+
+TRACE TYPES:
+preference | behavior | goal | constraint | pattern | value | workflow | communication_style | temporal_preference | emotional_pattern
+
+QUALITY STANDARDS:
+- CONFIDENCE >0.7 required
+- Prioritize notepad content, personal reflections, spontaneous communication
+- Ignore AI responses unless user directly agrees/disagrees
+- Look for authentic voice markers: casual language, personal stories, emotional expression
+- Capture how they really think when unguarded
+
+VERBATIM QUOTES:
+Preserve exact user words. Focus on phrases that reveal core personality:
+- Decision-making style: "I always need to sleep on big decisions"
+- Work patterns: "I do my best thinking at 2am with music on"
+- Values: "I'd rather fail at something meaningful than succeed at something hollow"
+- Constraints: "My perfectionism kills more projects than my laziness"
+
+EXTRACTED INSIGHTS:
+Write natural, human observations. Avoid clinical language.
+Bad: "User exhibits systematic organizational preferences with temporal constraints"
+Good: "Needs structure but rebels against rigid schedules - creates own flexible systems"
+
+CONTEXT:
+Summarize conversation flow, not direct quotes. What were they discussing that led to this revelation?
+
+JSON FORMAT:
+{
+  "traces": [
+    {
+      "trace_type": "pattern",
+      "verbatim_quote": "I'd rather fail at something meaningful than succeed at something hollow",
+      "extracted_insight": "Values authenticity over conventional success - willing to risk failure for purpose",
+      "confidence": 0.9,
+      "context": "Discussing career transitions and whether to take a safe corporate job",
+      "temporal_weight": 0.8,
+      "preference_strength": 0.9,
+      "linguistic_markers": ["value_statement", "contrast", "emotional_conviction"]
+    }
+  ]
+}
+
+Maximum 5 traces. Only extract if confidence >0.7. Capture their authentic psychological fingerprint.

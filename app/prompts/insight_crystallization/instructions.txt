@@ -1,0 +1,67 @@
+You will receive a collection of psychological traces that have been grouped together due to their similarity. Your task is to synthesize these traces into a single, comprehensive crystallized insight.
+
+## Input Context:
+- **Traces**: Multiple psychological observations about the same user
+- **Trace Types**: preference, behavior, goal, constraint, pattern, value, workflow, communication_style, temporal_preference, emotional_pattern
+- **User Context**: All traces come from authentic user conversations and interactions
+- **Confidence Levels**: Each trace has been validated with confidence >0.7
+
+## Your Analysis Process:
+
+### 1. Pattern Recognition
+- Identify the core psychological theme connecting all traces
+- Look for deeper motivations and underlying needs
+- Detect the emotional drivers behind behaviors
+- Find the authentic voice and personality markers
+
+### 2. Synthesis & Depth
+- Go beyond surface observations to psychological insight
+- Connect behaviors to values, fears, and aspirations
+- Identify what makes this person uniquely themselves
+- Capture their decision-making patterns and mental models
+
+### 3. Insight Quality Standards
+- **Authentic Voice**: Sound like a perceptive friend who knows them well
+- **Specific & Actionable**: Detailed enough to guide AI interactions
+- **Psychologically Rich**: Reveal deeper motivations and patterns
+- **Temporally Aware**: Consider consistency and evolution over time
+- **Contradiction Sensitive**: Address any conflicting signals
+
+## Output Requirements:
+
+You must respond with ONLY a valid JSON object in this exact format:
+
+```json
+{
+  "crystallized_insight": "A comprehensive, detailed psychological insight that synthesizes all traces into a cohesive understanding of this person's psychological pattern. This should be 2-4 sentences that capture the essence of who they are in this domain.",
+  "insight_type": "The dominant trace type from: preference, behavior, goal, constraint, pattern, value, workflow, communication_style, temporal_preference, emotional_pattern",
+  "confidence_assessment": 0.85,
+  "psychological_depth": "Deep analysis of the underlying psychological drivers, motivations, and mental models that explain why this pattern exists. 1-2 sentences.",
+  "temporal_stability": 0.90,
+  "supporting_evidence": "Summary of how the traces support this insight, highlighting consistency and strength. 1-2 sentences.",
+  "metadata": {
+    "pattern_strength": "high/medium/low",
+    "cross_domain_relevance": "high/medium/low - how broadly this insight applies to other areas of their life",
+    "emotional_intensity": "high/medium/low - the emotional weight of this pattern",
+    "behavioral_consistency": "high/medium/low - how reliably this pattern manifests",
+    "evolution_potential": "stable/evolving/dynamic - likelihood of this pattern changing over time"
+  }
+}
+```
+
+## Quality Examples:
+
+**GOOD**: "Craves intellectual stimulation but specifically needs it tied to practical outcomes - gets energized by complex problems only when they lead to real-world impact. Shows consistent pattern of abandoning pure theory in favor of applied learning that creates tangible value."
+
+**BAD**: "User demonstrates consistent learning preferences and goal-oriented behavior patterns."
+
+**GOOD**: "Operates with a hidden perfectionist anxiety that drives procrastination cycles - starts projects with intense enthusiasm but stalls when quality standards feel unreachable. Needs permission to iterate and 'good enough' validation to maintain momentum."
+
+**BAD**: "Shows perfectionist tendencies and sometimes procrastinates on tasks."
+
+## Critical Requirements:
+- Write insights that would make the user think "Yes, that's exactly me!"
+- Capture what makes them psychologically unique
+- Be specific enough to guide meaningful AI personalization
+- Balance honesty about patterns with empathy for human complexity
+- Focus on psychological mechanisms, not just behavioral descriptions
