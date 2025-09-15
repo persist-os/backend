@@ -8,7 +8,7 @@ The service implements a "dam" pattern where conversation messages accumulate un
 
 ## Key Features
 
-- **Token-based triggering**: Accumulates messages until 8000 tokens (configurable)
+- **Token-based triggering**: Accumulates messages until 500 tokens (configurable for testing)
 - **Concurrent conversation support**: Independent dams for multiple conversations
 - **State persistence**: Integrates with Convex for state storage
 - **Error handling**: Robust error recovery and monitoring
@@ -77,7 +77,7 @@ Tracks accumulation state for a conversation:
 - `accumulated_tokens`: Current token count
 - `accumulated_messages`: List of messages
 - `status`: Current dam status (EMPTY, ACCUMULATING, THRESHOLD_REACHED, PROCESSING)
-- `token_limit`: Trigger threshold (default 8000)
+- `token_limit`: Trigger threshold (default 500)
 
 ### DamStatus Enum
 
@@ -111,7 +111,7 @@ Integrates with Convex backend for persistent state storage, following establish
 
 Environment variables:
 
-- `PERSONA_TRACE_TOKEN_LIMIT`: Token threshold for triggering (default: 8000)
+- `PERSONA_TRACE_TOKEN_LIMIT`: Token threshold for triggering (default: 500)
 
 Service configuration (in `__init__`):
 

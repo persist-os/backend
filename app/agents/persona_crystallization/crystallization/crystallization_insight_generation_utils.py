@@ -377,28 +377,6 @@ def calculate_time_span_days(traces: List[PersonaTrace]) -> float:
     return time_span_seconds / 86400  # Convert to days
 
 
-def validate_insight_content_legacy(insight_text: str, min_length: int = 10) -> bool:
-    """
-    Legacy validation for simple insight text (backward compatibility).
-    
-    Args:
-        insight_text: The insight text to validate
-        min_length: Minimum length requirement
-        
-    Returns:
-        True if insight content is valid, False otherwise
-    """
-    if not insight_text or not isinstance(insight_text, str):
-        return False
-    
-    if len(insight_text.strip()) < min_length:
-        return False
-    
-    # Check for placeholder text
-    placeholder_indicators = ["no insight", "insufficient", "unknown", "error"]
-    text_lower = insight_text.lower()
-    
-    return not any(indicator in text_lower for indicator in placeholder_indicators)
 
 
 def validate_insight_content(insight_data: Dict[str, Any], min_length: int = 10) -> bool:

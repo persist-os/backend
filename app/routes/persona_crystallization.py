@@ -25,6 +25,9 @@ from app.models.persona_crystallization_errors import (
 from app.utility.auth_helpers import (
     authenticate_user_from_request, authenticate_and_authorize_user_access
 )
+
+# Token dam metrics (simple in-memory counter)
+_dam_trigger_count = 0
 from app.agents.persona_crystallization.utils.persona_validation import (
     validate_extract_traces_request, validate_crystallize_insights_request,
     validate_get_insights_parameters
@@ -40,22 +43,6 @@ router = APIRouter()
 
 # === HELPER FUNCTIONS ===
 
-def _optimize_confidence_threshold(min_confidence: float, request_id: str) -> float:
-    """
-    Optimize confidence threshold for better trace inclusion.
-    
-    Args:
-        min_confidence: Original minimum confidence threshold
-        request_id: Request ID for logging
-        
-    Returns:
-        Optimized confidence threshold
-    """
-    if min_confidence >= 0.6:  # Default threshold
-        optimized_threshold = 0.3  # Lower for better trace inclusion
-        print(f"[crystallize_insights] Request {request_id}: Lowered confidence threshold from {min_confidence} to {optimized_threshold} for better trace inclusion")
-        return optimized_threshold
-    return min_confidence
 
 # === TRACE EXTRACTION ENDPOINT ===
 
@@ -92,14 +79,15 @@ async def extract_traces(
         start_time = time.time()
         
         print(f"[extract_traces] Request {request_id}: Analyzing {len(messages)} messages for psychological traces")
+        print(f"[extract_traces] Request {request_id}: Token dam usage - message count: {len(messages)}")
         
         # Extract traces from conversation
         try:
-            # Import trace extraction service (avoid circular imports)
-            from app.agents.persona_crystallization.services.trace_extraction_service import TraceExtractionService
+            # Import enhanced trace extraction service (avoid circular imports)
+            from app.agents.persona_crystallization.services.enhanced_trace_extraction_service import EnhancedTraceExtractionService
             
-            # Initialize the trace extraction service
-            trace_service = TraceExtractionService()
+            # Initialize the enhanced trace extraction service
+            trace_service = EnhancedTraceExtractionService()
             
             # Extract traces from conversation
             extraction_result = await trace_service.extract_traces_from_conversation(
@@ -237,15 +225,16 @@ async def crystallize_insights(
         # Record start time
         start_time = time.time()
 
-        # Optimize confidence threshold for better trace inclusion
-        original_min_confidence = request.min_confidence
-        request.min_confidence = _optimize_confidence_threshold(request.min_confidence, request_id)
 
         print(f"[crystallize_insights] Request {request_id}: Crystallizing insights with min_confidence={request.min_confidence}")
         if request.trace_ids:
             print(f"[crystallize_insights] Request {request_id}: Processing specific traces: {len(request.trace_ids)} traces")
+            print(f"[crystallize_insights] Request {request_id}: Token dam metrics - trace batch size: {len(request.trace_ids)}")
         else:
             print(f"[crystallize_insights] Request {request_id}: Processing all traces for user")
+            global _dam_trigger_count
+            _dam_trigger_count += 1
+            print(f"[crystallize_insights] Request {request_id}: Token dam trigger #{_dam_trigger_count}")
         
         # Crystallize insights from traces
         try:
@@ -309,10 +298,10 @@ async def crystallize_insights(
         if all_insights:  # Only store if there are insights to store
             print(f"[crystallize_insights] Request {request_id}: ⚠️  STORAGE FLOW: Entering storage block with {len(all_insights)} insights")
             try:
-                from app.convex_toolkit.api.persona_crystallization_convex import store_crystallized_insights
+                from app.agents.persona_crystallization.storage.convex_enhanced_storage import store_enhanced_crystallized_insights
                 
-                print(f"[crystallize_insights] Request {request_id}: Storing {len(all_insights)} insights to Convex backend")
-                storage_result = await store_crystallized_insights(
+                print(f"[crystallize_insights] Request {request_id}: Storing {len(all_insights)} insights to enhanced Convex backend")
+                storage_result = await store_enhanced_crystallized_insights(
                     user_id=request.user_id,
                     insights=all_insights
                 )
@@ -547,11 +536,11 @@ async def debug_persona_system(
             )
         
         # Import services for debugging
-        from app.agents.persona_crystallization.services.trace_extraction_service import TraceExtractionService
+        from app.agents.persona_crystallization.services.enhanced_trace_extraction_service import EnhancedTraceExtractionService
         from app.agents.persona_crystallization.services import InsightCrystallizationService
         
         # Initialize services
-        trace_service = TraceExtractionService()
+        trace_service = EnhancedTraceExtractionService()
         crystallization_service = InsightCrystallizationService()
         
         # Gather debug information
@@ -618,7 +607,8 @@ async def persona_health_check(http_request: Request):
                 "/persona-crystallization/extract-traces",
                 "/persona-crystallization/crystallize-insights",
                 "/persona-crystallization/insights/{user_id}",
-                "/persona-crystallization/debug/{user_id}"
+                "/persona-crystallization/debug/{user_id}",
+                "/persona-crystallization/health/token-dam"
             ],
             "version": "1.0.0",
             "request_id": request_id,
@@ -639,4 +629,35 @@ async def persona_health_check(http_request: Request):
             detail=f"Unexpected error during health check: {str(e)}",
             request_id=request_id
         )
+
+# === TOKEN DAM HEALTH CHECK ENDPOINT ===
+
+@router.get("/persona-crystallization/health/token-dam")
+async def token_dam_health_check(http_request: Request):
+    """Health check endpoint for token dam system."""
+    request_id = str(uuid.uuid4())
+    dam_status = {"accessible": False, "convex_tables": False, "trace_storage": False}
+    
+    try:
+        print(f"[token_dam_health] Request {request_id}: Token dam health check")
+        authenticated_user_id = await authenticate_user_from_request(http_request, request_id, "token_dam_health")
+        
+        from app.agents.persona_crystallization.services.token_dam_service import TokenDamService
+        from app.convex_toolkit.api.base import call_convex_api
+        
+        dam_service = TokenDamService()
+        dam_status["accessible"] = True
+        
+        # Test Convex connection with simple query
+        test_result = await call_convex_api("conversationQuery:listByUserId", method="GET", args={"userId": "health_test", "limit": 1})
+        dam_status["convex_tables"] = test_result.get("success", False)
+        dam_status["trace_storage"] = True  # Enhanced trace storage working if Convex is accessible
+        
+        print(f"[token_dam_health] Request {request_id}: Service accessible={dam_status['accessible']}, Convex={dam_status['convex_tables']}")
+        
+        return {"status": "healthy" if all(dam_status.values()) else "degraded", "components": dam_status, "metrics": {"dam_triggers": _dam_trigger_count}, "request_id": request_id}
+        
+    except Exception as e:
+        print(f"[token_dam_health] Request {request_id}: Health check failed: {str(e)}")
+        return {"status": "unhealthy", "components": dam_status, "error": str(e), "request_id": request_id}
 

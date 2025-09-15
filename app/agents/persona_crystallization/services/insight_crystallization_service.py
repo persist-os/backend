@@ -43,7 +43,7 @@ from app.agents.persona_crystallization.crystallization.crystallization_context_
     handle_partial_failure, log_context_summary
 )
 from app.agents.persona_crystallization.crystallization.crystallization_insight_generation_utils import (
-    generate_insight_text, create_insight_structure, validate_insight_content, validate_insight_content_legacy
+    generate_insight_text, create_insight_structure, validate_insight_content
 )
 from app.agents.persona_crystallization.crystallization.crystallization_validation_utils import (
     validate_crystallization_request, validate_trace_list,
@@ -559,11 +559,8 @@ class InsightCrystallizationService:
             
             # Validate LLM-generated insight content
             if not validate_insight_content(insight_data):
-                self.logger.warning("LLM-generated insight failed enhanced validation")
-                # Try legacy validation as fallback
-                if not validate_insight_content_legacy(insight.crystallized_insight):
-                    self.logger.warning("Insight also failed legacy validation")
-                    return None
+                self.logger.warning("LLM-generated insight failed validation")
+                return None
             
             # Validate insight
             is_valid, errors = validate_insight_for_crystallization(insight)

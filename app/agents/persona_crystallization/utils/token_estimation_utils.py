@@ -15,7 +15,7 @@ from dataclasses import dataclass
 logger = logging.getLogger(__name__)
 
 # Environment variable for token limit
-PERSONA_TRACE_TOKEN_LIMIT = int(os.getenv('PERSONA_TRACE_TOKEN_LIMIT', 8000))
+PERSONA_TRACE_TOKEN_LIMIT = int(os.getenv('PERSONA_TRACE_TOKEN_LIMIT', 500))
 
 # Try to import tiktoken for exact tokenization
 try:
