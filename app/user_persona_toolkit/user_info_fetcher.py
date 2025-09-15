@@ -1,8 +1,9 @@
 import json
-from typing import Optional, Dict, Any, List, Union
+from typing import Optional, Dict, Any, Union
 from app.convex_toolkit import ConvexToolkit
 import logging
 from app.convex_toolkit.api.persona_convex import get_persona_convex
+from app.agents.persona_crystallization.services.persona_injection_service import get_crystallized_persona_for_user, format_crystallized_insights_for_llm
 
 logger = logging.getLogger(__name__)
 convex_toolkit = ConvexToolkit()
@@ -31,17 +32,46 @@ async def get_user_info_and_persona(user_id: str) -> Optional[Dict[str, Any]]:
         logger.error(f"Error fetching user: {e}")
         user_info = None
         
+    # NEW: Try to get crystallized insights first, fallback to traditional persona
+    persona_info = None
     try:
-        persona_info = await get_persona_convex(user_id)
-        logger.debug(f"Persona API response: {persona_info!r}")
-        if persona_info:
-            logger.info(f"Successfully fetched persona info with structure: {type(persona_info)}")
-            logger.debug(f"Fetched persona details: {persona_info!r}")
+        logger.info(f"Attempting to fetch crystallized persona for user {user_id}")
+        crystallized_persona = await get_crystallized_persona_for_user(user_id)
+        
+        if crystallized_persona and len(crystallized_persona.insights) > 0:
+            logger.info(f"Successfully fetched {len(crystallized_persona.insights)} crystallized insights")
+            # Convert crystallized insights to format expected by existing code
+            persona_info = {
+                "userId": user_id,
+                "name": "Crystallized Persona",
+                "currentPersona": {
+                    "description": format_crystallized_insights_for_llm(crystallized_persona.insights)
+                },
+                "futureVision": {
+                    "description": f"Dynamic persona evolving from {len(crystallized_persona.insights)} insights with {crystallized_persona.total_confidence:.2f} confidence"
+                },
+                "crystallized": True,
+                "insights_count": len(crystallized_persona.insights),
+                "last_updated": crystallized_persona.last_updated
+            }
+            logger.info(f"Using crystallized persona with {len(crystallized_persona.insights)} insights")
         else:
-            logger.warning(f"Failed to fetch persona, got None.")
+            logger.info("No crystallized insights found, falling back to traditional persona")
+            raise Exception("No crystallized insights available")
+            
     except Exception as e:
-        logger.error(f"Error fetching persona: {e}")
-        persona_info = None
+        logger.info(f"Crystallized persona fetch failed, using traditional persona: {e}")
+        try:
+            persona_info = await get_persona_convex(user_id)
+            logger.debug(f"Traditional persona API response: {persona_info!r}")
+            if persona_info:
+                logger.info(f"Successfully fetched traditional persona info with structure: {type(persona_info)}")
+                logger.debug(f"Fetched traditional persona details: {persona_info!r}")
+            else:
+                logger.warning(f"Failed to fetch traditional persona, got None.")
+        except Exception as fallback_error:
+            logger.error(f"Error fetching traditional persona: {fallback_error}")
+            persona_info = None
         
     if user_info or persona_info:
         result = {"user": user_info, "persona": persona_info}
