@@ -30,10 +30,22 @@ RESEND_API_KEY = os.getenv("RESEND_API_KEY")
 # Groq configuration
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
+# Convex configuration - authentication handled by toolkit
+
 # Global backend URL
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 # Global frontend URL
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
+
+# API endpoint configuration
+API_VERSION = os.environ.get("API_VERSION", "v1")
+API_PREFIX = f"/api/{API_VERSION}"
+
+# Service endpoint configurations
+PERSONA_CRYSTALLIZATION_ENDPOINT = f"{API_PREFIX}/persona-crystallization"
+SMART_NOTES_ENDPOINT = f"{API_PREFIX}/smart-notes"
+CHAT_ENDPOINT = f"{API_PREFIX}/chat"
+SUBSCRIPTION_ENDPOINT = f"{API_PREFIX}/subscription"
 
 # Instagram Configuration
 INSTAGRAM_CLIENT_ID = os.getenv("INSTAGRAM_CLIENT_ID")
@@ -118,7 +130,13 @@ def set_up():
         IS_CLOUD_RUN,
         STRIPE_API_KEY,
         RESEND_API_KEY,
-        GROQ_API_KEY
+        GROQ_API_KEY,
+        API_VERSION,
+        API_PREFIX,
+        PERSONA_CRYSTALLIZATION_ENDPOINT,
+        SMART_NOTES_ENDPOINT,
+        CHAT_ENDPOINT,
+        SUBSCRIPTION_ENDPOINT
     )
 
 (
@@ -150,7 +168,13 @@ def set_up():
     IS_CLOUD_RUN,
     STRIPE_API_KEY,
     RESEND_API_KEY,
-    GROQ_API_KEY
+    GROQ_API_KEY,
+    API_VERSION,
+    API_PREFIX,
+    PERSONA_CRYSTALLIZATION_ENDPOINT,
+    SMART_NOTES_ENDPOINT,
+    CHAT_ENDPOINT,
+    SUBSCRIPTION_ENDPOINT
 ) = set_up()
 
 # Log environment configuration when imported

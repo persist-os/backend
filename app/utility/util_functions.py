@@ -1,5 +1,6 @@
 import os
 import json
+import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 from pathlib import Path
@@ -133,6 +134,48 @@ def parse_datetime(date_str: str, format_str: str = "%Y-%m-%d %H:%M:%S") -> Opti
     except ValueError as e:
         print(f"Error parsing datetime {date_str}: {e}")
         return None
+
+
+def standardize_timestamp(timestamp: Union[int, float, str, Any]) -> float:
+    """
+    Standardize timestamp to Unix timestamp in seconds for consistent storage.
+    
+    This is the single source of truth for timestamp normalization across the service.
+    All timestamps in PersonaTrace objects and metadata use seconds format.
+    
+    Handles:
+    - Unix timestamps in seconds (typical range)
+    - Unix timestamps in milliseconds (> 1700000000000)
+    - ISO string timestamps
+    - Invalid timestamps (fallback to current time)
+    
+    Args:
+        timestamp: Raw timestamp in various formats
+        
+    Returns:
+        float: Unix timestamp in seconds (normalized format)
+    """
+    try:
+        if isinstance(timestamp, (int, float)):
+            # Check if timestamp is in milliseconds (> year 2024 in seconds would be > 1,700,000,000)
+            if timestamp > 1700000000000:
+                # Timestamp is in milliseconds, convert to seconds
+                return float(timestamp / 1000)
+            else:
+                # Assume timestamp is already in seconds
+                return float(timestamp)
+        elif isinstance(timestamp, str):
+            # Handle ISO string timestamps
+            dt_obj = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+            return dt_obj.timestamp()
+        else:
+            # Fallback for unexpected types
+            print(f"[TimestampUtils] Warning: Unexpected timestamp type {type(timestamp)}: {timestamp}")
+            return time.time()
+            
+    except (ValueError, OSError, TypeError) as e:
+        print(f"[TimestampUtils] Warning: Invalid timestamp {timestamp}: {e}")
+        return time.time()
 
 def transform_creator_data(response: Union[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Transform Convex API response into user info format."""
