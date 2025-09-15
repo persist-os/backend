@@ -134,46 +134,6 @@ def parse_llm_response(response_content: str) -> LLMExtractionResult:
         )
 
 
-def build_extraction_prompt(
-    batch: List[Dict[str, Any]], 
-    full_messages: List[Dict[str, Any]],
-    standardize_timestamp_func
-) -> str:
-    """
-    Build the input data for psychological trace extraction.
-    
-    Args:
-        batch: Messages to analyze in this batch
-        full_messages: Full conversation for context
-        standardize_timestamp_func: Function to standardize timestamps
-        
-    Returns:
-        str: Formatted messages data for analysis
-    """
-    # Format messages for analysis
-    messages_text = ""
-    for i, message in enumerate(batch):
-        # Get timestamp and standardize it immediately
-        raw_timestamp = message.get('timestamp', time.time())
-        timestamp_seconds = standardize_timestamp_func(raw_timestamp)
-        content = message.get('content', '')
-        
-        # Format standardized timestamp for display
-        formatted_timestamp = datetime.fromtimestamp(timestamp_seconds).isoformat()
-        
-        # Get context around this message
-        context = get_message_context(message, full_messages)
-        
-        messages_text += f"""
---- Message {i+1} ---
-Timestamp: {formatted_timestamp}
-Content: {content}
-Context: {context}
-"""
-    
-    # Return just the formatted messages data
-    return f"""CONVERSATION MESSAGES TO ANALYZE:
-{messages_text}"""
 
 
 def get_message_context(
@@ -244,3 +204,5 @@ def validate_llm_response_size(response_content: str, max_size_kb: float) -> str
         return response_content[:max_chars]
     
     return response_content
+
+

@@ -26,6 +26,12 @@ from app.agents.persona_crystallization.traces.trace_validation_utils import (
     validate_conversation_structure
 )
 
+from app.agents.persona_crystallization.traces.trace_processing_utils import (
+    parse_llm_response,
+    get_message_context,
+    validate_llm_response_size
+)
+
 from app.agents.persona_crystallization.traces.conversation_utils import (
     filter_user_messages,
     is_command_message,
@@ -64,7 +70,6 @@ __all__ = [
     'validate_trace_id_format',
     'validate_conversation_structure',
     'parse_llm_response',
-    'build_extraction_prompt',
     'get_message_context',
     'validate_llm_response_size',
     'filter_user_messages',
