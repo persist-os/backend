@@ -1,0 +1,404 @@
+"""
+Trace Extraction Service for Persona Crystallization System.
+
+This service handles the extraction of psychological traces from conversation data
+using LLM analysis to identify patterns, preferences, behaviors, and persona insights.
+Refactored to follow established codebase patterns and modular design principles.
+"""
+
+import uuid
+import time
+import asyncio
+import logging
+from typing import List, Dict, Any, Optional
+
+from app.models.persona_crystallization import (
+    PersonaTrace, TraceMetadata, TraceType
+)
+from app.agents.chat_engine.agent_factory import create_agent
+from app.agents.persona_crystallization.traces.psychological_analysis import (
+    calculate_confidence_score, detect_linguistic_markers,
+    calculate_temporal_weight, calculate_preference_strength
+)
+from app.utility import (
+    standardize_timestamp, validate_trace_data, validate_trace_for_convex,
+    parse_llm_response, build_extraction_prompt, validate_llm_response_size,
+    filter_user_messages, validate_and_truncate_conversation,
+    ResourceMonitor
+)
+
+
+class TraceExtractionService:
+    """
+    Service for extracting psychological traces from conversation data.
+    
+    Follows established service patterns with clean initialization,
+    modular processing, and comprehensive error handling.
+    """
+    
+    def __init__(self):
+        """Initialize trace extraction service with dependencies and configuration."""
+        self.logger = logging.getLogger(f"{__name__}.TraceExtractionService")
+        
+        # Processing configuration
+        self.min_message_length = 10
+        self.batch_size = 5
+        self.max_llm_response_size_kb = 100
+        
+        # Resource limits
+        self.max_conversation_messages = 1000
+        self.max_conversation_size_mb = 10
+        self.max_message_size_kb = 50
+        self.max_batch_processing_time = 60
+        self.max_total_processing_time = 300
+        self.memory_limit_mb = 350
+        
+        self.logger.info(f"TraceExtractionService initialized with batch_size={self.batch_size}, "
+                        f"memory_limit={self.memory_limit_mb}MB")
+    
+    async def extract_traces_from_conversation(
+        self, 
+        conversation_data: Dict[str, Any], 
+        user_id: str,
+        session_id: Optional[str] = None,
+        store_to_convex: bool = True
+    ) -> Dict[str, Any]:
+        """
+        Extract psychological traces from conversation data using LLM analysis.
+        
+        Args:
+            conversation_data: Dictionary containing conversation messages and metadata
+            user_id: User identifier for authorization and trace ownership
+            session_id: Optional session identifier for agent context
+            store_to_convex: Whether to automatically store traces to Convex after extraction
+            
+        Returns:
+            Dictionary containing extracted traces and processing results
+        """
+        result = {
+            "success": False,
+            "traces": [],
+            "traces_count": 0,
+            "conversation_id": None,
+            "storage_result": None,
+            "errors": []
+        }
+        
+        try:
+            # Initialize resource monitoring
+            resource_monitor = ResourceMonitor(
+                memory_limit_mb=self.memory_limit_mb,
+                max_processing_time=self.max_total_processing_time,
+                max_batch_time=self.max_batch_processing_time
+            )
+            
+            self.logger.info(f"Starting trace extraction for user {user_id}")
+            
+            # Validate and prepare conversation data
+            validation_result = validate_and_truncate_conversation(
+                conversation_data,
+                self.max_conversation_messages,
+                self.max_conversation_size_mb,
+                self.max_message_size_kb
+            )
+            
+            if not validation_result["valid"]:
+                result["errors"].extend(validation_result["warnings"])
+                return result
+            
+            conversation_data = validation_result["conversation_data"]
+            if validation_result["warnings"]:
+                result["errors"].extend([f"Warning: {w}" for w in validation_result["warnings"]])
+            
+            # Check initial resource limits
+            memory_error = resource_monitor.check_memory_limit("initial validation")
+            if memory_error:
+                result["errors"].append(memory_error)
+                return result
+            
+            # Extract and filter user messages
+            messages = conversation_data.get('messages', [])
+            user_messages = filter_user_messages(messages, self.min_message_length)
+            
+            if not user_messages:
+                result["errors"].append("No user messages found for analysis")
+                return result
+            
+            # Generate conversation ID
+            conversation_id = conversation_data.get('conversation_id', 
+                                                  f"conv_{int(standardize_timestamp(time.time()))}")
+            result["conversation_id"] = conversation_id
+            
+            self.logger.info(f"Processing {len(user_messages)} user messages in {conversation_id}")
+            
+            # Process messages in batches
+            all_traces = await self._process_messages_in_batches(
+                user_messages=user_messages,
+                full_messages=messages,
+                conversation_id=conversation_id,
+                user_id=user_id,
+                session_id=session_id,
+                resource_monitor=resource_monitor
+            )
+            
+            # Update result with extracted traces
+            result["traces"] = all_traces
+            result["traces_count"] = len(all_traces)
+            
+            # Store to Convex if requested
+            if store_to_convex and all_traces:
+                storage_result = await self._store_traces_to_convex(
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    traces=all_traces
+                )
+                result["storage_result"] = storage_result
+                
+                if not storage_result.get("success", False):
+                    result["errors"].append(f"Storage failed: {storage_result.get('error', 'Unknown error')}")
+            
+            # Add performance metrics
+            result["performance_metrics"] = resource_monitor.get_performance_metrics()
+            result["success"] = len(all_traces) > 0 or len(result["errors"]) == 0
+            
+            self.logger.info(f"Extraction completed: {len(all_traces)} traces extracted")
+            return result
+            
+        except Exception as e:
+            error_msg = f"Critical error in trace extraction: {str(e)}"
+            self.logger.error(error_msg, exc_info=True)
+            result["errors"].append(error_msg)
+            return result
+    
+    async def _process_messages_in_batches(
+        self,
+        user_messages: List[Dict[str, Any]],
+        full_messages: List[Dict[str, Any]],
+        conversation_id: str,
+        user_id: str,
+        session_id: Optional[str],
+        resource_monitor: ResourceMonitor
+    ) -> List[PersonaTrace]:
+        """Process user messages in batches for efficiency and resource management."""
+        all_traces = []
+        batch_count = (len(user_messages) + self.batch_size - 1) // self.batch_size
+        
+        for i in range(0, len(user_messages), self.batch_size):
+            try:
+                # Check resource limits before processing batch
+                memory_error = resource_monitor.check_memory_limit(f"batch {i//self.batch_size + 1}")
+                if memory_error:
+                    self.logger.warning(memory_error)
+                    break
+                
+                time_error = resource_monitor.check_time_limit(f"batch {i//self.batch_size + 1}")
+                if time_error:
+                    self.logger.warning(time_error)
+                    break
+                
+                batch_start_time = time.time()
+                batch_number = i // self.batch_size + 1
+                batch = user_messages[i:i + self.batch_size]
+                
+                self.logger.debug(f"Processing batch {batch_number}/{batch_count} ({len(batch)} messages)")
+                
+                # Extract traces from batch with timeout
+                batch_traces = await asyncio.wait_for(
+                    self._extract_traces_from_batch(
+                        batch=batch,
+                        conversation_id=conversation_id,
+                        user_id=user_id,
+                        session_id=session_id,
+                        full_messages=full_messages
+                    ),
+                    timeout=self.max_batch_processing_time
+                )
+                
+                all_traces.extend(batch_traces)
+                
+                # Log batch performance and manage resources
+                resource_monitor.log_batch_performance(batch_number, len(batch), batch_start_time)
+                resource_monitor.force_garbage_collection_if_needed()
+                
+                # Adaptive delay between batches
+                if i + self.batch_size < len(user_messages):
+                    batch_elapsed = time.time() - batch_start_time
+                    delay = resource_monitor.calculate_adaptive_delay(batch_elapsed)
+                    await asyncio.sleep(delay)
+                    
+            except asyncio.TimeoutError:
+                self.logger.warning(f"Batch {i//self.batch_size + 1} processing timeout")
+                continue
+            except Exception as e:
+                self.logger.error(f"Error processing batch {i//self.batch_size + 1}: {str(e)}")
+                continue
+        
+        return all_traces
+    
+    async def _extract_traces_from_batch(
+        self,
+        batch: List[Dict[str, Any]],
+        conversation_id: str,
+        user_id: str,
+        session_id: Optional[str],
+        full_messages: List[Dict[str, Any]]
+    ) -> List[PersonaTrace]:
+        """Extract traces from a batch of messages using LLM analysis."""
+        try:
+            # Create agent for trace extraction
+            agent = create_agent(
+                user_id=user_id,
+                session_id=session_id or f"trace_extraction_{hash(str(batch))}",
+                notepad_context=None,
+                agent_type="trace_extraction"
+            )
+            
+            # Build extraction prompt
+            prompt = build_extraction_prompt(batch, full_messages, standardize_timestamp)
+            
+            # Generate LLM response
+            response = agent.run(input=prompt, stream=False, add_to_memory=False)
+            response_content = response.get_content_as_string() if response else ""
+            
+            # Validate and potentially truncate response
+            validated_response = validate_llm_response_size(response_content, self.max_llm_response_size_kb)
+            
+            # Parse LLM response
+            llm_result = parse_llm_response(validated_response)
+            
+            # Create PersonaTrace objects
+            traces = self._create_trace_objects(
+                llm_result=llm_result,
+                batch=batch,
+                conversation_id=conversation_id,
+                user_id=user_id
+            )
+            
+            self.logger.debug(f"Created {len(traces)} traces from batch")
+            return traces
+            
+        except Exception as e:
+            self.logger.error(f"Error processing batch: {str(e)}")
+            return []
+    
+    def _create_trace_objects(
+        self,
+        llm_result,
+        batch: List[Dict[str, Any]],
+        conversation_id: str,
+        user_id: str
+    ) -> List[PersonaTrace]:
+        """Convert parsed LLM data into PersonaTrace objects."""
+        traces = []
+        
+        for i, trace_data in enumerate(llm_result.parsed_traces):
+            try:
+                # Validate trace data
+                validation_errors = validate_trace_data(trace_data)
+                if validation_errors:
+                    self.logger.warning(f"Validation errors for trace {i}: {validation_errors}")
+                    continue
+                
+                # Generate unique trace ID
+                trace_id = self._generate_trace_id(user_id, conversation_id)
+                
+                # Find source message timestamp
+                message_timestamp = standardize_timestamp(time.time())
+                for message in batch:
+                    if trace_data['verbatim_quote'] in message.get('content', ''):
+                        raw_timestamp = message.get('timestamp', time.time())
+                        message_timestamp = standardize_timestamp(raw_timestamp)
+                        break
+                
+                # Enhance scores using utility functions
+                enhanced_confidence = calculate_confidence_score(
+                    verbatim_quote=trace_data['verbatim_quote'],
+                    base_confidence=trace_data['confidence'],
+                    linguistic_markers=trace_data.get('linguistic_markers', [])
+                )
+                
+                enhanced_temporal_weight = calculate_temporal_weight(
+                    trace_type=trace_data['trace_type'],
+                    base_weight=trace_data['temporal_weight'],
+                    context=trace_data['context']
+                )
+                
+                enhanced_preference_strength = calculate_preference_strength(
+                    verbatim_quote=trace_data['verbatim_quote'],
+                    base_strength=trace_data['preference_strength']
+                )
+                
+                # Create metadata
+                metadata = TraceMetadata(
+                    conversation_id=conversation_id,
+                    message_timestamp=message_timestamp,
+                    extraction_timestamp=standardize_timestamp(time.time()),
+                    linguistic_markers=detect_linguistic_markers(trace_data['verbatim_quote']),
+                    context_length=len(trace_data['context']),
+                    user_id=user_id
+                )
+                
+                # Create PersonaTrace object
+                trace = PersonaTrace(
+                    trace_id=trace_id,
+                    trace_type=TraceType(trace_data['trace_type']),
+                    verbatim_quote=trace_data['verbatim_quote'],
+                    extracted_insight=trace_data['extracted_insight'],
+                    confidence=enhanced_confidence,
+                    context=trace_data['context'],
+                    temporal_weight=enhanced_temporal_weight,
+                    preference_strength=enhanced_preference_strength,
+                    metadata=metadata
+                )
+                
+                traces.append(trace)
+                self.logger.debug(f"Created trace {trace_id} of type {trace_data['trace_type']}")
+                
+            except Exception as e:
+                self.logger.error(f"Error creating trace {i}: {str(e)}")
+                continue
+        
+        return traces
+    
+    def _generate_trace_id(self, user_id: str, conversation_id: str) -> str:
+        """Generate a standardized, unique trace ID."""
+        timestamp_sec = int(standardize_timestamp(time.time()))
+        user_hash_int = abs(hash(user_id)) % (16**8)
+        user_hash = f"{user_hash_int:08x}"
+        unique_id = uuid.uuid4().hex[:8]
+        
+        return f"trace_{timestamp_sec}_{user_hash}_{unique_id}"
+    
+    async def _store_traces_to_convex(
+        self,
+        user_id: str,
+        conversation_id: str,
+        traces: List[PersonaTrace]
+    ) -> Dict[str, Any]:
+        """Store extracted traces to Convex with validation."""
+        try:
+            # Validate traces before storage
+            validated_traces = []
+            for trace in traces:
+                if validate_trace_for_convex(trace):
+                    validated_traces.append(trace)
+                else:
+                    self.logger.warning(f"Skipping invalid trace {trace.trace_id}")
+            
+            if not validated_traces:
+                return {"success": False, "error": "No valid traces to store after validation"}
+            
+            # Note: Storage handled by internal Convex mutations, not HTTP calls
+            self.logger.info(f"Extracted {len(validated_traces)} traces successfully - storage handled by internal mutations")
+            
+            return {
+                "success": True,
+                "tracesStored": len(validated_traces),
+                "message": "Traces extracted successfully - storage handled by internal mutations",
+                "errors": []
+            }
+            
+        except Exception as e:
+            error_msg = f"Error storing traces to Convex: {str(e)}"
+            self.logger.error(error_msg, exc_info=True)
+            return {"success": False, "error": error_msg}
