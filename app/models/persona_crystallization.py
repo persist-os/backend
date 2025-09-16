@@ -3,6 +3,9 @@ Pydantic models for Persona Crystallization System (APCS).
 
 This module defines data models for psychological trace extraction and insight crystallization
 that transforms static persona generation into a living psychological fingerprint system.
+
+TODO: Make sure these models align with all the validators, cross referencing every field name and variable. Make sure each LLM gets the appropriate model and instructions to adhere to it.
+TODO: Verify each model aligns with the frontend crystallization-schema.ts
 """
 
 from typing import List, Optional, Dict, Any, Literal

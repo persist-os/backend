@@ -4,6 +4,8 @@ Response Builder Service for Persona Crystallization System.
 This service handles response construction and validation logic that was previously 
 duplicated across route handlers, including metadata creation, storage operations,
 and response validation.
+
+The metadata creation is flexible and aligns with the schemas generated/given to the LLMs.
 """
 
 import logging
@@ -24,6 +26,9 @@ from app.agents.persona_crystallization.utils.persona_response_helpers import (
 from app.agents.persona_crystallization.utils.response_validation import (
     validate_extract_traces_response, validate_crystallize_insights_response,
     validate_get_insights_response
+)
+from app.convex_toolkit.api.persona_crystallization_convex import (
+    store_crystallized_insights
 )
 
 logger = logging.getLogger(__name__)
@@ -222,13 +227,12 @@ class PersonaCrystallizationResponseBuilder:
             return True, None, {"message": "No insights to store"}
         
         try:
-            from app.agents.persona_crystallization.storage.convex_enhanced_storage import store_enhanced_crystallized_insights
-            
-            # Store insights to Convex
-            storage_result = await store_enhanced_crystallized_insights(
+            # Store insights to Convex using the correct function from the convex toolkit
+            storage_result = await store_crystallized_insights(
                 user_id=user_id,
                 insights=insights
             )
+
             
             if storage_result.get("success", False):
                 return True, None, storage_result

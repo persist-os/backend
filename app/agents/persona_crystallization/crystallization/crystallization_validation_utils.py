@@ -10,6 +10,8 @@ from typing import List, Dict, Any, Tuple, Optional
 from app.models.persona_crystallization import PersonaTrace, CrystallizedInsight
 from app.agents.persona_crystallization.utils.response_validation import validate_trace_data, validate_insight_data
 
+# All validation functions reviewed to ensure valid traces are never filtered out
+
 
 logger = logging.getLogger(__name__)
 

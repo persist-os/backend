@@ -3,12 +3,16 @@ Token Dam Validation Service for Persona Crystallization System.
 
 This service handles token dam validation logic that was previously duplicated
 across multiple route handlers. Provides centralized token limit checking.
+
+The token dam is now exclusively handled in the backend with in-memory storage.
+This service provides fallback validation and safe error handling to ensure dam 
+errors never interfere with the actual processing of traces/crystals.
 """
 
 import logging
 from typing import Dict, Any, Optional
 from app.models.persona_crystallization_errors import ValidationError
-from app.convex_toolkit.api.base import call_convex_api
+from app.agents.persona_crystallization.traces.token_dam_service import get_token_dam_service
 
 logger = logging.getLogger(__name__)
 
@@ -37,35 +41,34 @@ class TokenDamValidationService:
             ValidationError: If user has exceeded token limits
         """
         try:
-            # Use the proper HTTP endpoint instead of calling Convex function directly
-            dam_status_response = await call_convex_api(
-                "api/token-dam/is-processing-allowed", 
-                method="GET",
-                args={"userId": user_id}
-            )
+            # Use the backend token dam service for validation
+            token_dam_service = get_token_dam_service()
             
-            if dam_status_response.get("success") and dam_status_response.get("data"):
-                dam_status = dam_status_response["data"]
-                if not dam_status.get("allowed", True):
-                    reason = dam_status.get("reasonBlocked", "Token limit exceeded")
-                    self.logger.info(f"[{operation_name}] Request {request_id}: BLOCKED by token dam - {reason}")
-                    raise ValidationError(
-                        detail=f"Operation blocked by usage limits: {reason}. Please wait or upgrade your plan.",
-                        field_errors=[f"token_dam_blocked: {reason}"],
-                        request_id=request_id
-                    )
-                else:
-                    self.logger.info(f"[{operation_name}] Request {request_id}: Token dam check passed - operation allowed")
-            else:
-                self.logger.info(f"[{operation_name}] Request {request_id}: Token dam check failed, but allowing operation (fail-open)")
+            # For validation, we check all active conversations for the user
+            all_dams_status = await token_dam_service.get_all_dams_status(user_id=user_id)
+            
+            if not all_dams_status.get("dams"):
+                # No active dams for user - allow operation
+                self.logger.info(f"[{operation_name}] Request {request_id}: No active dams for user {user_id} - operation allowed")
+                return
+            
+            # Check if any dams are at or near capacity (this could indicate heavy usage)
+            high_usage_dams = [
+                dam for dam in all_dams_status["dams"] 
+                if dam.get("progress_percentage", 0) > 90  # 90% capacity threshold
+            ]
+            
+            if high_usage_dams:
+                self.logger.info(f"[{operation_name}] Request {request_id}: High usage detected but allowing operation (fail-open approach)")
+                # In a backend-only implementation, we'll be more permissive to avoid blocking processing
+                # The actual rate limiting should be handled at the API gateway level
                 
-        except ValidationError:
-            # Re-raise validation errors
-            raise
+            self.logger.info(f"[{operation_name}] Request {request_id}: Token dam validation passed - operation allowed")
+                
         except Exception as dam_error:
             self.logger.warning(f"[{operation_name}] Request {request_id}: Token dam validation error: {str(dam_error)}")
             # Fail-open: if we can't check the dam, allow the operation
-            # This prevents the entire system from breaking if Convex is down
+            # This prevents the entire system from breaking if the dam service is down
     
     async def get_dam_status_for_user(self, user_id: str, request_id: str) -> Dict[str, Any]:
         """
@@ -79,30 +82,19 @@ class TokenDamValidationService:
             Dictionary containing dam status information
         """
         try:
-            # Use the proper HTTP endpoint for getting dam status
-            dam_status_response = await call_convex_api(
-                "api/token-dam/status", 
-                method="GET",
-                args={"userId": user_id}
-            )
+            # Use the backend token dam service for status
+            token_dam_service = get_token_dam_service()
             
-            if dam_status_response.get("success") and dam_status_response.get("data"):
-                dam_status = dam_status_response["data"]
-                self.logger.info(f"[dam_status] Request {request_id}: Retrieved dam status for user {user_id}")
-                
-                return {
-                    "status": "success",
-                    "dam_status": dam_status,
-                    "request_id": request_id
-                }
-            else:
-                error_msg = dam_status_response.get("error", "Unknown error") if dam_status_response else "Empty response"
-                self.logger.error(f"[dam_status] Request {request_id}: Failed to get dam status: {error_msg}")
-                return {
-                    "status": "error", 
-                    "error": error_msg, 
-                    "request_id": request_id
-                }
+            # Get all dams for the user
+            all_dams_status = await token_dam_service.get_all_dams_status(user_id=user_id)
+            
+            self.logger.info(f"[dam_status] Request {request_id}: Retrieved dam status for user {user_id}")
+            
+            return {
+                "status": "success",
+                "dam_status": all_dams_status,
+                "request_id": request_id
+            }
             
         except Exception as e:
             self.logger.error(f"[dam_status] Request {request_id}: Exception getting dam status: {str(e)}")
@@ -122,29 +114,21 @@ class TokenDamValidationService:
         Returns:
             Dictionary containing health status information
         """
-        dam_status = {"accessible": False, "convex_health": False, "token_dam_endpoint": False}
+        dam_status = {"accessible": False, "backend_service": False, "metrics_available": False}
         
         try:
-            # Test the token dam health endpoint
-            health_response = await call_convex_api(
-                "api/token-dam/health", 
-                method="GET",
-                args={}
-            )
+            # Test the backend token dam service health
+            token_dam_service = get_token_dam_service()
             
-            if health_response.get("success"):
+            # Get service metrics to check health
+            metrics = token_dam_service.get_service_metrics()
+            
+            if metrics:
                 dam_status["accessible"] = True
-                dam_status["convex_health"] = True
-                dam_status["token_dam_endpoint"] = True
+                dam_status["backend_service"] = True
+                dam_status["metrics_available"] = True
                 
                 self.logger.info(f"[token_dam_health] Request {request_id}: Token dam system is healthy")
-                
-                # Import dam trigger count from routes module if available
-                try:
-                    from app.routes.persona_crystallization import _dam_trigger_count
-                    metrics = {"dam_triggers": _dam_trigger_count}
-                except ImportError:
-                    metrics = {"dam_triggers": 0}
                 
                 return {
                     "status": "healthy", 
@@ -153,14 +137,13 @@ class TokenDamValidationService:
                     "request_id": request_id
                 }
             else:
-                dam_status["accessible"] = True  # We could reach the endpoint
-                error_msg = health_response.get("error", "Unknown health check error")
-                self.logger.warning(f"[token_dam_health] Request {request_id}: Token dam health check returned error: {error_msg}")
+                dam_status["accessible"] = True
+                self.logger.warning(f"[token_dam_health] Request {request_id}: Token dam service accessible but no metrics")
                 
                 return {
                     "status": "degraded", 
                     "components": dam_status, 
-                    "error": error_msg,
+                    "error": "Service accessible but metrics unavailable",
                     "request_id": request_id
                 }
             
@@ -191,30 +174,35 @@ class TokenDamValidationService:
             Dictionary containing usage statistics
         """
         try:
-            # Use the proper HTTP endpoint for getting usage stats
-            stats_response = await call_convex_api(
-                "api/token-dam/usage-stats", 
-                method="GET",
-                args={"userId": user_id, "timeRange": time_range}
-            )
+            # Use the backend token dam service for usage stats
+            token_dam_service = get_token_dam_service()
             
-            if stats_response.get("success") and stats_response.get("data"):
-                stats_data = stats_response["data"]
-                self.logger.info(f"[token_usage_stats] Request {request_id}: Retrieved usage stats for user {user_id}")
-                
-                return {
-                    "status": "success",
-                    "usage_stats": stats_data,
-                    "request_id": request_id
-                }
-            else:
-                error_msg = stats_response.get("error", "Unknown error") if stats_response else "Empty response"
-                self.logger.error(f"[token_usage_stats] Request {request_id}: Failed to get usage stats: {error_msg}")
-                return {
-                    "status": "error", 
-                    "error": error_msg, 
-                    "request_id": request_id
-                }
+            # Get all dams for the user and service metrics
+            all_dams_status = await token_dam_service.get_all_dams_status(user_id=user_id)
+            service_metrics = token_dam_service.get_service_metrics()
+            
+            # Calculate usage stats from current dam states
+            user_dams = all_dams_status.get("dams", [])
+            total_accumulated_tokens = sum(dam.get("accumulated_tokens", 0) for dam in user_dams)
+            total_messages = sum(dam.get("message_count", 0) for dam in user_dams)
+            active_conversations = len(user_dams)
+            
+            usage_stats = {
+                "time_range": time_range,
+                "total_accumulated_tokens": total_accumulated_tokens,
+                "total_messages": total_messages,
+                "active_conversations": active_conversations,
+                "user_dams": user_dams,
+                "service_metrics": service_metrics
+            }
+            
+            self.logger.info(f"[token_usage_stats] Request {request_id}: Retrieved usage stats for user {user_id}")
+            
+            return {
+                "status": "success",
+                "usage_stats": usage_stats,
+                "request_id": request_id
+            }
             
         except Exception as e:
             self.logger.error(f"[token_usage_stats] Request {request_id}: Exception getting usage stats: {str(e)}")

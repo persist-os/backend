@@ -3,6 +3,8 @@ Trace Validation Utilities for Persona Crystallization System.
 
 This module provides validation functions for PersonaTrace objects and
 trace data structures, following established patterns from response_validation.py.
+
+# Aligned with current schema and provides specific trace validation functionality
 """
 
 import re

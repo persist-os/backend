@@ -30,7 +30,7 @@ from app.agents.persona_crystallization.utils.persona_validation import (
 )
 from app.agents.persona_crystallization.services.token_dam_validation_service import get_token_dam_validation_service
 from app.agents.persona_crystallization.services import InsightCrystallizationService
-from app.agents.persona_crystallization.services.enhanced_trace_extraction_service import EnhancedTraceExtractionService
+from app.agents.persona_crystallization.traces.trace_extraction_service import TraceExtractionService
 
 logger = logging.getLogger(__name__)
 
@@ -90,8 +90,8 @@ class PersonaCrystallizationRequestProcessor:
             
             # Extract traces from conversation
             try:
-                # Initialize the enhanced trace extraction service
-                trace_service = EnhancedTraceExtractionService()
+                # Initialize the trace extraction service
+                trace_service = TraceExtractionService()
                 
                 # Extract traces from conversation
                 extraction_result = await trace_service.extract_traces_from_conversation(
@@ -342,7 +342,7 @@ class PersonaCrystallizationRequestProcessor:
                 )
             
             # Initialize services for debugging
-            trace_service = EnhancedTraceExtractionService()
+            trace_service = TraceExtractionService()
             crystallization_service = InsightCrystallizationService()
             
             # Gather debug information

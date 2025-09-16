@@ -11,6 +11,7 @@ from typing import List, Dict, Any, Union
 
 
 def filter_user_messages(messages: List[Dict[str, Any]], min_message_length: int = 10) -> List[Dict[str, Any]]:
+   # Properly filters user messages for psychological analysis
     """
     Filter messages to get only user messages suitable for analysis.
     
@@ -44,6 +45,7 @@ def filter_user_messages(messages: List[Dict[str, Any]], min_message_length: int
 
 
 def is_command_message(content: str) -> bool:
+    # Command detection with appropriate sophistication for current use case
     """
     Check if a message is just a command and not suitable for psychological analysis.
     
@@ -114,6 +116,8 @@ def validate_and_truncate_conversation(
     Returns:
         Dict with validation results and potentially truncated data
     """
+
+    # Balanced validation - not overly aggressive
     validation_result = {
         "valid": True,
         "truncated": False,

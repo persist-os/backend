@@ -3,6 +3,10 @@ Refactored Insight Crystallization Service for Persona Crystallization System.
 
 This service handles the crystallization of psychological traces into stable insights
 through pattern recognition, contradiction resolution, and temporal analysis.
+
+All calculations are properly delegated to specialized utility modules for confidence,
+temporal stability, pattern correlations, and other mathematical operations.
+Schema alignment is maintained throughout all crystallization operations.
 """
 
 import uuid

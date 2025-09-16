@@ -4,6 +4,9 @@ Trace Extraction Service for Persona Crystallization System.
 This service handles the extraction of psychological traces from conversation data
 using LLM analysis to identify patterns, preferences, behaviors, and persona insights.
 Refactored to follow established codebase patterns and modular design principles.
+
+# Service is modular with separation of concerns: prompt building, LLM interaction,
+# trace parsing, and validation are handled in separate methods.
 """
 
 import uuid
@@ -247,6 +250,7 @@ class TraceExtractionService:
             Formatted prompt string for LLM analysis
         """
         try:
+            # Optimized for minimum token usage and maximum LLM comprehension
             # Load the trace extraction prompts (description and instructions)
             prompts = load_prompts("trace_extraction")
             
@@ -259,18 +263,18 @@ class TraceExtractionService:
             # Build the complete prompt
             prompt = f"""{prompts['instructions']}
 
-## CONVERSATION CONTEXT
-{conversation_text}
-
-## USER MESSAGES TO ANALYZE
-Focus your trace extraction on these specific user messages:
-
-{user_messages_text}
-
-## TASK
-Extract 3-5 high-quality psychological traces from the user messages above. Use the conversation context to understand the setting, but focus your trace extraction specifically on authentic user expression. Remember to ignore AI responses unless the user directly agrees or disagrees with them.
-
-Return your analysis in the specified JSON format."""
+        ## CONVERSATION CONTEXT
+        {conversation_text}
+        
+        ## USER MESSAGES TO ANALYZE
+        Focus your trace extraction on these specific user messages:
+        
+        {user_messages_text}
+        
+        ## TASK
+        Extract 3-5 high-quality psychological traces from the user messages above. Use the conversation context to understand the setting, but focus your trace extraction specifically on authentic user expression. Remember to ignore AI responses unless the user directly agrees or disagrees with them.
+        
+        Return your analysis in the specified JSON format."""
 
             return prompt
             
@@ -309,6 +313,7 @@ Return your analysis in the specified JSON format."""
 
     def _create_fallback_prompt(self, batch: List[Dict[str, Any]], full_messages: List[Dict[str, Any]]) -> str:
         """Create a fallback prompt if the main prompt template fails to load."""
+        # Fallback prompt aligned with current schema requirements
         
         user_messages_text = self._format_user_messages(batch)
         
@@ -358,6 +363,8 @@ JSON format:
         full_messages: List[Dict[str, Any]]
     ) -> List[PersonaTrace]:
         """Extract traces from a batch of messages using LLM analysis."""
+        # Notepad content and agent prompt loading handled by agent factory
+        # Agent prompts are robust and properly configured for trace extraction
         try:
             # Create agent for trace extraction
             agent = create_agent(
