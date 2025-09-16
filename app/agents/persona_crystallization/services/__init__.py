@@ -6,5 +6,6 @@ across multiple components of the application.
 """
 
 from .insight_validator import InsightValidator
+from .insight_crystallization_service import InsightCrystallizationService
 
-__all__ = ["InsightValidator"]
+__all__ = ["InsightValidator", "InsightCrystallizationService"]

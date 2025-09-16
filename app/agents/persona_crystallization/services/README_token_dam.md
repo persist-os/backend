@@ -9,10 +9,11 @@ The service implements a "dam" pattern where conversation messages accumulate un
 ## Key Features
 
 - **Token-based triggering**: Accumulates messages until 500 tokens (configurable for testing)
+- **Conversation end processing**: Ensures all conversations are processed even when ending before reaching token threshold
 - **Concurrent conversation support**: Independent dams for multiple conversations
 - **State persistence**: Integrates with Convex for state storage
 - **Error handling**: Robust error recovery and monitoring
-- **Memory management**: Automatic cleanup of stale states
+- **Memory management**: Automatic cleanup of stale states with processing before cleanup
 
 ## Usage
 
@@ -61,11 +62,26 @@ metrics = service.get_service_metrics()
 print(f"Total processed: {metrics['total_messages_processed']} messages")
 ```
 
+### Conversation End Handling
+
+```python
+# Handle conversation ending - processes any accumulated content
+result = await service.handle_conversation_end(
+    conversation_id="conv_123",
+    user_id="user_456",
+    summaries=[]  # Optional conversation summaries
+)
+```
+
 ### Cleanup
 
 ```python
 # Clean up stale conversations (older than 24 hours)
+# By default, processes any accumulated content before cleanup
 cleaned = await service.cleanup_stale_states(max_age_hours=24)
+
+# Skip processing and just clean up
+cleaned = await service.cleanup_stale_states(max_age_hours=24, process_before_cleanup=False)
 ```
 
 ## Key Components
@@ -94,6 +110,14 @@ Tracks accumulation state for a conversation:
 - **Task 1B**: `token_estimation_utils.py` for accurate token counting
 - **Task 2A**: `summary_integration_utils.py` for context building
 - **Task 4B**: Convex operations for state persistence
+
+### Conversation End Detection
+
+The token dam service ensures no conversation is left unprocessed through:
+
+1. **Explicit conversation end handling**: Call `handle_conversation_end()` when a conversation terminates
+2. **Automatic stale processing**: Cleanup process detects and processes conversations that have been inactive
+3. **Force processing option**: `trigger_dam_processing()` with `force_process=True` bypasses token threshold
 
 ### Token Estimation
 

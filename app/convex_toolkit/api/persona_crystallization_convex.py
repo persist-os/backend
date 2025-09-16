@@ -292,7 +292,24 @@ async def store_crystallized_insights_atomic(
                 "created_at": insight.creation_timestamp,
                 "updated_at": insight.last_updated
             }
-            convex_insights.append(convex_insight)
+            
+            # Final validation: Ensure ONLY expected Convex fields are present
+            expected_convex_fields = {
+                "insight_type", "crystallized_insight", "confidence", "supporting_traces",
+                "contradiction_flags", "evolution_history", "temporal_stability", 
+                "cross_pattern_correlations", "metadata", "created_at", "updated_at"
+            }
+            
+            # Create a clean object with only the expected fields
+            clean_convex_insight = {k: v for k, v in convex_insight.items() if k in expected_convex_fields}
+            
+            # Debug: Verify we're adding the right object
+            logger.warning(f"⚠️  [CONVEX-API] Adding clean insight with keys: {list(clean_convex_insight.keys())}")
+            logger.warning(f"⚠️  [CONVEX-API] Has created_at: {'created_at' in clean_convex_insight}")
+            logger.warning(f"⚠️  [CONVEX-API] Has updated_at: {'updated_at' in clean_convex_insight}")
+            logger.warning(f"⚠️  [CONVEX-API] Missing original fields: insight_id={hasattr(insight, 'insight_id')}, creation_timestamp={hasattr(insight, 'creation_timestamp')}")
+            
+            convex_insights.append(clean_convex_insight)
             
             # Record in transaction if provided
             if transaction:
@@ -326,6 +343,7 @@ async def store_crystallized_insights_atomic(
             sample_insight = convex_insights[0]
             logger.warning(f"⚠️  [CONVEX-API] Sample insight structure: {list(sample_insight.keys())}")
             logger.warning(f"⚠️  [CONVEX-API] Sample metadata structure: {list(sample_insight.get('metadata', {}).keys())}")
+            logger.warning(f"⚠️  [CONVEX-API] Full sample insight: {sample_insight}")
         result = await call_convex_api(function_name, method="POST", args=payload)
         logger.warning(f"⚠️  [CONVEX-API] Response from {function_name}: {result}")
         

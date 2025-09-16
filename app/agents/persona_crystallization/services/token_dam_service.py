@@ -58,6 +58,7 @@ class DamState:
         token_limit: Token limit for triggering
         error_count: Number of consecutive errors
         last_error: Most recent error message
+        user_id: User identifier for this conversation (for cleanup processing)
     """
     conversation_id: str
     accumulated_tokens: int = 0
@@ -70,6 +71,7 @@ class DamState:
     error_count: int = 0
     last_error: Optional[str] = None
     processing_history: List[Dict[str, Any]] = field(default_factory=list)
+    user_id: Optional[str] = None
 
 
 @dataclass
@@ -168,6 +170,10 @@ class TokenDamService:
                 # Get or create dam state
                 dam_state = self._get_or_create_dam_state(conversation_id)
                 
+                # Update user_id if provided (for cleanup processing)
+                if user_id and not dam_state.user_id:
+                    dam_state.user_id = user_id
+                
                 # Validate message structure
                 if not isinstance(message, dict) or 'content' not in message:
                     raise TokenDamError(
@@ -210,6 +216,23 @@ class TokenDamService:
                     dam_state.status = DamStatus.THRESHOLD_REACHED
                     self.logger.info(f"Token threshold reached for conversation {conversation_id}: "
                                    f"{dam_state.accumulated_tokens} >= {dam_state.token_limit}")
+                    
+                    # Auto-trigger processing when threshold is reached
+                    try:
+                        trigger_result = await self.trigger_dam_processing(
+                            conversation_id=conversation_id,
+                            user_id=user_id or "unknown",
+                            summaries=None,
+                            force_process=False,
+                            trigger_reason="token_limit_reached"
+                        )
+                        self.logger.info(f"Auto-triggered dam processing for {conversation_id}: "
+                                       f"success={trigger_result.get('success', False)}")
+                    except Exception as e:
+                        self.logger.error(f"Failed to auto-trigger dam processing for {conversation_id}: {str(e)}")
+                        # Set status back to accumulating if auto-trigger failed
+                        dam_state.status = DamStatus.ACCUMULATING
+                        
                 elif dam_state.accumulated_tokens > 0:
                     dam_state.status = DamStatus.ACCUMULATING
                     self.logger.debug(f"Accumulating tokens for conversation {conversation_id}: "
@@ -299,7 +322,9 @@ class TokenDamService:
         self,
         conversation_id: str,
         user_id: str,
-        summaries: Optional[List[Dict[str, Any]]] = None
+        summaries: Optional[List[Dict[str, Any]]] = None,
+        force_process: bool = False,
+        trigger_reason: str = "token_limit_reached"
     ) -> Dict[str, Any]:
         """
         Trigger dam processing for the conversation when threshold is reached.
@@ -308,6 +333,8 @@ class TokenDamService:
             conversation_id: Unique identifier for the conversation
             user_id: User identifier for the conversation
             summaries: Optional list of conversation summaries for context
+            force_process: If True, process even if below threshold (for conversation end)
+            trigger_reason: Reason for triggering (for logging and history)
             
         Returns:
             Dictionary containing processing results
@@ -333,11 +360,27 @@ class TokenDamService:
                 self._active_processing.add(conversation_id)
                 dam_state = self._dam_states.get(conversation_id)
                 
-                if not dam_state or dam_state.status != DamStatus.THRESHOLD_REACHED:
+                if not dam_state:
                     self._active_processing.discard(conversation_id)
                     return {
                         **processing_result,
-                        "errors": ["Dam not ready for processing or not found"]
+                        "errors": ["Dam state not found"]
+                    }
+                
+                # Check if processing should proceed
+                if not force_process and dam_state.status != DamStatus.THRESHOLD_REACHED:
+                    self._active_processing.discard(conversation_id)
+                    return {
+                        **processing_result,
+                        "errors": ["Dam not ready for processing - use force_process=True for conversation end"]
+                    }
+                
+                # Allow processing if forced (conversation end) even with accumulated tokens
+                if force_process and dam_state.accumulated_tokens == 0:
+                    self._active_processing.discard(conversation_id)
+                    return {
+                        **processing_result,
+                        "errors": ["No tokens accumulated - nothing to process"]
                     }
                 
                 # Update status
@@ -356,7 +399,7 @@ class TokenDamService:
                 await self._store_processing_trigger(conversation_id, user_id, dam_state)
                 
                 # Reset dam state after successful trigger
-                await self.reset_dam_state(conversation_id)
+                await self.reset_dam_state(conversation_id, trigger_reason)
                 
                 # Update metrics
                 self._metrics.triggers_count += 1
@@ -412,12 +455,88 @@ class TokenDamService:
             
             return processing_result
     
-    async def reset_dam_state(self, conversation_id: str) -> None:
+    async def handle_conversation_end(
+        self,
+        conversation_id: str,
+        user_id: str,
+        summaries: Optional[List[Dict[str, Any]]] = None
+    ) -> Dict[str, Any]:
+        """
+        Handle conversation ending by processing any accumulated messages regardless of token count.
+        
+        This ensures no conversation is left unprocessed, even if it doesn't reach the token threshold.
+        
+        Args:
+            conversation_id: Unique identifier for the conversation
+            user_id: User identifier for the conversation
+            summaries: Optional list of conversation summaries for context
+            
+        Returns:
+            Dictionary containing processing results
+        """
+        try:
+            with self._state_lock:
+                dam_state = self._dam_states.get(conversation_id)
+                
+                if not dam_state:
+                    self.logger.debug(f"No dam state found for conversation {conversation_id} on end")
+                    return {
+                        "success": False,
+                        "conversation_id": conversation_id,
+                        "error": "No dam state found",
+                        "tokens_processed": 0,
+                        "messages_processed": 0
+                    }
+                
+                # Check if there's anything to process
+                if dam_state.accumulated_tokens == 0 or dam_state.message_count == 0:
+                    self.logger.debug(f"No content to process for conversation {conversation_id} on end")
+                    return {
+                        "success": True,
+                        "conversation_id": conversation_id,
+                        "tokens_processed": 0,
+                        "messages_processed": 0,
+                        "reason": "no_content_to_process"
+                    }
+                
+                self.logger.info(f"Processing conversation end for {conversation_id}: "
+                               f"{dam_state.accumulated_tokens} tokens, "
+                               f"{dam_state.message_count} messages")
+            
+            # Force processing with conversation end trigger
+            result = await self.trigger_dam_processing(
+                conversation_id=conversation_id,
+                user_id=user_id,
+                summaries=summaries,
+                force_process=True,
+                trigger_reason="conversation_ended"
+            )
+            
+            if result.get("success", False):
+                self.logger.info(f"Successfully processed conversation end for {conversation_id}")
+            else:
+                self.logger.warning(f"Failed to process conversation end for {conversation_id}: {result.get('errors', [])}")
+            
+            return result
+            
+        except Exception as e:
+            error_msg = f"Error handling conversation end for {conversation_id}: {str(e)}"
+            self.logger.error(error_msg, exc_info=True)
+            return {
+                "success": False,
+                "conversation_id": conversation_id,
+                "error": error_msg,
+                "tokens_processed": 0,
+                "messages_processed": 0
+            }
+    
+    async def reset_dam_state(self, conversation_id: str, trigger_reason: str = "token_limit_reached") -> None:
         """
         Reset the dam state for a conversation after successful processing.
         
         Args:
             conversation_id: Unique identifier for the conversation
+            trigger_reason: Reason for the reset (passed through from processing)
         """
         try:
             with self._state_lock:
@@ -429,7 +548,7 @@ class TokenDamService:
                         "timestamp": time.time(),
                         "tokens_processed": dam_state.accumulated_tokens,
                         "messages_processed": dam_state.message_count,
-                        "trigger_reason": "token_limit_reached"
+                        "trigger_reason": trigger_reason
                     }
                     dam_state.processing_history.append(history_entry)
                     
@@ -464,6 +583,57 @@ class TokenDamService:
                 original_error=e
             )
     
+    async def get_all_dams_status(self, user_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Get status of all dams, optionally filtered by user.
+        
+        Args:
+            user_id: Optional user ID to filter dams
+            
+        Returns:
+            Dictionary containing status of all dams
+        """
+        try:
+            with self._state_lock:
+                dam_statuses = []
+                
+                for conversation_id, dam_state in self._dam_states.items():
+                    # Filter by user if specified
+                    if user_id and dam_state.user_id != user_id:
+                        continue
+                    
+                    # Calculate progress towards trigger
+                    progress_percentage = min(
+                        (dam_state.accumulated_tokens / dam_state.token_limit) * 100, 100.0
+                    ) if dam_state.token_limit > 0 else 0.0
+                    
+                    dam_status = {
+                        "conversation_id": conversation_id,
+                        "user_id": dam_state.user_id,
+                        "status": dam_state.status.value,
+                        "accumulated_tokens": dam_state.accumulated_tokens,
+                        "token_limit": dam_state.token_limit,
+                        "progress_percentage": round(progress_percentage, 2),
+                        "message_count": dam_state.message_count,
+                        "time_since_last_message": round(time.time() - dam_state.last_message_timestamp, 2),
+                        "is_processing": conversation_id in self._active_processing
+                    }
+                    dam_statuses.append(dam_status)
+                
+                return {
+                    "dams": dam_statuses,
+                    "total_dams": len(dam_statuses),
+                    "user_filter": user_id
+                }
+                
+        except Exception as e:
+            self.logger.error(f"Error getting all dams status: {str(e)}")
+            return {
+                "dams": [],
+                "total_dams": 0,
+                "error": str(e)
+            }
+
     async def get_dam_status(self, conversation_id: str) -> Dict[str, Any]:
         """
         Get the current status and metrics for a conversation's dam.
@@ -704,12 +874,16 @@ class TokenDamService:
         except Exception as e:
             self.logger.warning(f"Failed to store processing trigger to Convex: {str(e)}")
     
-    async def cleanup_stale_states(self, max_age_hours: int = 24) -> int:
+    async def cleanup_stale_states(self, max_age_hours: int = 24, process_before_cleanup: bool = True) -> int:
         """
         Clean up stale dam states that haven't been active recently.
         
+        Optionally processes any accumulated content before cleaning up to ensure
+        no conversations are lost without processing.
+        
         Args:
             max_age_hours: Maximum age in hours before considering state stale
+            process_before_cleanup: If True, process accumulated content before cleanup
             
         Returns:
             Number of states cleaned up
@@ -718,6 +892,7 @@ class TokenDamService:
             current_time = time.time()
             max_age_seconds = max_age_hours * 3600
             cleanup_count = 0
+            processed_count = 0
             
             with self._state_lock:
                 stale_conversations = []
@@ -729,16 +904,43 @@ class TokenDamService:
                     
                     # Check if stale based on last activity
                     if (current_time - dam_state.last_message_timestamp) > max_age_seconds:
-                        stale_conversations.append(conversation_id)
-                
-                # Remove stale states
-                for conversation_id in stale_conversations:
-                    del self._dam_states[conversation_id]
-                    cleanup_count += 1
-                    self.logger.debug(f"Cleaned up stale dam state: {conversation_id}")
+                        stale_conversations.append((conversation_id, dam_state))
+            
+            # Process any accumulated content before cleanup
+            if process_before_cleanup:
+                for conversation_id, dam_state in stale_conversations:
+                    if dam_state.accumulated_tokens > 0 and dam_state.message_count > 0:
+                        try:
+                            self.logger.info(f"Processing stale conversation {conversation_id} before cleanup: "
+                                           f"{dam_state.accumulated_tokens} tokens, "
+                                           f"{dam_state.message_count} messages")
+                            
+                            # Use stored user_id or fallback to cleanup process identifier
+                            result = await self.handle_conversation_end(
+                                conversation_id=conversation_id,
+                                user_id=dam_state.user_id or "cleanup_process",
+                                summaries=None
+                            )
+                            
+                            if result.get("success", False):
+                                processed_count += 1
+                                self.logger.info(f"Successfully processed stale conversation {conversation_id}")
+                            else:
+                                self.logger.warning(f"Failed to process stale conversation {conversation_id}")
+                                
+                        except Exception as e:
+                            self.logger.error(f"Error processing stale conversation {conversation_id}: {str(e)}")
+            
+            # Remove stale states
+            with self._state_lock:
+                for conversation_id, _ in stale_conversations:
+                    if conversation_id in self._dam_states:
+                        del self._dam_states[conversation_id]
+                        cleanup_count += 1
+                        self.logger.debug(f"Cleaned up stale dam state: {conversation_id}")
             
             if cleanup_count > 0:
-                self.logger.info(f"Cleaned up {cleanup_count} stale dam states")
+                self.logger.info(f"Cleaned up {cleanup_count} stale dam states, processed {processed_count} before cleanup")
             
             self._last_cleanup = current_time
             return cleanup_count

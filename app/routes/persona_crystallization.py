@@ -630,6 +630,43 @@ async def persona_health_check(http_request: Request):
             request_id=request_id
         )
 
+# === TOKEN DAM STATUS ENDPOINT ===
+
+@router.get("/persona-crystallization/dam-status/{user_id}")
+async def get_user_dam_status(
+    user_id: str,
+    http_request: Request
+):
+    """Get token dam status for a specific user."""
+    request_id = str(uuid.uuid4())
+    
+    try:
+        print(f"[dam_status] Request {request_id}: Getting dam status for user {user_id}")
+        
+        # Authentication and authorization
+        authenticated_user_id = await authenticate_user_from_request(http_request, request_id, "get_dam_status")
+        
+        from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
+        
+        dam_service = get_token_dam_service()
+        dam_status = await dam_service.get_all_dams_status(user_id=user_id)
+        
+        print(f"[dam_status] Request {request_id}: Found {dam_status['total_dams']} dams for user {user_id}")
+        
+        return {
+            "status": "success",
+            "dam_status": dam_status,
+            "request_id": request_id
+        }
+        
+    except Exception as e:
+        print(f"[dam_status] Request {request_id}: Error getting dam status: {str(e)}")
+        return {
+            "status": "error", 
+            "error": str(e), 
+            "request_id": request_id
+        }
+
 # === TOKEN DAM HEALTH CHECK ENDPOINT ===
 
 @router.get("/persona-crystallization/health/token-dam")
@@ -642,10 +679,10 @@ async def token_dam_health_check(http_request: Request):
         print(f"[token_dam_health] Request {request_id}: Token dam health check")
         authenticated_user_id = await authenticate_user_from_request(http_request, request_id, "token_dam_health")
         
-        from app.agents.persona_crystallization.services.token_dam_service import TokenDamService
+        from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
         from app.convex_toolkit.api.base import call_convex_api
         
-        dam_service = TokenDamService()
+        dam_service = get_token_dam_service()
         dam_status["accessible"] = True
         
         # Test Convex connection with simple query

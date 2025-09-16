@@ -41,6 +41,8 @@ from app.agents.persona_crystallization.traces.conversation_utils import (
 
 from app.agents.persona_crystallization.traces.resource_monitor import ResourceMonitor
 
+from app.agents.persona_crystallization.traces.prompt_builder import build_extraction_prompt
+
 from . import json_to_markdown
 from . import schema_utils
 from . import smart_note_utils
@@ -76,5 +78,6 @@ __all__ = [
     'is_command_message',
     'calculate_conversation_size_mb',
     'validate_and_truncate_conversation',
-    'ResourceMonitor'
+    'ResourceMonitor',
+    'build_extraction_prompt'
 ]

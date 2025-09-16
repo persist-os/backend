@@ -166,6 +166,30 @@ class OnboardingManager:
             for msg in session.messages
             if msg.role in [MessageRole.USER, MessageRole.ASSISTANT]
         )
+        
+        # Process any accumulated conversation data through token dam system before completion
+        try:
+            from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
+            dam_service = get_token_dam_service()
+            
+            # Handle conversation end for persona crystallization
+            if session.convex_conversation_id:
+                logger.info(f"Processing conversation end for persona session {session.session_id}")
+                dam_result = await dam_service.handle_conversation_end(
+                    conversation_id=session.convex_conversation_id,
+                    user_id=session.user_id,
+                    summaries=None
+                )
+                logger.info(f"Token dam processing result: {dam_result.get('success', False)}, "
+                          f"tokens: {dam_result.get('tokens_processed', 0)}, "
+                          f"messages: {dam_result.get('messages_processed', 0)}")
+            else:
+                logger.debug(f"No Convex conversation ID for session {session.session_id}, skipping dam processing")
+                
+        except Exception as e:
+            logger.warning(f"Failed to process conversation end through token dam for session {session.session_id}: {str(e)}")
+            # Don't fail persona generation if dam processing fails
+        
         persona_result = await PersonaHelper.generate_persona(
             conversation, session.user_id, is_update=is_update, existing_context=existing_context
         )
@@ -174,6 +198,11 @@ class OnboardingManager:
         response_data = PersonaHelper.format_persona_response(persona_dict)
         response_data["session_id"] = session.session_id
         response_data["convex_response"] = convex_response
+        
+        # Mark session as completed
+        session.status = OnboardingStatus.COMPLETED
+        logger.info(f"Onboarding session {session.session_id} marked as completed")
+        
         return response_data
     
     async def _handle_regular_response(self, session: OnboardingSession, existing_context: Optional[str] = None) -> Dict[str, Any]:
@@ -181,6 +210,27 @@ class OnboardingManager:
         # Generate agent response
         agent_message = await self._generate_agent_response(session, existing_context)
         session.messages.append(Message(role=MessageRole.ASSISTANT, content=agent_message))
+        
+        # Accumulate assistant message in token dam
+        if session.convex_conversation_id:
+            try:
+                from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
+                dam_service = get_token_dam_service()
+                
+                assistant_message_data = {
+                    "content": agent_message,
+                    "role": "assistant",
+                    "timestamp": session.messages[-1].timestamp.timestamp()
+                }
+                
+                await dam_service.accumulate_message(
+                    conversation_id=session.convex_conversation_id,
+                    message=assistant_message_data,
+                    user_id=session.user_id
+                )
+                
+            except Exception as e:
+                logger.warning(f"Failed to accumulate assistant message in token dam: {str(e)}")
 
         # Save to Convex
         if not session.convex_conversation_id:
@@ -301,6 +351,33 @@ class OnboardingManager:
 
             session.messages.append(Message(role=MessageRole.USER, content=message))
             self._update_session_metadata(session, message)
+            
+            # Accumulate message in token dam if we have a conversation ID
+            if session.convex_conversation_id:
+                try:
+                    from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
+                    dam_service = get_token_dam_service()
+                    
+                    message_data = {
+                        "content": message,
+                        "role": "user",
+                        "timestamp": session.messages[-1].timestamp.timestamp()
+                    }
+                    
+                    dam_state = await dam_service.accumulate_message(
+                        conversation_id=session.convex_conversation_id,
+                        message=message_data,
+                        user_id=session.user_id
+                    )
+                    
+                    # Log dam status but don't auto-trigger (let dam manage its own triggering)
+                    logger.debug(f"Dam state for {session.convex_conversation_id}: "
+                               f"{dam_state.accumulated_tokens}/{dam_state.token_limit} tokens, "
+                               f"status: {dam_state.status.value}")
+                    
+                except Exception as e:
+                    logger.warning(f"Failed to accumulate message in token dam: {str(e)}")
+                    # Don't fail the onboarding flow if dam processing fails
             
             # Check for direct update trigger in the message
             is_direct_update_trigger = message.strip().lower() == "hey content update persona"
