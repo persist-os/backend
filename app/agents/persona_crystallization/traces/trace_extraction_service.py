@@ -442,19 +442,30 @@ JSON format:
                     base_strength=trace_data['preference_strength']
                 )
                 
-                # Create metadata
+                # Create metadata with float for context_length (Convex requirement)
                 metadata = TraceMetadata(
                     conversation_id=conversation_id,
                     message_timestamp=message_timestamp,
                     extraction_timestamp=standardize_timestamp(time.time()),
                     linguistic_markers=detect_linguistic_markers(trace_data['verbatim_quote']),
-                    context_length=len(trace_data['context']),
+                    context_length=float(len(trace_data['context'])),
                     user_id=user_id
                 )
                 
-                # Create PersonaTrace object
+                # Calculate enhanced fields for new schema
+                behavioral_consistency = self._calculate_behavioral_consistency(trace_data, enhanced_confidence)
+                contextual_relevance = self._calculate_contextual_relevance(trace_data, batch)
+                crystallization_priority = self._calculate_crystallization_priority(trace_data, enhanced_confidence)
+                emotional_valence = self._calculate_emotional_valence(trace_data['verbatim_quote'])
+                quality_score = self._calculate_quality_score(trace_data, enhanced_confidence, enhanced_temporal_weight)
+                semantic_tags = self._generate_semantic_tags(trace_data)
+                source_message_index = self._find_source_message_index(trace_data['verbatim_quote'], batch)
+                
+                # Create PersonaTrace object with all required fields
                 trace = PersonaTrace(
                     trace_id=trace_id,
+                    user_id=user_id,
+                    conversation_id=conversation_id,
                     trace_type=TraceType(trace_data['trace_type']),
                     verbatim_quote=trace_data['verbatim_quote'],
                     extracted_insight=trace_data['extracted_insight'],
@@ -462,7 +473,16 @@ JSON format:
                     context=trace_data['context'],
                     temporal_weight=enhanced_temporal_weight,
                     preference_strength=enhanced_preference_strength,
-                    metadata=metadata
+                    metadata=metadata,
+                    # Enhanced fields
+                    behavioral_consistency=behavioral_consistency,
+                    contextual_relevance=contextual_relevance,
+                    crystallization_priority=crystallization_priority,
+                    emotional_valence=emotional_valence,
+                    quality_score=quality_score,
+                    semantic_tags=semantic_tags,
+                    source_message_index=source_message_index,
+                    processing_version="v1.2.0"
                 )
                 
                 traces.append(trace)
@@ -516,3 +536,203 @@ JSON format:
             error_msg = f"Error storing traces to Convex: {str(e)}"
             self.logger.error(error_msg, exc_info=True)
             return {"success": False, "error": error_msg}
+    
+    def _calculate_behavioral_consistency(self, trace_data: Dict[str, Any], confidence: float) -> Optional[float]:
+        """Calculate behavioral consistency score based on trace type and confidence."""
+        try:
+            # Behavioral traces get higher consistency scores for strong linguistic markers
+            trace_type = trace_data.get('trace_type', '')
+            linguistic_markers = trace_data.get('linguistic_markers', [])
+            
+            base_score = confidence * 0.8  # Start with confidence-based score
+            
+            # Boost for behavioral patterns with strong markers
+            if trace_type in ['behavior', 'pattern', 'workflow']:
+                if any(marker in ['always', 'never', 'consistently', 'regularly'] for marker in linguistic_markers):
+                    base_score += 0.15
+            
+            # Boost for preference consistency
+            if trace_type == 'preference' and 'prefer' in linguistic_markers:
+                base_score += 0.1
+                
+            return min(base_score, 1.0)
+            
+        except Exception as e:
+            self.logger.warning(f"Error calculating behavioral consistency: {str(e)}")
+            return None
+    
+    def _calculate_contextual_relevance(self, trace_data: Dict[str, Any], batch: List[Dict[str, Any]]) -> Optional[float]:
+        """Calculate how relevant this trace is within the conversation context."""
+        try:
+            quote = trace_data.get('verbatim_quote', '').lower()
+            context = trace_data.get('context', '').lower()
+            
+            # Base relevance from context length and quote presence
+            base_score = 0.6
+            
+            # Boost if quote appears in multiple messages (recurring theme)
+            quote_appearances = sum(1 for msg in batch if quote in msg.get('content', '').lower())
+            if quote_appearances > 1:
+                base_score += 0.2
+            
+            # Boost for detailed context
+            if len(context) > 100:
+                base_score += 0.1
+            
+            # Boost for emotional or personal language
+            personal_markers = ['i feel', 'i think', 'my', 'personally', 'for me']
+            if any(marker in quote for marker in personal_markers):
+                base_score += 0.15
+                
+            return min(base_score, 1.0)
+            
+        except Exception as e:
+            self.logger.warning(f"Error calculating contextual relevance: {str(e)}")
+            return None
+    
+    def _calculate_crystallization_priority(self, trace_data: Dict[str, Any], confidence: float) -> Optional[float]:
+        """Calculate priority for crystallization processing."""
+        try:
+            trace_type = trace_data.get('trace_type', '')
+            preference_strength = trace_data.get('preference_strength', 0)
+            
+            # Higher priority for strong preferences and core personality traits
+            base_score = (confidence + preference_strength) / 2
+            
+            # Boost priority for fundamental trace types
+            high_priority_types = ['value', 'goal', 'constraint', 'pattern']
+            if trace_type in high_priority_types:
+                base_score += 0.15
+            
+            # Boost for emotional content
+            emotional_markers = ['love', 'hate', 'passionate', 'frustrated', 'excited']
+            quote = trace_data.get('verbatim_quote', '').lower()
+            if any(marker in quote for marker in emotional_markers):
+                base_score += 0.1
+                
+            return min(base_score, 1.0)
+            
+        except Exception as e:
+            self.logger.warning(f"Error calculating crystallization priority: {str(e)}")
+            return None
+    
+    def _calculate_emotional_valence(self, verbatim_quote: str) -> Optional[float]:
+        """Calculate emotional valence (-1 to 1) of the verbatim quote."""
+        try:
+            quote_lower = verbatim_quote.lower()
+            
+            # Positive emotional markers
+            positive_markers = [
+                'love', 'enjoy', 'excited', 'happy', 'great', 'amazing', 'wonderful',
+                'passionate', 'thrilled', 'delighted', 'fantastic', 'brilliant'
+            ]
+            
+            # Negative emotional markers  
+            negative_markers = [
+                'hate', 'frustrated', 'annoyed', 'terrible', 'awful', 'horrible',
+                'disappointed', 'angry', 'sad', 'worried', 'stressed', 'anxious'
+            ]
+            
+            positive_count = sum(1 for marker in positive_markers if marker in quote_lower)
+            negative_count = sum(1 for marker in negative_markers if marker in quote_lower)
+            
+            if positive_count == 0 and negative_count == 0:
+                return 0.0  # Neutral
+            
+            # Calculate valence (-1 to 1)
+            total_emotional = positive_count + negative_count
+            if total_emotional == 0:
+                return 0.0
+                
+            valence = (positive_count - negative_count) / total_emotional
+            
+            # Scale to reasonable range
+            return max(-1.0, min(1.0, valence))
+            
+        except Exception as e:
+            self.logger.warning(f"Error calculating emotional valence: {str(e)}")
+            return None
+    
+    def _calculate_quality_score(self, trace_data: Dict[str, Any], confidence: float, temporal_weight: float) -> Optional[float]:
+        """Calculate overall quality score for the trace."""
+        try:
+            # Base quality from confidence and temporal weight
+            base_score = (confidence + temporal_weight) / 2
+            
+            # Quality factors
+            quote = trace_data.get('verbatim_quote', '')
+            insight = trace_data.get('extracted_insight', '')
+            linguistic_markers = trace_data.get('linguistic_markers', [])
+            
+            # Boost for detailed insights
+            if len(insight) > 50:
+                base_score += 0.1
+            
+            # Boost for rich linguistic markers
+            if len(linguistic_markers) >= 2:
+                base_score += 0.1
+            
+            # Boost for substantial quotes (not too short, not too long)
+            if 20 <= len(quote) <= 200:
+                base_score += 0.1
+            
+            # Penalty for very short quotes
+            if len(quote) < 10:
+                base_score -= 0.2
+                
+            return max(0.0, min(base_score, 1.0))
+            
+        except Exception as e:
+            self.logger.warning(f"Error calculating quality score: {str(e)}")
+            return None
+    
+    def _generate_semantic_tags(self, trace_data: Dict[str, Any]) -> Optional[List[str]]:
+        """Generate semantic tags for the trace."""
+        try:
+            tags = []
+            trace_type = trace_data.get('trace_type', '')
+            quote = trace_data.get('verbatim_quote', '').lower()
+            insight = trace_data.get('extracted_insight', '').lower()
+            
+            # Add trace type as primary tag
+            tags.append(trace_type)
+            
+            # Domain-specific tags based on content
+            if any(word in quote or word in insight for word in ['work', 'job', 'career', 'professional']):
+                tags.append('work_related')
+            
+            if any(word in quote or word in insight for word in ['morning', 'evening', 'night', 'early', 'late']):
+                tags.append('temporal_pattern')
+            
+            if any(word in quote or word in insight for word in ['creative', 'art', 'design', 'music', 'writing']):
+                tags.append('creativity')
+            
+            if any(word in quote or word in insight for word in ['people', 'social', 'team', 'together', 'alone']):
+                tags.append('social_pattern')
+            
+            if any(word in quote or word in insight for word in ['organize', 'plan', 'structure', 'system', 'process']):
+                tags.append('organization')
+            
+            # Emotional tags
+            if any(word in quote for word in ['love', 'passionate', 'excited', 'enjoy']):
+                tags.append('positive_emotion')
+            
+            if any(word in quote for word in ['hate', 'frustrated', 'annoyed', 'dislike']):
+                tags.append('negative_emotion')
+            
+            return tags[:5] if tags else None  # Limit to 5 tags
+            
+        except Exception as e:
+            self.logger.warning(f"Error generating semantic tags: {str(e)}")
+            return None
+    
+    def _find_source_message_index(self, verbatim_quote: str, batch: List[Dict[str, Any]]) -> Optional[float]:
+        """Find the index of the message that contains the verbatim quote."""
+        try:
+            for i, message in enumerate(batch):
+                if verbatim_quote in message.get('content', ''):
+                    return float(i)
+            return None
+        except Exception as e:
+            self.logger.warning(f"Error finding source message index: {str(e)}")
+            return None

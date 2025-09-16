@@ -1,15 +1,14 @@
 """
 API Routes for Persona Crystallization System (APCS).
 
-This module provides REST endpoints for psychological trace extraction and insight crystallization
+This module provides lightweight REST endpoints for psychological trace extraction and insight crystallization
 that transforms HeyContext's static persona generation into a living psychological fingerprint system.
+
+All business logic has been extracted to service classes for better maintainability.
 """
 
 from fastapi import APIRouter, Request, HTTPException
-import time
 import uuid
-import traceback
-from datetime import datetime
 from pydantic import ValidationError as PydanticValidationError
 
 from app.models.persona_crystallization import (
@@ -22,26 +21,21 @@ from app.models.persona_crystallization_errors import (
     ConversationDataError, TraceExtractionError, CrystallizationError,
     InsightNotFoundError
 )
-from app.utility.auth_helpers import (
-    authenticate_user_from_request, authenticate_and_authorize_user_access
-)
-
-# Token dam metrics (simple in-memory counter)
-_dam_trigger_count = 0
-from app.agents.persona_crystallization.utils.persona_validation import (
-    validate_extract_traces_request, validate_crystallize_insights_request,
-    validate_get_insights_parameters
-)
-from app.agents.persona_crystallization.utils.persona_response_helpers import (
-    create_extraction_metadata, create_crystallization_metadata,
-    create_user_insights_metadata, add_convex_storage_metadata,
-    add_response_validation_metadata
+from app.utility.auth_helpers import authenticate_user_from_request
+from app.agents.persona_crystallization.services import (
+    get_token_dam_validation_service, get_request_processor, get_response_builder
 )
 
 # Initialize router
 router = APIRouter()
 
-# === HELPER FUNCTIONS ===
+# Initialize services
+token_dam_service = get_token_dam_validation_service()
+request_processor = get_request_processor()
+response_builder = get_response_builder()
+
+# Token dam metrics (for backward compatibility)
+_dam_trigger_count = 0
 
 
 # === TRACE EXTRACTION ENDPOINT ===
@@ -60,128 +54,19 @@ async def extract_traces(
     request_id = str(uuid.uuid4())
     
     try:
-        # Authentication and authorization
-        authenticated_user_id = await authenticate_and_authorize_user_access(
-            http_request, request.user_id, request_id, "extract_traces"
+        # Process request using service
+        extracted_traces, session_id, processing_time_ms = await request_processor.process_extract_traces_request(
+            request, http_request, request_id
         )
         
-        # Request validation
-        validate_extract_traces_request(
-            request.user_id, request.conversation_data, request_id
+        # Build and return response
+        return response_builder.build_extract_traces_response(
+            extracted_traces=extracted_traces,
+            messages=request.conversation_data.get('messages', []),
+            session_id=session_id,
+            processing_time_ms=processing_time_ms,
+            request_id=request_id
         )
-        
-        # TOKEN DAM VALIDATION - Check if user has exceeded limits before expensive operations
-        from app.convex_toolkit.api.base import call_convex_api
-        try:
-            dam_status_response = await call_convex_api(
-                "tokenDamQueries:isProcessingAllowed", 
-                method="GET",
-                args={"userId": request.user_id}
-            )
-            
-            if dam_status_response.get("success") and dam_status_response.get("data"):
-                dam_status = dam_status_response["data"]
-                if not dam_status.get("allowed", True):
-                    reason = dam_status.get("reasonBlocked", "Token limit exceeded")
-                    print(f"[extract_traces] Request {request_id}: BLOCKED by token dam - {reason}")
-                    raise ValidationError(
-                        detail=f"Operation blocked by usage limits: {reason}. Please wait or upgrade your plan.",
-                        field_errors=[f"token_dam_blocked: {reason}"],
-                        request_id=request_id
-                    )
-                else:
-                    print(f"[extract_traces] Request {request_id}: Token dam check passed - operation allowed")
-            else:
-                print(f"[extract_traces] Request {request_id}: Token dam check failed, but allowing operation (fail-open)")
-        except Exception as dam_error:
-            print(f"[extract_traces] Request {request_id}: Token dam validation error: {str(dam_error)}")
-            # Fail-open: if we can't check the dam, allow the operation
-            # This prevents the entire system from breaking if Convex is down
-        
-        conversation_data = request.conversation_data
-        messages = conversation_data.get('messages', [])
-        
-        # Record start time
-        start_time = time.time()
-        
-        print(f"[extract_traces] Request {request_id}: Token dam usage - message count: {len(messages)}")
-        
-        # Extract traces from conversation
-        try:
-            # Import enhanced trace extraction service (avoid circular imports)
-            from app.agents.persona_crystallization.services.enhanced_trace_extraction_service import EnhancedTraceExtractionService
-            
-            # Initialize the enhanced trace extraction service
-            trace_service = EnhancedTraceExtractionService()
-            
-            # Extract traces from conversation
-            extraction_result = await trace_service.extract_traces_from_conversation(
-                conversation_data=conversation_data,
-                user_id=request.user_id,
-                session_id=request.session_id
-            )
-            
-            # Extract the traces list from the result dictionary
-            extracted_traces = extraction_result.get("traces", [])
-            
-            # Check if extraction was successful
-            if not extraction_result.get("success", False):
-                errors = extraction_result.get("errors", ["Unknown extraction error"])
-                raise TraceExtractionError(
-                    detail=f"Trace extraction failed: {'; '.join(errors)}",
-                    extraction_stage="service_processing",
-                    request_id=request_id
-                )
-            
-            # Extraction successful
-            
-        except Exception as e:
-            print(f"[extract_traces] Request {request_id}: Trace extraction failed: {str(e)}")
-            traceback.print_exc()
-            raise TraceExtractionError(
-                detail=f"Failed to extract psychological traces: {str(e)}",
-                extraction_stage="llm_analysis",
-                llm_error=str(e),
-                request_id=request_id
-            )
-        
-        # Calculate processing time
-        processing_time_ms = int((time.time() - start_time) * 1000)
-        
-        # Create extraction metadata
-        extraction_metadata = create_extraction_metadata(
-            messages, extracted_traces, request.session_id, request_id
-        )
-        
-        # Extraction complete
-        
-        # Create and validate response
-        response = ExtractTracesResponse(
-            traces=extracted_traces,
-            extraction_metadata=extraction_metadata,
-            processing_time_ms=processing_time_ms
-        )
-        
-        # Validate response format for frontend compatibility
-        try:
-            from app.agents.persona_crystallization.utils.response_validation import validate_extract_traces_response
-            
-            is_valid, validation_errors = validate_extract_traces_response(response)
-            add_response_validation_metadata(
-                extraction_metadata, is_valid, validation_errors, request_id=request_id
-            )
-            
-            if not is_valid:
-                print(f"[extract_traces] Request {request_id}: Response validation failed: {validation_errors}")
-            # Response validation passed
-            
-        except Exception as e:
-            print(f"[extract_traces] Request {request_id}: Response validation error: {str(e)}")
-            add_response_validation_metadata(
-                extraction_metadata, False, validation_error=str(e), request_id=request_id
-            )
-        
-        return response
         
     except (ValidationError, AuthenticationError, AuthorizationError, ConversationDataError, TraceExtractionError):
         # Re-raise specific persona crystallization exceptions
@@ -190,9 +75,7 @@ async def extract_traces(
         # Re-raise other HTTP exceptions as-is
         raise
     except Exception as e:
-        print(f"[extract_traces] Request {request_id}: Unexpected error processing trace extraction request: {str(e)}")
-        traceback.print_exc()
-        
+        # Handle any unexpected exceptions
         raise TraceExtractionError(
             detail=f"Unexpected error during trace extraction: {str(e)}",
             extraction_stage="unknown",
@@ -216,172 +99,22 @@ async def crystallize_insights(
     request_id = str(uuid.uuid4())
     
     try:
-        # Authentication and authorization
-        authenticated_user_id = await authenticate_and_authorize_user_access(
-            http_request, request.user_id, request_id, "crystallize_insights"
+        # Process request using service
+        crystallization_result, processing_time_ms = await request_processor.process_crystallize_insights_request(
+            request, http_request, request_id
         )
         
-        # Request validation
-        validate_crystallize_insights_request(
-            request.user_id, request.min_confidence, request.trace_ids, request_id
-        )
-        
-        # TOKEN DAM VALIDATION - Check if user has exceeded limits before expensive operations
-        from app.convex_toolkit.api.base import call_convex_api
-        try:
-            dam_status_response = await call_convex_api(
-                "tokenDamQueries:isProcessingAllowed", 
-                method="GET",
-                args={"userId": request.user_id}
-            )
-            
-            if dam_status_response.get("success") and dam_status_response.get("data"):
-                dam_status = dam_status_response["data"]
-                if not dam_status.get("allowed", True):
-                    reason = dam_status.get("reasonBlocked", "Token limit exceeded")
-                    print(f"[crystallize_insights] Request {request_id}: BLOCKED by token dam - {reason}")
-                    raise ValidationError(
-                        detail=f"Operation blocked by usage limits: {reason}. Please wait or upgrade your plan.",
-                        field_errors=[f"token_dam_blocked: {reason}"],
-                        request_id=request_id
-                    )
-                else:
-                    print(f"[crystallize_insights] Request {request_id}: Token dam check passed - operation allowed")
-            else:
-                print(f"[crystallize_insights] Request {request_id}: Token dam check failed, but allowing operation (fail-open)")
-        except Exception as dam_error:
-            print(f"[crystallize_insights] Request {request_id}: Token dam validation error: {str(dam_error)}")
-            # Fail-open: if we can't check the dam, allow the operation
-            # This prevents the entire system from breaking if Convex is down
-        
-        # Record start time
-        start_time = time.time()
-
-
-        if request.trace_ids:
-            print(f"[crystallize_insights] Request {request_id}: Token dam metrics - trace batch size: {len(request.trace_ids)}")
-        else:
-            global _dam_trigger_count
-            _dam_trigger_count += 1
-            print(f"[crystallize_insights] Request {request_id}: Token dam trigger #{_dam_trigger_count}")
-        
-        # Crystallize insights from traces
-        try:
-            # Import crystallization service (avoid circular imports)
-            from app.agents.persona_crystallization.services import InsightCrystallizationService
-            
-            # Initialize the crystallization service
-            crystallization_service = InsightCrystallizationService()
-            
-            # Crystallize insights from traces
-            crystallization_result = await crystallization_service.crystallize_insights(
-                user_id=request.user_id,
-                trace_ids=request.trace_ids,
-                min_confidence=request.min_confidence
-            )
-            
-            # Crystallization successful
-            
-        except Exception as e:
-            print(f"[crystallize_insights] Request {request_id}: Crystallization failed: {str(e)}")
-            traceback.print_exc()
-            raise CrystallizationError(
-                detail=f"Failed to crystallize insights: {str(e)}",
-                crystallization_stage="pattern_analysis",
-                pattern_analysis_error=str(e),
-                request_id=request_id
-            )
-        
-        # Calculate processing time
-        processing_time_ms = int((time.time() - start_time) * 1000)
-        
-        # Combine new and updated insights
-        all_insights = crystallization_result.new_insights + crystallization_result.updated_insights
-        
-        # Create crystallization metadata
-        crystallization_metadata = create_crystallization_metadata(
-            request.trace_ids,
-            crystallization_result.new_insights,
-            crystallization_result.updated_insights,
-            crystallization_result.pattern_correlations,
-            crystallization_result.contradiction_analysis,
-            crystallization_result.processing_metadata,
-            request_id
-        )
-        
-        # Crystallization complete
-        
-        # Store insights to Convex backend (non-blocking)
-        storage_success = False
-        storage_error = None
-        storage_result = None
-        
-        if all_insights:  # Only store if there are insights to store
-            try:
-                from app.agents.persona_crystallization.storage.convex_enhanced_storage import store_enhanced_crystallized_insights
-                
-                # Storing insights to Convex
-                storage_result = await store_enhanced_crystallized_insights(
-                    user_id=request.user_id,
-                    insights=all_insights
-                )
-                
-                if storage_result.get("success", False):
-                    storage_success = True
-                else:
-                    storage_error = storage_result.get("message", "Unknown Convex storage error")
-                    print(f"[crystallize_insights] Request {request_id}: Failed to store insights to Convex: {storage_error}")
-                    print(f"[crystallize_insights] Request {request_id}: WARNING - Convex storage failed but returning crystallization results")
-                    
-            except Exception as e:
-                storage_error = str(e)
-                print(f"[crystallize_insights] Request {request_id}: Error storing insights to Convex: {storage_error}")
-                traceback.print_exc()
-                
-                # Log as warning but don't fail the request
-                print(f"[crystallize_insights] Request {request_id}: WARNING - Convex storage error but returning crystallization results")
-        
-        # Add Convex storage metadata
-        add_convex_storage_metadata(
-            crystallization_metadata, storage_success, storage_result, storage_error, bool(all_insights)
-        )
-        
-        # Create and validate response
-        response = CrystallizeInsightsResponse(
-            insights=all_insights,
-            crystallization_metadata=crystallization_metadata,
-            processing_time_ms=processing_time_ms
-        )
-        
-        # Validate response format for frontend compatibility
-        try:
-            from app.agents.persona_crystallization.utils.response_validation import validate_crystallize_insights_response
-            
-            is_valid, validation_errors = validate_crystallize_insights_response(response)
-            add_response_validation_metadata(
-                crystallization_metadata, is_valid, validation_errors, request_id=request_id
-            )
-            
-            if not is_valid:
-                print(f"[crystallize_insights] Request {request_id}: Response validation failed: {validation_errors}")
-            # Response validation passed
-            
-        except Exception as e:
-            print(f"[crystallize_insights] Request {request_id}: Response validation error: {str(e)}")
-            add_response_validation_metadata(
-                crystallization_metadata, False, validation_error=str(e), request_id=request_id
-            )
-        
-        return response
-        
-    except PydanticValidationError as e:
-        print(f"[crystallize_insights] Request {request_id}: Pydantic validation error: {str(e)}")
-        print(f"[crystallize_insights] Request {request_id}: Pydantic validation details: {e.errors()}")
-        raise ValidationError(
-            detail=f"Invalid request format: {str(e)}",
-            field_errors=[f"{error['loc']}: {error['msg']}" for error in e.errors()],
+        # Build and return response
+        return await response_builder.build_crystallize_insights_response(
+            crystallization_result=crystallization_result,
+            trace_ids=request.trace_ids,
+            processing_time_ms=processing_time_ms,
+            user_id=request.user_id,
             request_id=request_id
         )
+        
+    except PydanticValidationError as e:
+        raise response_builder.handle_pydantic_validation_error(e, request_id)
     except (ValidationError, AuthenticationError, AuthorizationError, CrystallizationError):
         # Re-raise specific persona crystallization exceptions
         raise
@@ -389,9 +122,7 @@ async def crystallize_insights(
         # Re-raise other HTTP exceptions as-is
         raise
     except Exception as e:
-        print(f"[crystallize_insights] Request {request_id}: Unexpected error processing crystallization request: {str(e)}")
-        traceback.print_exc()
-        
+        # Handle any unexpected exceptions
         raise CrystallizationError(
             detail=f"Unexpected error during insight crystallization: {str(e)}",
             crystallization_stage="unknown",
@@ -418,83 +149,13 @@ async def get_user_insights(
     request_id = str(uuid.uuid4())
     
     try:
-        # Authentication and authorization
-        authenticated_user_id = await authenticate_and_authorize_user_access(
-            http_request, user_id, request_id, "get_user_insights"
+        # Process request using service
+        insights = await request_processor.process_get_insights_request(
+            user_id, http_request, request_id, min_confidence, limit, include_evolution
         )
         
-        # Parameter validation
-        validate_get_insights_parameters(user_id, min_confidence, limit, request_id)
-        
-        # Fetching insights
-        
-        # Retrieve user insights
-        try:
-            # Import crystallization service (avoid circular imports)
-            from app.agents.persona_crystallization.services import InsightCrystallizationService
-            
-            # Initialize the crystallization service
-            crystallization_service = InsightCrystallizationService()
-            
-            # Retrieve user insights
-            insights = await crystallization_service.get_user_insights(
-                user_id=user_id,
-                min_confidence=min_confidence,
-                limit=limit,
-                include_evolution=include_evolution
-            )
-            
-            # Successfully retrieved insights
-            
-        except Exception as e:
-            print(f"[get_user_insights] Request {request_id}: Failed to retrieve insights: {str(e)}")
-            traceback.print_exc()
-            
-            # Check if it's a "not found" scenario
-            if "not found" in str(e).lower() or len(insights if 'insights' in locals() else []) == 0:
-                raise InsightNotFoundError(
-                    detail=f"No insights found for user {user_id}",
-                    user_id=user_id,
-                    request_id=request_id
-                )
-            else:
-                raise CrystallizationError(
-                    detail=f"Failed to retrieve insights: {str(e)}",
-                    crystallization_stage="insight_retrieval",
-                    request_id=request_id
-                )
-        
-        # Calculate user metadata
-        user_metadata = create_user_insights_metadata(insights, request_id)
-        
-        # Retrieved insights for user
-        
-        # Create and validate response
-        response = GetInsightsResponse(
-            insights=insights,
-            user_metadata=user_metadata
-        )
-        
-        # Validate response format for frontend compatibility
-        try:
-            from app.agents.persona_crystallization.utils.response_validation import validate_get_insights_response
-            
-            is_valid, validation_errors = validate_get_insights_response(response)
-            add_response_validation_metadata(
-                user_metadata, is_valid, validation_errors, request_id=request_id
-            )
-            
-            if not is_valid:
-                print(f"[get_user_insights] Request {request_id}: Response validation failed: {validation_errors}")
-            # Response validation passed
-            
-        except Exception as e:
-            print(f"[get_user_insights] Request {request_id}: Response validation error: {str(e)}")
-            add_response_validation_metadata(
-                user_metadata, False, validation_error=str(e), request_id=request_id
-            )
-        
-        return response
+        # Build and return response
+        return response_builder.build_get_insights_response(insights, request_id)
         
     except (ValidationError, AuthenticationError, AuthorizationError, InsightNotFoundError, CrystallizationError):
         # Re-raise specific persona crystallization exceptions
@@ -503,9 +164,7 @@ async def get_user_insights(
         # Re-raise other HTTP exceptions as-is
         raise
     except Exception as e:
-        print(f"[get_user_insights] Request {request_id}: Unexpected error retrieving insights: {str(e)}")
-        traceback.print_exc()
-        
+        # Handle any unexpected exceptions
         raise CrystallizationError(
             detail=f"Unexpected error while retrieving insights: {str(e)}",
             crystallization_stage="insight_retrieval",
@@ -529,51 +188,8 @@ async def debug_persona_system(
     request_id = str(uuid.uuid4())
     
     try:
-        # Authentication and authorization
-        authenticated_user_id = await authenticate_and_authorize_user_access(
-            http_request, user_id, request_id, "debug_persona_system"
-        )
-        
-        # Parameter validation
-        if not user_id or not user_id.strip():
-            raise ValidationError(
-                detail="Parameter validation failed",
-                field_errors=["user_id cannot be empty"],
-                request_id=request_id
-            )
-        
-        # Import services for debugging
-        from app.agents.persona_crystallization.services.enhanced_trace_extraction_service import EnhancedTraceExtractionService
-        from app.agents.persona_crystallization.services import InsightCrystallizationService
-        
-        # Initialize services
-        trace_service = EnhancedTraceExtractionService()
-        crystallization_service = InsightCrystallizationService()
-        
-        # Gather debug information
-        debug_info = {
-            "user_id": user_id,
-            "timestamp": datetime.now().isoformat(),
-            "system_status": "operational",
-            "services": {
-                "trace_extraction": "available",
-                "insight_crystallization": "available"
-            },
-            "statistics": {
-                "total_traces": 0,  # Would query from storage
-                "total_insights": 0,  # Would query from storage
-                "last_processing": None,  # Would query from storage
-                "system_health": "healthy"
-            },
-            "request_id": request_id
-        }
-        
-        # Debug info compiled
-        
-        return {
-            "status": "success",
-            "debug_info": debug_info
-        }
+        # Process debug request using service
+        return await request_processor.process_debug_request(user_id, http_request, request_id)
         
     except (ValidationError, AuthenticationError, AuthorizationError):
         # Re-raise specific persona crystallization exceptions
@@ -582,9 +198,7 @@ async def debug_persona_system(
         # Re-raise other HTTP exceptions as-is
         raise
     except Exception as e:
-        print(f"[debug_persona_system] Request {request_id}: Unexpected error in debug endpoint: {str(e)}")
-        traceback.print_exc()
-        
+        # Handle any unexpected exceptions
         raise ValidationError(
             detail=f"Unexpected error during debug operation: {str(e)}",
             field_errors=[],
@@ -600,23 +214,8 @@ async def persona_health_check(http_request: Request):
     request_id = str(uuid.uuid4())
     
     try:
-        # Authentication required for sensitive system information
-        authenticated_user_id = await authenticate_user_from_request(http_request, request_id, "persona_health_check")
-        
-        return {
-            "status": "healthy",
-            "system": "persona_crystallization",
-            "endpoints": [
-                "/persona-crystallization/extract-traces",
-                "/persona-crystallization/crystallize-insights",
-                "/persona-crystallization/insights/{user_id}",
-                "/persona-crystallization/debug/{user_id}",
-                "/persona-crystallization/health/token-dam"
-            ],
-            "version": "1.0.0",
-            "request_id": request_id,
-            "timestamp": datetime.now().isoformat()
-        }
+        # Process health check using service
+        return await request_processor.process_health_check_request(http_request, request_id)
         
     except AuthenticationError:
         # Re-raise authentication exceptions
@@ -625,9 +224,7 @@ async def persona_health_check(http_request: Request):
         # Re-raise other HTTP exceptions as-is
         raise
     except Exception as e:
-        print(f"[persona_health_check] Request {request_id}: Unexpected error in health check: {str(e)}")
-        traceback.print_exc()
-        
+        # Handle any unexpected exceptions
         raise AuthenticationError(
             detail=f"Unexpected error during health check: {str(e)}",
             request_id=request_id
@@ -647,21 +244,10 @@ async def get_user_dam_status(
         # Authentication and authorization
         authenticated_user_id = await authenticate_user_from_request(http_request, request_id, "get_dam_status")
         
-        from app.agents.persona_crystallization.traces.token_dam_service import get_token_dam_service
-        
-        dam_service = get_token_dam_service()
-        dam_status = await dam_service.get_all_dams_status(user_id=user_id)
-        
-        print(f"[dam_status] Request {request_id}: Found {dam_status['total_dams']} dams for user {user_id}")
-        
-        return {
-            "status": "success",
-            "dam_status": dam_status,
-            "request_id": request_id
-        }
+        # Use token dam service to get status
+        return await token_dam_service.get_dam_status_for_user(user_id, request_id)
         
     except Exception as e:
-        print(f"[dam_status] Request {request_id}: Error getting dam status: {str(e)}")
         return {
             "status": "error", 
             "error": str(e), 
@@ -674,27 +260,19 @@ async def get_user_dam_status(
 async def token_dam_health_check(http_request: Request):
     """Health check endpoint for token dam system."""
     request_id = str(uuid.uuid4())
-    dam_status = {"accessible": False, "convex_tables": False, "trace_storage": False}
     
     try:
+        # Authentication required
         authenticated_user_id = await authenticate_user_from_request(http_request, request_id, "token_dam_health")
         
-        from app.agents.persona_crystallization.traces.token_dam_service import get_token_dam_service
-        from app.convex_toolkit.api.base import call_convex_api
-        
-        dam_service = get_token_dam_service()
-        dam_status["accessible"] = True
-        
-        # Test Convex connection with simple query
-        test_result = await call_convex_api("conversationQuery:listByUserId", method="GET", args={"userId": "health_test", "limit": 1})
-        dam_status["convex_tables"] = test_result.get("success", False)
-        dam_status["trace_storage"] = True  # Enhanced trace storage working if Convex is accessible
-        
-        print(f"[token_dam_health] Request {request_id}: Service accessible={dam_status['accessible']}, Convex={dam_status['convex_tables']}")
-        
-        return {"status": "healthy" if all(dam_status.values()) else "degraded", "components": dam_status, "metrics": {"dam_triggers": _dam_trigger_count}, "request_id": request_id}
+        # Use token dam service to get health status
+        return await token_dam_service.get_dam_health_status(request_id)
         
     except Exception as e:
-        print(f"[token_dam_health] Request {request_id}: Health check failed: {str(e)}")
-        return {"status": "unhealthy", "components": dam_status, "error": str(e), "request_id": request_id}
+        return {
+            "status": "unhealthy", 
+            "components": {"accessible": False, "convex_tables": False, "trace_storage": False}, 
+            "error": str(e), 
+            "request_id": request_id
+        }
 

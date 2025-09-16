@@ -41,4 +41,16 @@ JSON FORMAT:
   ]
 }
 
+REQUIRED FIELDS:
+- trace_type: One of the valid trace types listed above
+- verbatim_quote: Exact user words that reveal the psychological insight
+- extracted_insight: Natural, human observation about what this reveals
+- confidence: 0.7-1.0 (minimum 0.7 required)
+- context: Brief summary of conversation flow leading to this insight
+- temporal_weight: 0.0-1.0 (how time-sensitive this insight is)
+- preference_strength: 0.0-1.0 (intensity of user's feeling about this)
+- linguistic_markers: Array of strings indicating language patterns that support the insight
+
+Focus on extracting traces that reveal the user's authentic psychological patterns, decision-making style, and core personality dimensions.
+
 Maximum 5 traces. Only extract if confidence >0.7. Capture their authentic psychological fingerprint.

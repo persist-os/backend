@@ -109,6 +109,51 @@ def validate_trace_for_convex(trace: PersonaTrace) -> bool:
             print(f"[TraceValidation] Invalid metadata: {trace.metadata}")
             return False
         
+        # Check user_id and conversation_id at trace level
+        if not trace.user_id or not isinstance(trace.user_id, str):
+            print(f"[TraceValidation] Invalid user_id: {trace.user_id}")
+            return False
+            
+        if not trace.conversation_id or not isinstance(trace.conversation_id, str):
+            print(f"[TraceValidation] Invalid conversation_id: {trace.conversation_id}")
+            return False
+        
+        # Validate optional fields if present (0.0-1.0 range)
+        optional_score_fields = [
+            'behavioral_consistency', 'contextual_relevance', 'crystallization_priority',
+            'quality_score'
+        ]
+        
+        for field_name in optional_score_fields:
+            field_value = getattr(trace, field_name, None)
+            if field_value is not None:
+                if not isinstance(field_value, (int, float)) or not (0.0 <= field_value <= 1.0):
+                    print(f"[TraceValidation] Invalid {field_name}: {field_value}")
+                    return False
+        
+        # Validate source_message_index (can be any non-negative float)
+        if trace.source_message_index is not None:
+            if not isinstance(trace.source_message_index, (int, float)) or trace.source_message_index < 0:
+                print(f"[TraceValidation] Invalid source_message_index: {trace.source_message_index}")
+                return False
+        
+        # Validate emotional_valence if present
+        if trace.emotional_valence is not None:
+            if not isinstance(trace.emotional_valence, (int, float)) or not (-1.0 <= trace.emotional_valence <= 1.0):
+                print(f"[TraceValidation] Invalid emotional_valence: {trace.emotional_valence}")
+                return False
+        
+        # Validate lists if present
+        if trace.semantic_tags is not None:
+            if not isinstance(trace.semantic_tags, list) or not all(isinstance(tag, str) for tag in trace.semantic_tags):
+                print(f"[TraceValidation] Invalid semantic_tags: {trace.semantic_tags}")
+                return False
+        
+        if trace.contradiction_flags is not None:
+            if not isinstance(trace.contradiction_flags, list) or not all(isinstance(flag, str) for flag in trace.contradiction_flags):
+                print(f"[TraceValidation] Invalid contradiction_flags: {trace.contradiction_flags}")
+                return False
+        
         return True
         
     except Exception as e:

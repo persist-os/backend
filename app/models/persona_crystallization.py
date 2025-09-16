@@ -26,12 +26,12 @@ class TraceType(str, Enum):
 
 
 class TraceMetadata(BaseModel):
-    """Metadata for psychological traces"""
+    """Metadata for psychological traces - matches Convex schema exactly"""
     conversation_id: str = Field(..., description="ID of the source conversation")
     message_timestamp: float = Field(..., description="Unix timestamp of source message")
     extraction_timestamp: float = Field(default_factory=lambda: datetime.now().timestamp())
     linguistic_markers: List[str] = Field(default_factory=list, description="Linguistic indicators found")
-    context_length: int = Field(..., description="Length of surrounding context")
+    context_length: float = Field(..., description="Length of surrounding context (float for Convex)")
     user_id: str = Field(..., description="User who owns this trace")
     
     class Config:
@@ -53,9 +53,11 @@ class EvolutionEvent(BaseModel):
 
 
 class PersonaTrace(BaseModel):
-    """Individual psychological observation from conversation"""
+    """Individual psychological observation from conversation - matches Convex schema exactly"""
+    # Required fields for Convex schema
     trace_id: str = Field(..., description="Unique identifier for this trace")
-    convex_id: Optional[str] = Field(None, description="Convex document ID (_id field)")
+    user_id: str = Field(..., description="User who owns this trace")
+    conversation_id: str = Field(..., description="Conversation ID (will be converted to Convex ID format)")
     trace_type: TraceType = Field(..., description="Category of psychological insight")
     verbatim_quote: str = Field(..., description="Exact user words, preserved precisely")
     extracted_insight: str = Field(..., description="Psychological interpretation")
@@ -65,11 +67,34 @@ class PersonaTrace(BaseModel):
     preference_strength: float = Field(..., ge=0.0, le=1.0, description="Intensity of user feeling")
     metadata: TraceMetadata = Field(..., description="Trace metadata")
     
-    @validator('confidence', 'temporal_weight', 'preference_strength')
+    # Optional fields for enhanced analysis
+    behavioral_consistency: Optional[float] = Field(None, ge=0.0, le=1.0, description="Consistency with other behavioral traces")
+    contextual_relevance: Optional[float] = Field(None, ge=0.0, le=1.0, description="Relevance within conversation context")
+    contradiction_flags: Optional[List[str]] = Field(None, description="IDs of contradicting traces")
+    crystallization_priority: Optional[float] = Field(None, ge=0.0, le=1.0, description="Priority for crystallization processing")
+    emotional_valence: Optional[float] = Field(None, ge=-1.0, le=1.0, description="Emotional tone (-1 to 1)")
+    last_accessed: Optional[float] = Field(None, description="Timestamp of last access for optimization")
+    processing_version: Optional[str] = Field(None, description="Version of processing that extracted this")
+    quality_score: Optional[float] = Field(None, ge=0.0, le=1.0, description="Overall quality assessment of the trace")
+    semantic_tags: Optional[List[str]] = Field(None, description="Semantic categorization tags")
+    source_message_index: Optional[float] = Field(None, ge=0.0, description="Index of the message that generated this trace")
+    
+    # Legacy field for backward compatibility
+    convex_id: Optional[str] = Field(None, description="Convex document ID (_id field)")
+    
+    @validator('confidence', 'temporal_weight', 'preference_strength', 'behavioral_consistency', 
+               'contextual_relevance', 'crystallization_priority', 'quality_score')
     def validate_scores(cls, v):
         """Ensure scores are within valid range"""
-        if not 0.0 <= v <= 1.0:
+        if v is not None and not 0.0 <= v <= 1.0:
             raise ValueError('Score must be between 0.0 and 1.0')
+        return v
+    
+    @validator('emotional_valence')
+    def validate_emotional_valence(cls, v):
+        """Ensure emotional valence is within valid range"""
+        if v is not None and not -1.0 <= v <= 1.0:
+            raise ValueError('Emotional valence must be between -1.0 and 1.0')
         return v
     
     @validator('verbatim_quote')
@@ -81,9 +106,11 @@ class PersonaTrace(BaseModel):
     
     class Config:
         populate_by_name = True
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "trace_id": "trace_123456",
+                "user_id": "user_456",
+                "conversation_id": "conv_789",
                 "trace_type": "preference",
                 "verbatim_quote": "I always prefer to work in the morning when my mind is fresh",
                 "extracted_insight": "User has strong temporal preference for morning productivity",
@@ -91,12 +118,20 @@ class PersonaTrace(BaseModel):
                 "context": "Discussion about daily routines and productivity optimization",
                 "temporal_weight": 0.7,
                 "preference_strength": 0.9,
+                "behavioral_consistency": 0.85,
+                "contextual_relevance": 0.9,
+                "crystallization_priority": 0.8,
+                "emotional_valence": 0.3,
+                "quality_score": 0.88,
+                "semantic_tags": ["temporal_preference", "productivity", "routine"],
+                "source_message_index": 2.0,
+                "processing_version": "v1.2.0",
                 "metadata": {
                     "conversation_id": "conv_789",
                     "message_timestamp": 1642678800.0,
                     "extraction_timestamp": 1642678900.0,
                     "linguistic_markers": ["always", "prefer"],
-                    "context_length": 150,
+                    "context_length": 150.0,
                     "user_id": "user_456"
                 }
             }
@@ -157,7 +192,7 @@ class CrystallizedInsight(BaseModel):
     
     class Config:
         populate_by_name = True
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "insight_id": "insight_789",
                 "insight_type": "productivity_pattern",
@@ -199,7 +234,7 @@ class ExtractTracesRequest(BaseModel):
     session_id: Optional[str] = Field(None, description="Optional session identifier")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "user_id": "user_456",
                 "conversation_data": {
@@ -220,7 +255,7 @@ class ExtractTracesResponse(BaseModel):
     processing_time_ms: float = Field(..., description="Time taken for extraction")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "traces": [],
                 "extraction_metadata": {
@@ -240,7 +275,7 @@ class CrystallizeInsightsRequest(BaseModel):
     min_confidence: float = Field(0.6, ge=0.0, le=1.0, description="Minimum confidence threshold")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "user_id": "user_456",
                 "trace_ids": ["trace_123", "trace_124"],
@@ -256,7 +291,7 @@ class CrystallizeInsightsResponse(BaseModel):
     processing_time_ms: float = Field(..., description="Time taken for crystallization")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "insights": [],
                 "crystallization_metadata": {
@@ -275,7 +310,7 @@ class GetInsightsResponse(BaseModel):
     user_metadata: Dict[str, Any] = Field(..., description="User insight statistics")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "insights": [],
                 "user_metadata": {
@@ -323,7 +358,7 @@ class PersonaCrystallizationError(BaseModel):
     request_id: Optional[str] = Field(None, description="Request identifier for debugging")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "error_type": "validation_error",
                 "error_message": "Invalid conversation data format",

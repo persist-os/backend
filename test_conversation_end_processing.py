@@ -9,12 +9,11 @@ reaching the token threshold, ensuring no conversation data is lost.
 import asyncio
 import sys
 import time
-from typing import Dict, Any
 
 # Add the backend to the path
 sys.path.insert(0, '/Users/ariahan/Documents/div/both/backend-new')
 
-from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
+from app.agents.persona_crystallization.traces.token_dam_service import get_token_dam_service
 
 
 async def test_conversation_end_processing():
