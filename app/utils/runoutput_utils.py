@@ -1,0 +1,172 @@
+"""
+Utilities for handling Agno RunOutput objects consistently across the application.
+
+Provides standardized functions for processing agent results following Agno v2.0 patterns.
+"""
+
+import json
+import logging
+from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
+
+
+def extract_content_from_runoutput(result: Any, fallback_content: Optional[str] = None) -> str:
+    """
+    Extract content from Agno RunOutput objects with robust fallback handling.
+    
+    Args:
+        result: The RunOutput object or content from an Agno agent
+        fallback_content: Optional fallback content if extraction fails
+        
+    Returns:
+        String content extracted from the result
+    """
+    try:
+        # Handle Agno v2.0 RunOutput object
+        if hasattr(result, 'content'):
+            logger.debug(f"Processing Agno RunOutput: content type={type(result.content)}")
+            
+            # If content is already a string, return it
+            if isinstance(result.content, str):
+                return result.content
+            
+            # If content is a dict, try to extract meaningful text
+            elif isinstance(result.content, dict):
+                # Look for common content fields
+                for field in ['response', 'content', 'text', 'message']:
+                    if field in result.content and result.content[field]:
+                        return str(result.content[field])
+                
+                # If no specific fields, try to JSON serialize the dict
+                try:
+                    return json.dumps(result.content, indent=2)
+                except (TypeError, ValueError):
+                    return str(result.content)
+            
+            # If content is a Pydantic model, try to get its string representation
+            elif hasattr(result.content, 'dict'):
+                try:
+                    content_dict = result.content.dict()
+                    # Look for response/content fields first
+                    for field in ['response', 'content', 'text', 'message']:
+                        if field in content_dict and content_dict[field]:
+                            return str(content_dict[field])
+                    # Fall back to JSON representation
+                    return json.dumps(content_dict, indent=2)
+                except Exception:
+                    return str(result.content)
+            
+            # For any other content type, convert to string
+            else:
+                return str(result.content)
+        
+        # If result is directly a string
+        elif isinstance(result, str):
+            return result
+        
+        # If result is a dict
+        elif isinstance(result, dict):
+            # Look for common content fields
+            for field in ['response', 'content', 'text', 'message']:
+                if field in result and result[field]:
+                    return str(result[field])
+            
+            # Fall back to JSON representation
+            try:
+                return json.dumps(result, indent=2)
+            except (TypeError, ValueError):
+                return str(result)
+        
+        # For any other type, convert to string
+        else:
+            return str(result)
+    
+    except Exception as e:
+        logger.warning(f"Failed to extract content from RunOutput: {str(e)}")
+        if fallback_content:
+            return fallback_content
+        return f"Content extraction failed: {str(e)}"
+
+
+def process_agent_result_with_fallback(
+    result: Any, 
+    expected_type: Optional[type] = None,
+    fallback_content: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Process agent result with comprehensive fallback handling.
+    
+    Args:
+        result: The RunOutput object or content from an Agno agent
+        expected_type: Optional expected type for the content
+        fallback_content: Optional fallback content if processing fails
+        
+    Returns:
+        Dict containing processed result with metadata
+    """
+    try:
+        # Extract content
+        content = extract_content_from_runoutput(result, fallback_content)
+        
+        # Determine result type and status
+        result_type = "unknown"
+        status = "success"
+        
+        if hasattr(result, 'content'):
+            result_type = "runoutput"
+        elif isinstance(result, str):
+            result_type = "string"
+        elif isinstance(result, dict):
+            result_type = "dict"
+        
+        return {
+            "content": content,
+            "status": status,
+            "result_type": result_type,
+            "original_type": str(type(result)),
+            "processing_success": True
+        }
+    
+    except Exception as e:
+        logger.error(f"Failed to process agent result: {str(e)}")
+        return {
+            "content": fallback_content or f"Processing failed: {str(e)}",
+            "status": "error",
+            "result_type": "error",
+            "original_type": str(type(result)),
+            "processing_success": False,
+            "error": str(e)
+        }
+
+
+async def handle_agent_execution_safely(agent_callable, *args, **kwargs):
+    """
+    Safely execute an agent with proper async/sync handling.
+    
+    Args:
+        agent_callable: The agent or method to call
+        *args: Arguments to pass to the agent
+        **kwargs: Keyword arguments to pass to the agent
+        
+    Returns:
+        The result from the agent execution
+    """
+    try:
+        import inspect
+        
+        # Execute the agent
+        maybe_result = agent_callable(*args, **kwargs)
+        
+        # Handle both sync and async RunOutput
+        try:
+            result = await maybe_result if inspect.isawaitable(maybe_result) else maybe_result
+        except TypeError:
+            # Fallback if library returns non-awaitable RunOutput
+            result = maybe_result
+        
+        return result
+    
+    except Exception as e:
+        logger.error(f"Agent execution failed: {str(e)}")
+        raise

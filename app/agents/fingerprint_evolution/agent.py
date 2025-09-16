@@ -101,7 +101,7 @@ class FingerprintEvolution(BaseModel):
     decision: EvolutionDecision = Field(..., description="Decision about continuing evolution")
 
 
-def create_fingerprint_evolution_agent() -> Agent:
+def create_fingerprint_evolution_agent(context: Optional[Dict[str, Any]] = None) -> Agent:
     """Create and configure the Fingerprint Evolution Agent."""
     
     # Load prompts for the agent
@@ -124,9 +124,11 @@ def create_fingerprint_evolution_agent() -> Agent:
         output_schema=FingerprintEvolution,
         parse_response=True,
         add_datetime_to_context=True,
-        debug_mode=False
+        debug_mode=False,
+        dependencies=context or {},
+        add_dependencies_to_context=True
     )
 
 
-# Create the agent instance
+# Create the agent instance with no default context
 fingerprint_evolution_agent = create_fingerprint_evolution_agent()
