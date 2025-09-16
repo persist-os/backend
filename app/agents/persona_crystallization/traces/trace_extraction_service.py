@@ -479,6 +479,7 @@ JSON format:
                     contextual_relevance=contextual_relevance,
                     crystallization_priority=crystallization_priority,
                     emotional_valence=emotional_valence,
+                    last_accessed=standardize_timestamp(time.time()),  # Set to current time
                     quality_score=quality_score,
                     semantic_tags=semantic_tags,
                     source_message_index=source_message_index,

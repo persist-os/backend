@@ -332,6 +332,8 @@ class InsightCrystallizationService:
                                 # Create PersonaTrace object
                                 trace_obj = PersonaTrace(
                                     trace_id=trace_dict.get("trace_id", ""),
+                                    user_id=user_id,
+                                    conversation_id=trace_dict.get("conversation_id", ""),
                                     convex_id=trace_dict.get("_id", ""),  # Capture Convex document ID
                                     trace_type=trace_type,
                                     verbatim_quote=trace_dict.get("verbatim_quote", ""),
@@ -340,7 +342,8 @@ class InsightCrystallizationService:
                                     context=trace_dict.get("context", ""),
                                     temporal_weight=float(trace_dict.get("temporal_weight", 1.0)),
                                     preference_strength=float(trace_dict.get("preference_strength", 1.0)),
-                                    metadata=metadata
+                                    metadata=metadata,
+                                    last_accessed=time.time()  # Set to current time
                                 )
                                 valid_traces.append(trace_obj)
                                 logger.warning(f"⚠️ TRACE {trace_id}: ACCEPTED - Successfully added PersonaTrace object")
