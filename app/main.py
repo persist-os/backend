@@ -9,7 +9,7 @@ import logging
 from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
-from app.routes import smart_notes_inline, onboarding, admin, project_discovery
+from app.routes import smart_notes_inline, onboarding, project_discovery
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.project_fingerprint import router as project_fingerprint_router
 
