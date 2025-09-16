@@ -9,7 +9,7 @@ import logging
 from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
-from app.routes import smart_notes_inline, onboarding
+from app.routes import smart_notes_inline, onboarding, admin, project_discovery
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.project_fingerprint import router as project_fingerprint_router
 
@@ -218,6 +218,13 @@ app.include_router(feedback.router, prefix="/api/v1/feedback", tags=["Feedback"]
 
 # Project Fingerprint routes
 app.include_router(project_fingerprint_router, tags=["Project Fingerprint"])
+
+# Project Discovery routes (for conversing about projects)
+app.include_router(project_discovery.router, prefix="/api/v1", tags=["Project Discovery"])
+
+# Fingerprint Evolution routes (for processing conversation data)
+from app.routes.fingerprint_evolution import router as fingerprint_evolution_router
+app.include_router(fingerprint_evolution_router, prefix="/api/v1", tags=["Fingerprint Evolution"])
 
 # Project Widgets routes
 from app.routes.project_widgets import router as project_widgets_router

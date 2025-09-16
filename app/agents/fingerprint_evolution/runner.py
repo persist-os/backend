@@ -12,7 +12,7 @@ from datetime import datetime
 
 from agno.agent import Agent
 from app.agents.fingerprint_evolution.agent import (
-    fingerprint_evolution_agent,
+    create_fingerprint_evolution_agent,
     FingerprintEvolution
 )
 
@@ -24,7 +24,8 @@ class FingerprintEvolutionRunner:
     """Orchestrates the fingerprint evolution process."""
     
     def __init__(self):
-        self.agent = fingerprint_evolution_agent
+        # Agent will be created with context for each request
+        pass
     
     async def evolve_fingerprint(
         self, 
@@ -56,14 +57,25 @@ class FingerprintEvolutionRunner:
                 project_description
             )
             
+            # Prepare agent dependencies (context for agno)
+            agent_context = {
+                "project_name": project_name,
+                "current_fingerprint": current_fingerprint,
+                "conversation_summary": conversation_summary
+            }
+            
+            # Add content context if available
+            if conversation_summary.get('project_context'):
+                agent_context["content_context"] = conversation_summary['project_context']
+                logger.info("Added project context to agent dependencies")
+            
+            # Create agent with context
+            agent = create_fingerprint_evolution_agent(context=agent_context)
+            
             # Execute the agent
             logger.info("Executing fingerprint evolution agent...")
-            result = await self.agent.run(
-                input=f"Evolve the project fingerprint based on this conversation summary:\n\n{evolution_context}",
-                context={
-                    "project_name": project_name,
-                    "current_fingerprint": current_fingerprint
-                }
+            result = await agent.run(
+                input=f"Evolve the project fingerprint based on this conversation summary:\n\n{evolution_context}"
             )
             
             # Process and validate the result
