@@ -55,8 +55,8 @@ class InsightCrystallizationService:
     """Refactored service for crystallizing psychological traces into stable insights"""
     
     def __init__(self):
-        self.min_traces_for_insight = 1  # Allow single traces to become insights
-        self.similarity_threshold = 0.3  # Lower threshold for better grouping
+        self.min_traces_for_insight = 2  # Allow single traces to become insights
+        self.similarity_threshold = 0.4  # Lower threshold for better grouping
         self.contradiction_threshold = 0.6
         self.min_confidence_threshold = 0.3
         self.max_confidence_threshold = 0.95

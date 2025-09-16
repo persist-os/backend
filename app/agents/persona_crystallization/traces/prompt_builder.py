@@ -7,7 +7,7 @@ process, following the established prompt patterns in the codebase.
 
 import logging
 from typing import List, Dict, Any, Callable
-from app.utility.util_functions import load_prompt
+from app.utility.util_functions import load_prompts
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +29,8 @@ def build_extraction_prompt(
         Formatted prompt string for LLM analysis
     """
     try:
-        # Load the trace extraction instructions
-        instructions = load_prompt("trace_extraction/instructions")
+        # Load the trace extraction prompts (description and instructions)
+        prompts = load_prompts("trace_extraction")
         
         # Format conversation for analysis
         conversation_text = _format_conversation_for_analysis(full_messages, standardize_timestamp)
@@ -39,7 +39,7 @@ def build_extraction_prompt(
         user_messages_text = _format_user_messages(batch, standardize_timestamp)
         
         # Build the complete prompt
-        prompt = f"""{instructions}
+        prompt = f"""{prompts['instructions']}
 
 ## CONVERSATION CONTEXT
 {conversation_text}

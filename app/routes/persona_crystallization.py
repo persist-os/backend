@@ -60,8 +60,6 @@ async def extract_traces(
     request_id = str(uuid.uuid4())
     
     try:
-        print(f"[extract_traces] Request {request_id}: Received trace extraction request from user_id={request.user_id}")
-        
         # Authentication and authorization
         authenticated_user_id = await authenticate_and_authorize_user_access(
             http_request, request.user_id, request_id, "extract_traces"
@@ -72,13 +70,40 @@ async def extract_traces(
             request.user_id, request.conversation_data, request_id
         )
         
+        # TOKEN DAM VALIDATION - Check if user has exceeded limits before expensive operations
+        from app.convex_toolkit.api.base import call_convex_api
+        try:
+            dam_status_response = await call_convex_api(
+                "tokenDamQueries:isProcessingAllowed", 
+                method="GET",
+                args={"userId": request.user_id}
+            )
+            
+            if dam_status_response.get("success") and dam_status_response.get("data"):
+                dam_status = dam_status_response["data"]
+                if not dam_status.get("allowed", True):
+                    reason = dam_status.get("reasonBlocked", "Token limit exceeded")
+                    print(f"[extract_traces] Request {request_id}: BLOCKED by token dam - {reason}")
+                    raise ValidationError(
+                        detail=f"Operation blocked by usage limits: {reason}. Please wait or upgrade your plan.",
+                        field_errors=[f"token_dam_blocked: {reason}"],
+                        request_id=request_id
+                    )
+                else:
+                    print(f"[extract_traces] Request {request_id}: Token dam check passed - operation allowed")
+            else:
+                print(f"[extract_traces] Request {request_id}: Token dam check failed, but allowing operation (fail-open)")
+        except Exception as dam_error:
+            print(f"[extract_traces] Request {request_id}: Token dam validation error: {str(dam_error)}")
+            # Fail-open: if we can't check the dam, allow the operation
+            # This prevents the entire system from breaking if Convex is down
+        
         conversation_data = request.conversation_data
         messages = conversation_data.get('messages', [])
         
         # Record start time
         start_time = time.time()
         
-        print(f"[extract_traces] Request {request_id}: Analyzing {len(messages)} messages for psychological traces")
         print(f"[extract_traces] Request {request_id}: Token dam usage - message count: {len(messages)}")
         
         # Extract traces from conversation
@@ -108,7 +133,7 @@ async def extract_traces(
                     request_id=request_id
                 )
             
-            print(f"[extract_traces] Request {request_id}: Successfully extracted {len(extracted_traces)} traces")
+            # Extraction successful
             
         except Exception as e:
             print(f"[extract_traces] Request {request_id}: Trace extraction failed: {str(e)}")
@@ -128,7 +153,7 @@ async def extract_traces(
             messages, extracted_traces, request.session_id, request_id
         )
         
-        print(f"[extract_traces] Request {request_id}: Extraction complete - {len(extracted_traces)} traces found in {processing_time_ms}ms")
+        # Extraction complete
         
         # Create and validate response
         response = ExtractTracesResponse(
@@ -148,8 +173,7 @@ async def extract_traces(
             
             if not is_valid:
                 print(f"[extract_traces] Request {request_id}: Response validation failed: {validation_errors}")
-            else:
-                print(f"[extract_traces] Request {request_id}: Response validation passed")
+            # Response validation passed
             
         except Exception as e:
             print(f"[extract_traces] Request {request_id}: Response validation error: {str(e)}")
@@ -192,26 +216,6 @@ async def crystallize_insights(
     request_id = str(uuid.uuid4())
     
     try:
-        # Log raw request information
-        print(f"[crystallize_insights] Request {request_id}: Received crystallization request")
-        print(f"[crystallize_insights] Request {request_id}: HTTP method: {http_request.method}")
-        print(f"[crystallize_insights] Request {request_id}: Content-Type: {http_request.headers.get('content-type', 'MISSING')}")
-        
-        # Log parsed request information
-        print(f"[crystallize_insights] Request {request_id}: Raw request object type: {type(request)}")
-        print(f"[crystallize_insights] Request {request_id}: Request user_id: {getattr(request, 'user_id', 'NOT_FOUND')}")
-        print(f"[crystallize_insights] Request {request_id}: Request trace_ids: {getattr(request, 'trace_ids', 'NOT_FOUND')}")
-        print(f"[crystallize_insights] Request {request_id}: Request min_confidence: {getattr(request, 'min_confidence', 'NOT_FOUND')}")
-        
-        # Try to get the raw body for debugging
-        try:
-            body = await http_request.body()
-            print(f"[crystallize_insights] Request {request_id}: Raw body length: {len(body)} bytes")
-            if len(body) < 1000:  # Only log small bodies to avoid spam
-                print(f"[crystallize_insights] Request {request_id}: Raw body: {body.decode('utf-8') if body else 'EMPTY'}")
-        except Exception as body_error:
-            print(f"[crystallize_insights] Request {request_id}: Could not read body: {str(body_error)}")
-        
         # Authentication and authorization
         authenticated_user_id = await authenticate_and_authorize_user_access(
             http_request, request.user_id, request_id, "crystallize_insights"
@@ -222,16 +226,41 @@ async def crystallize_insights(
             request.user_id, request.min_confidence, request.trace_ids, request_id
         )
         
+        # TOKEN DAM VALIDATION - Check if user has exceeded limits before expensive operations
+        from app.convex_toolkit.api.base import call_convex_api
+        try:
+            dam_status_response = await call_convex_api(
+                "tokenDamQueries:isProcessingAllowed", 
+                method="GET",
+                args={"userId": request.user_id}
+            )
+            
+            if dam_status_response.get("success") and dam_status_response.get("data"):
+                dam_status = dam_status_response["data"]
+                if not dam_status.get("allowed", True):
+                    reason = dam_status.get("reasonBlocked", "Token limit exceeded")
+                    print(f"[crystallize_insights] Request {request_id}: BLOCKED by token dam - {reason}")
+                    raise ValidationError(
+                        detail=f"Operation blocked by usage limits: {reason}. Please wait or upgrade your plan.",
+                        field_errors=[f"token_dam_blocked: {reason}"],
+                        request_id=request_id
+                    )
+                else:
+                    print(f"[crystallize_insights] Request {request_id}: Token dam check passed - operation allowed")
+            else:
+                print(f"[crystallize_insights] Request {request_id}: Token dam check failed, but allowing operation (fail-open)")
+        except Exception as dam_error:
+            print(f"[crystallize_insights] Request {request_id}: Token dam validation error: {str(dam_error)}")
+            # Fail-open: if we can't check the dam, allow the operation
+            # This prevents the entire system from breaking if Convex is down
+        
         # Record start time
         start_time = time.time()
 
 
-        print(f"[crystallize_insights] Request {request_id}: Crystallizing insights with min_confidence={request.min_confidence}")
         if request.trace_ids:
-            print(f"[crystallize_insights] Request {request_id}: Processing specific traces: {len(request.trace_ids)} traces")
             print(f"[crystallize_insights] Request {request_id}: Token dam metrics - trace batch size: {len(request.trace_ids)}")
         else:
-            print(f"[crystallize_insights] Request {request_id}: Processing all traces for user")
             global _dam_trigger_count
             _dam_trigger_count += 1
             print(f"[crystallize_insights] Request {request_id}: Token dam trigger #{_dam_trigger_count}")
@@ -251,12 +280,7 @@ async def crystallize_insights(
                 min_confidence=request.min_confidence
             )
             
-            print(f"[crystallize_insights] Request {request_id}: Successfully crystallized insights")
-            print(f"[crystallize_insights] Request {request_id}: ⚠️  CRYSTALLIZATION RESULT:")
-            print(f"[crystallize_insights] Request {request_id}: ⚠️  - New insights: {len(crystallization_result.new_insights) if crystallization_result.new_insights else 0}")
-            print(f"[crystallize_insights] Request {request_id}: ⚠️  - Updated insights: {len(crystallization_result.updated_insights) if crystallization_result.updated_insights else 0}")
-            print(f"[crystallize_insights] Request {request_id}: ⚠️  - Pattern correlations: {crystallization_result.pattern_correlations}")
-            print(f"[crystallize_insights] Request {request_id}: ⚠️  - Processing metadata: {crystallization_result.processing_metadata}")
+            # Crystallization successful
             
         except Exception as e:
             print(f"[crystallize_insights] Request {request_id}: Crystallization failed: {str(e)}")
@@ -285,22 +309,18 @@ async def crystallize_insights(
             request_id
         )
         
-        print(f"[crystallize_insights] Request {request_id}: Crystallization complete - {len(all_insights)} insights in {processing_time_ms}ms")
+        # Crystallization complete
         
         # Store insights to Convex backend (non-blocking)
         storage_success = False
         storage_error = None
         storage_result = None
         
-        print(f"[crystallize_insights] Request {request_id}: ⚠️  STORAGE CHECK: all_insights count = {len(all_insights)}")
-        print(f"[crystallize_insights] Request {request_id}: ⚠️  STORAGE CHECK: all_insights = {all_insights}")
-        
         if all_insights:  # Only store if there are insights to store
-            print(f"[crystallize_insights] Request {request_id}: ⚠️  STORAGE FLOW: Entering storage block with {len(all_insights)} insights")
             try:
                 from app.agents.persona_crystallization.storage.convex_enhanced_storage import store_enhanced_crystallized_insights
                 
-                print(f"[crystallize_insights] Request {request_id}: Storing {len(all_insights)} insights to enhanced Convex backend")
+                # Storing insights to Convex
                 storage_result = await store_enhanced_crystallized_insights(
                     user_id=request.user_id,
                     insights=all_insights
@@ -308,10 +328,6 @@ async def crystallize_insights(
                 
                 if storage_result.get("success", False):
                     storage_success = True
-                    convex_data = storage_result.get("data", {})
-                    print(f"[crystallize_insights] Request {request_id}: Successfully stored insights to Convex: "
-                         f"new={convex_data.get('newInsights', 0)}, "
-                         f"updated={convex_data.get('insightsUpdated', 0)}")
                 else:
                     storage_error = storage_result.get("message", "Unknown Convex storage error")
                     print(f"[crystallize_insights] Request {request_id}: Failed to store insights to Convex: {storage_error}")
@@ -324,9 +340,6 @@ async def crystallize_insights(
                 
                 # Log as warning but don't fail the request
                 print(f"[crystallize_insights] Request {request_id}: WARNING - Convex storage error but returning crystallization results")
-        else:
-            print(f"[crystallize_insights] Request {request_id}: ⚠️  STORAGE SKIPPED: No insights to store (insights array is empty)")
-            print(f"[crystallize_insights] Request {request_id}: ⚠️  INSIGHT GENERATION DEBUG: Need to check why crystallization produced 0 insights")
         
         # Add Convex storage metadata
         add_convex_storage_metadata(
@@ -351,8 +364,7 @@ async def crystallize_insights(
             
             if not is_valid:
                 print(f"[crystallize_insights] Request {request_id}: Response validation failed: {validation_errors}")
-            else:
-                print(f"[crystallize_insights] Request {request_id}: Response validation passed")
+            # Response validation passed
             
         except Exception as e:
             print(f"[crystallize_insights] Request {request_id}: Response validation error: {str(e)}")
@@ -406,8 +418,6 @@ async def get_user_insights(
     request_id = str(uuid.uuid4())
     
     try:
-        print(f"[get_user_insights] Request {request_id}: Retrieving insights for user_id={user_id}")
-        
         # Authentication and authorization
         authenticated_user_id = await authenticate_and_authorize_user_access(
             http_request, user_id, request_id, "get_user_insights"
@@ -416,7 +426,7 @@ async def get_user_insights(
         # Parameter validation
         validate_get_insights_parameters(user_id, min_confidence, limit, request_id)
         
-        print(f"[get_user_insights] Request {request_id}: Fetching insights with min_confidence={min_confidence}, limit={limit}")
+        # Fetching insights
         
         # Retrieve user insights
         try:
@@ -434,7 +444,7 @@ async def get_user_insights(
                 include_evolution=include_evolution
             )
             
-            print(f"[get_user_insights] Request {request_id}: Successfully retrieved {len(insights)} insights")
+            # Successfully retrieved insights
             
         except Exception as e:
             print(f"[get_user_insights] Request {request_id}: Failed to retrieve insights: {str(e)}")
@@ -457,7 +467,7 @@ async def get_user_insights(
         # Calculate user metadata
         user_metadata = create_user_insights_metadata(insights, request_id)
         
-        print(f"[get_user_insights] Request {request_id}: Retrieved {len(insights)} insights for user")
+        # Retrieved insights for user
         
         # Create and validate response
         response = GetInsightsResponse(
@@ -476,8 +486,7 @@ async def get_user_insights(
             
             if not is_valid:
                 print(f"[get_user_insights] Request {request_id}: Response validation failed: {validation_errors}")
-            else:
-                print(f"[get_user_insights] Request {request_id}: Response validation passed")
+            # Response validation passed
             
         except Exception as e:
             print(f"[get_user_insights] Request {request_id}: Response validation error: {str(e)}")
@@ -520,8 +529,6 @@ async def debug_persona_system(
     request_id = str(uuid.uuid4())
     
     try:
-        print(f"[debug_persona_system] Request {request_id}: Debug request for user_id={user_id}")
-        
         # Authentication and authorization
         authenticated_user_id = await authenticate_and_authorize_user_access(
             http_request, user_id, request_id, "debug_persona_system"
@@ -561,7 +568,7 @@ async def debug_persona_system(
             "request_id": request_id
         }
         
-        print(f"[debug_persona_system] Request {request_id}: Debug info compiled for user {user_id}")
+        # Debug info compiled
         
         return {
             "status": "success",
@@ -593,12 +600,8 @@ async def persona_health_check(http_request: Request):
     request_id = str(uuid.uuid4())
     
     try:
-        print(f"[persona_health_check] Request {request_id}: Health check request")
-        
         # Authentication required for sensitive system information
         authenticated_user_id = await authenticate_user_from_request(http_request, request_id, "persona_health_check")
-        
-        print(f"[persona_health_check] Request {request_id}: Authenticated user {authenticated_user_id} accessing health check")
         
         return {
             "status": "healthy",
@@ -641,12 +644,10 @@ async def get_user_dam_status(
     request_id = str(uuid.uuid4())
     
     try:
-        print(f"[dam_status] Request {request_id}: Getting dam status for user {user_id}")
-        
         # Authentication and authorization
         authenticated_user_id = await authenticate_user_from_request(http_request, request_id, "get_dam_status")
         
-        from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
+        from app.agents.persona_crystallization.traces.token_dam_service import get_token_dam_service
         
         dam_service = get_token_dam_service()
         dam_status = await dam_service.get_all_dams_status(user_id=user_id)
@@ -676,10 +677,9 @@ async def token_dam_health_check(http_request: Request):
     dam_status = {"accessible": False, "convex_tables": False, "trace_storage": False}
     
     try:
-        print(f"[token_dam_health] Request {request_id}: Token dam health check")
         authenticated_user_id = await authenticate_user_from_request(http_request, request_id, "token_dam_health")
         
-        from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
+        from app.agents.persona_crystallization.traces.token_dam_service import get_token_dam_service
         from app.convex_toolkit.api.base import call_convex_api
         
         dam_service = get_token_dam_service()

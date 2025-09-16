@@ -6,18 +6,17 @@ enhanced psychological analysis, improved storage capabilities, and comprehensiv
 validation using the enhanced utilities from Task 3A.
 """
 
-import uuid
 import time
 import logging
 from typing import List, Dict, Any, Optional
 
 from app.models.persona_crystallization import PersonaTrace
-from app.agents.persona_crystallization.services.trace_extraction_service import TraceExtractionService
+from app.agents.persona_crystallization.traces.trace_extraction_service import TraceExtractionService
 from app.agents.persona_crystallization.storage.convex_enhanced_storage import (
     store_enhanced_trace, batch_store_enhanced_traces
 )
 from app.agents.persona_crystallization.utils.enhanced_validation_utils import (
-    validate_enhanced_trace_data, validate_psychological_fields, validate_processing_context
+    validate_enhanced_trace_data
 )
 
 

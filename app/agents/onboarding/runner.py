@@ -169,7 +169,7 @@ class OnboardingManager:
         
         # Process any accumulated conversation data through token dam system before completion
         try:
-            from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
+            from app.agents.persona_crystallization.traces.token_dam_service import get_token_dam_service
             dam_service = get_token_dam_service()
             
             # Handle conversation end for persona crystallization
@@ -214,7 +214,7 @@ class OnboardingManager:
         # Accumulate assistant message in token dam
         if session.convex_conversation_id:
             try:
-                from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
+                from app.agents.persona_crystallization.traces.token_dam_service import get_token_dam_service
                 dam_service = get_token_dam_service()
                 
                 assistant_message_data = {
@@ -355,7 +355,7 @@ class OnboardingManager:
             # Accumulate message in token dam if we have a conversation ID
             if session.convex_conversation_id:
                 try:
-                    from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
+                    from app.agents.persona_crystallization.traces.token_dam_service import get_token_dam_service
                     dam_service = get_token_dam_service()
                     
                     message_data = {

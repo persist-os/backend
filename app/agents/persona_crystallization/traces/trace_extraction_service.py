@@ -22,9 +22,9 @@ from app.agents.persona_crystallization.traces.psychological_analysis import (
 )
 from app.utility import (
     standardize_timestamp, validate_trace_data, validate_trace_for_convex,
-    parse_llm_response, build_extraction_prompt, validate_llm_response_size,
+    parse_llm_response, validate_llm_response_size,
     filter_user_messages, validate_and_truncate_conversation,
-    ResourceMonitor
+    ResourceMonitor, load_prompts
 )
 
 
@@ -235,6 +235,120 @@ class TraceExtractionService:
         
         return all_traces
     
+    def _build_extraction_prompt(self, batch: List[Dict[str, Any]], full_messages: List[Dict[str, Any]]) -> str:
+        """
+        Build a prompt for trace extraction from conversation messages.
+        
+        Args:
+            batch: Batch of user messages to analyze
+            full_messages: Full conversation context
+            
+        Returns:
+            Formatted prompt string for LLM analysis
+        """
+        try:
+            # Load the trace extraction prompts (description and instructions)
+            prompts = load_prompts("trace_extraction")
+            
+            # Format conversation for analysis
+            conversation_text = self._format_conversation_for_analysis(full_messages)
+            
+            # Format user messages to focus on
+            user_messages_text = self._format_user_messages(batch)
+            
+            # Build the complete prompt
+            prompt = f"""{prompts['instructions']}
+
+## CONVERSATION CONTEXT
+{conversation_text}
+
+## USER MESSAGES TO ANALYZE
+Focus your trace extraction on these specific user messages:
+
+{user_messages_text}
+
+## TASK
+Extract 3-5 high-quality psychological traces from the user messages above. Use the conversation context to understand the setting, but focus your trace extraction specifically on authentic user expression. Remember to ignore AI responses unless the user directly agrees or disagrees with them.
+
+Return your analysis in the specified JSON format."""
+
+            return prompt
+            
+        except Exception as e:
+            self.logger.error(f"Error building extraction prompt: {str(e)}")
+            # Fallback to a basic prompt if file loading fails
+            return self._create_fallback_prompt(batch, full_messages)
+
+    def _format_conversation_for_analysis(self, messages: List[Dict[str, Any]]) -> str:
+        """Format the full conversation for context."""
+        formatted_messages = []
+        
+        for i, msg in enumerate(messages):
+            role = msg.get('role', 'unknown')
+            content = msg.get('content', '').strip()
+            timestamp = standardize_timestamp(msg.get('timestamp', 0))
+            
+            if content:
+                role_label = "USER" if role == "user" else "ASSISTANT"
+                formatted_messages.append(f"[{timestamp}] {role_label}: {content}")
+        
+        return "\n".join(formatted_messages)
+
+    def _format_user_messages(self, batch: List[Dict[str, Any]]) -> str:
+        """Format the specific user messages to be analyzed."""
+        formatted_messages = []
+        
+        for i, msg in enumerate(batch):
+            content = msg.get('content', '').strip()
+            timestamp = standardize_timestamp(msg.get('timestamp', 0))
+            
+            if content:
+                formatted_messages.append(f"Message {i+1} [{timestamp}]: {content}")
+        
+        return "\n".join(formatted_messages)
+
+    def _create_fallback_prompt(self, batch: List[Dict[str, Any]], full_messages: List[Dict[str, Any]]) -> str:
+        """Create a fallback prompt if the main prompt template fails to load."""
+        
+        user_messages_text = self._format_user_messages(batch)
+        
+        return f"""Extract psychological traces from the following user messages. Focus on authentic user expression that reveals:
+
+- Preferences and patterns
+- Behaviors and habits  
+- Goals and constraints
+- Values and communication style
+- Temporal preferences and emotional patterns
+
+USER MESSAGES TO ANALYZE:
+{user_messages_text}
+
+Return 3-5 traces in JSON format with fields:
+- trace_type (preference|behavior|goal|constraint|pattern|value|workflow|communication_style|temporal_preference|emotional_pattern)
+- verbatim_quote (exact user words)
+- extracted_insight (natural observation about the user)
+- confidence (0.7-1.0)
+- context (conversation summary)
+- temporal_weight (0.0-1.0)
+- preference_strength (0.0-1.0)
+- linguistic_markers (array of strings)
+
+JSON format:
+{{
+  "traces": [
+    {{
+      "trace_type": "pattern",
+      "verbatim_quote": "exact user words",
+      "extracted_insight": "natural observation",
+      "confidence": 0.9,
+      "context": "conversation summary",
+      "temporal_weight": 0.8,
+      "preference_strength": 0.9,
+      "linguistic_markers": ["marker1", "marker2"]
+    }}
+  ]
+}}"""
+    
     async def _extract_traces_from_batch(
         self,
         batch: List[Dict[str, Any]],
@@ -254,7 +368,7 @@ class TraceExtractionService:
             )
             
             # Build extraction prompt
-            prompt = build_extraction_prompt(batch, full_messages, standardize_timestamp)
+            prompt = self._build_extraction_prompt(batch, full_messages)
             
             # Generate LLM response
             response = agent.run(input=prompt, stream=False, add_to_memory=False)

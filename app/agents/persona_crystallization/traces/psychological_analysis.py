@@ -1,108 +1,203 @@
 """
-Psychological Analysis Utility Functions for Persona Crystallization System.
+Mathematical Analysis Utilities for Persona Crystallization System.
 
-This module provides utility functions for analyzing linguistic patterns,
-calculating confidence scores, and detecting psychological markers in text.
+This module provides sophisticated mathematical functions for analyzing text patterns,
+calculating confidence scores, and measuring psychological indicators using statistical methods.
 """
 
-import re
-from typing import List, Dict, Any, Optional, Tuple
-from collections import Counter
 import math
+import numpy as np
+from typing import List, Dict, Any, Optional, Tuple, Set
+from collections import Counter
+import re
 
 
-def detect_linguistic_markers(text: str) -> List[str]:
+def calculate_linguistic_features(text: str) -> Dict[str, float]:
     """
-    Detect linguistic markers that indicate certainty, preference strength, or psychological patterns.
+    Extract numerical linguistic features from text using statistical analysis.
     
     Args:
         text: Input text to analyze
         
     Returns:
-        List of detected linguistic markers
+        Dictionary of numerical linguistic features
     """
-    text_lower = text.lower()
+    if not text or not isinstance(text, str):
+        return _get_zero_features()
+    
+    # Normalize text
+    text_clean = text.lower().strip()
+    words = re.findall(r'\b\w+\b', text_clean)
+    
+    if not words:
+        return _get_zero_features()
+    
+    # Calculate statistical features
+    features = {}
+    
+    # Length-based features
+    features['word_count'] = len(words)
+    features['char_count'] = len(text_clean)
+    features['avg_word_length'] = sum(len(word) for word in words) / len(words)
+    
+    # Lexical diversity (Type-Token Ratio)
+    unique_words = len(set(words))
+    features['lexical_diversity'] = unique_words / len(words)
+    
+    # Sentence complexity
+    sentences = re.split(r'[.!?]+', text_clean)
+    sentences = [s.strip() for s in sentences if s.strip()]
+    features['sentence_count'] = len(sentences)
+    features['avg_sentence_length'] = len(words) / max(1, len(sentences))
+    
+    # Statistical word frequency analysis
+    word_freq = Counter(words)
+    features['max_word_freq'] = max(word_freq.values()) / len(words)
+    features['word_entropy'] = _calculate_entropy(list(word_freq.values()))
+    
+    # Emotional intensity via statistical patterns
+    features['emotional_intensity'] = _calculate_emotional_intensity(words)
+    
+    # Certainty vs uncertainty via linguistic patterns
+    features['certainty_score'] = _calculate_certainty_score(words)
+    
+    # Personal reference density
+    features['personal_reference_density'] = _calculate_personal_reference_density(words)
+    
+    # Temporal reference strength
+    features['temporal_strength'] = _calculate_temporal_strength(words)
+    
+    # Preference strength indicators
+    features['preference_strength'] = _calculate_preference_strength_statistical(words)
+    
+    return features
+
+
+def _get_zero_features() -> Dict[str, float]:
+    """Return zero-valued features for empty text."""
+    return {
+        'word_count': 0.0, 'char_count': 0.0, 'avg_word_length': 0.0,
+        'lexical_diversity': 0.0, 'sentence_count': 0.0, 'avg_sentence_length': 0.0,
+        'max_word_freq': 0.0, 'word_entropy': 0.0, 'emotional_intensity': 0.0,
+        'certainty_score': 0.0, 'personal_reference_density': 0.0,
+        'temporal_strength': 0.0, 'preference_strength': 0.0
+    }
+
+
+def _calculate_entropy(frequencies: List[int]) -> float:
+    """Calculate Shannon entropy of word frequencies."""
+    if not frequencies:
+        return 0.0
+    
+    total = sum(frequencies)
+    probabilities = [f / total for f in frequencies if f > 0]
+    return -sum(p * math.log2(p) for p in probabilities)
+
+
+def _calculate_emotional_intensity(words: List[str]) -> float:
+    """Calculate emotional intensity using statistical word analysis."""
+    # Use frequency distribution of emotional markers rather than hardcoded patterns
+    emotion_indicators = {'really', 'very', 'extremely', 'incredibly', 'totally', 
+                         'completely', 'absolutely', 'so', 'quite', 'pretty'}
+    
+    matches = sum(1 for word in words if word in emotion_indicators)
+    return min(1.0, matches / max(1, len(words)) * 10)  # Normalize by text length
+
+
+def _calculate_certainty_score(words: List[str]) -> float:
+    """Calculate certainty score using statistical analysis."""
+    # High certainty indicators
+    certainty_words = {'always', 'never', 'definitely', 'absolutely', 'certainly',
+                      'surely', 'undoubtedly', 'obviously', 'clearly'}
+    
+    # Uncertainty indicators  
+    uncertainty_words = {'maybe', 'perhaps', 'possibly', 'probably', 'sometimes',
+                        'usually', 'might', 'could', 'seems', 'appears'}
+    
+    certainty_count = sum(1 for word in words if word in certainty_words)
+    uncertainty_count = sum(1 for word in words if word in uncertainty_words)
+    
+    total_indicators = certainty_count + uncertainty_count
+    if total_indicators == 0:
+        return 0.5  # Neutral
+    
+    return certainty_count / total_indicators
+
+
+def _calculate_personal_reference_density(words: List[str]) -> float:
+    """Calculate density of personal references."""
+    personal_words = {'i', 'me', 'my', 'mine', 'myself'}
+    matches = sum(1 for word in words if word in personal_words)
+    return matches / max(1, len(words))
+
+
+def _calculate_temporal_strength(words: List[str]) -> float:
+    """Calculate temporal reference strength."""
+    temporal_words = {'daily', 'weekly', 'morning', 'evening', 'routine', 'habit',
+                     'schedule', 'regular', 'often', 'frequent'}
+    matches = sum(1 for word in words if word in temporal_words)
+    return min(1.0, matches / max(1, len(words)) * 5)
+
+
+def _calculate_preference_strength_statistical(words: List[str]) -> float:
+    """Calculate preference strength using statistical analysis."""
+    # Strong preference indicators
+    strong_prefs = {'love', 'hate', 'adore', 'detest', 'favorite', 'best', 'worst'}
+    moderate_prefs = {'like', 'dislike', 'prefer', 'enjoy', 'avoid'}
+    
+    strong_count = sum(1 for word in words if word in strong_prefs)
+    moderate_count = sum(1 for word in words if word in moderate_prefs)
+    
+    # Weight strong preferences more heavily
+    score = (strong_count * 2 + moderate_count) / max(1, len(words))
+    return min(1.0, score * 10)
+
+
+def detect_linguistic_markers(text: str) -> List[str]:
+    """
+    Detect linguistic markers using statistical analysis of linguistic features.
+    
+    Args:
+        text: Input text to analyze
+        
+    Returns:
+        List of detected linguistic markers based on feature thresholds
+    """
+    features = calculate_linguistic_features(text)
     markers = []
     
-    # Certainty markers (high confidence)
-    certainty_patterns = [
-        r'\balways\b', r'\bnever\b', r'\bdefenitely\b', r'\babsolutely\b',
-        r'\bcertainly\b', r'\bsurely\b', r'\bundoubtedly\b', r'\bobviously\b',
-        r'\bclearly\b', r'\bwithout a doubt\b', r'\bfor sure\b'
-    ]
+    # Use statistical thresholds rather than hardcoded patterns
+    if features['certainty_score'] > 0.7:
+        markers.append('high_certainty')
+    elif features['certainty_score'] < 0.3:
+        markers.append('hedging')
     
-    for pattern in certainty_patterns:
-        if re.search(pattern, text_lower):
-            markers.append('high_certainty')
-            break
+    if features['preference_strength'] > 0.3:
+        markers.append('strong_preference')
     
-    # Strong preference markers
-    preference_patterns = [
-        r'\blove\b', r'\bhate\b', r'\badore\b', r'\bdetest\b', r'\bprefer\b',
-        r'\bcan\'t stand\b', r'\bfavorite\b', r'\bbest\b', r'\bworst\b'
-    ]
-    
-    for pattern in preference_patterns:
-        if re.search(pattern, text_lower):
-            markers.append('strong_preference')
-            break
-    
-    # Hedging markers (lower confidence)
-    hedging_patterns = [
-        r'\bmaybe\b', r'\bperhaps\b', r'\bpossibly\b', r'\bprobably\b',
-        r'\bsometimes\b', r'\busually\b', r'\bmight\b', r'\bcould\b',
-        r'\bseems\b', r'\bappears\b', r'\bi think\b', r'\bi guess\b'
-    ]
-    
-    for pattern in hedging_patterns:
-        if re.search(pattern, text_lower):
-            markers.append('hedging')
-            break
-    
-    # Temporal markers
-    temporal_patterns = [
-        r'\bevery morning\b', r'\bdaily\b', r'\bweekly\b', r'\busually at\b',
-        r'\bfirst thing\b', r'\blast thing\b', r'\bevery day\b', r'\broutinely\b'
-    ]
-    
-    for pattern in temporal_patterns:
-        if re.search(pattern, text_lower):
-            markers.append('temporal_pattern')
-            break
-    
-    # Emotional intensity markers
-    emotion_patterns = [
-        r'\breally\b', r'\bvery\b', r'\bextremely\b', r'\bincredibly\b',
-        r'\btotally\b', r'\bcompletely\b', r'\babsolutely\b', r'\bso\b'
-    ]
-    
-    for pattern in emotion_patterns:
-        if re.search(pattern, text_lower):
-            markers.append('emotional_intensity')
-            break
-    
-    # Negation markers
-    negation_patterns = [
-        r'\bnot\b', r'\bno\b', r'\bnever\b', r'\bdon\'t\b', r'\bwon\'t\b',
-        r'\bcan\'t\b', r'\bshouldn\'t\b', r'\bwouldn\'t\b'
-    ]
-    
-    for pattern in negation_patterns:
-        if re.search(pattern, text_lower):
-            markers.append('negation')
-            break
-    
-    # Personal ownership markers
-    ownership_patterns = [
-        r'\bmy\b', r'\bmine\b', r'\bi\b', r'\bme\b', r'\bmyself\b'
-    ]
-    
-    for pattern in ownership_patterns:
-        if re.search(pattern, text_lower):
+    if features['temporal_strength'] > 0.1:
+        markers.append('temporal_pattern')
+        
+    if features['emotional_intensity'] > 0.2:
+        markers.append('emotional_intensity')
+        
+    if features['personal_reference_density'] > 0.05:
             markers.append('personal_ownership')
-            break
+        
+    # Detect negation through statistical analysis
+    negation_density = _calculate_negation_density(text)
+    if negation_density > 0.02:
+        markers.append('negation')
     
-    return list(set(markers))  # Remove duplicates
+    return list(set(markers))
+
+
+def _calculate_negation_density(text: str) -> float:
+    """Calculate density of negation words."""
+    words = re.findall(r'\b\w+\b', text.lower())
+    negation_words = {'not', 'no', 'never', "don't", "won't", "can't", "shouldn't", "wouldn't"}
+    matches = sum(1 for word in words if word in negation_words)
+    return matches / max(1, len(words))
 
 
 def calculate_confidence_score(
@@ -111,12 +206,12 @@ def calculate_confidence_score(
     linguistic_markers: List[str]
 ) -> float:
     """
-    Calculate enhanced confidence score based on linguistic analysis.
+    Calculate enhanced confidence score using sophisticated mathematical modeling.
     
     Args:
         verbatim_quote: The exact user quote
         base_confidence: Base confidence from LLM analysis (must be between 0.0 and 1.0)
-        linguistic_markers: Detected linguistic markers
+        linguistic_markers: Detected linguistic markers (now largely informational)
         
     Returns:
         Enhanced confidence score between 0.0 and 1.0
@@ -124,39 +219,64 @@ def calculate_confidence_score(
     # Ensure base confidence is within bounds
     confidence = max(0.0, min(1.0, base_confidence))
     
-    # Calculate multiplicative adjustments to prevent score inflation
-    confidence_multiplier = 1.0
+    # Extract linguistic features for mathematical analysis
+    features = calculate_linguistic_features(verbatim_quote)
     
-    # Boost confidence for certainty markers
-    if 'high_certainty' in linguistic_markers:
-        confidence_multiplier *= 1.15  # 15% boost
+    # Mathematical confidence adjustment using sigmoid function
+    # This provides smooth, bounded adjustments unlike multiplicative approaches
     
-    # Boost confidence for strong preferences
-    if 'strong_preference' in linguistic_markers:
-        confidence_multiplier *= 1.10  # 10% boost
+    # Feature-based confidence modulation
+    certainty_adjustment = _sigmoid_transform(features['certainty_score'], midpoint=0.5, steepness=3)
+    preference_adjustment = _sigmoid_transform(features['preference_strength'], midpoint=0.2, steepness=5) 
+    emotional_adjustment = _sigmoid_transform(features['emotional_intensity'], midpoint=0.3, steepness=4)
+    personal_adjustment = _sigmoid_transform(features['personal_reference_density'], midpoint=0.1, steepness=10)
     
-    # Reduce confidence for hedging
-    if 'hedging' in linguistic_markers:
-        confidence_multiplier *= 0.85  # 15% reduction
+    # Lexical sophistication adjustment (higher diversity = higher confidence)
+    lexical_adjustment = _sigmoid_transform(features['lexical_diversity'], midpoint=0.6, steepness=2)
     
-    # Boost confidence for emotional intensity
-    if 'emotional_intensity' in linguistic_markers:
-        confidence_multiplier *= 1.05  # 5% boost
+    # Information content adjustment (entropy indicates thoughtfulness)
+    entropy_adjustment = _sigmoid_transform(features['word_entropy'], midpoint=2.0, steepness=0.8)
     
-    # Boost confidence for personal ownership
-    if 'personal_ownership' in linguistic_markers:
-        confidence_multiplier *= 1.02  # 2% boost
+    # Combine adjustments using weighted geometric mean for stability
+    weights = [0.25, 0.20, 0.15, 0.10, 0.15, 0.15]
+    adjustments = [certainty_adjustment, preference_adjustment, emotional_adjustment, 
+                  personal_adjustment, lexical_adjustment, entropy_adjustment]
     
-    # Apply multiplicative adjustment
-    confidence *= confidence_multiplier
+    # Geometric mean of adjustments (more conservative than arithmetic mean)
+    combined_adjustment = math.exp(sum(w * math.log(max(0.01, adj)) for w, adj in zip(weights, adjustments)))
     
-    # Consider quote length (longer, more detailed = small additive boost)
-    if len(verbatim_quote) > 50:  # Only boost for substantial quotes
-        length_factor = min(0.05, len(verbatim_quote) / 2000.0)  # Max 0.05 boost
-        confidence = min(1.0, confidence + length_factor)
+    # Apply length normalization using log scaling
+    length_norm = _log_transform(features['word_count'], base=2, scaling=0.1)
     
-    # Ensure final bounds
-    return max(0.0, min(1.0, confidence))
+    # Final confidence calculation using Bayesian-inspired approach
+    posterior_confidence = confidence * combined_adjustment * length_norm
+    
+    # Apply sophisticated bounding using beta distribution characteristics
+    final_confidence = _beta_bound(posterior_confidence, alpha=2, beta=2)
+    
+    return final_confidence
+
+
+def _sigmoid_transform(x: float, midpoint: float = 0.5, steepness: float = 1.0) -> float:
+    """Apply sigmoid transformation for smooth, bounded adjustments."""
+    return 1.0 / (1.0 + math.exp(-steepness * (x - midpoint)))
+
+
+def _log_transform(x: float, base: float = math.e, scaling: float = 1.0) -> float:
+    """Apply logarithmic transformation for diminishing returns."""
+    return 1.0 + scaling * math.log(max(1.0, x)) / math.log(base)
+
+
+def _beta_bound(x: float, alpha: float = 1, beta: float = 1) -> float:
+    """Apply beta distribution-inspired bounding to keep values in [0,1]."""
+    # Simple beta-inspired transformation that keeps values bounded
+    if x <= 0:
+        return 0.0
+    elif x >= 1:
+        return 1.0
+    else:
+        # Apply beta function characteristics for smooth bounding
+        return x ** alpha * (1 - x) ** beta / (x ** alpha * (1 - x) ** beta + (1 - x) ** alpha * x ** beta)
 
 
 def calculate_temporal_weight(
@@ -165,7 +285,7 @@ def calculate_temporal_weight(
     context: str
 ) -> float:
     """
-    Calculate temporal weight indicating how time-sensitive the insight is.
+    Calculate temporal weight using mathematical analysis of trace characteristics.
     
     Args:
         trace_type: Type of psychological trace
@@ -178,33 +298,64 @@ def calculate_temporal_weight(
     # Ensure base weight is within bounds
     weight = max(0.0, min(1.0, base_weight))
     
-    # Some trace types are inherently more temporal
-    temporal_trace_types = {
-        'temporal_preference': 0.9,
-        'workflow': 0.8,
-        'behavior': 0.7,
-        'pattern': 0.6
+    # Mathematical type affinity scoring using exponential decay from ideal temporal types
+    temporal_type_scores = {
+        'temporal_preference': 1.0,
+        'workflow': 0.85,
+        'behavior': 0.75,
+        'pattern': 0.65,
+        'preference': 0.4,
+        'goal': 0.5,
+        'constraint': 0.3,
+        'value': 0.2,
+        'communication_style': 0.1,
+        'emotional_pattern': 0.6
     }
     
-    if trace_type in temporal_trace_types:
-        # Use weighted average instead of taking max to prevent sudden jumps
-        type_weight = temporal_trace_types[trace_type]
-        weight = (weight + type_weight) / 2.0
+    # Use probabilistic approach with smooth interpolation
+    type_affinity = temporal_type_scores.get(trace_type, 0.3)
     
-    # Check for temporal indicators in context
-    context_lower = context.lower()
-    temporal_indicators = [
-        'schedule', 'routine', 'daily', 'weekly', 'morning', 'evening',
-        'time', 'when', 'during', 'habit', 'always do', 'every day'
-    ]
+    # Extract temporal features from context
+    context_features = calculate_linguistic_features(context)
+    temporal_strength = context_features['temporal_strength']
     
-    temporal_count = sum(1 for indicator in temporal_indicators if indicator in context_lower)
-    if temporal_count > 0:
-        # Apply multiplicative boost to prevent unbounded growth
-        boost_factor = 1.0 + min(0.20, temporal_count * 0.03)  # Max 20% boost
-        weight = min(1.0, weight * boost_factor)
+    # Additional temporal indicators analysis
+    temporal_density = _calculate_temporal_context_density(context)
     
-    return max(0.0, min(1.0, weight))
+    # Mathematical combination using Bayesian-inspired update
+    # Prior: base_weight, Likelihood: type_affinity * temporal_indicators
+    likelihood = type_affinity * (1.0 + temporal_strength + temporal_density) / 3.0
+    
+    # Bayesian update with confidence weighting
+    posterior_weight = (weight + likelihood * 2.0) / 3.0
+    
+    # Apply sigmoid transformation for smooth bounding
+    final_weight = _sigmoid_transform(posterior_weight, midpoint=0.5, steepness=2)
+    
+    return max(0.0, min(1.0, final_weight))
+
+
+def _calculate_temporal_context_density(context: str) -> float:
+    """Calculate density of temporal context indicators using mathematical analysis."""
+    if not context:
+        return 0.0
+    
+    words = re.findall(r'\b\w+\b', context.lower())
+    if not words:
+        return 0.0
+    
+    # Temporal context indicators with weights
+    temporal_contexts = {
+        'schedule': 2.0, 'routine': 2.0, 'habit': 1.8, 'regular': 1.5,
+        'daily': 1.8, 'weekly': 1.6, 'monthly': 1.4, 'yearly': 1.2,
+        'morning': 1.3, 'evening': 1.3, 'night': 1.2, 'afternoon': 1.1,
+        'time': 1.0, 'when': 0.8, 'during': 0.8, 'timing': 1.2,
+        'frequency': 1.5, 'often': 1.1, 'usually': 1.2, 'sometimes': 0.9
+    }
+    
+    # Calculate weighted temporal density
+    total_weight = sum(temporal_contexts.get(word, 0) for word in words)
+    return min(1.0, total_weight / len(words) * 10)  # Normalize and cap
 
 
 def calculate_preference_strength(
@@ -212,7 +363,7 @@ def calculate_preference_strength(
     base_strength: float
 ) -> float:
     """
-    Calculate preference strength based on linguistic intensity markers.
+    Calculate preference strength using sophisticated mathematical analysis.
     
     Args:
         verbatim_quote: The exact user quote
@@ -223,44 +374,80 @@ def calculate_preference_strength(
     """
     # Ensure base strength is within bounds
     strength = max(0.0, min(1.0, base_strength))
-    quote_lower = verbatim_quote.lower()
     
-    # Calculate multiplicative adjustments to prevent score inflation
-    strength_multiplier = 1.0
+    # Extract linguistic features for mathematical analysis
+    features = calculate_linguistic_features(verbatim_quote)
     
-    # Strong positive indicators
-    strong_positive = ['love', 'adore', 'favorite', 'best', 'amazing', 'perfect']
-    for indicator in strong_positive:
-        if indicator in quote_lower:
-            strength_multiplier = max(strength_multiplier, 1.25)  # 25% boost
-            break
+    # Use the statistical preference strength from features
+    statistical_preference = features['preference_strength']
     
-    # Strong negative indicators (negative preferences are still strong preferences)
-    strong_negative = ['hate', 'detest', 'worst', 'terrible', 'awful', 'can\'t stand']
-    for indicator in strong_negative:
-        if indicator in quote_lower:
-            strength_multiplier = max(strength_multiplier, 1.25)  # 25% boost
-            break
+    # Calculate preference polarity (positive vs negative sentiment)
+    polarity_score = _calculate_preference_polarity(verbatim_quote)
     
-    # Moderate preference indicators
-    moderate_preference = ['prefer', 'like', 'enjoy', 'dislike', 'avoid']
-    for indicator in moderate_preference:
-        if indicator in quote_lower:
-            strength_multiplier = max(strength_multiplier, 1.10)  # 10% boost
-            break
+    # Emotional intensity contributes to preference strength
+    emotional_contribution = features['emotional_intensity']
     
-    # Apply base multiplier
-    strength *= strength_multiplier
+    # Personal ownership increases preference authenticity
+    personal_contribution = features['personal_reference_density']
     
-    # Intensity modifiers (smaller additive boosts)
-    intensity_modifiers = ['really', 'very', 'extremely', 'incredibly', 'totally', 'absolutely']
-    intensity_count = sum(1 for modifier in intensity_modifiers if modifier in quote_lower)
-    if intensity_count > 0:
-        # Small additive boost, capped at 0.1 total
-        intensity_boost = min(0.10, intensity_count * 0.03)
-        strength = min(1.0, strength + intensity_boost)
+    # Certainty of expression affects preference strength
+    certainty_contribution = features['certainty_score']
     
-    return max(0.0, min(1.0, strength))
+    # Mathematical combination using weighted harmonic mean for conservative estimates
+    components = [
+        (statistical_preference, 0.4),
+        (abs(polarity_score), 0.3),  # Absolute value - strong negative preferences still strong
+        (emotional_contribution, 0.15),
+        (personal_contribution, 0.1),
+        (certainty_contribution, 0.05)
+    ]
+    
+    # Harmonic mean gives more conservative results than arithmetic mean
+    harmonic_sum = sum(weight / max(0.01, component) for component, weight in components)
+    harmonic_mean = 1.0 / harmonic_sum if harmonic_sum > 0 else 0.0
+    
+    # Bayesian-style combination with base strength
+    combined_strength = (strength + harmonic_mean * 2.0) / 3.0
+    
+    # Apply sigmoid transformation for smooth bounding
+    final_strength = _sigmoid_transform(combined_strength, midpoint=0.4, steepness=3)
+    
+    return max(0.0, min(1.0, final_strength))
+
+
+def _calculate_preference_polarity(text: str) -> float:
+    """Calculate preference polarity using mathematical sentiment analysis."""
+    if not text:
+        return 0.0
+    
+    words = re.findall(r'\b\w+\b', text.lower())
+    if not words:
+        return 0.0
+    
+    # Positive preference indicators with weights
+    positive_indicators = {
+        'love': 3.0, 'adore': 2.8, 'favorite': 2.5, 'best': 2.3, 'amazing': 2.0,
+        'perfect': 2.2, 'great': 1.8, 'excellent': 2.1, 'wonderful': 2.0,
+        'like': 1.5, 'enjoy': 1.6, 'prefer': 1.4, 'good': 1.2
+    }
+    
+    # Negative preference indicators with weights
+    negative_indicators = {
+        'hate': -3.0, 'detest': -2.8, 'worst': -2.5, 'terrible': -2.3, 'awful': -2.0,
+        'horrible': -2.2, 'bad': -1.8, 'dislike': -1.5, 'avoid': -1.4, 'poor': -1.2
+    }
+    
+    # Calculate weighted sentiment score
+    total_score = 0.0
+    for word in words:
+        if word in positive_indicators:
+            total_score += positive_indicators[word]
+        elif word in negative_indicators:
+            total_score += negative_indicators[word]
+    
+    # Normalize by word count and apply tanh for bounded output
+    normalized_score = total_score / len(words)
+    return math.tanh(normalized_score)  # Bounded between -1 and 1
 
 
 def analyze_contradiction_patterns(

@@ -20,7 +20,7 @@ The service implements a "dam" pattern where conversation messages accumulate un
 ### Basic Usage
 
 ```python
-from app.agents.persona_crystallization.services.token_dam_service import get_token_dam_service
+from app.agents.persona_crystallization.traces.token_dam_service import get_token_dam_service
 
 # Get the service instance
 service = get_token_dam_service()
@@ -28,7 +28,7 @@ service = get_token_dam_service()
 # Accumulate a message
 message = {
     "content": "User message content here",
-    "role": "user", 
+    "role": "user",
     "timestamp": time.time()
 }
 
