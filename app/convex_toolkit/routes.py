@@ -267,40 +267,7 @@ ROUTES = {
         "optional_params": [],
         "path_params": ["user_id"]
     },
-    
-    # ========== PERSONA CRYSTALLIZATION ==========
-    "persona_crystallization.store_traces": {
-        "path": "api/persona-crystallization/store-traces",
-        "method": "POST",
-        "required_params": ["user_id", "conversation_id", "traces"],
-        "optional_params": [],
-        "path_params": []
-    },
-    
-    "persona_crystallization.store_insights": {
-        "path": "api/persona-crystallization/store-insights",
-        "method": "POST",
-        "required_params": ["user_id", "insights"],
-        "optional_params": [],
-        "path_params": []
-    },
-    
-    "persona_crystallization.get_traces": {
-        "path": "api/persona-crystallization/get-traces",
-        "method": "GET",
-        "required_params": ["user_id"],
-        "optional_params": ["limit", "conversation_ids"],
-        "path_params": []
-    },
-    
-    "persona_crystallization.get_insights": {
-        "path": "api/persona-crystallization/get-insights",
-        "method": "GET",
-        "required_params": ["user_id"],
-        "optional_params": ["min_confidence", "limit"],
-        "path_params": []
-    },
-    
+
     # ========== PROJECT MANAGEMENT ==========
     "projects.update": {
         "path": "api/projects/updateProject",
@@ -516,21 +483,31 @@ ROUTES = {
         "optional_params": [],
         "path_params": ["user_id"]
     },
-    
-    # ========== GMAIL INTEGRATION ==========
-    "gmail.get_last_fetch": {
-        "path": "api/query/getLastGmailFetch",
+
+    "crystals.query": {
+        "path": "/api/crystal/query",
         "method": "POST",
-        "required_params": ["userId"],
-        "optional_params": [],
-        "path_params": []
+        "required_params": ["param1", "param2"],
+        "optional_params": ["optional1"],
+        "path_params": ["param"]
     },
-    
-    "gmail.update_last_fetch": {
-        "path": "api/mutation/updateLastGmailFetch",
+
+    "crystals.mutate": {
+        "path": "/api/crystal/mutate",
         "method": "POST",
-        "required_params": ["userId"],
-        "optional_params": ["timestamp"],
-        "path_params": []
-    }
+        "required_params": ["param1", "param2"],
+        "optional_params": ["optional1"],
+        "path_params": ["param"]
+    },
+
+    "crystals.crystal_persona": {
+        "path": "/api/crystal/persona",
+        "method": "POST",
+        "required_params": ["param1", "param2"],
+        "optional_params": ["optional1"],
+        "path_params": ["param"]
+    },
+
+
+
 }
