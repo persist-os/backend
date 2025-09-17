@@ -13,7 +13,6 @@ from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, m
 from app.routes import smart_notes_inline, onboarding, project_discovery, admin
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.project_fingerprint import router as project_fingerprint_router
-from app.routes.persona_crystallization import router as persona_crystallization_router
 
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
@@ -272,9 +271,6 @@ app.include_router(fingerprint_evolution_router, prefix="/api/v1", tags=["Finger
 # Project Widgets routes
 from app.routes.project_widgets import router as project_widgets_router
 app.include_router(project_widgets_router, tags=["Project Widgets"])
-
-# Persona Crystallization routes
-app.include_router(persona_crystallization_router, prefix="/api/v1", tags=["Persona Crystallization"])
 
 # Admin monitoring routes
 app.include_router(admin.router, tags=["Admin Monitoring"])

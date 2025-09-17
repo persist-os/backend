@@ -126,16 +126,16 @@ async def store_persona_traces_atomic(
     
     logger.info(f"Storing {len(traces)} traces for user {user_id}, conversation {conversation_id}")
     
-    # Convert traces to format expected by Convex
+    # Convert traces to simplified format expected by Convex
     convex_traces = []
     for trace in traces:
         try:
-            convex_trace = {
+            # Create the content object that contains all backend-generated metadata
+            trace_content = {
                 "trace_id": trace.trace_id,
                 "trace_type": trace.trace_type.value,
                 "verbatim_quote": trace.verbatim_quote,
                 "extracted_insight": trace.extracted_insight,
-                "confidence": trace.confidence,
                 "context": trace.context,
                 "temporal_weight": trace.temporal_weight,
                 "preference_strength": trace.preference_strength,
@@ -147,6 +147,14 @@ async def store_persona_traces_atomic(
                     "context_length": trace.metadata.context_length,
                     "user_id": trace.metadata.user_id
                 }
+            }
+            
+            # Simplified trace format for Convex (matches schema)
+            convex_trace = {
+                "userId": user_id,  # Note: userId, not user_id
+                "content": trace_content,  # All backend data goes in content
+                "timestamp": trace.metadata.extraction_timestamp or int(time.time() * 1000),
+                "confidence": max(0.0, min(1.0, trace.confidence))  # Clamp to 0-1
             }
             convex_traces.append(convex_trace)
             
@@ -171,13 +179,12 @@ async def store_persona_traces_atomic(
     async def store_operation():
         # Use the HTTP endpoint we just added
         function_name = "api/persona-crystallization/store-traces"
+        # Simplified payload format - just the traces array
         payload = {
-            "user_id": user_id,
-            "conversation_id": conversation_id,
             "traces": convex_traces
         }
         
-        logger.warning(f"⚠️  [CONVEX-API] Calling {function_name} with payload: userId={user_id}, conversationId={conversation_id}, traces_count={len(convex_traces)}")
+        logger.warning(f"⚠️  [CONVEX-API] Calling {function_name} with payload: traces_count={len(convex_traces)}")
         result = await call_convex_api(function_name, method="POST", args=payload)
         logger.warning(f"⚠️  [CONVEX-API] Response from {function_name}: {result}")
         
@@ -253,63 +260,36 @@ async def store_crystallized_insights_atomic(
     
     logger.info(f"Storing {len(insights)} insights for user {user_id}")
     
-    # Convert insights to format expected by Convex
+    # Convert insights to simplified format expected by Convex
     convex_insights = []
     for insight in insights:
         try:
+            # Determine category from insight_type if available, or derive from content
+            category = getattr(insight, 'insight_type', 'general')
+            if hasattr(insight, 'insight_type') and insight.insight_type:
+                category = str(insight.insight_type)
+            
+            # Convert supporting traces to string format for now (will be mapped to IDs in Convex)
+            source_ids = []
+            if hasattr(insight, 'supporting_traces') and insight.supporting_traces:
+                source_ids = [str(trace_id) for trace_id in insight.supporting_traces]
+            
+            # Simplified insight format for Convex (matches schema)
             convex_insight = {
-                "insight_type": insight.insight_type,
-                "crystallized_insight": insight.crystallized_insight,
-                "confidence": insight.confidence,
-                "supporting_traces": insight.supporting_traces,
-                "contradiction_flags": insight.contradiction_flags,
-                "evolution_history": [
-                    {
-                        "timestamp": event.timestamp,
-                        "event_type": event.event_type,
-                        "old_value": event.old_value,
-                        "new_value": event.new_value,
-                        "trigger_trace_id": event.trigger_trace_id,
-                        "confidence_change": event.confidence_change,
-                        "reason": event.reason
-                    }
-                    for event in insight.evolution_history
-                ],
-                "temporal_stability": insight.temporal_stability,
-                "cross_pattern_correlations": insight.cross_pattern_correlations,
-                "metadata": {
-                    "first_observed": insight.creation_timestamp,
-                    "last_observed": insight.last_updated,
-                    "frequency": insight.metadata.get("trace_count", len(insight.supporting_traces)),  # Use trace count from metadata if available
-                    "contexts": [],  # Initialize as empty - will be populated by insight analysis
-                    "confidence_history": [
-                        {
-                            "timestamp": insight.last_updated,
-                            "confidence": insight.confidence
-                        }
-                    ]
-                },
-                "created_at": insight.creation_timestamp,
-                "updated_at": insight.last_updated
+                "userId": user_id,  # Note: userId, not user_id
+                "content": insight.crystallized_insight,  # The main insight text
+                "category": category,
+                "timestamp": insight.last_updated or insight.creation_timestamp or int(time.time() * 1000),
+                "confidence": max(0.0, min(1.0, insight.confidence)),  # Clamp to 0-1
+                "sources": source_ids,  # Will be converted to trace IDs in Convex
+                # Evolution tracking (optional for new insights)
+                "version": getattr(insight, 'version', 1),
+                "evolutionCount": len(getattr(insight, 'evolution_history', [])),
+                # Optional evolution reason for updates
+                "evolutionReason": f"Backend update: {category} insight evolved"
             }
             
-            # Final validation: Ensure ONLY expected Convex fields are present
-            expected_convex_fields = {
-                "insight_type", "crystallized_insight", "confidence", "supporting_traces",
-                "contradiction_flags", "evolution_history", "temporal_stability", 
-                "cross_pattern_correlations", "metadata", "created_at", "updated_at"
-            }
-            
-            # Create a clean object with only the expected fields
-            clean_convex_insight = {k: v for k, v in convex_insight.items() if k in expected_convex_fields}
-            
-            # Debug: Verify we're adding the right object
-            logger.warning(f"⚠️  [CONVEX-API] Adding clean insight with keys: {list(clean_convex_insight.keys())}")
-            logger.warning(f"⚠️  [CONVEX-API] Has created_at: {'created_at' in clean_convex_insight}")
-            logger.warning(f"⚠️  [CONVEX-API] Has updated_at: {'updated_at' in clean_convex_insight}")
-            logger.warning(f"⚠️  [CONVEX-API] Missing original fields: insight_id={hasattr(insight, 'insight_id')}, creation_timestamp={hasattr(insight, 'creation_timestamp')}")
-            
-            convex_insights.append(clean_convex_insight)
+            convex_insights.append(convex_insight)
             
             # Record in transaction if provided
             if transaction:
@@ -332,18 +312,17 @@ async def store_crystallized_insights_atomic(
     async def store_operation():
         # Use the HTTP endpoint we just added
         function_name = "api/persona-crystallization/store-insights"
+        # Simplified payload format - just the insights array
         payload = {
-            "user_id": user_id,
             "insights": convex_insights
         }
         
-        logger.warning(f"⚠️  [CONVEX-API] Calling {function_name} with payload: userId={user_id}, insights_count={len(convex_insights)}")
+        logger.warning(f"⚠️  [CONVEX-API] Calling {function_name} with payload: insights_count={len(convex_insights)}")
         # Debug: Log the actual structure being sent
         if convex_insights:
             sample_insight = convex_insights[0]
             logger.warning(f"⚠️  [CONVEX-API] Sample insight structure: {list(sample_insight.keys())}")
-            logger.warning(f"⚠️  [CONVEX-API] Sample metadata structure: {list(sample_insight.get('metadata', {}).keys())}")
-            logger.warning(f"⚠️  [CONVEX-API] Full sample insight: {sample_insight}")
+            logger.warning(f"⚠️  [CONVEX-API] Sample insight content preview: {sample_insight.get('content', '')[:100]}...")
         result = await call_convex_api(function_name, method="POST", args=payload)
         logger.warning(f"⚠️  [CONVEX-API] Response from {function_name}: {result}")
         
@@ -421,34 +400,25 @@ async def get_user_traces(
         # Use the HTTP endpoint for queries 
         function_name = "api/persona-crystallization/get-traces"
         
-        # If specific trace IDs are provided, send them as multiple limit parameters
-        # (this matches the expected format for the Convex API endpoint)
+        # Simple parameter mapping to match Convex HTTP endpoint expectations
+        params = {
+            "userId": user_id,  # Note: userId, not user_id
+            "limit": limit
+        }
+        
+        # Add optional parameters if provided
         if trace_ids and len(trace_ids) > 0:
-            # The Convex endpoint expects trace IDs as multiple "limit" parameters
-            # Build the query string manually to support multiple parameters with same name
-            query_parts = [f"user_id={user_id}"]
-            for trace_id in trace_ids:
-                query_parts.append(f"limit={trace_id}")
-            if conversation_id:
-                query_parts.append(f"conversation_ids={conversation_id}")
-            
-            query_string = "&".join(query_parts)
-            full_url = f"{function_name}?{query_string}"
-            
-            logger.warning(f"⚠️  [CONVEX-API] Sending trace IDs as limit parameters: {trace_ids}")
-            logger.warning(f"⚠️  [CONVEX-API] Full URL: {full_url}")
-            
-            # Use direct httpx call with custom query string to support multiple limit parameters
-            result = await call_convex_api_custom_query(function_name, query_string)
-        else:
-            params = {
-                "user_id": user_id,
-                "limit": limit
-            }
-            if conversation_id:
-                params["conversation_ids"] = [conversation_id]
-                
-            result = await call_convex_api(function_name, method="GET", args=params)
+            # For specific trace IDs, we'll need to handle this differently
+            # For now, just log a warning and proceed with normal query
+            logger.warning(f"⚠️  [CONVEX-API] Specific trace IDs requested but not yet supported: {trace_ids}")
+        
+        if conversation_id:
+            # Note: The current Convex endpoint doesn't support conversation filtering
+            # Log this for future implementation
+            logger.warning(f"⚠️  [CONVEX-API] Conversation filtering requested but not supported: {conversation_id}")
+        
+        logger.warning(f"⚠️  [CONVEX-API] Calling {function_name} with params: {params}")
+        result = await call_convex_api(function_name, method="GET", args=params)
    
         if not result.get("success", False):
             error_msg = result.get("message", "Unknown error retrieving traces")
@@ -506,8 +476,8 @@ async def get_user_insights(
         # Use the HTTP endpoint for queries 
         function_name = "api/persona-crystallization/get-insights"
         params = {
-            "user_id": user_id,
-            "min_confidence": min_confidence,
+            "userId": user_id,  # Note: userId, not user_id
+            "minConfidence": min_confidence,  # Note: minConfidence, not min_confidence
             "limit": limit
         }
         
