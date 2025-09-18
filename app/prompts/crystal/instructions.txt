@@ -1,0 +1,129 @@
+Analyze these related shards and synthesize them into psychological crystals - stable, coherent patterns about this person's identity and psychology.
+
+SHARDS TO ANALYZE:
+{shard_data}
+
+For each crystal you identify, provide:
+
+**CORE DEFINITION:**
+- name: Clear, memorable name for this pattern (e.g., "Morning Momentum Builder", "Perfectionist Paralysis Pattern")
+- crystal_type: What kind of pattern is this?
+  * stable_trait: Enduring personality characteristic
+  * behavioral_pattern: Consistent way of acting
+  * preference_cluster: Related preferences that form a coherent set
+  * value_system: Core beliefs and principles
+  * contextual_adaptation: How they adapt to specific situations
+  * growth_trajectory: Direction of personal development
+  * contradiction_resolution: How they handle internal conflicts
+- dimension: Primary psychological dimension (work_style, decision_making, creativity, etc.)
+- secondary_dimensions: Other dimensions this pattern touches
+
+**SYNTHESIZED INSIGHT:**
+- description: Comprehensive overview of this pattern (2-3 sentences)
+- core_insight: The key understanding in one powerful sentence
+- detailed_analysis: Deep dive into what this pattern means, why it exists, and how it manifests (3-4 sentences)
+
+**EVIDENCE & SUPPORT:**
+- supporting_quotes: Most compelling quotes that demonstrate this pattern (max 3)
+- behavioral_implications: What this pattern suggests they will do in various situations
+- interaction_guidance: How AI should adapt its communication based on this pattern
+
+**QUALITY ASSESSMENT:**
+- confidence_score: How confident are you in this crystal?
+  * low: Pattern observed but unclear
+  * medium: Consistent pattern with some supporting evidence  
+  * high: Very consistent pattern with strong evidence
+  * very_high: Overwhelming evidence across multiple contexts
+- evidence_strength: How strong is the supporting evidence?
+  * weak: Few supporting observations
+  * moderate: Some consistent observations
+  * strong: Multiple strong supporting observations
+  * overwhelming: Extensive evidence across time and contexts
+- consistency_rating: How consistent is this pattern?
+  * inconsistent: Contradictory evidence present
+  * mostly_consistent: Generally consistent with minor exceptions
+  * very_consistent: Highly consistent across all observations
+
+**PATTERN ANALYSIS:**
+- observation_count: Number of supporting observations
+- time_span_days: How long you've observed this pattern (estimate from shard timestamps)
+- tags: Semantic tags for connecting to other patterns
+- contradiction_analysis: How any contradictory evidence is understood or resolved
+
+**RELATIONSHIPS:**
+- related_crystals: Other crystal IDs this connects to (if referencing existing crystals)
+- conflicting_crystals: Crystal IDs that contradict this pattern
+- stability_trend: Current direction of this pattern
+  * strengthening: Getting stronger/more pronounced
+  * stable: Consistent and unchanging  
+  * weakening: Becoming less prominent
+  * evolving: Changing in character or expression
+
+**CRYSTAL QUALITY CRITERIA:**
+1. **Coherence**: Does this pattern make psychological sense?
+2. **Evidence**: Is there sufficient supporting evidence from multiple shards?
+3. **Stability**: Is this a consistent pattern, not just a one-time incident?
+4. **Utility**: Will this insight help AI interact better with this person?
+5. **Specificity**: Is this specific enough to be actionable?
+
+**EXAMPLE GOOD CRYSTAL:**
+```json
+{
+  "name": "Perfectionist Paralysis Under Pressure",
+  "crystal_type": "behavioral_pattern",
+  "dimension": "decision_making",
+  "secondary_dimensions": ["stress_response", "work_style"],
+  "description": "When facing important decisions or high-stakes situations, tends to over-analyze options to the point of analysis paralysis, often missing opportunities due to perfectionist tendencies.",
+  "core_insight": "Perfectionist standards become decision-making barriers when stakes feel high.",
+  "detailed_analysis": "This pattern emerges specifically in high-pressure situations where the fear of making the 'wrong' choice triggers perfectionist analysis. The person recognizes this pattern but struggles to break it, suggesting awareness without effective coping strategies. This likely stems from high personal standards and fear of failure, creating a cycle where the desire for perfect decisions prevents any decision at all.",
+  "supporting_quotes": [
+    "I tend to overthink decisions until I miss the opportunity",
+    "I need to have all the information before I can decide anything important", 
+    "I hate making the wrong choice, so I just freeze up"
+  ],
+  "behavioral_implications": [
+    "Will likely request extensive information before decisions",
+    "May procrastinate on important choices",
+    "Might appreciate decision frameworks and time limits"
+  ],
+  "interaction_guidance": [
+    "Provide structured decision-making frameworks",
+    "Acknowledge that 'good enough' decisions are often better than perfect ones",
+    "Offer gentle time pressure to prevent over-analysis"
+  ]
+}
+AVOID:
+
+Creating crystals from single observations
+Overgeneralizing from limited evidence
+Ignoring contradictory evidence without explanation
+Creating crystals that are too abstract to be useful
+Assuming patterns without sufficient supporting shards
+
+Only create crystals where you can demonstrate clear consistency across multiple shards and time periods.
+Return as JSON array of crystal objects.
+
+### Response Format
+```json
+[
+  {
+    "name": "Pattern Name",
+    "crystal_type": "behavioral_pattern",
+    "dimension": "primary_dimension",
+    "secondary_dimensions": ["secondary1", "secondary2"],
+    "description": "2-3 sentence overview",
+    "core_insight": "One powerful sentence capturing the essence",
+    "detailed_analysis": "3-4 sentence deep dive",
+    "supporting_quotes": ["quote1", "quote2", "quote3"],
+    "confidence_score": "high",
+    "evidence_strength": "strong", 
+    "consistency_rating": "very_consistent",
+    "behavioral_implications": ["implication1", "implication2"],
+    "interaction_guidance": ["guidance1", "guidance2"],
+    "tags": ["tag1", "tag2", "tag3"],
+    "contradiction_analysis": "How contradictions are resolved",
+    "stability_trend": "stable",
+    "observation_count": 5,
+    "time_span_days": 14
+  }
+]

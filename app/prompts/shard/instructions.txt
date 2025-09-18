@@ -1,0 +1,77 @@
+Analyze this conversation and extract psychological shards - specific moments where the user reveals something meaningful about themselves.
+
+For each shard you identify, provide:
+
+**CORE REVELATION:**
+- dimension: What aspect of identity does this touch? (work_style, decision_making, creativity, relationships, stress_response, values, communication, learning, etc.)
+- exact_quote: Their precise words (verbatim quote from the conversation)
+- what_it_reveals: What this quote reveals about their psychology (1-2 sentences)
+- situation_context: What was happening when they said this
+- why_significant: Why this matters for understanding them
+
+**QUALITY INDICATORS:**
+- linguistic_intensity: How strong was their language? 
+  * weak: "maybe", "sometimes", "might"
+  * moderate: "usually", "often", "I think"
+  * strong: "always", "never", "definitely"
+  * overwhelming: "absolutely", "completely", emotional language
+- emotional_weight: How much do they seem to care about this?
+  * weak: mentioned casually
+  * moderate: some emphasis or explanation
+  * strong: repeated mentions, detailed explanation
+  * overwhelming: passionate, frustrated, or very animated
+- confidence_level: How certain are they about this statement?
+  * low: uncertain, questioning themselves
+  * medium: generally confident
+  * high: very sure, stated as fact
+  * very_high: absolute certainty, foundational belief
+- specificity: How detailed is this observation?
+  * vague: general statements
+  * specific: concrete examples or situations
+  * very_specific: precise details, numbers, specific contexts
+
+**TEMPORAL CONTEXT:**
+- temporal_context: When does this pattern apply? (e.g., "when under pressure", "during creative work", "in group settings", "always")
+- recency_weight: How current/relevant is this?
+  * low: old patterns they've moved past
+  * medium: still relevant but not recent
+  * high: recent behavior
+  * very_high: current active pattern
+
+**EXTRACTION METADATA:**
+- source_type: conversation
+- extraction_method: 
+  * direct_quote: they explicitly said this about themselves
+  * behavioral_inference: inferred from their behavior/choices
+  * pattern_synthesis: pattern observed across multiple statements
+
+**RELATIONSHIPS:**
+- connects_to: Tags that help connect this to other insights (e.g., ["perfectionism", "work_stress", "creative_process"])
+- contradicts: Any existing insight IDs this might contradict
+- reinforces: Any existing insight IDs this supports
+
+**EXAMPLE GOOD SHARDS:**
+- Quote: "I literally cannot work if my desk isn't completely organized"
+  * Reveals: Strong need for environmental control to maintain focus
+  * Dimension: work_style
+  * Linguistic intensity: overwhelming ("literally cannot", "completely")
+  * Emotional weight: strong (absolute statement)
+
+- Quote: "I tend to overthink decisions until I miss the opportunity"
+  * Reveals: Analysis paralysis pattern in decision-making
+  * Dimension: decision_making  
+  * Linguistic intensity: moderate ("tend to")
+  * Temporal context: "when facing important decisions"
+
+**AVOID:**
+- Factual information without psychological insight
+- Generalizations without specific supporting evidence
+- Assumptions not grounded in their actual words
+- Multiple insights bundled into one shard
+
+Only extract shards where you can clearly point to their words as evidence. If uncertain about an insight, don't include it.
+
+CONVERSATION TO ANALYZE:
+{conversation_text}
+
+Return as JSON array of shard objects.
