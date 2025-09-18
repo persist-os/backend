@@ -1,53 +1,83 @@
 from .base import call_convex_api
 from typing import Union, List, Optional
+from app.models.crystal_models import CrystalShard, Crystal
+from app.convex_toolkit.models.base import ConvexResponse
 
-"""
-Use Pydantic models in crystal_models.py, DO NOT REWRITE ARGS 
-
-Add routes to @routes.py in the convex_toolkit folder and follow the readme/migration guide to understand
-how to define the routes using the new method. 
-
-Connect to three endpoints: 
-
-// Single query endpoint that mirrors getCrystalData exactly
-app.post("/api/crystal/query", async (c) => {
-  const ctx = c.env;
-  const requestBody = await c.req.json();
+async def query_crystal_data(user_id: str, table: str, **kwargs):
+    """
+    Query crystal data from the database.
+    """
+    path = f"api/crystal/query"
+    response = await call_convex_api(path, method="POST", args={"userId": user_id, "table": table, **kwargs})
+    return response
   
-  try {
-    const result = await ctx.runQuery(api.crystalQueries.getCrystalData, requestBody);
-    return c.json({ success: true, data: result });
-  } catch (error: any) {
-    return c.json({ success: false, error: error.message }, 500);
-  }
-});
-
-// Single mutation endpoint that mirrors mutateCrystalData exactly
-app.post("/api/crystal/mutate", async (c) => {
-  const ctx = c.env;
-  const requestBody = await c.req.json();
+async def mutate_crystal_data(table: str, operation: str, **kwargs):
+    """
+    Mutate crystal data in the database.
+    
+    NOTE: userId is now included in the data object, not as a separate parameter.
+    """
+    path = f"api/crystal/mutate"
+    response = await call_convex_api(path, method="POST", args={"table": table, "operation": operation, **kwargs})
+    return response
   
-  try {
-    const result = await ctx.runMutation(api.crystalMutations.mutateCrystalData, requestBody);
-    return c.json({ success: true, data: result });
-  } catch (error: any) {
-    return c.json({ success: false, error: error.message }, 500);
-  }
-});
-
-// Persona data convenience endpoint
-app.post("/api/crystal/persona", async (c) => {
-  const ctx = c.env;
-  const requestBody = await c.req.json();
+async def get_persona_data(user_id: str, operation: str, **kwargs):
+    """
+    Get persona data from the database.
+    """
+    path = f"api/crystal/persona"
+    response = await call_convex_api(path, method="POST", args={"userId": user_id, "operation": operation, **kwargs})
+    return response
   
-  try {
-    const result = await ctx.runQuery(api.crystalQueries.getPersonaData, requestBody);
-    return c.json({ success: true, data: result });
-  } catch (error: any) {
-    return c.json({ success: false, error: error.message }, 500);
-  }
-});
-
-
-
-"""
+async def save_shard_response(user_id: str, shard: CrystalShard) -> ConvexResponse[CrystalShard]:
+    """
+    Save a shard response to the database using the mutate_crystal_data function.
+    
+    IMPORTANT: The userId is now included IN the data object, not passed separately.
+    """
+    try:
+        # Use the new method that includes userId in the data object
+        shard_data = shard.to_convex_dict()
+        
+        # NO longer pass user_id as a separate parameter - it's included in shard_data
+        # Only pass table, operation, and data
+        response = await mutate_crystal_data("crystal_shards", "create", data=shard_data)
+        
+        if response.get("success", False):
+            return ConvexResponse.success_response(shard, "Shard saved successfully")
+        else:
+            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            
+    except Exception as e:
+        return ConvexResponse.error_response(f"Failed to save shard: {str(e)}")
+  
+async def save_crystal_response(user_id: str, crystal: Crystal) -> ConvexResponse[Crystal]:
+    """
+    Save a crystal response to the database using the mutate_crystal_data function.
+    """
+    try:
+        # Use the new payload method that handles field conversion properly
+        crystal_data = crystal.to_convex_payload_with_user_id(user_id)
+        response = await mutate_crystal_data("crystals", "create", data=crystal_data)
+        
+        if response.get("success", False):
+            return ConvexResponse.success_response(crystal, "Crystal saved successfully")
+        else:
+            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            
+    except Exception as e:
+        return ConvexResponse.error_response(f"Failed to save crystal: {str(e)}")
+  
+async def get_shards(user_id: str, limit: int = 10):
+    """
+    Get shards for a user.
+    """
+    response = await query_crystal_data(user_id, "crystal_shards", limit=limit, orderBy="desc")
+    return response
+  
+async def get_crystals(user_id: str, limit: int = 10):
+    """
+    Get crystals for a user.
+    """
+    response = await query_crystal_data(user_id, "crystals", limit=limit)
+    return response

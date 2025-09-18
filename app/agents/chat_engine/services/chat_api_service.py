@@ -17,6 +17,7 @@ from app.agents.chat_engine.services.intent_analysis_service import intent_analy
 from app.agents.chat_engine.services.context_grading_service import context_grading_service
 from app.agents.chat_engine.chat_utilities.chat_request_builder import ChatRequestBuilder
 from app.agents.chat_engine.chat_orchestrator import ChatOrchestrator
+from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_chat_content
 
 
 class ChatAPIService:
@@ -117,6 +118,11 @@ class ChatAPIService:
             
             # Process the chat request using the orchestrator
             result = await self.chat_orchestrator.process_chat_request(request)
+            
+            # Add the chat content to the crystal dam  
+            await add_chat_content(request.user_id, result.get("response"), request.session_id)
+            
+            print(f"[ChatAPIService] Chat content added to crystal dam")
             
             print(f"[ChatAPIService] Chat processing completed successfully")
             return result

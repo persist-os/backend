@@ -23,7 +23,7 @@ class CrystalDam:
     
     def __init__(
         self, 
-        max_items: int = 5, 
+        max_items: int = 1, 
         max_wait_seconds: int = 300,
         min_content_length: int = 50
     ):
@@ -178,7 +178,7 @@ class CrystalDam:
         # Generate shards using the shard agent
         try:
             
-            shards = process_batch_to_shards(user_id, formatted_content)
+            shards = await process_batch_to_shards(user_id, formatted_content)
             logger.info(f"Successfully generated {len(shards)} shards for user {user_id} from {len(batch_content)} items")
             
         except Exception as e:

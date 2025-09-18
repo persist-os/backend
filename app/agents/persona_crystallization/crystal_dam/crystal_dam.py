@@ -249,6 +249,12 @@ async def add_chat_content(
         ...     conversation_id="conv_789"
         ... )
     """
+    
+    print(f"[CrystalDam] Adding chat content for user {user_id}")
+    print(f"[CrystalDam] Content: {content}")
+    print(f"[CrystalDam] Conversation ID: {conversation_id}")
+    print(f"[CrystalDam] Metadata: {metadata}")
+    
     return await add_content(
         user_id=user_id,
         content=content,
@@ -283,6 +289,12 @@ async def add_note_content(
         ...     note_id="note_456"
         ... )
     """
+    
+    print(f"[CrystalDam] Adding note content for user {user_id}")
+    print(f"[CrystalDam] Content: {content}")
+    print(f"[CrystalDam] Note ID: {note_id}")
+    print(f"[CrystalDam] Metadata: {metadata}")
+    
     return await add_content(
         user_id=user_id,
         content=content,

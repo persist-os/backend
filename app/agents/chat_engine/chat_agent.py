@@ -5,6 +5,7 @@ Handles the core chat processing logic using the agent factory.
 This is the main chat agent that processes user messages and generates responses.
 """
 import json
+import time
 from typing import Dict, Any, Optional
 from app.agents.agent_factory import create_agent
 from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
@@ -61,7 +62,13 @@ class ChatAgent:
             
             # Load conversation history if session_id provided and this isn't the first message
             if session_id and not is_first_message:
-                await self.memory.load_conversation_history(user_id, session_id)
+                # Get the actual Convex conversation ID from the mapping
+                convex_conversation_id = self.memory.convex_conversation_ids.get(memory_key)
+                
+                if convex_conversation_id:
+                    await self.memory.load_conversation_history(user_id, convex_conversation_id)
+                else:
+                    logger.warning(f"[ChatAgent] No Convex conversation ID found for session {session_id}, skipping history load")
             
             # Get or enhance user info if not provided
             if not user_info and use_vector_search:
@@ -201,29 +208,72 @@ class ChatAgent:
                     user_id=user_id,
                     title=conversation_title or "New Conversation",
                     messages=[
-                        {"role": "user", "content": user_message},
-                        {"role": "assistant", "content": ai_response}
+                        {"role": "user", "content": user_message, "timestamp": int(time.time() * 1000)},
+                        {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
                     ]
                 )
                 if conversation_result.get("success"):
-                    return conversation_result["conversation_id"]
+                    convex_conversation_id = conversation_result.get("conversation_id") or conversation_result.get("data")
+                    if convex_conversation_id:
+                        # Generate a frontend session ID for this conversation
+                        frontend_session_id = f"frontend_{int(time.time() * 1000)}"
+                        # Store the mapping between frontend session ID and Convex conversation ID
+                        memory_key = self.memory.get_key(user_id, frontend_session_id)
+                        self.memory.convex_conversation_ids[memory_key] = convex_conversation_id
+                        return frontend_session_id
                 else:
                     logger.error(f"[ChatAgent] Failed to create conversation: {conversation_result.get('error')}")
                     return session_id
             
             elif session_id:
+                # Get the actual Convex conversation ID from the mapping
+                memory_key = self.memory.get_key(user_id, session_id)
+                convex_conversation_id = self.memory.convex_conversation_ids.get(memory_key)
+                
+                if not convex_conversation_id:
+                    # Fallback: Try to find the conversation by searching user conversations
+                    # This handles cases where the server restarted and lost the in-memory mapping
+                    logger.warning(f"[ChatAgent] No Convex conversation ID found for session {session_id}, attempting to find by searching user conversations")
+                    try:
+                        from app.convex_toolkit.api.chat_convex import get_user_conversations
+                        conversations_result = await get_user_conversations(user_id)
+                        if conversations_result.get("success"):
+                            conversations = conversations_result.get("conversations", [])
+                            # Look for a conversation that might match this session
+                            # Since we can't directly match frontend IDs to Convex IDs, we'll create a new conversation
+                            logger.warning(f"[ChatAgent] Creating new conversation for orphaned session {session_id}")
+                            conversation_result = await create_conversation(
+                                user_id=user_id,
+                                title=f"Recovered Conversation",
+                                messages=[
+                                    {"role": "user", "content": user_message, "timestamp": int(time.time() * 1000)},
+                                    {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                                ]
+                            )
+                            if conversation_result.get("success"):
+                                convex_conversation_id = conversation_result.get("conversation_id") or conversation_result.get("data")
+                                if convex_conversation_id:
+                                    # Update the mapping
+                                    self.memory.convex_conversation_ids[memory_key] = convex_conversation_id
+                                    return session_id
+                    except Exception as e:
+                        logger.error(f"[ChatAgent] Failed to recover conversation for session {session_id}: {str(e)}")
+                    
+                    logger.error(f"[ChatAgent] No Convex conversation ID found for session {session_id}")
+                    return session_id
+                
                 # Add user message to existing conversation
                 await add_message_to_conversation(
                     user_id=user_id,
-                    conversation_id=session_id,
-                    message={"role": "user", "content": user_message}
+                    conversation_id=convex_conversation_id,
+                    message={"role": "user", "content": user_message, "timestamp": int(time.time() * 1000)}
                 )
                 
                 # Add AI response to existing conversation
                 await add_message_to_conversation(
                     user_id=user_id,
-                    conversation_id=session_id,
-                    message={"role": "assistant", "content": ai_response}
+                    conversation_id=convex_conversation_id,
+                    message={"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
                 )
                 
                 # Note: Title updates would need a separate function if needed

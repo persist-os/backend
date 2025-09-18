@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 from app.models.smart_note_models import NoteMetadataRequest, NoteMetadataResponse, NoteMetadata
 from app.agents.smart_notes.metadata_agent import NoteMetadataAgent
 from app.convex_toolkit.api.smart_note_convex import update_note, get_notes_by_user, get_note_by_id, get_recent_notes
+from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_note_content
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -87,6 +88,9 @@ class SmartNoteProcessor:
                 raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Note created but ID not returned")
             
             logger.info(f"Successfully processed note {returned_note_id} for user {user_id}")
+            
+            # Add the note content to the crystal dam
+            await add_note_content(user_id, request_data.note_content, returned_note_id)
             
             return NoteMetadataResponse(
                 success=True,
