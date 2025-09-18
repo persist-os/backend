@@ -9,8 +9,8 @@ from app.convex_toolkit.api.chat_convex import test_get_conversation_by_id
 from app.models.chat_models import ChatRequest, IntentAnalysisRequest, IntentAnalysisResponse, GradeContextRequest, GradeContextResponse, RelevantContextItem, GradingSummary
 
 # Import the new modular components
-from app.agents.chat_engine.chat_request_builder import ChatRequestBuilder
-from app.agents.chat_engine.context.chat_context_router import ChatOrchestrator
+from app.agents.chat_engine.chat_utilities.chat_request_builder import ChatRequestBuilder
+from app.agents.chat_engine.chat_orchestrator import ChatOrchestrator
 
 # Apply authentication to all routes in this router
 router = APIRouter()
