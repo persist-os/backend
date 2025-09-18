@@ -2,11 +2,10 @@
 Chat orchestrator that handles routing different types of chat requests
 to appropriate processors and agents.
 """
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from app.models.chat_models import ChatRequest
 from app.agents.chat_engine import chat_agent
-from .chat_context_processors import MentionsContextProcessor, AIInsightsContextProcessor
-
+from app.agents.chat_engine.context.chat_context_processors import MentionsContextProcessor, AIInsightsContextProcessor
 
 class ChatOrchestrator:
     """Orchestrates chat processing based on context type."""

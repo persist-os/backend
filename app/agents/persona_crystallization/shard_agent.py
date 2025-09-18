@@ -1,6 +1,6 @@
 """ Agent for extracting shards from a conversation """
 
-from app.agents.chat_engine.agent_factory import create_agent
+from app.agents.agent_factory import create_agent
 from app.convex_toolkit.api.crystal_convex import save_shard_response
 # Load in models
 from app.models.crystal_models import CrystalShard

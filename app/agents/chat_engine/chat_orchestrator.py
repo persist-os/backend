@@ -11,11 +11,11 @@ import logging
 import time
 from typing import Optional, Dict, Any
 
-from .memory_manager import MemoryManager
+from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona, format_user_info
-from .agent_factory import create_agent
-from .suggestion_manager import SuggestionManager
-from .conversation_title_agent import ConversationTitleAgent
+from app.agents.agent_factory import create_agent
+from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
+from app.agents.chat_engine.chat_utilities.conversation_title_agent import ConversationTitleAgent
 from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
 
 logger = logging.getLogger(__name__)

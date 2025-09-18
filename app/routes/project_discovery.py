@@ -1,13 +1,11 @@
 from fastapi import APIRouter, Request, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from typing import Optional, Dict, Any, List
 from app.agents.project_discovery_agent import create_project_discovery_agent
-from app.agents.chat_engine.context_grader import context_grader
+from app.agents.chat_engine.context.context_grader import context_grader
 from app.auth.auth_service import auth_service
 from app.utils.runoutput_utils import extract_content_from_runoutput, process_agent_result_with_fallback
 import time
-import uuid
-import json
 
 # Apply authentication to all routes in this router
 router = APIRouter()

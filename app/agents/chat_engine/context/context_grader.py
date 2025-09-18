@@ -8,7 +8,7 @@ Uses LLM to evaluate and filter content for more targeted chat responses.
 import json
 import asyncio
 from typing import List, Dict, Any
-from app.agents.chat_engine.agent_factory import create_agent
+from app.agents.agent_factory import create_agent
 from app.utility import load_prompts
 
 class ContextGrader:
@@ -240,7 +240,7 @@ Content:
         if context_was_graded:
             print(f"[ContextGrader] Using graded context")
             # Use the pre-graded context directly
-            context = vector_search_metadata.get("context", "")
+            context = vector_search_metadata.get("", "")
             grading_metadata = vector_search_metadata.get("grading_summary", {})
             
             # Log grading information
@@ -251,7 +251,7 @@ Content:
         else:
             print(f"[ContextGrader] Using ungraded context (fallback)")
             # Fallback to original context handling
-            context = vector_search_metadata.get("context", "")
+            context = vector_search_metadata.get("", "")
             return context, False, {}
 
 # Create singleton instance

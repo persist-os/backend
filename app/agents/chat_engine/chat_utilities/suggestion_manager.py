@@ -1,6 +1,6 @@
 from typing import List
-from app.agents.chat_engine.agent_factory import create_agent
-from app.agents.chat_engine.memory_manager import MemoryManager
+from app.agents.agent_factory import create_agent
+from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.utility.util_functions import load_prompt
 import logging
 from typing import Dict

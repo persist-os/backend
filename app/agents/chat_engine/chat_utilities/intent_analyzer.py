@@ -7,7 +7,7 @@ before proceeding with vector search. This is Stage 0 of the chat pipeline.
 
 import json
 from typing import Dict, Any
-from app.agents.chat_engine.agent_factory import create_agent
+from app.agents.agent_factory import create_agent
 
 # Intent analysis prompt template
 INTENT_ANALYSIS_PROMPT = """

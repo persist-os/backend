@@ -2,13 +2,13 @@
 Request builder for chat requests.
 Handles validation, authentication, mention parsing, and context extraction.
 """
-from typing import Dict, Any, Optional, Tuple, Union
-from fastapi import Request, HTTPException, status
+from typing import Dict, Any, Union
+from fastapi import Request
 from app.models.chat_models import ChatRequest
 from app.auth.auth_service import auth_service
 from app.utility import validate_required_fields
-from app.agents.chat_engine.context_grader import context_grader
-from .chat_context_processors import MentionResolver, ContentContextMerger
+from app.agents.chat_engine.context.context_grader import context_grader
+from app.agents.chat_engine.context.chat_context_processors import MentionResolver, ContentContextMerger
 
 
 class ChatRequestBuilder:

@@ -1,6 +1,6 @@
 """ Agent for crystallizing a shard into a crystal """
 
-from app.agents.chat_engine.agent_factory import create_agent
+from app.agents.agent_factory import create_agent
 from app.convex_toolkit.api.crystal_convex import save_crystal_response
 from app.models.crystal_models import Crystal
 

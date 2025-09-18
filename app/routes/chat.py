@@ -1,24 +1,16 @@
 from fastapi import APIRouter, Request, HTTPException, status
-from pydantic import BaseModel, Field
-from typing import Optional, Dict, Any, List, Tuple
-from app.agents.chat_engine import chat_agent
-from app.agents.chat_engine.context_grader import context_grader
-from app.agents.chat_engine.intent_analyzer import intent_analyzer
-from app.agents.onboarding.runner import handle_onboarding_message
+from app.agents.chat_engine.context.context_grader import context_grader
+from app.agents.chat_engine.chat_utilities.intent_analyzer import intent_analyzer
 from app.convex_toolkit import ConvexToolkit
-from app.utility import validate_required_fields
 from app.auth.auth_service import auth_service
 import time
 import uuid
-import re
-import json
-from app.convex_toolkit.api.smart_note_convex import get_note_by_id
-from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_conversation_by_id, test_get_conversation_by_id
-from app.models.chat_models import ChatRequest, ChatResponse, IntentAnalysisRequest, IntentAnalysisResponse, GradeContextRequest, GradeContextResponse, RelevantContextItem, GradingSummary
+from app.convex_toolkit.api.chat_convex import test_get_conversation_by_id
+from app.models.chat_models import ChatRequest, IntentAnalysisRequest, IntentAnalysisResponse, GradeContextRequest, GradeContextResponse, RelevantContextItem, GradingSummary
 
 # Import the new modular components
-from .chat_request_builder import ChatRequestBuilder
-from .chat_orchestrator import ChatOrchestrator
+from app.agents.chat_engine.chat_request_builder import ChatRequestBuilder
+from app.agents.chat_engine.context.chat_context_router import ChatOrchestrator
 
 # Apply authentication to all routes in this router
 router = APIRouter()

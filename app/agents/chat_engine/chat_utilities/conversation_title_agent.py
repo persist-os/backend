@@ -5,7 +5,7 @@ This agent analyzes the first exchange in a conversation to generate
 a concise, descriptive title that captures the essence of the topic.
 """
 import logging
-from app.agents.chat_engine.agent_factory import create_agent
+from app.agents.agent_factory import create_agent
 
 logger = logging.getLogger(__name__)
 
