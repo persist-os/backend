@@ -1,1 +1,0 @@
-Given the user's notes and previous analyses for a specific area, suggest at least 3 new, unique, actionable ideas. Your response should be a list of ideas, each with a short, clear description. Do not repeat previous ideas. Be creative and specific.
