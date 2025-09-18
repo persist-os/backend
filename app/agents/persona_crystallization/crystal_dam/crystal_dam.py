@@ -4,9 +4,11 @@ Crystal Dam Wrapper Module
 This module provides a clean, well-documented interface to the Crystal Dam service.
 The Crystal Dam accumulates user content and processes it in batches for shard generation.
 
-The dam operates on two triggers:
-1. Size threshold: Process when dam reaches max_items (default: 5)
-2. Time threshold: Process after max_wait_seconds (default: 300 seconds / 5 minutes)
+The dam operates on multiple triggers (whichever is hit first):
+1. Token threshold: Process when reaching TOKEN_DAM_CAP tokens (default: 2000)
+2. Word threshold: Process when reaching max_words (default: 1500)
+3. Item threshold: Process when reaching max_items (default: 20, safety fallback)
+4. Time threshold: Process after max_wait_seconds (default: 300 seconds / 5 minutes)
 
 All operations are thread-safe and user-specific, with automatic cleanup and error handling.
 """
@@ -30,9 +32,8 @@ async def add_content(
     """
     Add content to the crystal dam for a specific user.
     
-    The dam accumulates content until it reaches the size threshold (5 items) or
-    time threshold (5 minutes), then automatically processes the batch to generate
-    persona shards.
+    The dam accumulates content until it reaches a trigger threshold (tokens, words, 
+    items, or time), then automatically processes the batch to generate persona shards.
     
     Args:
         user_id (str): Unique identifier for the user
@@ -86,7 +87,7 @@ async def force_process_user(user_id: str) -> bool:
     """
     Manually trigger processing for a user's crystal dam.
     
-    This bypasses the normal size and time triggers to immediately process
+    This bypasses the normal trigger thresholds to immediately process
     all accumulated content in the user's dam. Useful for testing or when
     immediate processing is needed.
     
@@ -118,7 +119,7 @@ def get_dam_status(user_id: str) -> Dict:
     Get the current status of a user's crystal dam.
     
     Provides information about the dam's current state including size,
-    timer status, and processing state.
+    token/word counts, timer status, and processing state.
     
     Args:
         user_id (str): Unique identifier for the user
@@ -127,6 +128,10 @@ def get_dam_status(user_id: str) -> Dict:
         Dict: Status information containing:
             - user_id (str): The user ID
             - dam_size (int): Number of items currently in the dam
+            - total_tokens (int): Total estimated tokens in the dam
+            - total_words (int): Total words in the dam
+            - token_progress (str): Progress towards token threshold
+            - word_progress (str): Progress towards word threshold
             - has_timer (bool): Whether a time-based timer is active
             - oldest_content_age (Optional[float]): Age of oldest content in seconds
             - processing (bool): Whether the dam is currently being processed
@@ -155,9 +160,13 @@ def get_system_stats() -> Dict:
         Dict: System statistics containing:
             - total_added (int): Total content items added across all users
             - total_processed (int): Total content items processed
+            - total_tokens_processed (int): Total tokens processed
+            - total_words_processed (int): Total words processed
             - total_batches (int): Total batches processed
             - active_dams (int): Number of users with non-empty dams
             - active_timers (int): Number of active time-based timers
+            - total_pending_tokens (int): Total tokens across all pending dams
+            - total_pending_words (int): Total words across all pending dams
             - config (Dict): Current configuration settings
     
     Example:
@@ -172,7 +181,7 @@ def get_system_stats() -> Dict:
         raise
 
 
-def clear_user_dam(user_id: str) -> int:
+def clear_user_dam(user_id: str) -> Dict:
     """
     Clear all content from a user's crystal dam.
     
@@ -183,11 +192,14 @@ def clear_user_dam(user_id: str) -> int:
         user_id (str): Unique identifier for the user
     
     Returns:
-        int: Number of items that were cleared from the dam
+        Dict: Information about what was cleared containing:
+            - items_cleared (int): Number of items that were cleared
+            - tokens_cleared (int): Number of tokens that were cleared
+            - words_cleared (int): Number of words that were cleared
     
     Example:
-        >>> cleared_count = clear_user_dam("user123")
-        >>> print(f"Cleared {cleared_count} items from dam")
+        >>> result = clear_user_dam("user123")
+        >>> print(f"Cleared {result['items_cleared']} items, {result['tokens_cleared']} tokens")
     """
     try:
         return crystal_dam.clear_user_dam(user_id)
@@ -205,13 +217,16 @@ def get_dam_config() -> Dict:
     
     Returns:
         Dict: Configuration settings containing:
-            - max_items (int): Maximum items before size trigger (default: 5)
+            - max_tokens (int): Maximum tokens before token trigger (default: 2000, from TOKEN_DAM_CAP)
+            - max_words (int): Maximum words before word trigger (default: 1500)
+            - max_items (int): Maximum items before safety trigger (default: 20)
             - max_wait_seconds (int): Maximum wait time before time trigger (default: 300)
             - min_content_length (int): Minimum content length to accept (default: 50)
     
     Example:
         >>> config = get_dam_config()
-        >>> print(f"Max items: {config['max_items']}")
+        >>> print(f"Max tokens: {config['max_tokens']}")
+        >>> print(f"Max words: {config['max_words']}")
         >>> print(f"Max wait: {config['max_wait_seconds']} seconds")
     """
     try:

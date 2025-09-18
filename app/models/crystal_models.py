@@ -429,6 +429,13 @@ class CrystalShardUpdate(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
 
+class ShardResponse(BaseModel):
+    """Response model for multiple crystal shards from the shard agent."""
+    shards: List[CrystalShard] = Field(..., description="List of extracted crystal shards")
+    
+    model_config = ConfigDict(use_enum_values=True)
+
+
 class CrystalUpdate(BaseModel):
     """Request model for updating an existing crystal"""
     name: Optional[str] = None

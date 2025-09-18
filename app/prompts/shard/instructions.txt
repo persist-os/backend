@@ -74,4 +74,11 @@ Only extract shards where you can clearly point to their words as evidence. If u
 CONVERSATION TO ANALYZE:
 {conversation_text}
 
-Return as JSON array of shard objects.
+Return as JSON object with this structure:
+{
+  "shards": [
+    // Array of shard objects here
+  ]
+}
+
+Each shard object should include all the fields described above. Generate as many shards as you can identify from the conversation - there should typically be multiple insights to extract from each conversation.
