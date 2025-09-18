@@ -74,6 +74,5 @@ def create_agent(user_id: str, session_id: Optional[str] = None,
         add_dependencies_to_context=True,
         add_datetime_to_context=True,
         dependencies=context,
-        response_model=response_model,
-        parse_response=parse_response
+        output_schema=response_model,
     )
