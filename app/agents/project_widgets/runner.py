@@ -83,6 +83,8 @@ class ProjectWidgetsRunner:
             logger.info(f"Processing agent result: {type(result)}")
             widgets_data = self._process_agent_result(result)
             logger.info(f"Processed widgets data keys: {list(widgets_data.keys()) if isinstance(widgets_data, dict) else 'Not a dict'}")
+            logger.info(f"Widgets data structure: {widgets_data}")
+            logger.info(f"Number of widgets generated: {len(widgets_data.get('widgets', []))}")
             
             logger.info("Project widgets generation completed successfully")
             return {
@@ -273,26 +275,14 @@ class ProjectWidgetsRunner:
             widgets_data = {
                 "project_id": "unknown",
                 "fingerprint_id": "unknown",
-                "categories": [],
                 "widgets": [],
                 "layout_type": "grid",
                 "global_theme": "clean"
             }
         
-        # Ensure categories are properly formatted as dicts for Convex
-        if 'categories' in widgets_data and widgets_data['categories']:
-            formatted_categories = []
-            for category in widgets_data['categories']:
-                if isinstance(category, dict):
-                    formatted_categories.append(category)
-                else:
-                    # Convert Pydantic model to dict
-                    formatted_categories.append(category.dict())
-            widgets_data['categories'] = formatted_categories
-        
-        # Validate required fields
+        # Validate required fields for new flattened structure
         required_fields = [
-            'project_id', 'fingerprint_id', 'categories', 'widgets', 'layout_type', 'global_theme'
+            'project_id', 'fingerprint_id', 'widgets', 'layout_type', 'global_theme'
         ]
         
         for field in required_fields:
