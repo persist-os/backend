@@ -20,7 +20,7 @@ class MentionsContextProcessor:
             if not context_message:
                 raise Exception("Failed to create context message for mentions")
                 
-            from app.agents.chat_engine import chat_agent
+            from app.agents.chat_engine.chat_agent import chat_agent
             
             result = await chat_agent.process_message(
                 input_text=context_message,
@@ -112,7 +112,7 @@ class AIInsightsContextProcessor:
             
             context_message = self._build_ai_insights_context_message(full_insight, action_step, request.query)
             
-            from app.agents.chat_engine import chat_agent
+            from app.agents.chat_engine.chat_agent import chat_agent
             
             result = await chat_agent.process_message(
                 input_text=context_message,

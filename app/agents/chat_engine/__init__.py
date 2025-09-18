@@ -1,8 +1,7 @@
 from .chat_orchestrator import ChatOrchestrator
+from .chat_agent import chat_agent
 
-chat_agent = ChatOrchestrator()
-
-all = [
+__all__ = [
     "ChatOrchestrator",
     "chat_agent"
 ]

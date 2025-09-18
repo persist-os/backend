@@ -4,7 +4,7 @@ to appropriate processors and agents.
 """
 from typing import Dict, Any
 from app.models.chat_models import ChatRequest
-from app.agents.chat_engine import chat_agent
+from app.agents.chat_engine.chat_agent import chat_agent
 from app.agents.chat_engine.context.chat_context_processors import MentionsContextProcessor, AIInsightsContextProcessor
 
 class ChatOrchestrator:
