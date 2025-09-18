@@ -78,7 +78,7 @@ class CrystalDam:
             
         self._stats["total_added"] += 1
         
-        logger.info(f"Added {source.value} content for user {user_id}. Dam size: {dam_size}")
+        logger.info(f"Added {source.value} content for user {user_id}. Dam size: {dam_size} (max_items={self.max_items})")
         
         # Check if we should process
         await self._check_triggers(user_id, dam_size)
@@ -145,16 +145,32 @@ class CrystalDam:
                 await self._generate_shards_for_batch(user_id, batch_content)
                 self._stats["total_processed"] += len(batch_content)
                 self._stats["total_batches"] += 1
+                logger.info(f"Successfully processed and cleared {len(batch_content)} items from dam for user {user_id}")
                 
             except Exception as e:
-                logger.error(f"Error processing dam for user {user_id}: {str(e)}")
-                # Re-add content to dam on failure
-                with self._user_locks[user_id]:
-                    self._user_dams[user_id].extendleft(reversed(batch_content))
+                logger.error(f"Error processing dam for user {user_id}: {str(e)}", exc_info=True)
+                
+                # IMPROVED ERROR HANDLING: Only re-add on specific recoverable errors
+                # For debugging with max_items=1, we'll avoid re-adding to prevent infinite loops
+                if self.max_items > 1:
+                    # Only re-add for network/database errors, not validation errors
+                    error_msg = str(e).lower()
+                    if any(recoverable in error_msg for recoverable in ['network', 'timeout', 'connection', 'service unavailable']):
+                        logger.warning(f"Recoverable error detected, re-adding {len(batch_content)} items to dam for user {user_id}")
+                        with self._user_locks[user_id]:
+                            self._user_dams[user_id].extendleft(reversed(batch_content))
+                    else:
+                        logger.error(f"Non-recoverable error, discarding {len(batch_content)} items for user {user_id}: {error_msg}")
+                else:
+                    # In debug mode (max_items=1), never re-add to avoid infinite loops
+                    logger.error(f"Debug mode: discarding failed batch of {len(batch_content)} items for user {user_id} to prevent infinite loop")
+                
                 raise
     
     async def _generate_shards_for_batch(self, user_id: str, batch_content: List[DamContent]):
         """Generate shards from batch of content."""
+        logger.info(f"Starting shard generation for user {user_id} with {len(batch_content)} items")
+        
         # Sort by timestamp for chronological order
         sorted_content = sorted(batch_content, key=lambda x: x.timestamp)
         
@@ -177,12 +193,20 @@ class CrystalDam:
         
         # Generate shards using the shard agent
         try:
-            
+            logger.debug(f"Calling process_batch_to_shards for user {user_id}")
             shards = await process_batch_to_shards(user_id, formatted_content)
             logger.info(f"Successfully generated {len(shards)} shards for user {user_id} from {len(batch_content)} items")
             
+            # Verify that each shard was actually saved
+            for i, (convex_id, shard) in enumerate(shards):
+                if not convex_id:
+                    raise ValueError(f"Shard {i} was not saved properly - no Convex ID returned")
+                logger.debug(f"Shard {i} saved with Convex ID: {convex_id}")
+            
+            logger.info(f"All {len(shards)} shards verified as saved for user {user_id}")
+            
         except Exception as e:
-            logger.error(f"Shard generation failed for user {user_id}: {str(e)}")
+            logger.error(f"Shard generation failed for user {user_id}: {str(e)}", exc_info=True)
             raise
     
     def _should_include_content(self, content: str) -> bool:
@@ -199,6 +223,16 @@ class CrystalDam:
                 self._user_dams[user_id][0].timestamp 
                 if self._user_dams[user_id] else None
             )
+            # Get details of all items in dam for debugging
+            dam_items = [
+                {
+                    "source": item.source.value,
+                    "source_id": item.source_id,
+                    "timestamp": item.timestamp,
+                    "content_preview": item.content[:100] + "..." if len(item.content) > 100 else item.content
+                }
+                for item in list(self._user_dams[user_id])
+            ]
         
         return {
             "user_id": user_id,
@@ -208,7 +242,8 @@ class CrystalDam:
                 time.time() - oldest_timestamp 
                 if oldest_timestamp else None
             ),
-            "processing": user_id in self._processing_locks and self._processing_locks[user_id].locked()
+            "processing": user_id in self._processing_locks and self._processing_locks[user_id].locked(),
+            "dam_items": dam_items  # Debug info
         }
     
     def get_system_stats(self) -> Dict:

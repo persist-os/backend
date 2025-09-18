@@ -47,7 +47,13 @@ async def save_shard_response(user_id: str, shard: CrystalShard) -> ConvexRespon
         if response.get("success", False):
             # Extract the Convex ID from the response
             # The mutateCrystalData mutation returns the ID directly from ctx.db.insert()
-            convex_id = response.get("data")
+            # Handle nested response structure: response.data.data contains the actual ID
+            data = response.get("data")
+            if isinstance(data, dict) and data.get("success", False):
+                convex_id = data.get("data")
+            else:
+                convex_id = data
+                
             if convex_id and isinstance(convex_id, str):
                 return ConvexResponse.success_response(convex_id, "Shard saved successfully")
             else:

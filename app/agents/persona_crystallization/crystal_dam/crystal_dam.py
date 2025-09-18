@@ -304,6 +304,49 @@ async def add_note_content(
     )
 
 
+def debug_dam_status(user_id: str = None) -> Dict:
+    """
+    Debug function to get detailed dam status for troubleshooting.
+    
+    Args:
+        user_id (str, optional): Specific user to check. If None, returns all users.
+    
+    Returns:
+        Dict: Detailed status information for debugging
+    """
+    try:
+        if user_id:
+            status = crystal_dam.get_dam_status(user_id)
+            print(f"\n=== CRYSTAL DAM DEBUG STATUS FOR USER {user_id} ===")
+            print(f"Dam size: {status['dam_size']}")
+            print(f"Has timer: {status['has_timer']}")
+            print(f"Processing: {status['processing']}")
+            if status['oldest_content_age']:
+                print(f"Oldest content age: {status['oldest_content_age']:.2f} seconds")
+            
+            if status.get('dam_items'):
+                print(f"\nDam contents:")
+                for i, item in enumerate(status['dam_items']):
+                    print(f"  {i+1}. [{item['source']}] {item['content_preview']}")
+            
+            return status
+        else:
+            # Return system stats for all users
+            stats = crystal_dam.get_system_stats()
+            print(f"\n=== CRYSTAL DAM SYSTEM STATUS ===")
+            print(f"Total added: {stats['total_added']}")
+            print(f"Total processed: {stats['total_processed']}")
+            print(f"Total batches: {stats['total_batches']}")
+            print(f"Active dams: {stats['active_dams']}")
+            print(f"Active timers: {stats['active_timers']}")
+            print(f"Config: {stats['config']}")
+            return stats
+            
+    except Exception as e:
+        logger.error(f"Error in debug_dam_status: {str(e)}")
+        return {"error": str(e)}
+
+
 # Export the main functions for easy importing
 __all__ = [
     'add_content',
@@ -314,4 +357,5 @@ __all__ = [
     'get_dam_config',
     'add_chat_content',
     'add_note_content',
+    'debug_dam_status',
 ]

@@ -119,8 +119,13 @@ class ChatAPIService:
             # Process the chat request using the orchestrator
             result = await self.chat_orchestrator.process_chat_request(request)
             
-            # Add the chat content to the crystal dam  
-            await add_chat_content(request.user_id, result.get("response"), request.session_id)
+            # Format the conversation with both user message and assistant response
+            conversation_text = f"""User: {request.query}
+
+Assistant: {result.get('response')}"""
+            
+            # Add the complete conversation to the crystal dam  
+            await add_chat_content(request.user_id, conversation_text, request.session_id)
             
             print(f"[ChatAPIService] Chat content added to crystal dam")
             
