@@ -69,8 +69,8 @@ async def create_shard_agent(user_id: str, user_info: str = None):
     )
 
 
-async def process_content_to_shards(user_id: str, content: str) -> CrystalShard:
-    """Process content and return a CrystalShard."""
+async def process_content_to_shards(user_id: str, content: str) -> tuple[str, CrystalShard]:
+    """Process content and return a tuple of (convex_id, CrystalShard)."""
     shard_agent = await create_shard_agent(user_id)
     response = shard_agent.run(content)
     shards = _extract_content_from_runoutput(response)
@@ -80,23 +80,27 @@ async def process_content_to_shards(user_id: str, content: str) -> CrystalShard:
         response = await save_shard_response(user_id, shards[0])
         if not response.success:
             raise ValueError(f"Failed to save shard: {response.error}")
-        return shards[0]
+        # Return the Convex ID and the shard
+        return response.data, shards[0]
     else:
         raise ValueError("No shards extracted from agent response")
 
 
-async def process_batch_to_shards(user_id: str, batch_content: str) -> List[CrystalShard]:
-    """Process batch content and return multiple CrystalShards."""
+async def process_batch_to_shards(user_id: str, batch_content: str) -> List[tuple[str, CrystalShard]]:
+    """Process batch content and return multiple tuples of (convex_id, CrystalShard)."""
     shard_agent = await create_shard_agent(user_id)
     response = shard_agent.run(batch_content)
     shards = _extract_content_from_runoutput(response)
     
-    # Save all shards
+    # Save all shards and collect results
+    results = []
     for shard in shards:
         response = await save_shard_response(user_id, shard)
         if not response.success:
             raise ValueError(f"Failed to save shard: {response.error}")
+        # Collect the Convex ID and shard
+        results.append((response.data, shard))
     
-    return shards
+    return results
 
 

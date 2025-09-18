@@ -122,7 +122,6 @@ class CrystalShard(BaseModel):
     
     REQUIRED fields:
     - userId: User identification  
-    - shard_id: Unique identifier
     - createdAt, updatedAt: Tracking timestamps
     
     ALL OTHER FIELDS ARE OPTIONAL to allow incomplete data saves.
@@ -137,7 +136,6 @@ class CrystalShard(BaseModel):
     
     # === REQUIRED FIELDS ONLY ===
     user_id: str = Field(..., alias="userId", description="User ID - REQUIRED")
-    shard_id: str = Field(..., description="Unique identifier for the shard - REQUIRED")
     created_at: float = Field(default_factory=lambda: datetime.now().timestamp(), description="Creation timestamp - REQUIRED")
     updated_at: float = Field(default_factory=lambda: datetime.now().timestamp(), description="Update timestamp - REQUIRED")
     
@@ -197,7 +195,6 @@ class CrystalShard(BaseModel):
         # REQUIRED fields in the updated permissive validator
         required_fields = {
             'userId',     # Always required
-            'shard_id',   # Always required  
             'createdAt',  # Always required
             'updatedAt'   # Always required
         }
@@ -250,7 +247,7 @@ class CrystalShard(BaseModel):
         return data
     
     @classmethod
-    def create_minimal(cls, user_id: str, shard_id: str, **optional_data):
+    def create_minimal(cls, user_id: str, **optional_data):
         """
         Create a minimal shard with only required fields + any optional data.
         
@@ -258,7 +255,6 @@ class CrystalShard(BaseModel):
         """
         return cls(
             user_id=user_id,
-            shard_id=shard_id,
             **optional_data
         )
     

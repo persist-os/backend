@@ -29,11 +29,12 @@ async def get_persona_data(user_id: str, operation: str, **kwargs):
     response = await call_convex_api(path, method="POST", args={"userId": user_id, "operation": operation, **kwargs})
     return response
   
-async def save_shard_response(user_id: str, shard: CrystalShard) -> ConvexResponse[CrystalShard]:
+async def save_shard_response(user_id: str, shard: CrystalShard) -> ConvexResponse[str]:
     """
     Save a shard response to the database using the mutate_crystal_data function.
     
     IMPORTANT: The userId is now included IN the data object, not passed separately.
+    Returns the Convex-generated ID for the created shard.
     """
     try:
         # Use the new method that includes userId in the data object
@@ -44,7 +45,13 @@ async def save_shard_response(user_id: str, shard: CrystalShard) -> ConvexRespon
         response = await mutate_crystal_data("crystal_shards", "create", data=shard_data)
         
         if response.get("success", False):
-            return ConvexResponse.success_response(shard, "Shard saved successfully")
+            # Extract the Convex ID from the response
+            # The mutateCrystalData mutation returns the ID directly from ctx.db.insert()
+            convex_id = response.get("data")
+            if convex_id and isinstance(convex_id, str):
+                return ConvexResponse.success_response(convex_id, "Shard saved successfully")
+            else:
+                return ConvexResponse.error_response(f"Shard created but no valid ID returned. Response: {response}")
         else:
             return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
             
