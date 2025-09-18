@@ -1,0 +1,28 @@
+from enum import Enum
+from typing import Optional, Dict
+import time
+
+from pydantic import BaseModel, Field
+
+
+class ContentSource(Enum):
+    CHAT = "chat"
+    NOTE = "note"
+
+
+class DamContent(BaseModel):
+    user_id: str
+    content: str
+    source: ContentSource
+    source_id: Optional[str] = None  # conversation_id, note_id, etc.
+    metadata: Dict = Field(default_factory=dict)
+    timestamp: float = Field(default_factory=time.time)
+    
+    def get_formatted_content(self) -> str:
+        """Format content with source header."""
+        header = f"=== {self.source.value.upper()}"
+        if self.source_id:
+            header += f" (ID: {self.source_id})"
+        header += " ==="
+        
+        return f"{header}\n{self.content}"
