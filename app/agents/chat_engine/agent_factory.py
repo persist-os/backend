@@ -7,11 +7,14 @@ from agno.models.google import Gemini
 from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
 from app.utility import load_prompts
 from app.agents.gemini_flash_utils import get_gemini_flash_client
+from pydantic import BaseModel
 
 def create_agent(user_id: str, session_id: Optional[str] = None,
                  user_info: Optional[Union[str, Dict[str, Any]]] = None,
                  agent_type: str = "chat",
-                 notepad_context: Optional[Dict[str, Any]] = None) -> Agent:
+                 notepad_context: Optional[Dict[str, Any]] = None,
+                 response_model: Optional[BaseModel] = None,
+                 parse_response: bool = True) -> Agent:
     """
     Creates a configured Gemini agent instance with contextual prompts and metadata.
 
@@ -21,6 +24,8 @@ def create_agent(user_id: str, session_id: Optional[str] = None,
         user_info (str or dict, optional): Optional user metadata to include in the agent context.
         agent_type (str): Type of agent to create (e.g., "chat", "conversation_title").
         notepad_context (dict, optional): Current notepad content and title for context.
+        response_model (BaseModel, optional): Optional Pydantic model for structured response parsing.
+        parse_response (bool): Whether to parse the response into the response_model. Defaults to True.
 
     Returns:
         Agent: Ready-to-run Agno agent using Gemini Flash.
@@ -68,5 +73,7 @@ def create_agent(user_id: str, session_id: Optional[str] = None,
         debug_mode=True,
         add_dependencies_to_context=True,
         add_datetime_to_context=True,
-        dependencies=context
+        dependencies=context,
+        response_model=response_model,
+        parse_response=parse_response
     )
