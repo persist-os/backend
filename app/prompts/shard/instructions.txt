@@ -1,6 +1,6 @@
 Analyze this conversation and extract psychological shards - specific moments where the user reveals something meaningful about themselves.
 
-For each shard you identify, provide:
+For each shard you identify, provide ONLY the fields that require AI analysis:
 
 **CORE REVELATION:**
 - dimension: What aspect of identity does this touch? (work_style, decision_making, creativity, relationships, stress_response, values, communication, learning, etc.)
@@ -14,17 +14,14 @@ For each shard you identify, provide:
   * weak: "maybe", "sometimes", "might"
   * moderate: "usually", "often", "I think"
   * strong: "always", "never", "definitely"
-  * overwhelming: "absolutely", "completely", emotional language
 - emotional_weight: How much do they seem to care about this?
-  * weak: mentioned casually
-  * moderate: some emphasis or explanation
+  * neutral: mentioned casually
+  * mild: some emphasis or explanation
   * strong: repeated mentions, detailed explanation
-  * overwhelming: passionate, frustrated, or very animated
 - confidence_level: How certain are they about this statement?
   * low: uncertain, questioning themselves
   * medium: generally confident
   * high: very sure, stated as fact
-  * very_high: absolute certainty, foundational belief
 - specificity: How detailed is this observation?
   * vague: general statements
   * specific: concrete examples or situations
@@ -32,30 +29,25 @@ For each shard you identify, provide:
 
 **TEMPORAL CONTEXT:**
 - temporal_context: When does this pattern apply? (e.g., "when under pressure", "during creative work", "in group settings", "always")
-- recency_weight: How current/relevant is this?
-  * low: old patterns they've moved past
-  * medium: still relevant but not recent
-  * high: recent behavior
-  * very_high: current active pattern
-
-**EXTRACTION METADATA:**
-- source_type: conversation
-- extraction_method: 
-  * direct_quote: they explicitly said this about themselves
-  * behavioral_inference: inferred from their behavior/choices
-  * pattern_synthesis: pattern observed across multiple statements
 
 **RELATIONSHIPS:**
 - connects_to: Tags that help connect this to other insights (e.g., ["perfectionism", "work_stress", "creative_process"])
-- contradicts: Any existing insight IDs this might contradict
-- reinforces: Any existing insight IDs this supports
+- contradicts: Any existing insight IDs this might contradict (usually empty list for new shards)
+- reinforces: Any existing insight IDs this supports (usually empty list for new shards)
+
+**IMPORTANT:** 
+- Do NOT include timestamps, user_ids, source_type, extraction_method, or recency_weight
+- These fields will be added programmatically by the system
+- Focus only on the psychological analysis and semantic understanding
+- Each field above is REQUIRED for every shard
 
 **EXAMPLE GOOD SHARDS:**
 - Quote: "I literally cannot work if my desk isn't completely organized"
   * Reveals: Strong need for environmental control to maintain focus
   * Dimension: work_style
-  * Linguistic intensity: overwhelming ("literally cannot", "completely")
+  * Linguistic intensity: strong ("literally cannot", "completely")
   * Emotional weight: strong (absolute statement)
+  * Temporal context: "when working"
 
 - Quote: "I tend to overthink decisions until I miss the opportunity"
   * Reveals: Analysis paralysis pattern in decision-making
@@ -68,6 +60,7 @@ For each shard you identify, provide:
 - Generalizations without specific supporting evidence
 - Assumptions not grounded in their actual words
 - Multiple insights bundled into one shard
+- Including metadata fields (timestamps, IDs, source info)
 
 Only extract shards where you can clearly point to their words as evidence. If uncertain about an insight, don't include it.
 
@@ -77,8 +70,22 @@ CONVERSATION TO ANALYZE:
 Return as JSON object with this structure:
 {
   "shards": [
-    // Array of shard objects here
+    {
+      "dimension": "work_style",
+      "exact_quote": "exact user words here",
+      "what_it_reveals": "psychological insight here",
+      "situation_context": "context when said",
+      "why_significant": "why this matters",
+      "linguistic_intensity": "weak|moderate|strong",
+      "emotional_weight": "neutral|mild|strong", 
+      "confidence_level": "low|medium|high",
+      "specificity": "vague|specific|very_specific",
+      "temporal_context": "when this applies",
+      "connects_to": ["tag1", "tag2"],
+      "contradicts": [],
+      "reinforces": []
+    }
   ]
 }
 
-Each shard object should include all the fields described above. Generate as many shards as you can identify from the conversation - there should typically be multiple insights to extract from each conversation.
+Each shard object should include ALL the fields above. Generate as many shards as you can identify from the conversation - there should typically be multiple insights to extract from each conversation.
