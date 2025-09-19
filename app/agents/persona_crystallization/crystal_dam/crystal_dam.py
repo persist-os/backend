@@ -362,6 +362,28 @@ def debug_dam_status(user_id: str = None) -> Dict:
         return {"error": str(e)}
 
 
+def log_dam_status(user_id: str, context: str = "MANUAL_CHECK") -> None:
+    """
+    Log detailed dam fullness status for a specific user.
+    
+    This function provides comprehensive logging of the dam's current state
+    including percentages, ratios, remaining capacity, and status indicators.
+    
+    Args:
+        user_id (str): Unique identifier for the user
+        context (str): Context for the log message (e.g., "MANUAL_CHECK", "API_CALL")
+    
+    Example:
+        >>> log_dam_status("user123", "API_CALL")
+        # This will log detailed dam fullness information to the logger
+    """
+    try:
+        crystal_dam.log_dam_status(user_id, context)
+    except Exception as e:
+        logger.error(f"Error logging dam status for user {user_id}: {str(e)}")
+        raise
+
+
 # Export the main functions for easy importing
 __all__ = [
     'add_content',
@@ -373,4 +395,5 @@ __all__ = [
     'add_chat_content',
     'add_note_content',
     'debug_dam_status',
+    'log_dam_status',
 ]

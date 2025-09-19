@@ -276,7 +276,6 @@ def create_crystal_from_response(
     
     # Create crystal with LLM content + metadata
     crystal = Crystal(
-        userId=user_id,
         crystal_id=f"{user_id}_{cluster_name}_{int(current_time)}",
         
         # LLM-generated core content

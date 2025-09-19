@@ -4,8 +4,11 @@ from sklearn.decomposition import PCA
 import pandas as pd
 from collections import defaultdict
 import numpy as np
+import logging
 from .shard_collector import extract_shard_features, pre_filter_shards_for_clustering
 from .shard_embedding import semantic_split_cluster, refine_cluster_with_constraints
+
+logger = logging.getLogger(__name__)
 
 # Integration point for crystal formation pipeline
 async def cluster_shards_for_crystal_formation(user_shards):
@@ -49,7 +52,7 @@ def cluster_shards_with_ml(shards):
     # Step 2: Encode categorical variables
     categorical_cols = ['dimension', 'confidence_level', 'emotional_weight', 
                        'linguistic_intensity', 'temporal_context']
-    encoder = OneHotEncoder(sparse=False)
+    encoder = OneHotEncoder(sparse_output=False)
     categorical_encoded = encoder.fit_transform(df[categorical_cols])
     
     # Step 3: Scale numerical features
@@ -75,9 +78,24 @@ def cluster_shards_with_ml(shards):
     
     # Step 7: Group shards by cluster
     clusters = defaultdict(list)
+    noise_shards = []
+    
     for shard, label in zip(shards, cluster_labels):
-        if label != -1:  # Ignore noise
+        if label != -1:
             clusters[f"ml_cluster_{label}"].append(shard)
+        else:
+            # Collect noise shards instead of dropping them
+            noise_shards.append(shard)
+    
+    # If we have noise shards, add them to the largest cluster or create a separate cluster
+    if noise_shards:
+        if clusters:
+            # Find the largest cluster and add noise shards to it
+            largest_cluster_name = max(clusters.keys(), key=lambda k: len(clusters[k]))
+            clusters[largest_cluster_name].extend(noise_shards)
+        else:
+            # If no clusters were created, create one with all noise shards
+            clusters["ml_cluster_noise"] = noise_shards
     
     return clusters
 
@@ -92,7 +110,7 @@ def should_embed_cluster(shards):
         return False
     
     # Must span some time or have emotional weight
-    has_time_span = len(set(s.createdAt for s in shards if s.createdAt)) > 1
+    has_time_span = len(set(s.created_at for s in shards if s.created_at)) > 1
     has_strong_emotions = any(s.emotional_weight == 'strong' for s in shards)
     
     return has_time_span or has_strong_emotions
@@ -198,33 +216,127 @@ def apply_constraint_refinement(ml_clusters, shards):
 async def hybrid_clustering_pipeline(shards):
     """
     Sophisticated multi-stage clustering pipeline that combines ML features, 
-    relationship constraints, and semantic embeddings.
+    relationship constraints, and semantic embeddings with robust fallback mechanisms.
+    
+    Fallback Chain (for each large cluster):
+    1. Attempt semantic splitting via embeddings
+    2. If semantic splitting fails -> keep original cluster intact  
+    3. If semantic splitting loses shards -> keep original cluster intact
+    4. Final fallback: emergency single cluster with all shards
+    
+    Logging Strategy:
+    - INFO: Successful operations and fallback triggers
+    - WARNING: Fallback activations and shard preservation issues
+    - DEBUG: Detailed operation attempts
+    - ERROR: Critical shard preservation failures
     
     Args:
         shards: List of shards to cluster
         
     Returns:
         Dict of final clusters: {"cluster_name": [shard1, shard2, ...]}
+        All input shards are guaranteed to be preserved in output clusters.
     """
+    logger.info(f"Starting hybrid clustering pipeline with {len(shards)} shards")
+    
     # Step 1: ML clustering on structured features (fast, no API calls)
-    ml_clusters = cluster_shards_with_ml(shards)
+    try:
+        ml_clusters = cluster_shards_with_ml(shards)
+        logger.info(f"ML clustering completed: {len(ml_clusters)} clusters")
+    except Exception as e:
+        logger.error(f"ML clustering failed: {e}")
+        # Ultimate fallback: single cluster with all shards
+        return {"emergency_fallback_cluster": shards}
     
     # Step 2: Apply constraint refinement using reinforces/contradicts relationships
-    constrained_clusters = apply_constraint_refinement(ml_clusters, shards)
+    try:
+        constrained_clusters = apply_constraint_refinement(ml_clusters, shards)
+        logger.info(f"Constraint refinement completed: {len(constrained_clusters)} clusters")
+    except Exception as e:
+        logger.warning(f"Constraint refinement failed, using ML clusters: {e}")
+        constrained_clusters = ml_clusters
     
-    # Step 3: Filter clusters worth embedding (quality gate)
-    worthy_clusters = {k: v for k, v in constrained_clusters.items() if should_embed_cluster(v)}
+    # Step 3: Filter clusters worth embedding (quality gate) while preserving all shards
+    worthy_clusters = {}
+    unworthy_shards = []
     
-    # Step 4: Semantic refinement with embeddings (expensive step)
+    for cluster_name, cluster_shards in constrained_clusters.items():
+        if should_embed_cluster(cluster_shards):
+            worthy_clusters[cluster_name] = cluster_shards
+        else:
+            # Collect shards from clusters that don't pass quality gate
+            unworthy_shards.extend(cluster_shards)
+    
+    logger.info(f"Quality gate: {len(worthy_clusters)} worthy, {len(unworthy_shards)} unworthy shards for embedding")
+    
+    # Step 4: Semantic refinement with embeddings (expensive step with fallback)
     final_clusters = {}
+    semantic_failures = []
+    
     for cluster_name, cluster_shards in worthy_clusters.items():
         if len(cluster_shards) > 6:  # Large clusters get semantic splitting
-            semantic_subclusters = await semantic_split_cluster(cluster_shards)
-            final_clusters.update(semantic_subclusters)
+            try:
+                logger.debug(f"Attempting semantic splitting for cluster {cluster_name} with {len(cluster_shards)} shards")
+                semantic_subclusters = await semantic_split_cluster(cluster_shards)
+                
+                # Validate that semantic splitting preserved all shards
+                input_count = len(cluster_shards)
+                output_count = sum(len(subcluster) for subcluster in semantic_subclusters.values())
+                
+                if output_count == input_count:
+                    final_clusters.update(semantic_subclusters)
+                    logger.info(f"Semantic splitting successful for {cluster_name}: {len(semantic_subclusters)} subclusters")
+                else:
+                    logger.warning(f"Semantic splitting lost shards ({input_count} -> {output_count}), keeping original cluster")
+                    final_clusters[cluster_name] = cluster_shards
+                    semantic_failures.append(cluster_name)
+                    
+            except Exception as e:
+                logger.warning(f"Semantic splitting failed for cluster {cluster_name}: {e}")
+                logger.info(f"Falling back to keeping original cluster {cluster_name} intact")
+                final_clusters[cluster_name] = cluster_shards
+                semantic_failures.append(cluster_name)
         else:
+            # Small clusters don't need semantic splitting
             final_clusters[cluster_name] = cluster_shards
     
-    # Step 5: Final validation - remove tiny clusters
-    validated_clusters = {k: v for k, v in final_clusters.items() if len(v) >= 2}
+    # Add unworthy shards to the largest cluster or create a fallback
+    if unworthy_shards:
+        if final_clusters:
+            largest_cluster_name = max(final_clusters.keys(), key=lambda k: len(final_clusters[k]))
+            final_clusters[largest_cluster_name].extend(unworthy_shards)
+        else:
+            # If no worthy clusters exist, create one with all unworthy shards
+            final_clusters["quality_fallback_cluster"] = unworthy_shards
     
+    # Step 5: Final validation - preserve all shards while removing tiny clusters
+    validated_clusters = {}
+    orphaned_shards = []
+    
+    for cluster_name, cluster_shards in final_clusters.items():
+        if len(cluster_shards) >= 2:
+            validated_clusters[cluster_name] = cluster_shards
+        else:
+            # Collect single shards instead of dropping them
+            orphaned_shards.extend(cluster_shards)
+    
+    # Add orphaned shards to the largest cluster or create a fallback cluster
+    if orphaned_shards:
+        if validated_clusters:
+            largest_cluster_name = max(validated_clusters.keys(), key=lambda k: len(validated_clusters[k]))
+            validated_clusters[largest_cluster_name].extend(orphaned_shards)
+        else:
+            # If no valid clusters exist, create one with all orphaned shards
+            validated_clusters["fallback_cluster"] = orphaned_shards
+    
+    # Final shard preservation check
+    total_input_shards = len(shards)
+    total_output_shards = sum(len(cluster) for cluster in validated_clusters.values())
+    
+    if total_input_shards != total_output_shards:
+        logger.error(f"SHARD PRESERVATION FAILURE: {total_input_shards} input -> {total_output_shards} output")
+        # Emergency fallback: return all shards in a single cluster
+        return {"emergency_fallback_cluster": shards}
+    
+    logger.info(f"Pipeline completed successfully: {len(validated_clusters)} clusters, {len(semantic_failures)} semantic failures")
     return validated_clusters

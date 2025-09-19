@@ -10,7 +10,7 @@ from threading import Lock
 
 from app.models.crystal_dam_models import DamContent, ContentSource
 from .token_utils import get_content_stats, validate_content_length
-from .dam_triggers import determine_trigger_reason, get_trigger_status
+from .dam_triggers import determine_trigger_reason, get_trigger_status, get_dam_fullness_metrics, log_dam_fullness
 from .dam_storage import (
     add_content_to_dam, clear_dam_contents, get_dam_size, update_user_counters,
     reset_user_counters, get_user_counters, get_dam_items_summary, 
@@ -51,6 +51,7 @@ class CrystalDam:
                          source_id: Optional[str] = None, metadata: Dict = None) -> bool:
         """Add content to dam. Returns True if added, False if rejected."""
         if not validate_content_length(content, self.min_content_length):
+            logger.debug(f"🚫 Content rejected for user {user_id}: below minimum length ({self.min_content_length})")
             return False
         
         dam_content = DamContent(user_id=user_id, content=content.strip(), source=source, 
@@ -64,17 +65,30 @@ class CrystalDam:
             update_user_counters(self._user_token_counts, self._user_word_counts, user_id, tokens, words)
             total_tokens, total_words = get_user_counters(self._user_token_counts, self._user_word_counts, user_id)
         
+        # Log detailed dam fullness after adding content
+        fullness_metrics = get_dam_fullness_metrics(total_tokens, self.max_tokens, total_words, self.max_words, dam_size, self.max_items)
+        log_dam_fullness(user_id, fullness_metrics, "ADD_CONTENT")
+        
+        # Log content addition details
+        logger.info(
+            f"📝 Added content to dam for user {user_id}: "
+            f"+{tokens} tokens, +{words} words, +1 item "
+            f"(source: {source.value if hasattr(source, 'value') else source})"
+        )
+        
         self._stats["total_added"] += 1
         await self._check_triggers(user_id, dam_size, total_tokens, total_words)
         return True
 
     async def _check_triggers(self, user_id: str, dam_size: int, total_tokens: int, total_words: int):
         """Check and handle trigger conditions."""
-        should_trigger, _ = determine_trigger_reason(total_tokens, self.max_tokens, total_words, self.max_words, dam_size, self.max_items)
+        should_trigger, trigger_reason = determine_trigger_reason(total_tokens, self.max_tokens, total_words, self.max_words, dam_size, self.max_items)
         
         if should_trigger:
+            logger.info(f"🚨 TRIGGER HIT for user {user_id}: {trigger_reason}")
             await self._process_user_dam(user_id)
         elif not self._timer_manager.has_timer(user_id):
+            logger.debug(f"⏰ Starting timer for user {user_id} (max wait: {self.max_wait_seconds}s)")
             self._timer_manager.start_timer(user_id, self.max_wait_seconds, self._timer_callback)
 
     async def _timer_callback(self, user_id: str):
@@ -91,17 +105,36 @@ class CrystalDam:
             
             with self._user_locks[user_id]:
                 if get_dam_size(self._user_dams[user_id]) == 0:
+                    logger.debug(f"🏔️ No content to process for user {user_id}")
                     return
                 batch_content = clear_dam_contents(self._user_dams[user_id])
                 batch_tokens, batch_words = reset_user_counters(self._user_token_counts, self._user_word_counts, user_id)
             
             if not batch_content:
+                logger.debug(f"🏔️ Empty batch for user {user_id}")
                 return
+            
+            # Log dam processing start with detailed metrics
+            logger.info(
+                f"🏔️ PROCESSING DAM for user {user_id}: "
+                f"{len(batch_content)} items, {batch_tokens} tokens, {batch_words} words"
+            )
             
             try:
                 await process_batch_to_shards_with_validation(user_id, batch_content)
                 update_stats_after_processing(self._stats, len(batch_content), batch_tokens, batch_words)
+                
+                logger.info(
+                    f"✅ DAM PROCESSED for user {user_id}: "
+                    f"Successfully processed {len(batch_content)} items "
+                    f"({batch_tokens} tokens, {batch_words} words)"
+                )
             except Exception as e:
+                logger.error(
+                    f"❌ DAM PROCESSING FAILED for user {user_id}: "
+                    f"Failed to process {len(batch_content)} items "
+                    f"({batch_tokens} tokens, {batch_words} words) - {str(e)}"
+                )
                 handle_processing_error(e, user_id, batch_content, batch_tokens, batch_words, self.max_items,
                                       self._user_dams[user_id], self._user_token_counts, self._user_word_counts, 
                                       self._user_locks[user_id])
@@ -116,11 +149,12 @@ class CrystalDam:
             dam_items = get_dam_items_summary(self._user_dams[user_id])
         
         trigger_status = get_trigger_status(total_tokens, self.max_tokens, total_words, self.max_words, dam_size, self.max_items)
+        fullness_metrics = get_dam_fullness_metrics(total_tokens, self.max_tokens, total_words, self.max_words, dam_size, self.max_items)
         
         return {
             "user_id": user_id, "dam_size": dam_size, "total_tokens": total_tokens, "total_words": total_words,
             "token_threshold": self.max_tokens, "word_threshold": self.max_words, "item_threshold": self.max_items,
-            **trigger_status, "has_timer": self._timer_manager.has_timer(user_id),
+            **trigger_status, **fullness_metrics, "has_timer": self._timer_manager.has_timer(user_id),
             "oldest_content_age": calculate_content_age(oldest_timestamp),
             "processing": user_id in self._processing_locks and self._processing_locks[user_id].locked(),
             "dam_items": dam_items
@@ -155,7 +189,35 @@ class CrystalDam:
             reset_user_counters(self._user_token_counts, self._user_word_counts, user_id)
         
         self._timer_manager.cancel_timer(user_id)
+        
+        logger.info(
+            f"🧹 CLEARED DAM for user {user_id}: "
+            f"Cleared {count} items, {tokens_cleared} tokens, {words_cleared} words"
+        )
+        
         return {"items_cleared": count, "tokens_cleared": tokens_cleared, "words_cleared": words_cleared}
+
+    def log_dam_status(self, user_id: str, context: str = "STATUS_CHECK"):
+        """Log current dam status for a user."""
+        status = self.get_dam_status(user_id)
+        fullness_metrics = {
+            "current_tokens": status["total_tokens"],
+            "max_tokens": status["token_threshold"],
+            "current_words": status["total_words"],
+            "max_words": status["word_threshold"],
+            "current_items": status["dam_size"],
+            "max_items": status["item_threshold"],
+            "token_percentage": status["token_percentage"],
+            "word_percentage": status["word_percentage"],
+            "item_percentage": status["item_percentage"],
+            "overall_percentage": status["overall_percentage"],
+            "fullness_status": status["fullness_status"],
+            "token_progress": status["token_progress"],
+            "word_progress": status["word_progress"],
+            "item_progress": status["item_progress"],
+            "overall_progress": status["overall_progress"]
+        }
+        log_dam_fullness(user_id, fullness_metrics, context)
 
 
 # Global instance

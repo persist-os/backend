@@ -6,12 +6,58 @@ Only use embeddings for clusters that pass the quality gate.
 """
 
 import asyncio
+import gc
 from typing import List, Dict
 from collections import defaultdict
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.metrics.pairwise import cosine_similarity
 from app.convex_toolkit.api.vector_search_convex import generate_embedding
+
+def _validate_shard_preservation(input_shards, output_clusters) -> bool:
+    """
+    Validate that all input shards are preserved in output clusters.
+    
+    Args:
+        input_shards: Original list of shards
+        output_clusters: Dict of cluster_name -> shard_list
+        
+    Returns:
+        True if all shards are preserved, False otherwise
+    """
+    input_count = len(input_shards)
+    output_count = sum(len(cluster) for cluster in output_clusters.values())
+    
+    if input_count != output_count:
+        print(f"SHARD PRESERVATION ERROR: Input={input_count}, Output={output_count}")
+        return False
+    
+    # Create sets of shard IDs for comparison
+    input_shard_ids = set()
+    for shard in input_shards:
+        # Use a consistent ID generation method
+        shard_id = getattr(shard, 'id', None) or str(hash(f"{shard.exact_quote}_{shard.created_at}"))
+        input_shard_ids.add(shard_id)
+    
+    output_shard_ids = set()
+    for cluster_shards in output_clusters.values():
+        for shard in cluster_shards:
+            shard_id = getattr(shard, 'id', None) or str(hash(f"{shard.exact_quote}_{shard.created_at}"))
+            output_shard_ids.add(shard_id)
+    
+    missing_ids = input_shard_ids - output_shard_ids
+    extra_ids = output_shard_ids - input_shard_ids
+    
+    if missing_ids:
+        print(f"MISSING SHARDS: {len(missing_ids)} shards lost")
+        return False
+    
+    if extra_ids:
+        print(f"EXTRA SHARDS: {len(extra_ids)} unexpected shards")
+        return False
+    
+    return True
+
 
 async def semantic_split_cluster(shards) -> Dict[str, List]:
     """
@@ -53,27 +99,102 @@ async def semantic_split_cluster(shards) -> Dict[str, List]:
         
         content = " | ".join(content_parts) if content_parts else "Empty shard"
         embedding_content.append(content)
+        # Explicitly drop loop-scoped list to avoid lingering refs
+        del content_parts
     
     # Generate embeddings in parallel for efficiency
     embedding_tasks = [
-        generate_embedding(content) 
+        generate_embedding(content)
         for content in embedding_content
     ]
     
     try:
         embedding_results = await asyncio.gather(*embedding_tasks)
+        # Drop tasks list reference as soon as results arrive
+        del embedding_tasks
         embeddings = [result for result in embedding_results if result is not None]
+        
+        # Explicit garbage collection after embedding generation
+        gc.collect()
         
         if len(embeddings) != len(shards):
             # Some embeddings failed, fall back to single cluster
+            # Clear temporary data before returning
+            try:
+                del embedding_results
+            except Exception:
+                embedding_results = None
+            try:
+                del embeddings
+            except Exception:
+                embeddings = None
+            try:
+                del embedding_content
+            except Exception:
+                embedding_content = None
+            gc.collect()
             return {"semantic_cluster_0": shards}
         
     except Exception as e:
         print(f"Embedding generation failed: {e}")
+        # Clear temporary data on error
+        try:
+            del embedding_tasks
+        except Exception:
+            embedding_tasks = None
+        try:
+            del embedding_results
+        except Exception:
+            embedding_results = None
+        try:
+            del embeddings
+        except Exception:
+            embeddings = None
+        try:
+            del embedding_content
+        except Exception:
+            embedding_content = None
+        gc.collect()
         return {"semantic_cluster_0": shards}
     
     # Step 2: Semantic clustering using embeddings
-    return _cluster_by_embeddings(shards, embeddings)
+    result_clusters = _cluster_by_embeddings(shards, embeddings)
+    
+    # Step 3: Validate shard preservation
+    if not _validate_shard_preservation(shards, result_clusters):
+        print("CRITICAL: Shard preservation failed, returning single cluster as fallback")
+        # Clear temporary data before returning fallback
+        try:
+            del embedding_results
+        except Exception:
+            embedding_results = None
+        try:
+            del embeddings
+        except Exception:
+            embeddings = None
+        try:
+            del embedding_content
+        except Exception:
+            embedding_content = None
+        gc.collect()
+        return {"semantic_cluster_0": shards}
+    
+    # Clear temporary data before returning successful result
+    try:
+        del embedding_results
+    except Exception:
+        embedding_results = None
+    try:
+        del embeddings
+    except Exception:
+        embeddings = None
+    try:
+        del embedding_content
+    except Exception:
+        embedding_content = None
+    gc.collect()
+    
+    return result_clusters
 
 
 def _cluster_by_embeddings(shards, embeddings) -> Dict[str, List]:
@@ -87,38 +208,124 @@ def _cluster_by_embeddings(shards, embeddings) -> Dict[str, List]:
     Returns:
         Dict of clusters
     """
-    embeddings_array = np.array(embeddings)
-    
-    # Determine optimal number of clusters (2-4 for most cases)
-    n_shards = len(shards)
-    if n_shards <= 6:
-        n_clusters = 2
-    elif n_shards <= 12:
-        n_clusters = 3
-    else:
-        n_clusters = 4
-    
-    # KMeans clustering
     try:
+        # Convert to numpy array for processing - avoid storing in long-lived variables
+        embeddings_array = np.array(embeddings)
+        # Drop Python list reference early to reduce peak memory
+        try:
+            del embeddings
+        except Exception:
+            embeddings = None
+        
+        # Determine optimal number of clusters (2-4 for most cases)
+        n_shards = len(shards)
+        if n_shards <= 6:
+            n_clusters = 2
+        elif n_shards <= 12:
+            n_clusters = 3
+        else:
+            n_clusters = 4
+        
+        # KMeans clustering - use context manager pattern for memory efficiency
         kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
         cluster_labels = kmeans.fit_predict(embeddings_array)
+        
+        # Clear the embeddings array immediately after use
+        try:
+            del embeddings_array
+        except Exception:
+            embeddings_array = None
+        gc.collect()
         
         # Group shards by cluster
         clusters = defaultdict(list)
         for shard, label in zip(shards, cluster_labels):
             clusters[f"semantic_cluster_{label}"].append(shard)
         
-        # Only return clusters with 2+ shards
-        valid_clusters = {k: v for k, v in clusters.items() if len(v) >= 2}
+        # Clear intermediate variables
+        try:
+            del cluster_labels
+        except Exception:
+            cluster_labels = None
+        try:
+            del kmeans
+        except Exception:
+            kmeans = None
         
-        if not valid_clusters:
-            # If all clusters are too small, return original as single cluster
+        # CRITICAL FIX: Handle single-shard clusters to preserve all shards
+        valid_clusters = {}
+        orphaned_shards = []
+        
+        for cluster_name, cluster_shards in clusters.items():
+            if len(cluster_shards) >= 2:
+                valid_clusters[cluster_name] = cluster_shards
+            else:
+                # Collect single shards instead of dropping them
+                orphaned_shards.extend(cluster_shards)
+        
+        # If we have orphaned shards, add them to the largest cluster
+        if orphaned_shards:
+            if valid_clusters:
+                # Find the largest cluster and add orphaned shards to it
+                largest_cluster_name = max(valid_clusters.keys(), key=lambda k: len(valid_clusters[k]))
+                valid_clusters[largest_cluster_name].extend(orphaned_shards)
+            else:
+                # If no valid clusters exist, create one with all shards
+                valid_clusters["semantic_cluster_0"] = shards
+        
+        # Clear intermediate structures
+        try:
+            del clusters
+        except Exception:
+            clusters = None
+        try:
+            del orphaned_shards
+        except Exception:
+            orphaned_shards = None
+        gc.collect()
+        
+        # Final validation: ensure all shards are preserved
+        total_preserved = sum(len(cluster) for cluster in valid_clusters.values())
+        if total_preserved != len(shards):
+            # Fallback: if shard count doesn't match, return all as single cluster
+            print(f"WARNING: Shard preservation failed ({total_preserved}/{len(shards)}), falling back to single cluster")
+            try:
+                del valid_clusters
+            except Exception:
+                valid_clusters = None
+            gc.collect()
             return {"semantic_cluster_0": shards}
         
         return valid_clusters
         
     except Exception as e:
         print(f"Semantic clustering failed: {e}")
+        # Clean up any partial state on error
+        try:
+            del embeddings_array
+        except Exception:
+            embeddings_array = None
+        try:
+            del cluster_labels
+        except Exception:
+            cluster_labels = None
+        try:
+            del kmeans
+        except Exception:
+            kmeans = None
+        try:
+            del clusters
+        except Exception:
+            clusters = None
+        try:
+            del valid_clusters
+        except Exception:
+            valid_clusters = None
+        try:
+            del orphaned_shards
+        except Exception:
+            orphaned_shards = None
+        gc.collect()
         return {"semantic_cluster_0": shards}
 
 
@@ -140,10 +347,21 @@ def calculate_cluster_coherence(shards, embeddings) -> float:
     
     try:
         embeddings_array = np.array(embeddings)
+        # Drop Python list reference early
+        try:
+            del embeddings
+        except Exception:
+            embeddings = None
         similarity_matrix = cosine_similarity(embeddings_array)
         
+        # Clear embeddings array after use
+        try:
+            del embeddings_array
+        except Exception:
+            embeddings_array = None
+        
         # Calculate average pairwise similarity (excluding self-similarity)
-        n = len(embeddings_array)
+        n = similarity_matrix.shape[0]
         total_similarity = 0
         count = 0
         
@@ -151,6 +369,13 @@ def calculate_cluster_coherence(shards, embeddings) -> float:
             for j in range(i + 1, n):
                 total_similarity += similarity_matrix[i, j]
                 count += 1
+        
+        # Clear similarity matrix after use
+        try:
+            del similarity_matrix
+        except Exception:
+            similarity_matrix = None
+        gc.collect()
         
         if count == 0:
             return 1.0
@@ -160,6 +385,16 @@ def calculate_cluster_coherence(shards, embeddings) -> float:
         
     except Exception as e:
         print(f"Coherence calculation failed: {e}")
+        # Clean up on error
+        try:
+            del embeddings_array
+        except Exception:
+            embeddings_array = None
+        try:
+            del similarity_matrix
+        except Exception:
+            similarity_matrix = None
+        gc.collect()
         return 0.0
 
 

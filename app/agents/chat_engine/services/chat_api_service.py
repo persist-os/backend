@@ -5,6 +5,7 @@ Handles HTTP-specific concerns for chat endpoints including authentication,
 validation, and request/response transformation.
 Extracted from routes/chat.py to improve separation of concerns.
 """
+import asyncio
 from typing import Dict, Any, Union
 from fastapi import Request, HTTPException, status
 from app.models.chat_models import (
@@ -124,10 +125,10 @@ class ChatAPIService:
 
 Assistant: {result.get('response')}"""
             
-            # Add the complete conversation to the crystal dam  
-            await add_chat_content(request.user_id, conversation_text, request.session_id)
+            # Add the complete conversation to the crystal dam (fire-and-forget to avoid blocking response)
+            asyncio.create_task(add_chat_content(request.user_id, conversation_text, request.session_id))
             
-            print(f"[ChatAPIService] Chat content added to crystal dam")
+            print(f"[ChatAPIService] Chat content queued for crystal dam (non-blocking)")
             
             print(f"[ChatAPIService] Chat processing completed successfully")
             return result
