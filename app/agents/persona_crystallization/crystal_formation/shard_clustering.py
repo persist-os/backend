@@ -7,6 +7,40 @@ import numpy as np
 from .shard_collector import extract_shard_features, pre_filter_shards_for_clustering
 from .shard_embedding import semantic_split_cluster, refine_cluster_with_constraints
 
+# Integration point for crystal formation pipeline
+async def cluster_shards_for_crystal_formation(user_shards):
+    """
+    Main entry point for shard clustering in the crystal formation process.
+    
+    This function takes all user shards and returns cohesive clusters that are 
+    ready for crystal formation.
+    
+    Args:
+        user_shards: List of CrystalShard objects for a user
+        
+    Returns:
+        Dict of shard clusters ready for crystal formation
+    """
+    if not user_shards:
+        return {}
+    
+    # Step 1: Pre-filter for quality and grouping
+    filtered_groups = pre_filter_shards_for_clustering(user_shards)
+    
+    all_clusters = {}
+    
+    # Step 2: Process each dimension group through the full pipeline
+    for dimension, dimension_shards in filtered_groups.items():
+        if len(dimension_shards) >= 3:  # Minimum for meaningful clustering
+            dimension_clusters = await hybrid_clustering_pipeline(dimension_shards)
+            
+            # Prefix cluster names with dimension for uniqueness
+            for cluster_name, cluster_shards in dimension_clusters.items():
+                unique_name = f"{dimension}_{cluster_name}"
+                all_clusters[unique_name] = cluster_shards
+    
+    return all_clusters
+
 def cluster_shards_with_ml(shards):
     # Step 1: Extract features
     features_list = [extract_shard_features(s) for s in shards]
@@ -194,38 +228,3 @@ async def hybrid_clustering_pipeline(shards):
     validated_clusters = {k: v for k, v in final_clusters.items() if len(v) >= 2}
     
     return validated_clusters
-
-
-# Integration point for the existing crystal formation pipeline
-async def cluster_shards_for_crystal_formation(user_shards):
-    """
-    Main entry point for shard clustering in the crystal formation process.
-    
-    This function takes all user shards and returns cohesive clusters that are 
-    ready for crystal formation.
-    
-    Args:
-        user_shards: List of CrystalShard objects for a user
-        
-    Returns:
-        Dict of shard clusters ready for crystal formation
-    """
-    if not user_shards:
-        return {}
-    
-    # Step 1: Pre-filter for quality and grouping
-    filtered_groups = pre_filter_shards_for_clustering(user_shards)
-    
-    all_clusters = {}
-    
-    # Step 2: Process each dimension group through the full pipeline
-    for dimension, dimension_shards in filtered_groups.items():
-        if len(dimension_shards) >= 3:  # Minimum for meaningful clustering
-            dimension_clusters = await hybrid_clustering_pipeline(dimension_shards)
-            
-            # Prefix cluster names with dimension for uniqueness
-            for cluster_name, cluster_shards in dimension_clusters.items():
-                unique_name = f"{dimension}_{cluster_name}"
-                all_clusters[unique_name] = cluster_shards
-    
-    return all_clusters
