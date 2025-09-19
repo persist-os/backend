@@ -4,7 +4,7 @@ Batch processing utilities for crystal dam.
 import logging
 from typing import List, Tuple
 from app.models.crystal_dam_models import DamContent
-from app.agents.persona_crystallization.shard_agent import process_batch_to_shards
+from app.agents.persona_crystallization.shard_formation.shard_agent import process_batch_to_shards
 from .dam_storage import combine_content_text, create_batch_metadata
 
 logger = logging.getLogger(__name__)
