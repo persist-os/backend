@@ -1,0 +1,59 @@
+from collections import defaultdict
+from datetime import datetime
+
+# Utility function to pre-filter shards for clustering
+def pre_filter_shards_for_clustering(shards):
+    viable_clusters = []
+    
+    # Filter 1: Minimum quality threshold
+    high_quality_shards = [
+        s for s in shards 
+        if s.confidence_level in ['medium', 'high']
+        and s.emotional_weight in ['mild', 'strong']
+    ]
+    
+    # Filter 2: Group by dimension + connects_to tags
+    dimension_groups = defaultdict(list)
+    for shard in high_quality_shards:
+        dimension_groups[shard.dimension].append(shard)
+    
+    # Filter 3: Only keep groups with 3+ shards
+    return {k: v for k, v in dimension_groups.items() if len(v) >= 3}
+
+def extract_shard_features(shard):
+    return {
+        # Categorical features (one-hot encoded)
+        'dimension': shard.dimension,  # values, creativity, relationships, etc.
+        'confidence_level': shard.confidence_level,  # low, medium, high
+        'emotional_weight': shard.emotional_weight,  # neutral, mild, strong
+        'linguistic_intensity': shard.linguistic_intensity,  # weak, moderate, strong
+        'temporal_context': shard.temporal_context,  # always, when creating, etc.
+        
+        # Numerical features
+        'recency_days': days_since_created(shard),
+        'text_length': len(shard.exact_quote or ''),
+        'connects_to_count': len(shard.connects_to or []),
+        'contradicts_count': len(shard.contradicts or []),
+        
+        # Boolean features
+        'has_quote': bool(shard.exact_quote),
+        'has_situation_context': bool(shard.situation_context),
+        'is_recent': shard.recency_weight == 'recent',
+        'is_high_confidence': shard.confidence_level == 'high',
+        'is_strong_emotion': shard.emotional_weight == 'strong',
+    }
+    
+def days_since_created(shard):
+    # Handle different field name conventions
+    created_at = getattr(shard, 'created_at', None) or getattr(shard, 'createdAt', None)
+    if created_at is None:
+        return 0
+    
+    # Handle both timestamp and datetime objects
+    if isinstance(created_at, (int, float)):
+        from datetime import datetime
+        created_dt = datetime.fromtimestamp(created_at)
+    else:
+        created_dt = created_at
+    
+    return (datetime.now() - created_dt).days
