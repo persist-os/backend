@@ -69,8 +69,12 @@ async def save_crystal_response(user_id: str, crystal: Crystal) -> ConvexRespons
     Save a crystal response to the database using the mutate_crystal_data function.
     """
     try:
-        # Use the new payload method that handles field conversion properly
-        crystal_data = crystal.to_convex_payload_with_user_id(user_id)
+        # Get the crystal data payload
+        crystal_data = crystal.to_convex_payload()
+        
+        # Add the userId to the crystal data (required by Convex schema)
+        crystal_data["userId"] = user_id
+        
         response = await mutate_crystal_data("crystals", "create", data=crystal_data)
         
         if response.get("success", False):

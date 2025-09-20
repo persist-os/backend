@@ -305,15 +305,15 @@ class Crystal(ConvexBaseModel):
     detailed_analysis: str = Field(..., description="Deep dive into what this means")
     
     # === SUPPORTING EVIDENCE ===
-    shardIds: List[str] = Field(default_factory=list, description="All supporting shard IDs", alias="shard_ids")
+    shardIds: List[str] = Field(default_factory=list, description="All supporting shard IDs")
     supporting_quotes: List[str] = Field(default_factory=list, description="Supporting evidence quotes")
     
     # === CONFIDENCE & RELIABILITY ===
     confidence_score: CrystalConfidenceScore = Field(..., description="Overall confidence in this crystal")
     evidence_strength: EvidenceStrength = Field(..., description="Strength of supporting evidence")
     consistency_rating: ConsistencyRating = Field(..., description="How consistent the pattern is")
-    observation_count: int = Field(default=0, description="Number of times we've observed this pattern")
-    time_span_days: int = Field(default=0, description="How long we've been observing this pattern")
+    observation_count: float = Field(default=0.0, description="Number of times we've observed this pattern")
+    time_span_days: float = Field(default=0.0, description="How long we've been observing this pattern")
     
     # === PATTERN METADATA ===
     tags: List[str] = Field(default_factory=list, description="Semantic tags for retrieval")
@@ -334,7 +334,7 @@ class Crystal(ConvexBaseModel):
     conflicting_crystals: List[str] = Field(default_factory=list, description="Crystal IDs that contradict this one")
     
     # === UTILIZATION METADATA ===
-    usage_count: int = Field(default=0, description="How many times this crystal has been used")
+    usage_count: float = Field(default=0.0, description="How many times this crystal has been used")
     usage_frequency: float = Field(default=0.0, description="How often this crystal is referenced")
     last_used: float = Field(default_factory=time.time, description="Unix timestamp when this was last used for AI decisions")
     next_review_due: float = Field(default_factory=lambda: time.time() + 86400 * 30, description="Review due in 30 days")

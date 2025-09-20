@@ -139,15 +139,27 @@ async def form_crystals_from_clusters(
             crystal_agent = create_crystal_agent(user_id)
             crystal_response = crystal_agent.run(cluster_context)
             
-            # Step 3: Create crystal object with metadata
+            # Step 3: Extract parsed Crystal from RunOutput
+            if hasattr(crystal_response, 'content'):
+                # This is a RunOutput object from Agno v2.0
+                if isinstance(crystal_response.content, Crystal):
+                    parsed_crystal = crystal_response.content
+                else:
+                    logger.error(f"Expected Crystal object, got {type(crystal_response.content)}")
+                    raise ValueError(f"Agent returned unexpected content type: {type(crystal_response.content)}")
+            else:
+                logger.error(f"Agent response missing content attribute: {type(crystal_response)}")
+                raise ValueError(f"Agent response missing content: {type(crystal_response)}")
+            
+            # Step 4: Create crystal object with metadata
             crystal = create_crystal_from_response(
                 user_id=user_id,
                 cluster_name=cluster_name,
                 cluster_shards=cluster_shards,
-                llm_response=crystal_response
+                llm_response=parsed_crystal
             )
             
-            # Step 4: Save crystal with embedding generation
+            # Step 5: Save crystal with embedding generation
             crystal_saved, embedding_success = await save_crystal_with_embedding(user_id, crystal)
             
             if crystal_saved:
