@@ -1,0 +1,392 @@
+"""
+Crystal Processing Module
+
+Handles crystal creation, validation, and storage operations.
+Extracted from crystal_formation.py to improve modularity.
+"""
+
+import logging
+import time
+from typing import List, Dict, Tuple, Any, Optional
+
+from app.models.crystal_models import Crystal, CrystalShard
+from app.utility.id_validation import safe_id_extract, filter_valid_ids
+
+logger = logging.getLogger(__name__)
+
+
+async def save_crystal_with_embedding(
+    user_id: str, 
+    crystal: Crystal
+) -> Tuple[bool, bool]:
+    """
+    Save crystal to database and generate embedding.
+    
+    Implements the crystals-only embedding strategy:
+    - Save crystal to Convex database
+    - Generate single embedding for crystal content
+    - Handle failures gracefully (crystal saved even if embedding fails)
+    
+    Args:
+        user_id: User identifier
+        crystal: Crystal object to save
+        
+    Returns:
+        Tuple of (crystal_saved_success, embedding_generated_success)
+    """
+    from app.convex_toolkit.api.crystal_convex import save_crystal_response
+    from app.convex_toolkit.api.vector_search_convex import generate_embedding
+    from app.convex_toolkit.convex_response_handler import check_response_success, get_response_error
+    
+    crystal_saved = False
+    embedding_generated = False
+    
+    try:
+        # Step 1: Save crystal to Convex database
+        save_response = await save_crystal_response(user_id, crystal)
+        
+        if check_response_success(save_response, context="crystal_save"):
+            crystal_saved = True
+            logger.info(f"✅ [CRYSTAL PROCESSOR] Crystal '{crystal.name}' saved successfully")
+        else:
+            error_msg = get_response_error(save_response, context="crystal_save")
+            logger.error(f"❌ [CRYSTAL PROCESSOR] Failed to save crystal: {error_msg}")
+            return False, False
+            
+    except Exception as e:
+        logger.error(f"❌ [CRYSTAL PROCESSOR] Exception saving crystal '{crystal.name}': {str(e)}")
+        return False, False
+    
+    try:
+        # Step 2: Generate embedding for crystal (non-blocking)
+        crystal_content = create_crystal_embedding_content(crystal)
+        
+        # Generate embedding using Convex API
+        embedding_result = await generate_embedding(crystal_content)
+        
+        if embedding_result and embedding_result.get("success"):
+            embedding_generated = True
+            logger.info(f"✅ [CRYSTAL PROCESSOR] Embedding generated for crystal '{crystal.name}'")
+        else:
+            logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Failed to generate embedding for crystal '{crystal.name}': {embedding_result}")
+            
+    except Exception as e:
+        logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Exception generating embedding for crystal '{crystal.name}': {str(e)}")
+        # Non-blocking failure - crystal is still saved
+    
+    return crystal_saved, embedding_generated
+
+
+def create_crystal_embedding_content(crystal: Crystal) -> str:
+    """Create content string for crystal embedding generation."""
+    return f"""
+    {crystal.name}
+    
+    {crystal.description}
+    
+    Core Insight: {crystal.core_insight}
+    
+    Analysis: {crystal.detailed_analysis}
+    
+    Behavioral Implications: {' | '.join(crystal.behavioral_implications or [])}
+    """.strip()
+
+
+def create_crystal_from_response(
+    user_id: str,
+    cluster_name: str,
+    cluster_shards: List[CrystalShard],
+    llm_response: Crystal
+) -> Crystal:
+    """
+    Create a complete Crystal object from LLM response and cluster metadata.
+    
+    Combines the LLM-generated content with programmatic metadata
+    to create a complete crystal ready for storage.
+    
+    Args:
+        user_id: User identifier
+        cluster_name: Source cluster identifier
+        cluster_shards: Source shards for the crystal
+        llm_response: LLM-generated crystal content
+        
+    Returns:
+        Complete Crystal object ready for storage
+        
+    Raises:
+        ValueError: If crystal name is invalid or shards missing IDs
+    """
+    current_time = time.time()
+    
+    # Validate crystal name first
+    crystal_name = llm_response.name
+    if not crystal_name or not crystal_name.strip():
+        error_msg = f"❌ INVALID CRYSTAL: Crystal name is invalid ('{crystal_name}') for cluster '{cluster_name}'"
+        logger.error(error_msg)
+        raise ValueError(f"Invalid crystal name: '{crystal_name}'. Crystal names cannot be None, empty, or whitespace-only.")
+    
+    # Extract shard IDs using the centralized ID validation utility
+    extracted_ids = [safe_id_extract(shard) for shard in cluster_shards]
+    shard_ids = filter_valid_ids(extracted_ids, "crystal_shards")
+    
+    # Check for failed extractions
+    failed_count = len(cluster_shards) - len(shard_ids)
+    if failed_count > 0:
+        error_msg = f"❌ CRITICAL: {failed_count} shard(s) missing valid Convex IDs"
+        logger.error(error_msg)
+        raise ValueError(f"Shards missing proper Convex IDs. Failed shards: {failed_count}/{len(cluster_shards)}")
+    
+    logger.info(f"✅ Successfully extracted {len(shard_ids)} shard IDs from {len(cluster_shards)} shards")
+    
+    # Create crystal with LLM content + metadata
+    crystal = Crystal(
+        user_id=user_id,
+        crystal_id="",  # Will be set when saved to database
+        
+        # LLM-generated core content
+        name=crystal_name.strip(),
+        crystal_type=llm_response.crystal_type,
+        dimension=llm_response.dimension,
+        description=llm_response.description,
+        core_insight=llm_response.core_insight,
+        detailed_analysis=llm_response.detailed_analysis,
+        
+        # Supporting evidence
+        shardIds=shard_ids,
+        supporting_quotes=llm_response.supporting_quotes or [],
+        
+        # Confidence and reliability
+        confidence_score=llm_response.confidence_score,
+        evidence_strength=llm_response.evidence_strength,
+        consistency_rating=llm_response.consistency_rating,
+        
+        # Pattern metadata
+        secondary_dimensions=llm_response.secondary_dimensions or [],
+        tags=llm_response.tags or [],
+        behavioral_implications=llm_response.behavioral_implications or [],
+        interaction_guidance=llm_response.interaction_guidance or [],
+        
+        # Contradictions and nuance
+        contradicting_shards=llm_response.contradicting_shards or [],
+        contradiction_analysis=llm_response.contradiction_analysis or "",
+        
+        # Cross-crystal relationships
+        related_crystals=llm_response.related_crystals or [],
+        conflicting_crystals=llm_response.conflicting_crystals or [],
+        
+        # Programmatic metadata
+        observation_count=len(cluster_shards),
+        time_span_days=calculate_time_span_days(cluster_shards),
+        created_at=current_time,
+        updated_at=current_time,
+        last_evolution=current_time,
+        
+        # Evolution tracking
+        evolution_history=[],
+        stability_trend=llm_response.stability_trend or "stable",
+        
+        # Usage metadata
+        usage_count=0,
+        usage_frequency=0.0,
+        last_used=None,
+        review_priority=llm_response.review_priority or "medium"
+    )
+    
+    return crystal
+
+
+def calculate_time_span_days(shards: List[CrystalShard]) -> int:
+    """
+    Calculate the time span in days covered by the shards.
+    
+    Args:
+        shards: List of crystal shards
+        
+    Returns:
+        Number of days spanned by the shards
+    """
+    if not shards:
+        return 0
+    
+    timestamps = []
+    for shard in shards:
+        if hasattr(shard, 'created_at') and shard.created_at:
+            timestamps.append(shard.created_at)
+        elif hasattr(shard, 'extraction_timestamp') and shard.extraction_timestamp:
+            timestamps.append(shard.extraction_timestamp)
+    
+    if len(timestamps) < 2:
+        return 0
+    
+    min_time = min(timestamps)
+    max_time = max(timestamps)
+    return int((max_time - min_time) / 86400)  # Convert seconds to days
+
+
+def validate_crystal_completeness(crystal: Crystal) -> Tuple[bool, List[str]]:
+    """
+    Validate that a crystal has all required fields for storage.
+    
+    Returns:
+        Tuple of (is_valid, list_of_missing_fields)
+    """
+    missing_fields = []
+    
+    # Check required fields
+    if not crystal.name or not crystal.name.strip():
+        missing_fields.append("name")
+    
+    if not crystal.core_insight:
+        missing_fields.append("core_insight")
+    
+    if not crystal.dimension:
+        missing_fields.append("dimension")
+    
+    if not crystal.shardIds:
+        missing_fields.append("shardIds")
+    
+    if not crystal.user_id:
+        missing_fields.append("user_id")
+    
+    return len(missing_fields) == 0, missing_fields
+
+
+async def form_crystals_from_clusters(
+    user_id: str, 
+    shard_clusters: Dict[str, List[CrystalShard]]
+) -> Tuple[List[Crystal], Dict[str, Any]]:
+    """
+    Transform clustered shards into crystals using LLM analysis.
+    Moved from crystal_formation.py to reduce file length.
+    """
+    logger.info(f"🔮 [CRYSTAL PROCESSOR] Starting form_crystals_from_clusters for user {user_id}")
+    logger.info(f"🔮 [CRYSTAL PROCESSOR] Attempting to import crystal_agent")
+    try:
+        from .crystal_agent import create_crystal_agent
+        logger.info(f"🔮 [CRYSTAL PROCESSOR] Successfully imported crystal_agent")
+    except ImportError as e:
+        logger.error(f"🔮 [CRYSTAL PROCESSOR] Failed to import crystal_agent: {e}")
+        raise
+    
+    logger.info(f"🔮 [CRYSTAL PROCESSOR] Attempting to import BatchOperationsManager")
+    try:
+        from app.convex_toolkit.api.batch_operations import BatchOperationsManager
+        logger.info(f"🔮 [CRYSTAL PROCESSOR] Successfully imported BatchOperationsManager")
+    except ImportError as e:
+        logger.error(f"🔮 [CRYSTAL PROCESSOR] Failed to import BatchOperationsManager: {e}")
+        raise
+    
+    crystals = []
+    stats = {
+        "crystals_created": 0,
+        "crystals_failed": 0,
+        "embeddings_generated": 0,
+        "embeddings_failed": 0,
+        "errors": []
+    }
+    
+    logger.info(f"🔮 [CRYSTAL SYNTHESIS] Processing {len(shard_clusters)} clusters")
+    
+    # Get existing crystals for context
+    batch_manager = BatchOperationsManager(user_id)
+    cluster_contexts = await batch_manager.optimize_crystal_formation_context(shard_clusters)
+    
+    # Process each cluster
+    for cluster_name, cluster_shards in shard_clusters.items():
+        try:
+            # Get context for this specific cluster
+            existing_crystals = cluster_contexts.get(cluster_name, [])
+            
+            # Create crystal from cluster
+            crystal_agent = create_crystal_agent(user_id)
+            cluster_context = prepare_cluster_for_llm_with_context(cluster_shards, cluster_name, existing_crystals)
+            
+            # Get LLM response
+            llm_response = crystal_agent.run(cluster_context)
+            
+            if llm_response:
+                # Create complete crystal object
+                crystal = create_crystal_from_response(user_id, cluster_name, cluster_shards, llm_response)
+                
+                # Save crystal with embedding
+                crystal_saved, embedding_generated = await save_crystal_with_embedding(user_id, crystal)
+                
+                if crystal_saved:
+                    crystals.append(crystal)
+                    stats["crystals_created"] += 1
+                    
+                    if embedding_generated:
+                        stats["embeddings_generated"] += 1
+                    else:
+                        stats["embeddings_failed"] += 1
+                else:
+                    stats["crystals_failed"] += 1
+                    stats["errors"].append(f"Failed to save crystal for cluster '{cluster_name}'")
+            else:
+                stats["crystals_failed"] += 1
+                stats["errors"].append(f"LLM failed to generate crystal for cluster '{cluster_name}'")
+                
+        except Exception as e:
+            logger.error(f"❌ [CRYSTAL SYNTHESIS] Failed to process cluster '{cluster_name}': {str(e)}")
+            stats["crystals_failed"] += 1
+            stats["errors"].append(f"Cluster '{cluster_name}' error: {str(e)}")
+    
+    logger.info(f"🔮 [CRYSTAL SYNTHESIS] Complete: {len(crystals)} crystals created")
+    return crystals, stats
+
+
+def prepare_cluster_for_llm_with_context(
+    cluster_shards: List[CrystalShard], 
+    cluster_name: str,
+    existing_crystals: List[Crystal]
+) -> str:
+    """
+    Prepare cluster context for LLM crystal synthesis.
+    
+    Args:
+        cluster_shards: Shards in this cluster
+        cluster_name: Name of the cluster
+        existing_crystals: Existing crystals for context
+        
+    Returns:
+        Formatted context string for LLM
+    """
+    # Base context about the cluster
+    base_context = f"""
+You are analyzing a cluster named '{cluster_name}' containing {len(cluster_shards)} related shards.
+
+Your task is to synthesize these shards into a cohesive crystal that represents a meaningful pattern in this person's personality or behavior.
+
+CLUSTER SHARDS:
+"""
+    
+    # Add each shard's content
+    for i, shard in enumerate(cluster_shards, 1):
+        quote = getattr(shard, 'exact_quote', 'No quote available')
+        reveals = getattr(shard, 'what_it_reveals', 'No analysis available')
+        context = getattr(shard, 'situation_context', 'No context available')
+        
+        base_context += f"""
+Shard {i}:
+- Quote: "{quote}"
+- What it reveals: {reveals}
+- Context: {context}
+"""
+    
+    # Add existing crystals context if available
+    existing_context = ""
+    if existing_crystals:
+        existing_context = f"""
+
+EXISTING CRYSTALS FOR CONTEXT (to avoid duplication):
+{len(existing_crystals)} crystals already exist for this user. Consider whether this cluster represents:
+1. A genuinely NEW pattern that should be a separate crystal
+2. Additional EVIDENCE for an existing crystal that should be updated
+3. A REFINEMENT of an existing crystal
+
+Existing crystal names: {[c.name for c in existing_crystals[:5]]}
+
+IMPORTANT: You are still creating new Crystal objects, but include a note in the 'contradiction_analysis' field about whether this should update an existing crystal (include the crystal_id) or is genuinely new.
+"""
+    
+    return base_context + existing_context

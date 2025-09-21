@@ -11,6 +11,7 @@ from datetime import datetime
 
 from app.models.crystal_models import Crystal, CrystalShard
 from app.convex_toolkit.api.formation_convex import vector_search_crystals
+from app.convex_toolkit.convex_response_handler import unwrap_convex_list
 
 logger = logging.getLogger(__name__)
 
@@ -52,35 +53,13 @@ class CrystalMatcher:
                 min_similarity=self.context_similarity_threshold
             )
             
-            if not response.success:
-                logger.warning(f"Vector search failed: {response.message}")
-                return []
+            # Use centralized response handler to get crystal results
+            crystal_results = unwrap_convex_list(response, context="crystal_vector_search")
             
-            # Debug: Log the response structure
-            logger.debug(f"[CRYSTAL MATCHER] Vector search response type: {type(response.data)}")
-            if isinstance(response.data, list):
-                logger.debug(f"[CRYSTAL MATCHER] Response contains {len(response.data)} items")
-                if response.data:
-                    logger.debug(f"[CRYSTAL MATCHER] First item type: {type(response.data[0])}")
-            else:
-                logger.debug(f"[CRYSTAL MATCHER] Response data structure: {response.data}")
+            logger.debug(f"[CRYSTAL MATCHER] Retrieved {len(crystal_results)} crystal candidates from vector search")
             
             # Convert results to Crystal objects and calculate match scores
             matches = []
-            
-            # Ensure response.data is a list of crystal objects
-            crystal_results = response.data
-            if not isinstance(crystal_results, list):
-                logger.warning(f"[CRYSTAL MATCHER] Expected list in response.data, got: {type(crystal_results)}")
-                # Sometimes the response might be double-wrapped, try to extract the actual data
-                if isinstance(crystal_results, dict) and 'data' in crystal_results:
-                    logger.info(f"[CRYSTAL MATCHER] Attempting to extract data from nested response structure")
-                    crystal_results = crystal_results['data']
-                    if not isinstance(crystal_results, list):
-                        logger.error(f"[CRYSTAL MATCHER] Nested data is also not a list: {type(crystal_results)}")
-                        return []
-                else:
-                    return []
             
             for crystal_data in crystal_results:
                 # Skip if crystal_data is not a dictionary or contains metadata strings

@@ -28,6 +28,7 @@ from .crystal_agent import create_crystal_agent
 from app.models.crystal_models import Crystal, CrystalShard
 from app.convex_toolkit.api.crystal_convex import save_crystal_response, get_crystals
 from app.convex_toolkit.api.vector_search_convex import generate_embedding
+from app.convex_toolkit.convex_response_handler import unwrap_convex_list, check_response_success, get_response_error
 from app.convex_toolkit.api.formation_convex import (
     check_formation_eligibility,
     start_formation,
@@ -36,6 +37,7 @@ from app.convex_toolkit.api.formation_convex import (
 )
 from ..crystal_management_system import process_crystals_with_management
 from ..shard_management_system import update_shard_usage_tracking
+from ..shard_lifecycle_manager import ShardLifecycleManager
 from app.utility.async_resource_manager import TimeoutManager, AsyncBatchProcessor
 from app.utility.id_validation import (
     safe_id_extract, filter_valid_ids, shard_id_validator, 
@@ -51,155 +53,82 @@ async def complete_crystal_formation_pipeline(
     formation_run_id: Optional[FlexibleId] = None
 ) -> Tuple[List[Crystal], Dict[str, any]]:
     """
-    Complete end-to-end crystal formation pipeline.
+    Complete end-to-end crystal formation pipeline with strict shard lifecycle management.
     
-    This is the main orchestrator that connects all crystal formation components:
-    1. Shard clustering (ML + embeddings + constraints)
-    2. LLM-powered crystal synthesis  
-    3. Crystal storage with embedding generation
+    REDESIGNED ARCHITECTURE:
+    1. Use only unprocessed shards (never reuse consumed shards)
+    2. Sequential processing to prevent race conditions
+    3. Programmatic evolution tracking
+    4. Deterministic shard consumption
     
     Args:
         user_id: User identifier
-        user_shards: List of user's crystal shards
-        formation_run_id: Optional unique identifier for this formation run. If not provided, 
-                         a UUID will be generated automatically.
+        user_shards: List of user's crystal shards (will be filtered for unprocessed only)
+        formation_run_id: Optional unique identifier for this formation run
         
     Returns:
         Tuple of (created_crystals, formation_stats)
     """
-    # Use formation_run_id if provided, otherwise it will be created by the management system
-    # The management system will create a proper Convex ID when needed
+    from .formation_helpers import (
+        create_formation_stats, validate_shard_requirements, 
+        create_insufficient_shards_response, handle_formation_error,
+        finalize_formation_stats, log_formation_summary, mark_all_shards_consumed
+    )
     
-    formation_stats = {
-        "input_shards": len(user_shards),
-        "clusters_formed": 0,
-        "crystals_created": 0,
-        "crystals_failed": 0,
-        "embeddings_generated": 0,
-        "embeddings_failed": 0,
-        "start_time": time.time(),
-        "formation_run_id": formation_run_id,  # May be None initially, will be set by management system
-        "errors": []
-    }
+    # PHASE 1: Get only unprocessed shards (critical for preventing reuse)
+    lifecycle_manager = ShardLifecycleManager()
+    unprocessed_shards = await lifecycle_manager.get_unprocessed_shards(user_id, limit=1000)
     
-    logger.info(f"🔮 [CRYSTAL FORMATION] Starting pipeline for user {user_id} with {len(user_shards)} shards (run_id: {formation_run_id})")
-    logger.info(f"🔮 [CRYSTAL FORMATION] TRIGGER DETAILS:")
-    logger.info(f"  • Formation Run ID: {formation_run_id}")
-    logger.info(f"  • User ID: {user_id}")
-    logger.info(f"  • Input Shard Count: {len(user_shards)}")
-    logger.info(f"  • Pipeline Start Time: {datetime.fromtimestamp(formation_stats['start_time'])}")
+    # Validate shard requirements
+    is_valid, error_message = validate_shard_requirements(unprocessed_shards)
+    if not is_valid:
+        logger.warning(f"⚠️ [CRYSTAL FORMATION] {error_message}")
+        return create_insufficient_shards_response(
+            len(user_shards), len(unprocessed_shards), formation_run_id, error_message
+        )
     
-    # Log detailed shard information for debugging
-    shard_dimensions = {}
-    shard_sources = {}
-    for shard in user_shards:
-        dim = shard.dimension or "unknown"
-        shard_dimensions[dim] = shard_dimensions.get(dim, 0) + 1
-        
-        source = getattr(shard, 'source', 'unknown')
-        shard_sources[source] = shard_sources.get(source, 0) + 1
+    formation_stats = create_formation_stats(len(user_shards), len(unprocessed_shards), formation_run_id)
+    working_shards = unprocessed_shards
     
-    logger.info(f"🔮 [CRYSTAL FORMATION] SHARD ANALYSIS:")
-    logger.info(f"  • Shard dimensions: {dict(shard_dimensions)}")
-    logger.info(f"  • Shard sources: {dict(shard_sources)}")
-    logger.info(f"  • Convex IDs present: {sum(1 for s in user_shards if getattr(s, 'convex_id', None))}/{len(user_shards)}")
+    logger.info(f"🔮 [CRYSTAL FORMATION] Starting pipeline: {len(unprocessed_shards)} unprocessed shards")
     
     try:
         # Step 1: Cluster shards using sophisticated ML + embedding pipeline
-        logger.info("🔮 [CRYSTAL FORMATION] Step 1: Clustering shards...")
-        logger.info(f"🔮 [CRYSTAL FORMATION] CLUSTERING TRIGGER: Starting clustering for {len(user_shards)} shards")
-        clustering_start_time = time.time()
-        
-        shard_clusters = await cluster_shards_for_crystal_formation(user_shards)
+        shard_clusters = await cluster_shards_for_crystal_formation(working_shards)
         formation_stats["clusters_formed"] = len(shard_clusters)
         
-        clustering_duration = time.time() - clustering_start_time
-        logger.info(f"🔮 [CRYSTAL FORMATION] CLUSTERING COMPLETE: {len(shard_clusters)} clusters formed in {clustering_duration:.2f}s")
-        
         if not shard_clusters:
-            logger.warning(f"🔮 [CRYSTAL FORMATION] CLUSTERING FAILED: No clusters formed from {len(user_shards)} shards")
-            logger.warning(f"🔮 [CRYSTAL FORMATION] This may indicate:")
-            logger.warning(f"  • Insufficient shard diversity")
-            logger.warning(f"  • Quality filters too restrictive")
-            logger.warning(f"  • ML clustering parameters too strict")
+            logger.warning(f"🔮 [CRYSTAL FORMATION] No clusters formed from {len(working_shards)} shards")
             formation_stats["end_time"] = time.time()
             return [], formation_stats
         
-        logger.info(f"🔮 [CRYSTAL FORMATION] CLUSTERING SUCCESS: Formed {len(shard_clusters)} clusters: {list(shard_clusters.keys())}")
-        for cluster_name, cluster_shards in shard_clusters.items():
-            logger.info(f"  • Cluster '{cluster_name}': {len(cluster_shards)} shards")
+        logger.info(f"🔮 [CRYSTAL FORMATION] Formed {len(shard_clusters)} clusters")
         
         # Step 2: Transform clusters into crystals using LLM
-        logger.info("🔮 [CRYSTAL FORMATION] Step 2: Synthesizing crystals from clusters...")
-        logger.info(f"🔮 [CRYSTAL FORMATION] SYNTHESIS TRIGGER: Starting LLM synthesis for {len(shard_clusters)} clusters")
-        synthesis_start_time = time.time()
+        logger.info(f"🔮 [CRYSTAL FORMATION] Attempting to import form_crystals_from_clusters")
+        try:
+            from .crystal_processor import form_crystals_from_clusters
+            logger.info(f"🔮 [CRYSTAL FORMATION] Successfully imported form_crystals_from_clusters")
+        except ImportError as import_error:
+            logger.error(f"🔮 [CRYSTAL FORMATION] IMPORT ERROR: {import_error}")
+            logger.error(f"🔮 [CRYSTAL FORMATION] Full import traceback:", exc_info=True)
+            raise
         
+        logger.info(f"🔮 [CRYSTAL FORMATION] Calling form_crystals_from_clusters with {len(shard_clusters)} clusters")
         raw_crystals, cluster_stats = await form_crystals_from_clusters(user_id, shard_clusters)
-        
-        synthesis_duration = time.time() - synthesis_start_time
-        logger.info(f"🔮 [CRYSTAL FORMATION] SYNTHESIS COMPLETE: Generated {len(raw_crystals)} raw crystals in {synthesis_duration:.2f}s")
+        logger.info(f"🔮 [CRYSTAL FORMATION] form_crystals_from_clusters completed, generated {len(raw_crystals)} crystals")
         
         # Step 3: Process crystals with management system (UPDATE vs CREATE)
-        logger.info(f"🔮 [CRYSTAL FORMATION] Step 3: Processing crystals with management system (run_id: {formation_run_id})...")
-        logger.info(f"🔮 [CRYSTAL FORMATION] MANAGEMENT TRIGGER: Processing {len(raw_crystals)} raw crystals")
-        logger.info(f"🔮 [CRYSTAL FORMATION] Formation Run ID for tracking: {formation_run_id}")
-        management_start_time = time.time()
+        crystals, management_stats = await process_crystals_with_management(user_id, raw_crystals, working_shards, formation_run_id)
         
-        crystals, management_stats = await process_crystals_with_management(user_id, raw_crystals, user_shards, formation_run_id)
+        logger.info(f"🔮 [CRYSTAL FORMATION] Processed {len(crystals)} final crystals")
         
-        management_duration = time.time() - management_start_time
-        logger.info(f"🔮 [CRYSTAL FORMATION] MANAGEMENT COMPLETE: Processed {len(crystals)} final crystals in {management_duration:.2f}s")
-        logger.info(f"🔮 [CRYSTAL FORMATION] Management actions: {management_stats}")
+        # Step 4: Mark shards as consumed
+        await mark_all_shards_consumed(crystals, formation_stats)
         
-        # Step 4: Update shard usage tracking
-        logger.info("🔮 [CRYSTAL FORMATION] Step 4: Updating shard usage tracking...")
-        logger.info(f"🔮 [CRYSTAL FORMATION] TRACKING TRIGGER: Updating usage for {len(user_shards)} shards")
-        tracking_start_time = time.time()
-        
-        # Use the new ID validation utility to safely extract shard IDs
-        shard_ids = [safe_id_extract(shard) for shard in user_shards]
-        valid_shard_ids = filter_valid_ids(shard_ids, "crystal_shards")
-        
-        logger.info(f"🔮 [CRYSTAL FORMATION] Valid shard IDs for tracking: {len(valid_shard_ids)}/{len(user_shards)}")
-        
-        if valid_shard_ids:
-            await update_shard_usage_tracking(user_id, valid_shard_ids)
-            tracking_duration = time.time() - tracking_start_time
-            logger.info(f"🔮 [CRYSTAL FORMATION] TRACKING COMPLETE: Updated {len(valid_shard_ids)} shard records in {tracking_duration:.2f}s")
-        else:
-            logger.warning(f"🔮 [CRYSTAL FORMATION] TRACKING SKIPPED: No valid shard IDs found for tracking")
-        
-        # Update stats with management system results
-        formation_stats["crystals_created"] = management_stats.get("crystals_created", 0)
-        formation_stats["crystals_updated"] = management_stats.get("crystals_updated", 0)
-        formation_stats["crystals_merged"] = management_stats.get("crystals_merged", 0)
-        formation_stats["evolution_events"] = management_stats.get("evolution_events", 0)
-        # Update formation_run_id with the actual ID used by management system
-        if "formation_run_id" in management_stats:
-            formation_stats["formation_run_id"] = management_stats["formation_run_id"]
-        formation_stats["crystals_failed"] = cluster_stats["crystals_failed"]
-        formation_stats["raw_crystals_generated"] = cluster_stats["crystals_created"]  # Before management
-        formation_stats["embeddings_generated"] = cluster_stats.get("embeddings_generated", 0)
-        formation_stats["embeddings_failed"] = cluster_stats.get("embeddings_failed", 0)
-        formation_stats["errors"].extend(cluster_stats["errors"])
-        
-        # Log detailed final stats
-        logger.info(f"📊 [CRYSTAL FORMATION] PIPELINE COMPLETE - FINAL STATISTICS:")
-        logger.info(f"  • Formation Run ID: {formation_stats.get('formation_run_id', formation_run_id)}")
-        logger.info(f"  • User ID: {user_id}")
-        logger.info(f"  • Input shards: {formation_stats['input_shards']}")
-        logger.info(f"  • Clusters formed: {formation_stats['clusters_formed']}")
-        logger.info(f"  • Raw crystals generated: {formation_stats['raw_crystals_generated']}")
-        logger.info(f"  • Final crystals created: {formation_stats['crystals_created']}")
-        logger.info(f"  • Crystals updated: {formation_stats['crystals_updated']}")
-        logger.info(f"  • Crystals merged: {formation_stats['crystals_merged']}")
-        logger.info(f"  • Evolution events: {formation_stats['evolution_events']}")
-        logger.info(f"  • Failed crystals: {formation_stats['crystals_failed']}")
-        logger.info(f"  • Embeddings generated: {formation_stats['embeddings_generated']}")
-        logger.info(f"  • Embeddings failed: {formation_stats['embeddings_failed']}")
-        
-        formation_stats["end_time"] = time.time()
-        formation_stats["duration_seconds"] = formation_stats["end_time"] - formation_stats["start_time"]
+        # Step 5: Finalize and return results
+        formation_stats = finalize_formation_stats(formation_stats, crystals, cluster_stats, management_stats)
+        log_formation_summary(formation_stats, crystals)
         
         logger.info(f"🔮 [CRYSTAL FORMATION] PIPELINE SUCCESS: {len(crystals)} crystals created in {formation_stats['duration_seconds']:.2f}s (run_id: {formation_run_id})")
         logger.info(f"🔮 [CRYSTAL FORMATION] Average time per crystal: {formation_stats['duration_seconds']/max(1, len(crystals)):.2f}s")
@@ -225,219 +154,7 @@ async def complete_crystal_formation_pipeline(
         return [], formation_stats
 
 
-async def form_crystals_from_clusters(
-    user_id: str, 
-    shard_clusters: Dict[str, List[CrystalShard]]
-) -> Tuple[List[Crystal], Dict[str, any]]:
-    """
-    Transform clustered shards into crystals using LLM analysis.
-    
-    This is the core transformation step that bridges clustering and crystal creation.
-    Each cluster is processed independently with graceful error handling.
-    
-    Args:
-        user_id: User identifier
-        shard_clusters: Dictionary of cluster_name -> [shards]
-        
-    Returns:
-        Tuple of (created_crystals, processing_stats)
-    """
-    crystals = []
-    stats = {
-        "crystals_created": 0,
-        "crystals_failed": 0,
-        "embeddings_generated": 0,
-        "embeddings_failed": 0,
-        "errors": []
-    }
-    
-    logger.info(f"🔮 [CRYSTAL SYNTHESIS] SYNTHESIS STARTING: Processing {len(shard_clusters)} clusters for user {user_id}")
-    
-    # Log cluster details for debugging
-    for cluster_name, cluster_shards in shard_clusters.items():
-        logger.info(f"🔮 [CRYSTAL SYNTHESIS] Cluster '{cluster_name}': {len(cluster_shards)} shards")
-        dimensions = [s.dimension for s in cluster_shards if s.dimension]
-        logger.info(f"  • Dimensions: {list(set(dimensions))}")
-        confidence_levels = [s.confidence_level for s in cluster_shards if s.confidence_level]
-        logger.info(f"  • Confidence levels: {list(set(confidence_levels))}")
-    
-    # Step 0: Get existing crystals to provide context to agents (OPTIMIZED with batch operations)
-    logger.info(f"🔍 [CRYSTAL SYNTHESIS] CONTEXT TRIGGER: Fetching existing crystals for context using batch operations")
-    context_start_time = time.time()
-    
-    from app.convex_toolkit.api.batch_operations import BatchOperationsManager
-    
-    batch_manager = BatchOperationsManager(user_id)
-    cluster_contexts = await batch_manager.optimize_crystal_formation_context(shard_clusters)
-    
-    context_duration = time.time() - context_start_time
-    logger.info(f"🔍 [CRYSTAL SYNTHESIS] CONTEXT COMPLETE: Retrieved context in {context_duration:.2f}s")
-    
-    # For backward compatibility, create a combined list of all existing crystals
-    existing_crystals = []
-    for cluster_crystals in cluster_contexts.values():
-        existing_crystals.extend(cluster_crystals)
-    
-    # Remove duplicates while preserving order
-    seen_ids = set()
-    unique_crystals = []
-    for crystal in existing_crystals:
-        if crystal.crystal_id not in seen_ids:
-            unique_crystals.append(crystal)
-            seen_ids.add(crystal.crystal_id)
-    
-    existing_crystals = unique_crystals
-    logger.info(f"📚 [CRYSTAL SYNTHESIS] Found {len(existing_crystals)} unique existing crystals for context")
-    
-    # Process each cluster individually with detailed logging
-    cluster_count = 0
-    total_clusters = len(shard_clusters)
-    
-    for cluster_name, cluster_shards in shard_clusters.items():
-        cluster_count += 1
-        cluster_start_time = time.time()
-        
-        try:
-            logger.info(f"🔮 [CRYSTAL SYNTHESIS] CLUSTER PROCESSING ({cluster_count}/{total_clusters}): '{cluster_name}' with {len(cluster_shards)} shards")
-            logger.info(f"🔮 [CRYSTAL SYNTHESIS] Cluster details:")
-            logger.info(f"  • Cluster name: {cluster_name}")
-            logger.info(f"  • Shard count: {len(cluster_shards)}")
-            logger.info(f"  • Shard IDs: {[getattr(s, 'convex_id', 'No ID') for s in cluster_shards[:3]]}{'...' if len(cluster_shards) > 3 else ''}")
-            
-            # Log sample shard content for debugging
-            if cluster_shards:
-                sample_shard = cluster_shards[0]
-                logger.info(f"  • Sample quote: '{(sample_shard.exact_quote or 'No quote')[:100]}{'...' if len(sample_shard.exact_quote or '') > 100 else ''}'")
-                logger.info(f"  • Primary dimension: {sample_shard.dimension}")
-                logger.info(f"  • Confidence level: {sample_shard.confidence_level}")
-            
-            # Step 1: Prepare cluster content for LLM analysis with existing crystal context (OPTIMIZED)
-            logger.info(f"🔮 [CRYSTAL SYNTHESIS] Step 1: Preparing context for cluster '{cluster_name}'")
-            context_prep_start = time.time()
-            
-            # Use cluster-specific context if available, otherwise fall back to all existing crystals
-            cluster_specific_crystals = cluster_contexts.get(cluster_name, existing_crystals)
-            logger.info(f"🔮 [CRYSTAL SYNTHESIS] Using {len(cluster_specific_crystals)} existing crystals for context")
-            
-            cluster_context = prepare_cluster_for_llm_with_context(
-                cluster_shards, cluster_name, cluster_specific_crystals
-            )
-            
-            context_prep_duration = time.time() - context_prep_start
-            logger.info(f"🔮 [CRYSTAL SYNTHESIS] Context prepared in {context_prep_duration:.2f}s ({len(cluster_context)} chars)")
-            
-            # Step 2: Generate crystals using LLM agent
-            logger.info(f"🔮 [CRYSTAL SYNTHESIS] Step 2: Invoking LLM agent for cluster '{cluster_name}'")
-            agent_start_time = time.time()
-            
-            crystal_agent = create_crystal_agent(user_id)
-            crystal_response = crystal_agent.run(cluster_context)
-            
-            agent_duration = time.time() - agent_start_time
-            logger.info(f"🔮 [CRYSTAL SYNTHESIS] LLM agent completed in {agent_duration:.2f}s")
-            
-            # Step 3: Extract parsed crystals from RunOutput (agent returns CrystalListResponse)
-            logger.info(f"🔮 [CRYSTAL SYNTHESIS] Step 3: Extracting crystals from agent response for cluster '{cluster_name}'")
-            extraction_start_time = time.time()
-            
-            parsed_crystals = []
-            if hasattr(crystal_response, 'content'):
-                # This is a RunOutput object from Agno v2.0
-                if hasattr(crystal_response.content, 'crystals'):
-                    # Agent returns CrystalListResponse object with crystals field
-                    parsed_crystals = crystal_response.content.crystals
-                    logger.info(f"🔮 [CRYSTAL SYNTHESIS] Extracted {len(parsed_crystals)} crystals from CrystalListResponse")
-                elif isinstance(crystal_response.content, list):
-                    # Fallback: Agent returns list of Crystal objects (legacy)
-                    parsed_crystals = crystal_response.content
-                    logger.info(f"🔮 [CRYSTAL SYNTHESIS] Extracted {len(parsed_crystals)} crystals from list response")
-                elif hasattr(crystal_response.content, 'name') and hasattr(crystal_response.content, 'crystal_type'):
-                    # Single crystal returned (check for Crystal attributes instead of isinstance)
-                    parsed_crystals = [crystal_response.content]
-                    logger.info(f"🔮 [CRYSTAL SYNTHESIS] Extracted 1 crystal from single response")
-                else:
-                    logger.error(f"🔮 [CRYSTAL SYNTHESIS] AGENT ERROR: Expected CrystalListResponse, Crystal or list of Crystals, got {type(crystal_response.content)}")
-                    raise ValueError(f"Agent returned unexpected content type: {type(crystal_response.content)}")
-            else:
-                logger.error(f"🔮 [CRYSTAL SYNTHESIS] AGENT ERROR: Agent response missing content attribute: {type(crystal_response)}")
-                raise ValueError(f"Agent response missing content: {type(crystal_response)}")
-            
-            extraction_duration = time.time() - extraction_start_time
-            logger.info(f"🔮 [CRYSTAL SYNTHESIS] Crystal extraction completed in {extraction_duration:.2f}s")
-            
-            # Step 4: Process each crystal from the cluster
-            logger.info(f"🔮 [CRYSTAL SYNTHESIS] Step 4: Processing {len(parsed_crystals)} crystals from cluster '{cluster_name}'")
-            
-            for i, parsed_crystal in enumerate(parsed_crystals):
-                crystal_process_start = time.time()
-                try:
-                    logger.info(f"🔮 [CRYSTAL SYNTHESIS] Processing crystal {i+1}/{len(parsed_crystals)} from cluster '{cluster_name}'")
-                    
-                    # Create crystal object with metadata (includes name validation)
-                    crystal = create_crystal_from_response(
-                        user_id=user_id,
-                        cluster_name=f"{cluster_name}_{i}" if len(parsed_crystals) > 1 else cluster_name,
-                        cluster_shards=cluster_shards,
-                        llm_response=parsed_crystal
-                    )
-                    
-                    crystal_process_duration = time.time() - crystal_process_start
-                    
-                    # Note: We don't save crystals here anymore - that's handled by the management system
-                    crystals.append(crystal)
-                    stats["crystals_created"] += 1
-                    
-                    logger.info(f"✅ [CRYSTAL SYNTHESIS] Crystal '{crystal.name}' prepared successfully in {crystal_process_duration:.2f}s")
-                    logger.info(f"  • Crystal ID: {crystal.crystal_id}")
-                    logger.info(f"  • Crystal type: {crystal.crystal_type}")
-                    logger.info(f"  • Dimension: {crystal.dimension}")
-                    logger.info(f"  • Confidence: {crystal.confidence_score}")
-                    logger.info(f"  • Evidence strength: {crystal.evidence_strength}")
-                    logger.info(f"  • Linked shards: {len(crystal.shardIds)}")
-                    
-                except ValueError as ve:
-                    crystal_process_duration = time.time() - crystal_process_start
-                    # Handle validation errors (like invalid crystal names) specifically
-                    if "Invalid crystal name" in str(ve):
-                        error_msg = f"Crystal {i+1} from cluster '{cluster_name}' rejected due to invalid name: {str(ve)}"
-                        logger.warning(f"⚠️ [CRYSTAL SYNTHESIS] {error_msg} (failed in {crystal_process_duration:.2f}s)")
-                    else:
-                        error_msg = f"Crystal {i+1} from cluster '{cluster_name}' validation failed: {str(ve)}"
-                        logger.error(f"❌ [CRYSTAL SYNTHESIS] {error_msg} (failed in {crystal_process_duration:.2f}s)")
-                    stats["crystals_failed"] += 1
-                    stats["errors"].append(error_msg)
-                    continue
-                except Exception as e:
-                    crystal_process_duration = time.time() - crystal_process_start
-                    error_msg = f"Failed to create crystal {i+1} from cluster '{cluster_name}': {str(e)}"
-                    logger.error(f"❌ [CRYSTAL SYNTHESIS] {error_msg} (failed in {crystal_process_duration:.2f}s)")
-                    stats["crystals_failed"] += 1
-                    stats["errors"].append(error_msg)
-                    continue
-            
-            cluster_duration = time.time() - cluster_start_time
-            logger.info(f"🔮 [CRYSTAL SYNTHESIS] CLUSTER COMPLETE: '{cluster_name}' processed in {cluster_duration:.2f}s")
-            logger.info(f"  • Crystals created: {len([c for c in crystals if cluster_name in c.crystal_id])}")
-            logger.info(f"  • Crystals failed: {sum(1 for e in stats['errors'] if cluster_name in e)}")
-                
-        except Exception as e:
-            cluster_duration = time.time() - cluster_start_time
-            error_msg = f"Failed to form crystals from cluster '{cluster_name}': {str(e)}"
-            logger.error(f"❌ [CRYSTAL SYNTHESIS] CLUSTER FAILED: {error_msg} (failed in {cluster_duration:.2f}s)")
-            stats["crystals_failed"] += 1
-            stats["errors"].append(error_msg)
-            continue
-    
-    # Final synthesis summary
-    total_synthesis_duration = time.time() - context_start_time
-    logger.info(f"🔮 [CRYSTAL SYNTHESIS] SYNTHESIS COMPLETE:")
-    logger.info(f"  • Total clusters processed: {total_clusters}")
-    logger.info(f"  • Crystals created: {stats['crystals_created']}")
-    logger.info(f"  • Crystals failed: {stats['crystals_failed']}")
-    logger.info(f"  • Total synthesis time: {total_synthesis_duration:.2f}s")
-    logger.info(f"  • Average time per cluster: {total_synthesis_duration/max(1, total_clusters):.2f}s")
-    
-    return crystals, stats
+# Large functions moved to crystal_processor.py and formation_helpers.py for modularity
 
 
 def prepare_cluster_for_llm(
@@ -529,38 +246,23 @@ async def get_existing_crystals_for_context(user_id: str, context_query: str = "
             logger.info(f"🔍 [CRYSTAL CONTEXT] Getting recent crystals (no context query provided)")
             response = await get_crystals(user_id, limit=limit)
         
-        # Handle both ConvexResponse objects and dict responses
-        success = False
-        crystal_data = []
-        error_msg = "Unknown error"
+        # Use centralized response handler instead of manual unwrapping
+        crystal_data = unwrap_convex_list(response, context="existing_crystals")
         
-        if hasattr(response, 'success'):
-            # ConvexResponse object
-            success = response.success
-            crystal_data = response.data or []
-            error_msg = response.error or "Unknown error"
-        elif isinstance(response, dict):
-            # Dict response
-            success = response.get("success", False)
-            crystal_data = response.get("data", [])
-            error_msg = response.get("error", "Unknown error")
+        crystals = []
+        for data in crystal_data:
+            if isinstance(data, dict):
+                try:
+                    # Ensure the Convex ID is properly mapped before creating the Crystal
+                    if "_id" in data and "convex_id" not in data:
+                        data["convex_id"] = data["_id"]
+                    crystals.append(Crystal(**data))
+                except Exception as e:
+                    logger.warning(f"Failed to parse crystal data: {str(e)}")
+                    continue
         
-        if success:
-            crystals = []
-            
-            for data in crystal_data:
-                if isinstance(data, dict):
-                    try:
-                        crystals.append(Crystal(**data))
-                    except Exception as e:
-                        logger.warning(f"Failed to parse crystal data: {str(e)}")
-                        continue
-            
-            logger.info(f"✅ [CRYSTAL CONTEXT] Retrieved {len(crystals)} crystals for context")
-            return crystals
-        else:
-            logger.warning(f"Failed to fetch existing crystals: {error_msg}")
-            return []
+        logger.info(f"✅ [CRYSTAL CONTEXT] Retrieved {len(crystals)} crystals for context")
+        return crystals
             
     except Exception as e:
         logger.error(f"Error fetching existing crystals for context: {str(e)}")
@@ -696,7 +398,7 @@ def create_crystal_from_response(
     # Create crystal with LLM content + metadata
     crystal = Crystal(
         user_id=user_id,
-        crystal_id=f"{user_id}_{cluster_name}_{int(current_time)}",
+        crystal_id="",  # Will be set when saved to database
         
         # LLM-generated core content (name is already validated)
         name=crystal_name.strip(),
@@ -783,11 +485,12 @@ async def save_crystal_with_embedding(
         logger.info(f"💾 [CRYSTAL STORAGE] Saving crystal '{crystal.name}' to database")
         save_response = await save_crystal_response(user_id, crystal)
         
-        if save_response.success:
+        if check_response_success(save_response, context="crystal_save"):
             crystal_saved = True
             logger.info(f"✅ [CRYSTAL STORAGE] Crystal '{crystal.name}' saved successfully")
         else:
-            logger.error(f"❌ [CRYSTAL STORAGE] Failed to save crystal: {save_response.error}")
+            error_msg = get_response_error(save_response, context="crystal_save")
+            logger.error(f"❌ [CRYSTAL STORAGE] Failed to save crystal: {error_msg}")
             return False, False
             
     except Exception as e:

@@ -53,7 +53,15 @@ def days_since_created(shard):
     # Handle both timestamp and datetime objects
     if isinstance(created_at, (int, float)):
         from datetime import datetime
-        created_dt = datetime.fromtimestamp(created_at)
+        
+        # Handle different timestamp formats (seconds vs milliseconds vs microseconds)
+        # If timestamp is very large, it's likely in milliseconds or microseconds
+        if created_at > 1e12:  # Microseconds (e.g., JavaScript Date.now() * 1000)
+            created_dt = datetime.fromtimestamp(created_at / 1e6)
+        elif created_at > 1e10:  # Milliseconds (e.g., JavaScript Date.now())
+            created_dt = datetime.fromtimestamp(created_at / 1e3)
+        else:  # Seconds (normal Unix timestamp)
+            created_dt = datetime.fromtimestamp(created_at)
     else:
         created_dt = created_at
     

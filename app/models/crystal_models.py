@@ -51,6 +51,13 @@ class RecencyWeight(str, Enum):
     old = "old"
 
 
+class ShardStatus(str, Enum):
+    """Lifecycle status of a crystal shard."""
+    unprocessed = "unprocessed"          # Never used for crystal generation
+    used_for_crystal = "used_for_crystal"  # Consumed by a crystal
+    archived = "archived"                # Marked as irrelevant/outdated
+
+
 class CrystalType(str, Enum):
     stable_trait = "stable_trait"
     behavioral_pattern = "behavioral_pattern"
@@ -176,6 +183,11 @@ class CrystalShard(BaseModel):
     
     # === OPTIONAL SOURCE TRACKING ===
     source_ids: Optional[List[str]] = Field(None, description="Optional: Source document IDs")
+    
+    # === SHARD LIFECYCLE TRACKING ===
+    shard_status: Optional[ShardStatus] = Field(default=ShardStatus.unprocessed, description="Lifecycle status of this shard")
+    used_in_crystal_id: Optional[str] = Field(None, description="Crystal ID that consumed this shard")
+    date_consumed: Optional[float] = Field(None, description="Timestamp when shard was consumed")
 
     def to_convex_dict(self) -> Dict[str, Any]:
         """

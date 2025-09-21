@@ -33,10 +33,13 @@ from .shard_embedding import (
 
 from .crystal_formation import (
     complete_crystal_formation_pipeline,
-    form_crystals_from_clusters,
     prepare_cluster_for_llm,
     save_crystal_with_embedding,
     process_user_shards_to_crystals
+)
+
+from .crystal_processor import (
+    form_crystals_from_clusters
 )
 
 from .eligibility import (

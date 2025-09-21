@@ -2,6 +2,7 @@ from .base import call_convex_api
 from typing import Union, List, Optional
 from app.models.crystal_models import CrystalShard, Crystal
 from app.convex_toolkit.models.base import ConvexResponse
+from app.convex_toolkit.convex_response_handler import unwrap_convex_id
 
 async def query_crystal_data(user_id: str, table: str, **kwargs):
     """
@@ -44,22 +45,13 @@ async def save_shard_response(user_id: str, shard: CrystalShard) -> ConvexRespon
         # Only pass table, operation, and data
         response = await mutate_crystal_data("crystal_shards", "create", data=shard_data)
         
-        if response.get("success", False):
-            # Extract the Convex ID from the response
-            # The mutateCrystalData mutation returns the ID directly from ctx.db.insert()
-            # Handle nested response structure: response.data.data contains the actual ID
-            data = response.get("data")
-            if isinstance(data, dict) and data.get("success", False):
-                convex_id = data.get("data")
-            else:
-                convex_id = data
-                
-            if convex_id and isinstance(convex_id, str):
-                return ConvexResponse.success_response(convex_id, "Shard saved successfully")
-            else:
-                return ConvexResponse.error_response(f"Shard created but no valid ID returned. Response: {response}")
+        # Use centralized response handler to extract the Convex ID
+        convex_id = unwrap_convex_id(response, context="shard_creation")
+        
+        if convex_id:
+            return ConvexResponse.success_response(convex_id, "Shard saved successfully")
         else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            return ConvexResponse.error_response(f"Shard creation failed or no valid ID returned. Response: {response}")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to save shard: {str(e)}")
@@ -113,5 +105,86 @@ async def get_crystals(user_id: str, limit: int = 10):
         if isinstance(nested_data, dict) and "data" in nested_data:
             # Extract the actual array from nested structure
             response["data"] = nested_data["data"]
+    
+    return response
+
+# === NEW SHARD LIFECYCLE FUNCTIONS ===
+
+async def get_unprocessed_shards(user_id: str, limit: int = None) -> dict:
+    """
+    Get only unprocessed shards for a user (critical for shard lifecycle management).
+    
+    Args:
+        user_id: User identifier
+        limit: Maximum number of shards to return
+        
+    Returns:
+        ConvexResponse with unprocessed shards
+    """
+    path = "api/shard-lifecycle/unprocessed"
+    
+    args = {"userId": user_id}
+    if limit:
+        args["limit"] = limit
+    
+    response = await call_convex_api(path, method="POST", args=args)
+    return response
+
+async def mark_shards_as_consumed(shard_ids: list, crystal_id: str) -> dict:
+    """
+    Mark shards as consumed by a specific crystal.
+    
+    Args:
+        shard_ids: List of shard IDs to mark as consumed
+        crystal_id: Crystal ID that consumed these shards
+        
+    Returns:
+        ConvexResponse with operation results
+    """
+    path = "api/shard-lifecycle/mark-consumed"
+    
+    response = await call_convex_api(path, method="POST", args={
+        "shardIds": shard_ids,
+        "crystalId": crystal_id,
+        "consumptionType": "crystal_creation"
+    })
+    
+    return response
+
+async def get_shard_consumption_stats(user_id: str) -> dict:
+    """
+    Get shard consumption statistics for a user.
+    
+    Args:
+        user_id: User identifier
+        
+    Returns:
+        ConvexResponse with consumption statistics
+    """
+    path = "api/shard-lifecycle/stats"
+    
+    response = await call_convex_api(path, method="POST", args={
+        "userId": user_id
+    })
+    
+    return response
+
+async def validate_shard_allocation(user_id: str, shard_ids: list) -> dict:
+    """
+    Validate that proposed shards can be used for crystal creation.
+    
+    Args:
+        user_id: User identifier
+        shard_ids: List of shard IDs to validate
+        
+    Returns:
+        ConvexResponse with validation results
+    """
+    path = "api/shard-lifecycle/validate"
+    
+    response = await call_convex_api(path, method="POST", args={
+        "userId": user_id,
+        "shardIds": shard_ids
+    })
     
     return response

@@ -115,8 +115,12 @@ def cluster_shards_with_ml(shards):
     
     # Step 5: Reduce dimensions if needed (optional)
     if all_features.shape[1] > 20:
-        pca = PCA(n_components=15)
-        all_features = pca.fit_transform(all_features)
+        # Ensure n_components doesn't exceed min(n_samples, n_features)
+        max_components = min(all_features.shape[0], all_features.shape[1])
+        n_components = min(15, max_components - 1)  # Leave room for at least 1 component
+        if n_components > 0:
+            pca = PCA(n_components=n_components)
+            all_features = pca.fit_transform(all_features)
     
     # Step 6: Cluster with broader settings for fewer clusters
     clusterer = HDBSCAN(min_cluster_size=5, min_samples=3, cluster_selection_epsilon=0.2)
