@@ -206,3 +206,114 @@ async def cleanup_old_formations(user_id: str, older_than_days: int = 30, max_to
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to cleanup old formations: {str(e)}")
+
+# Vector Search Functions
+
+async def vector_search_crystals(user_id: str, query: str, limit: Optional[int] = None, min_similarity: Optional[float] = None) -> ConvexResponse:
+    """
+    Perform vector search on crystal shards to find semantically similar content.
+    
+    Args:
+        user_id: The user ID to search crystals for
+        query: The search query text
+        limit: Maximum number of results to return (optional, defaults to 10)
+        min_similarity: Minimum similarity threshold (optional, defaults to 0.35)
+    
+    Returns:
+        ConvexResponse containing matching crystal shards with similarity scores
+    """
+    try:
+        path = "api/vector-search/crystals"
+        
+        # Prepare the request body
+        request_data = {
+            "userId": user_id,
+            "query": query
+        }
+        
+        # Add optional parameters if provided
+        if limit is not None:
+            request_data["limit"] = limit
+        if min_similarity is not None:
+            request_data["minSimilarity"] = min_similarity
+        
+        response = await call_convex_api(path, method="POST", args=request_data)
+        
+        if response.get("success", False):
+            return ConvexResponse.success_response(
+                response.get("data"), 
+                f"Vector search completed successfully. Found {len(response.get('data', []))} matching crystal shards."
+            )
+        else:
+            return ConvexResponse.error_response(response.get("error", "Unknown error occurred during vector search"))
+            
+    except Exception as e:
+        return ConvexResponse.error_response(f"Failed to perform vector search on crystals: {str(e)}")
+
+async def ensure_crystal_shard_embedding(user_id: str, shard_id: str) -> ConvexResponse:
+    """
+    Ensure a crystal shard has an embedding for vector search.
+    This should be called when crystal shards are created or updated.
+    
+    Args:
+        user_id: The user ID who owns the crystal shard
+        shard_id: The ID of the crystal shard to ensure has an embedding
+    
+    Returns:
+        ConvexResponse indicating success or failure of embedding creation
+    """
+    try:
+        path = "api/crystal/ensure-embedding"
+        
+        request_data = {
+            "userId": user_id,
+            "shardId": shard_id
+        }
+        
+        response = await call_convex_api(path, method="POST", args=request_data)
+        
+        if response.get("success", False):
+            return ConvexResponse.success_response(
+                response.get("data"), 
+                "Crystal shard embedding ensured successfully"
+            )
+        else:
+            return ConvexResponse.error_response(response.get("error", "Unknown error occurred while ensuring embedding"))
+            
+    except Exception as e:
+        return ConvexResponse.error_response(f"Failed to ensure crystal shard embedding: {str(e)}")
+
+async def get_relevant_crystals_for_context(user_id: str, context_query: str, limit: int = 20) -> ConvexResponse:
+    """
+    Get the most relevant existing crystals for context using vector search.
+    
+    This is used by crystal formation agents to understand what crystals already exist
+    before creating new ones, enabling better matching and evolution decisions.
+    
+    Args:
+        user_id: The user ID to search crystals for
+        context_query: The context query (e.g., summary of shards being processed)
+        limit: Maximum number of relevant crystals to return
+    
+    Returns:
+        ConvexResponse containing the most relevant existing crystals
+    """
+    try:
+        # Use vector search to find the most relevant crystals
+        response = await vector_search_crystals(
+            user_id=user_id,
+            query=context_query,
+            limit=limit,
+            min_similarity=0.3  # Lower threshold for context gathering
+        )
+        
+        if response.success:
+            return ConvexResponse.success_response(
+                response.data,
+                f"Retrieved {len(response.data)} relevant crystals for context"
+            )
+        else:
+            return ConvexResponse.error_response(response.message)
+            
+    except Exception as e:
+        return ConvexResponse.error_response(f"Failed to get relevant crystals for context: {str(e)}")

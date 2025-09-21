@@ -24,6 +24,7 @@ from .shard_agent_factory import create_shard_agent
 from .field_utils import insert_programmatic_fields
 from .parser_utils import extract_ai_shards_from_response
 from .storage_utils import save_shards_and_collect_results
+from ..shard_management_system import process_shard_with_management
 
 
 async def process_content_to_shards(
@@ -59,8 +60,10 @@ async def process_content_to_shards(
     ai_shards = extract_ai_shards_from_response(response)
     
     # Add programmatic fields to create complete shards
-    complete_shards = [
-        insert_programmatic_fields(
+    complete_shards = []
+    for ai_shard in ai_shards:
+        # First, add basic programmatic fields
+        shard_with_basic_fields = insert_programmatic_fields(
             ai_shard=ai_shard,
             user_id=user_id,
             source_type=source_type,
@@ -68,8 +71,17 @@ async def process_content_to_shards(
             source_ids=source_ids,
             source=source
         )
-        for ai_shard in ai_shards
-    ]
+        
+        # Then, process with management system for advanced field management
+        managed_shard = await process_shard_with_management(
+            user_id=user_id,
+            shard=shard_with_basic_fields,
+            source_content=content,
+            source_id=source_ids[0] if source_ids else None,
+            source_type=source_type.value if hasattr(source_type, 'value') else str(source_type)
+        )
+        
+        complete_shards.append(managed_shard)
     
     # Save shards and return results with Convex IDs
     return await save_shards_and_collect_results(user_id, complete_shards)

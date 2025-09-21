@@ -86,6 +86,7 @@ class ChangeType(str, Enum):
     weakened = "weakened"
     refined = "refined"
     contradicted = "contradicted"
+    created = "created"  # Add 'created' for initial crystal formation
 
 
 class StabilityTrend(str, Enum):
@@ -133,6 +134,9 @@ class CrystalShard(BaseModel):
         use_enum_values=True,
         validate_assignment=True
     )
+    
+    # === CONVEX ID FIELD (CRITICAL FOR CRYSTAL FORMATION) ===
+    convex_id: Optional[str] = Field(None, alias="_id", description="Convex database ID - CRITICAL for crystal formation")
     
     # === REQUIRED FIELDS ONLY ===
     user_id: str = Field(..., alias="userId", description="User ID - REQUIRED")
@@ -290,62 +294,72 @@ class Crystal(ConvexBaseModel):
     Maps exactly to the crystals table in Convex schema.
     """
     
+    model_config = ConfigDict(
+        alias_generator=selective_alias_generator,
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=True
+    )
+    
     # === CORE IDENTIFICATION ===
+    user_id: str = Field(..., alias="userId", description="User ID - REQUIRED")
     crystal_id: str = Field(..., description="Unique identifier")
     
     # === CRYSTAL DEFINITION ===
     name: str = Field(..., description="Crystal name like 'Morning Productivity Pattern'")
     crystal_type: CrystalType = Field(..., description="Type of crystal/pattern this represents")
     dimension: str = Field(..., description="Primary identity dimension")
-    secondary_dimensions: List[str] = Field(default_factory=list, description="Other dimensions this crystal touches")
+    secondary_dimensions: Optional[List[str]] = Field(default_factory=list, description="Other dimensions this crystal touches")
     
     # === CONSOLIDATED INSIGHT ===
-    description: str = Field(..., description="Comprehensive description of the pattern")
-    core_insight: str = Field(..., description="The key understanding in one sentence")
-    detailed_analysis: str = Field(..., description="Deep dive into what this means")
+    description: Optional[str] = Field(default="", description="Comprehensive description of the pattern")
+    core_insight: Optional[str] = Field(default="", description="The key understanding in one sentence")
+    detailed_analysis: Optional[str] = Field(default="", description="Deep dive into what this means")
     
     # === SUPPORTING EVIDENCE ===
-    shardIds: List[str] = Field(default_factory=list, description="All supporting shard IDs")
-    supporting_quotes: List[str] = Field(default_factory=list, description="Supporting evidence quotes")
+    shardIds: Optional[List[str]] = Field(default_factory=list, description="All supporting shard IDs")
+    supporting_quotes: Optional[List[str]] = Field(default_factory=list, description="Supporting evidence quotes")
     
     # === CONFIDENCE & RELIABILITY ===
-    confidence_score: CrystalConfidenceScore = Field(..., description="Overall confidence in this crystal")
-    evidence_strength: EvidenceStrength = Field(..., description="Strength of supporting evidence")
-    consistency_rating: ConsistencyRating = Field(..., description="How consistent the pattern is")
-    observation_count: float = Field(default=0.0, description="Number of times we've observed this pattern")
-    time_span_days: float = Field(default=0.0, description="How long we've been observing this pattern")
+    confidence_score: Optional[CrystalConfidenceScore] = Field(default=CrystalConfidenceScore.developing, description="Overall confidence in this crystal")
+    evidence_strength: Optional[EvidenceStrength] = Field(default=EvidenceStrength.weak, description="Strength of supporting evidence")
+    consistency_rating: Optional[ConsistencyRating] = Field(default=ConsistencyRating.mostly_consistent, description="How consistent the pattern is")
+    observation_count: Optional[float] = Field(default=0.0, description="Number of times we've observed this pattern")
+    time_span_days: Optional[float] = Field(default=0.0, description="How long we've been observing this pattern")
     
     # === PATTERN METADATA ===
-    tags: List[str] = Field(default_factory=list, description="Semantic tags for retrieval")
-    behavioral_implications: List[str] = Field(default_factory=list, description="What this suggests they might do")
-    interaction_guidance: List[str] = Field(default_factory=list, description="How AI should adapt based on this")
+    tags: Optional[List[str]] = Field(default_factory=list, description="Semantic tags for retrieval")
+    behavioral_implications: Optional[List[str]] = Field(default_factory=list, description="What this suggests they might do")
+    interaction_guidance: Optional[List[str]] = Field(default_factory=list, description="How AI should adapt based on this")
     
     # === CONTRADICTIONS & NUANCE ===
-    contradicting_shards: List[str] = Field(default_factory=list, description="Shard IDs that contradict this pattern")
-    contradiction_analysis: str = Field(default="", description="How contradictions are resolved/understood")
+    contradicting_shards: Optional[List[str]] = Field(default_factory=list, description="Shard IDs that contradict this pattern")
+    contradiction_analysis: Optional[str] = Field(default="", description="How contradictions are resolved/understood")
     
     # === EVOLUTION TRACKING ===
-    evolution_history: List[EvolutionHistory] = Field(default_factory=list, description="History of how this crystal has evolved")
-    stability_trend: StabilityTrend = Field(..., description="Current stability trend of this crystal")
-    last_evolution: float = Field(default_factory=time.time, description="Unix timestamp when this crystal last changed significantly")
+    evolution_history: Optional[List[EvolutionHistory]] = Field(default_factory=list, description="History of how this crystal has evolved")
+    stability_trend: Optional[StabilityTrend] = Field(default=StabilityTrend.stable, description="Current stability trend of this crystal")
+    last_evolution: Optional[float] = Field(default_factory=time.time, description="Unix timestamp when this crystal last changed significantly")
     
     # === CROSS-CRYSTAL RELATIONSHIPS ===
-    related_crystals: List[str] = Field(default_factory=list, description="Other crystal IDs this connects to")
-    conflicting_crystals: List[str] = Field(default_factory=list, description="Crystal IDs that contradict this one")
+    related_crystals: Optional[List[str]] = Field(default_factory=list, description="Other crystal IDs this connects to")
+    conflicting_crystals: Optional[List[str]] = Field(default_factory=list, description="Crystal IDs that contradict this one")
     
     # === UTILIZATION METADATA ===
-    usage_count: float = Field(default=0.0, description="How many times this crystal has been used")
-    usage_frequency: float = Field(default=0.0, description="How often this crystal is referenced")
-    last_used: float = Field(default_factory=time.time, description="Unix timestamp when this was last used for AI decisions")
-    next_review_due: float = Field(default_factory=lambda: time.time() + 86400 * 30, description="Review due in 30 days")
-    review_priority: ReviewPriority = Field(default=ReviewPriority.medium, description="Priority level for review")
+    usage_count: Optional[float] = Field(default=0.0, description="How many times this crystal has been used")
+    usage_frequency: Optional[float] = Field(default=0.0, description="How often this crystal is referenced")
+    last_used: Optional[float] = Field(default_factory=time.time, description="Unix timestamp when this was last used for AI decisions")
+    next_review_due: Optional[float] = Field(default_factory=lambda: time.time() + 86400 * 30, description="Review due in 30 days")
+    review_priority: Optional[ReviewPriority] = Field(default=ReviewPriority.medium, description="Priority level for review")
     
     @field_validator('core_insight')
     @classmethod
     def validate_core_insight(cls, v):
-        """Ensure core insight is concise but meaningful"""
-        if not v or len(v.strip()) < 10:
-            raise ValueError("Core insight must be at least 10 characters")
+        """Ensure core insight is concise but meaningful (when provided)"""
+        if v is None or v == "":
+            return v  # Allow empty/None values since field is now optional
+        if len(v.strip()) < 10:
+            raise ValueError("Core insight must be at least 10 characters when provided")
         if len(v) > 200:
             raise ValueError("Core insight should be concise (max 200 characters)")
         return v.strip()

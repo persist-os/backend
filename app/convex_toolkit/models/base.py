@@ -37,7 +37,7 @@ class ConvexModel(BaseModel):
         Returns:
             Dictionary with exact field names that Convex validator expects
         """
-        return self.model_dump(by_alias=False, exclude_none=True)
+        return self.model_dump(by_alias=True, exclude_none=True)
     
     def to_convex_payload_with_user_id(self, user_id: str) -> Dict[str, Any]:
         """

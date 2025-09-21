@@ -16,7 +16,6 @@ class AgentConfig(BaseModel):
     agent_type: str
     model_id: str = "gemini-2.0-flash"
     debug_mode: bool = True
-    add_dependencies_to_context: bool = True
     add_datetime_to_context: bool = True
     required_prompts: List[str] = ["description", "instructions"]
     custom_prompts: Optional[Dict[str, str]] = None
@@ -97,7 +96,6 @@ def create_agent(
         "instructions": prompts.get('instructions', ''),
         "session_id": session_id,
         "debug_mode": agent_config.debug_mode,
-        "add_dependencies_to_context": agent_config.add_dependencies_to_context,
         "add_datetime_to_context": agent_config.add_datetime_to_context,
         "dependencies": context,
         "output_schema": response_model,

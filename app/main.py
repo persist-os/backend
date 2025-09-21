@@ -17,6 +17,7 @@ from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
 from contextlib import asynccontextmanager
 import httpx
+from app.utility.async_resource_manager import get_shutdown_manager
 
 # Configure logging at the start
 logging.basicConfig(
@@ -64,9 +65,21 @@ logging.getLogger().addHandler(handler)
 
 # --- FastAPI Initialization ---
 async def lifespan(app: FastAPI):
+    # Initialize application resources
     app.state.async_client = httpx.AsyncClient(timeout=30.0)
+    
+    # Register shutdown callback for the app's HTTP client
+    shutdown_manager = get_shutdown_manager()
+    shutdown_manager.register_shutdown_callback(lambda: app.state.async_client.aclose())
+    
     yield
-    await app.state.async_client.aclose()
+    
+    # Graceful shutdown of all resources
+    await shutdown_manager.shutdown(timeout=30.0)
+    
+    # Cleanup app's HTTP client if not already closed
+    if not app.state.async_client.is_closed:
+        await app.state.async_client.aclose()
 
 app = FastAPI(
     title="HeyContext Backend",
@@ -229,3 +242,7 @@ app.include_router(fingerprint_evolution_router, prefix="/api/v1", tags=["Finger
 # Project Widgets routes
 from app.routes.project_widgets import router as project_widgets_router
 app.include_router(project_widgets_router, tags=["Project Widgets"])
+
+# System Health routes
+from app.routes.system_health import router as system_health_router
+app.include_router(system_health_router, prefix="/api/v1", tags=["System Health"])

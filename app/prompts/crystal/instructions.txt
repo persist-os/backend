@@ -59,6 +59,14 @@ For each crystal you identify, provide:
   * weakening: Becoming less prominent
   * evolving: Changing in character or expression
 
+**EXISTING CRYSTAL CONSIDERATION:**
+If existing crystals are provided in the context, you MUST consider whether your new insights should:
+1. **UPDATE** an existing crystal (if >75% similar pattern) - Include "RECOMMENDATION: UPDATE crystal_id" in contradiction_analysis
+2. **MERGE** with existing crystal (if complementary) - Include "RECOMMENDATION: MERGE crystal_id" in contradiction_analysis  
+3. **CREATE** new crystal (if genuinely different) - Include "RECOMMENDATION: CREATE - genuinely new pattern" in contradiction_analysis
+
+Always explain your reasoning in the contradiction_analysis field.
+
 **CRYSTAL QUALITY CRITERIA:**
 1. **Coherence**: Does this pattern make psychological sense?
 2. **Evidence**: Is there sufficient supporting evidence from multiple shards?
@@ -101,29 +109,31 @@ Creating crystals that are too abstract to be useful
 Assuming patterns without sufficient supporting shards
 
 Only create crystals where you can demonstrate clear consistency across multiple shards and time periods.
-Return as JSON array of crystal objects.
+Return as JSON object with a crystals array.
 
 ### Response Format
 ```json
-[
-  {
-    "name": "Pattern Name",
-    "crystal_type": "behavioral_pattern",
-    "dimension": "primary_dimension",
-    "secondary_dimensions": ["secondary1", "secondary2"],
-    "description": "2-3 sentence overview",
-    "core_insight": "One powerful sentence capturing the essence",
-    "detailed_analysis": "3-4 sentence deep dive",
-    "supporting_quotes": ["quote1", "quote2", "quote3"],
-    "confidence_score": "high",
-    "evidence_strength": "strong", 
-    "consistency_rating": "very_consistent",
-    "behavioral_implications": ["implication1", "implication2"],
-    "interaction_guidance": ["guidance1", "guidance2"],
-    "tags": ["tag1", "tag2", "tag3"],
-    "contradiction_analysis": "How contradictions are resolved",
-    "stability_trend": "stable",
-    "observation_count": 5,
-    "time_span_days": 14
-  }
-]
+{
+  "crystals": [
+    {
+      "name": "Pattern Name",
+      "crystal_type": "behavioral_pattern",
+      "dimension": "primary_dimension",
+      "secondary_dimensions": ["secondary1", "secondary2"],
+      "description": "2-3 sentence overview",
+      "core_insight": "One powerful sentence capturing the essence",
+      "detailed_analysis": "3-4 sentence deep dive",
+      "supporting_quotes": ["quote1", "quote2", "quote3"],
+      "confidence_score": "high",
+      "evidence_strength": "strong", 
+      "consistency_rating": "very_consistent",
+      "behavioral_implications": ["implication1", "implication2"],
+      "interaction_guidance": ["guidance1", "guidance2"],
+      "tags": ["tag1", "tag2", "tag3"],
+      "contradiction_analysis": "How contradictions are resolved",
+      "stability_trend": "stable",
+      "observation_count": 5,
+      "time_span_days": 14
+    }
+  ]
+}

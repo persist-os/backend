@@ -33,8 +33,13 @@ async def save_shards_and_collect_results(
         response = await save_shard_response(user_id, shard)
         if not response.success:
             raise ValueError(f"Failed to save shard: {response.error}")
-        # Collect the Convex ID and shard
-        results.append((response.data, shard))
+        
+        # CRITICAL FIX: Set the Convex ID on the shard object
+        convex_id = response.data
+        shard.convex_id = convex_id
+        
+        # Collect the Convex ID and updated shard
+        results.append((convex_id, shard))
     
     if not results:
         raise ValueError("No shards extracted from agent response")

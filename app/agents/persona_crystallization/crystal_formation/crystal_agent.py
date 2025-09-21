@@ -3,6 +3,12 @@
 from app.agents.agent_factory import create_agent
 from app.convex_toolkit.api.crystal_convex import save_crystal_response
 from app.models.crystal_models import Crystal
+from typing import List
+from pydantic import BaseModel
+
+# Create a wrapper model for the list of crystals to avoid subscripted generics issues
+class CrystalListResponse(BaseModel):
+    crystals: List[Crystal]
 
 # Create an agent and run it to crystallize a shard into a crystal
 
@@ -10,7 +16,7 @@ def create_crystal_agent(user_id: str):
     crystal_agent = create_agent(
         user_id = user_id,
         agent_type="crystal",
-        response_model=Crystal,
+        response_model=CrystalListResponse,  # Use wrapper model instead of List[Crystal]
         parse_response=True
     )
     return crystal_agent

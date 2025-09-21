@@ -1,6 +1,7 @@
 """
 Batch processing utilities for crystal dam.
 """
+import asyncio
 import logging
 from typing import List, Tuple
 from app.models.crystal_dam_models import DamContent
@@ -27,7 +28,35 @@ async def process_batch_to_shards_with_validation(
         if not convex_id:
             raise ValueError(f"Shard {i} was not saved properly - no Convex ID returned")
     
+    # After successful shard generation, check if user is eligible for crystal formation
+    asyncio.create_task(check_formation_eligibility_after_shards(user_id))
+    
     return shards
+
+
+async def check_formation_eligibility_after_shards(user_id: str):
+    """
+    Check if user is eligible for crystal formation after generating new shards.
+    This runs asynchronously to avoid blocking the dam processing.
+    """
+    try:
+        # Import here to avoid circular imports
+        from app.agents.persona_crystallization.formation_orchestrator import formation_orchestrator
+        
+        logger.info(f"🔍 [DAM PROCESSOR] Checking formation eligibility for user {user_id} after shard generation")
+        
+        # Add a small delay to ensure shards are fully saved before checking
+        await asyncio.sleep(2.0)
+        
+        result = await formation_orchestrator.check_and_trigger_formation(user_id)
+        
+        if result.get("triggered", False):
+            logger.info(f"✅ [DAM PROCESSOR] Formation triggered for user {user_id}")
+        else:
+            logger.debug(f"ℹ️ [DAM PROCESSOR] Formation not triggered for user {user_id}: {result.get('reason', 'unknown')}")
+            
+    except Exception as e:
+        logger.error(f"❌ [DAM PROCESSOR] Error checking formation eligibility for user {user_id}: {str(e)}")
 
 
 def update_stats_after_processing(

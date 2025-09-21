@@ -22,6 +22,7 @@ from fastapi import HTTPException
 
 from app.config import CONVEX_HTTP_URL
 from app.subscription.utility.price_config import PRICE_CONFIG, get_price_info
+from app.utility.async_resource_manager import managed_http_client, get_shutdown_manager
 
 logger = logging.getLogger("stripe_convex")
 
@@ -32,12 +33,10 @@ import os
 
 def get_async_client() -> httpx.AsyncClient:
     """
-    Return a singleton async client, creating it if necessary.
-    - In production, uses a process-wide singleton for connection pooling.
-    - In test mode (pytest), always creates a new client to avoid event loop issues.
-    Note: The client should be properly closed when the application shuts down.
-    Use the close_async_client() function to ensure proper cleanup.
+    DEPRECATED: Use managed_http_client context manager instead.
+    This function is kept for backward compatibility but will be removed.
     """
+    logger.warning("get_async_client() is deprecated. Use managed_http_client() context manager instead.")
     global _async_client
     if os.environ.get("PYTEST_CURRENT_TEST"):
         logger.debug("[stripe_convex] Creating new AsyncClient (test mode)")
@@ -45,6 +44,8 @@ def get_async_client() -> httpx.AsyncClient:
     if _async_client is None or _async_client.is_closed:
         logger.debug("[stripe_convex] Creating new singleton AsyncClient")
         _async_client = httpx.AsyncClient(timeout=30.0)
+        # Register for cleanup
+        get_shutdown_manager().register_shutdown_callback(close_async_client)
     return _async_client
 
 
@@ -74,8 +75,8 @@ async def check_user_exists_in_convex(user_id: str) -> bool:
     """
     try:
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}"
-        client = get_async_client()
-        response = await client.get(url)
+        async with managed_http_client("stripe_convex", timeout=10.0) as client:
+            response = await client.get(url)
         
         if response.status_code == 200:
             logger.info(f"User {user_id} exists in Convex")

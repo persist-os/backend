@@ -69,11 +69,12 @@ async def save_crystal_response(user_id: str, crystal: Crystal) -> ConvexRespons
     Save a crystal response to the database using the mutate_crystal_data function.
     """
     try:
-        # Get the crystal data payload
+        # Get the crystal data payload (userId is already included via alias)
         crystal_data = crystal.to_convex_payload()
         
-        # Add the userId to the crystal data (required by Convex schema)
-        crystal_data["userId"] = user_id
+        # Ensure userId is present (should be included via alias from user_id field)
+        if "userId" not in crystal_data:
+            crystal_data["userId"] = user_id
         
         response = await mutate_crystal_data("crystals", "create", data=crystal_data)
         
@@ -90,6 +91,14 @@ async def get_shards(user_id: str, limit: int = 10):
     Get shards for a user.
     """
     response = await query_crystal_data(user_id, "crystal_shards", limit=limit, orderBy="desc")
+    
+    # Handle nested response structure from HTTP API
+    if isinstance(response, dict) and response.get("success") and "data" in response:
+        nested_data = response["data"]
+        if isinstance(nested_data, dict) and "data" in nested_data:
+            # Extract the actual array from nested structure
+            response["data"] = nested_data["data"]
+    
     return response
   
 async def get_crystals(user_id: str, limit: int = 10):
@@ -97,4 +106,12 @@ async def get_crystals(user_id: str, limit: int = 10):
     Get crystals for a user.
     """
     response = await query_crystal_data(user_id, "crystals", limit=limit)
+    
+    # Handle nested response structure from HTTP API
+    if isinstance(response, dict) and response.get("success") and "data" in response:
+        nested_data = response["data"]
+        if isinstance(nested_data, dict) and "data" in nested_data:
+            # Extract the actual array from nested structure
+            response["data"] = nested_data["data"]
+    
     return response

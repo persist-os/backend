@@ -5,11 +5,12 @@ from datetime import datetime
 def pre_filter_shards_for_clustering(shards):
     viable_clusters = []
     
-    # Filter 1: Minimum quality threshold
+    # Filter 1: Minimum quality threshold (relaxed for better clustering)
     high_quality_shards = [
         s for s in shards 
-        if s.confidence_level in ['medium', 'high']
-        and s.emotional_weight in ['mild', 'strong']
+        if (s.confidence_level in ['low', 'medium', 'high'] or s.confidence_level is None)
+        and (s.emotional_weight in ['neutral', 'mild', 'strong'] or s.emotional_weight is None)
+        and (s.exact_quote or s.what_it_reveals)  # Must have some content
     ]
     
     # Filter 2: Group by dimension + connects_to tags
