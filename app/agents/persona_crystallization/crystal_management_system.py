@@ -284,6 +284,15 @@ class CrystalManagementSystem:
     async def _track_formation_event(self, user_id: str, formation_run_id: str, event_type: str, data: Dict):
         """Track events in the formation system."""
         try:
+            # Handle case where formation_run_id might be a response dict instead of a string
+            if isinstance(formation_run_id, dict):
+                if formation_run_id.get("success") and formation_run_id.get("data"):
+                    formation_run_id = formation_run_id["data"]
+                    logger.debug(f"Extracted formation_run_id from response dict: {formation_run_id}")
+                else:
+                    logger.warning(f"Invalid formation_run_id dict for tracking event {event_type}: {formation_run_id}")
+                    return
+            
             # Validate formation_run_id before proceeding
             if not formation_run_id or formation_run_id == "None" or not is_valid_convex_id(formation_run_id):
                 logger.warning(f"Invalid formation_run_id for tracking event {event_type}: {formation_run_id}")
