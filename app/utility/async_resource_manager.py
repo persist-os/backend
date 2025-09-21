@@ -60,7 +60,10 @@ class ResourceTracker:
                 if asyncio.iscoroutinefunction(cleanup_callback):
                     cleanup_tasks.append(cleanup_callback())
                 else:
-                    cleanup_callback()
+                    # For non-coroutine functions that might return coroutines (like lambdas)
+                    result = cleanup_callback()
+                    if asyncio.iscoroutine(result):
+                        cleanup_tasks.append(result)
             except Exception as e:
                 logger.error(f"Error in cleanup callback for resource {resource_id}: {e}")
         
@@ -372,7 +375,10 @@ class GracefulShutdownManager:
                 if asyncio.iscoroutinefunction(callback):
                     shutdown_tasks.append(callback())
                 else:
-                    callback()
+                    # For non-coroutine functions that might return coroutines (like lambdas)
+                    result = callback()
+                    if asyncio.iscoroutine(result):
+                        shutdown_tasks.append(result)
             except Exception as e:
                 logger.error(f"Error in shutdown callback: {e}")
         

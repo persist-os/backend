@@ -18,8 +18,8 @@ class CrystalMatcher:
     """Handles crystal matching using vector search and semantic analysis."""
     
     def __init__(self):
-        self.similarity_threshold = 0.75  # For crystal matching
-        self.context_similarity_threshold = 0.3  # For context gathering
+        self.similarity_threshold = 0.60  # Reduced for more consolidation  
+        self.context_similarity_threshold = 0.25  # Reduced for broader context gathering
         
     async def find_best_crystal_matches(
         self, 

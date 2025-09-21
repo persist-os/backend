@@ -14,7 +14,7 @@ from app.agents.chat_engine.chat_utilities.conversation_title_agent import Conve
 from app.convex_toolkit.api.chat_convex import (
     create_conversation, add_message_to_conversation
 )
-from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona, format_user_info
+from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
 from app.utils.runoutput_utils import extract_content_from_runoutput, process_agent_result_with_fallback
 import logging
 
@@ -73,7 +73,7 @@ class ChatAgent:
             # Get or enhance user info if not provided
             if not user_info and use_vector_search:
                 try:
-                    user_data = await get_user_info_and_persona(user_id)
+                    user_data = await get_user_info_and_crystals(user_id)
                     if user_data:
                         # Format the user info for the agent context
                         user_info = format_user_info("", user_data)

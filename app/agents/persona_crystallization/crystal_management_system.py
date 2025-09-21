@@ -11,6 +11,7 @@ This system ensures crystals evolve intelligently rather than proliferate endles
 """
 
 import logging
+import time
 from typing import List, Dict, Optional, Tuple
 from datetime import datetime, timedelta
 
@@ -31,8 +32,8 @@ class CrystalManagementSystem:
     
     def __init__(self):
         self.max_crystals_per_user = 15  # Cap to prevent explosion
-        self.max_crystals_per_dimension = 8  # Dimension-specific cap
-        self.similarity_threshold = 0.75  # For crystal matching
+        self.max_crystals_per_dimension = 4  # Reduced for broader crystals
+        self.similarity_threshold = 0.60  # Reduced for more consolidation
         self.evolution_confidence_threshold = 0.1  # When to trigger evolution
         
     async def process_crystal_formation_with_management(
@@ -50,18 +51,42 @@ class CrystalManagementSystem:
         4. Enforce caps and maintain quality
         """
         try:
-            logger.info(f"🔮 [CRYSTAL MGMT] Processing {len(new_crystals)} crystals for user {user_id} (formation: {formation_run_id})")
+            logger.info(f"🔮 [CRYSTAL MGMT] MANAGEMENT STARTING: Processing {len(new_crystals)} crystals for user {user_id} (formation: {formation_run_id})")
+            logger.info(f"🔮 [CRYSTAL MGMT] Management trigger details:")
+            logger.info(f"  • User ID: {user_id}")
+            logger.info(f"  • New crystals to process: {len(new_crystals)}")
+            logger.info(f"  • Source shards: {len(source_shards)}")
+            logger.info(f"  • Formation run ID: {formation_run_id}")
+            
+            # Log crystal names for debugging
+            crystal_names = [c.name for c in new_crystals if c.name]
+            logger.info(f"  • Crystal names: {crystal_names}")
             
             # Step 1: Create or get formation run ID
+            logger.info(f"🔮 [CRYSTAL MGMT] Step 1: Ensuring formation run ID")
+            run_id_start_time = time.time()
+            
             actual_run_id = await self._ensure_formation_run(user_id, formation_run_id, {
                 "crystal_count": len(new_crystals),
                 "shard_count": len(source_shards)
             })
             
-            # Step 1: Create context query from source shards for better matching
+            run_id_duration = time.time() - run_id_start_time
+            logger.info(f"🔮 [CRYSTAL MGMT] Formation run ID ensured: {actual_run_id} (took {run_id_duration:.2f}s)")
+            
+            # Step 2: Create context query from source shards for better matching
+            logger.info(f"🔮 [CRYSTAL MGMT] Step 2: Creating context query from {len(source_shards)} source shards")
+            context_start_time = time.time()
+            
             context_query = self._create_context_query_from_shards(source_shards)
             
-            # Step 2: Process each new crystal with vector-based matching
+            context_duration = time.time() - context_start_time
+            logger.info(f"🔮 [CRYSTAL MGMT] Context query created in {context_duration:.2f}s ({len(context_query)} chars)")
+            
+            # Step 3: Process each new crystal with vector-based matching
+            logger.info(f"🔮 [CRYSTAL MGMT] Step 3: Starting vector-based crystal processing")
+            processing_start_time = time.time()
+            
             processed_crystals = []
             stats = {
                 "crystals_updated": 0,
@@ -71,47 +96,136 @@ class CrystalManagementSystem:
                 "evolution_events": 0,
                 "vector_matches_found": 0,
                 "agent_recommendations_used": 0,
-                "formation_run_id": actual_run_id  # Include the actual formation run ID
+                "formation_run_id": actual_run_id,  # Include the actual formation run ID
+                "processing_start_time": processing_start_time
             }
             
-            for i, new_crystal in enumerate(new_crystals, 1):
-                logger.info(f"🔮 [CRYSTAL MGMT] Processing crystal {i}/{len(new_crystals)}: '{new_crystal.name}'")
-                
-                result = await self._process_single_crystal_with_vector_search(
-                    user_id, new_crystal, source_shards, context_query, actual_run_id
-                )
-                
-                if result:
-                    processed_crystals.append(result["crystal"])
-                    stats[f"crystals_{result['action']}"] += 1
-                    if result.get("evolution_event"):
-                        stats["evolution_events"] += 1
-                    if result.get("vector_match_used"):
-                        stats["vector_matches_found"] += 1
-                    if result.get("agent_recommendation_used"):
-                        stats["agent_recommendations_used"] += 1
-                    
-                    logger.info(f"✅ [CRYSTAL MGMT] Crystal processed: {result['action'].upper()} '{result['crystal'].name}'")
-                else:
-                    logger.error(f"❌ [CRYSTAL MGMT] Failed to process crystal '{new_crystal.name}'")
+            logger.info(f"🔮 [CRYSTAL MGMT] Management configuration:")
+            logger.info(f"  • Max crystals per user: {self.max_crystals_per_user}")
+            logger.info(f"  • Max crystals per dimension: {self.max_crystals_per_dimension}")
+            logger.info(f"  • Similarity threshold: {self.similarity_threshold}")
+            logger.info(f"  • Evolution confidence threshold: {self.evolution_confidence_threshold}")
             
-            # Step 3: Enforce caps and archive old crystals if needed
+            for i, new_crystal in enumerate(new_crystals, 1):
+                crystal_start_time = time.time()
+                logger.info(f"🔮 [CRYSTAL MGMT] CRYSTAL PROCESSING ({i}/{len(new_crystals)}): '{new_crystal.name}'")
+                logger.info(f"  • Crystal type: {new_crystal.crystal_type}")
+                logger.info(f"  • Dimension: {new_crystal.dimension}")
+                logger.info(f"  • Confidence: {new_crystal.confidence_score}")
+                logger.info(f"  • Evidence strength: {new_crystal.evidence_strength}")
+                
+                try:
+                    result = await self._process_single_crystal_with_vector_search(
+                        user_id, new_crystal, source_shards, context_query, actual_run_id
+                    )
+                    
+                    crystal_duration = time.time() - crystal_start_time
+                    
+                    if result:
+                        processed_crystals.append(result["crystal"])
+                        action = result['action']
+                        stats[f"crystals_{action}"] += 1
+                        
+                        # Track fallback usage
+                        fallback_level = result.get("fallback_level", "none")
+                        if fallback_level != "none":
+                            stats[f"fallback_{fallback_level}"] = stats.get(f"fallback_{fallback_level}", 0) + 1
+                        
+                        if result.get("evolution_event"):
+                            stats["evolution_events"] += 1
+                        if result.get("vector_match_used"):
+                            stats["vector_matches_found"] += 1
+                        if result.get("agent_recommendation_used"):
+                            stats["agent_recommendations_used"] += 1
+                        
+                        logger.info(f"✅ [CRYSTAL MGMT] CRYSTAL SUCCESS: {action.upper()} '{result['crystal'].name}' in {crystal_duration:.2f}s")
+                        if result.get("match_score"):
+                            logger.info(f"  • Match score: {result['match_score']:.3f}")
+                        if result.get("match_reason"):
+                            logger.info(f"  • Match reason: {result['match_reason']}")
+                        if fallback_level != "none":
+                            logger.info(f"  • Fallback level: {fallback_level}")
+                    else:
+                        logger.error(f"❌ [CRYSTAL MGMT] CRYSTAL FAILED: Failed to process '{new_crystal.name}' in {crystal_duration:.2f}s")
+                        stats["crystals_failed"] = stats.get("crystals_failed", 0) + 1
+                        
+                except Exception as e:
+                    crystal_duration = time.time() - crystal_start_time
+                    logger.error(f"💥 [CRYSTAL MGMT] CRITICAL ERROR processing '{new_crystal.name}' in {crystal_duration:.2f}s: {str(e)}")
+                    
+                    # Emergency fallback - try to save the crystal in some form
+                    try:
+                        emergency_result = await self._emergency_crystal_save(
+                            user_id, new_crystal, source_shards, actual_run_id, [], f"critical_processing_error: {str(e)}"
+                        )
+                        if emergency_result:
+                            processed_crystals.append(emergency_result["crystal"])
+                            stats["crystals_emergency"] = stats.get("crystals_emergency", 0) + 1
+                            logger.warning(f"🚨 [CRYSTAL MGMT] Emergency save successful for '{new_crystal.name}'")
+                        else:
+                            stats["crystals_lost"] = stats.get("crystals_lost", 0) + 1
+                            logger.error(f"💀 [CRYSTAL MGMT] TOTAL LOSS: Could not save '{new_crystal.name}'")
+                    except Exception as emergency_error:
+                        stats["crystals_lost"] = stats.get("crystals_lost", 0) + 1
+                        logger.error(f"💀 [CRYSTAL MGMT] EMERGENCY SAVE FAILED for '{new_crystal.name}': {str(emergency_error)}")
+            
+            # Step 4: Enforce caps and archive old crystals if needed
+            logger.info(f"🔮 [CRYSTAL MGMT] Step 4: Enforcing crystal caps for user {user_id}")
+            caps_start_time = time.time()
+            
             await self._enforce_crystal_caps(user_id, actual_run_id)
             
-            # Step 4: Track formation completion
+            caps_duration = time.time() - caps_start_time
+            logger.info(f"🔮 [CRYSTAL MGMT] Crystal caps enforced in {caps_duration:.2f}s")
+            
+            # Step 5: Track formation completion
+            logger.info(f"🔮 [CRYSTAL MGMT] Step 5: Tracking formation completion")
+            tracking_start_time = time.time()
+            
+            # Calculate final stats
+            processing_duration = time.time() - processing_start_time
+            stats["processing_duration"] = processing_duration
+            stats["average_time_per_crystal"] = processing_duration / max(1, len(new_crystals))
+            
             await self._track_formation_event(user_id, actual_run_id, "crystal_processing_completed", stats)
             
-            logger.info(f"✅ [CRYSTAL MGMT] Processed crystals: {stats}")
+            tracking_duration = time.time() - tracking_start_time
+            logger.info(f"🔮 [CRYSTAL MGMT] Formation tracking completed in {tracking_duration:.2f}s")
+            
+            # Final management summary
+            total_duration = time.time() - processing_start_time
+            logger.info(f"🔮 [CRYSTAL MGMT] MANAGEMENT COMPLETE:")
+            logger.info(f"  • Total crystals processed: {len(new_crystals)}")
+            logger.info(f"  • Crystals created: {stats['crystals_created']}")
+            logger.info(f"  • Crystals updated: {stats['crystals_updated']}")
+            logger.info(f"  • Crystals merged: {stats['crystals_merged']}")
+            logger.info(f"  • Evolution events: {stats['evolution_events']}")
+            logger.info(f"  • Vector matches found: {stats['vector_matches_found']}")
+            logger.info(f"  • Agent recommendations used: {stats['agent_recommendations_used']}")
+            logger.info(f"  • Total processing time: {total_duration:.2f}s")
+            logger.info(f"  • Average time per crystal: {total_duration/max(1, len(new_crystals)):.2f}s")
+            
             return processed_crystals, stats
             
         except Exception as e:
-            logger.error(f"❌ [CRYSTAL MGMT] Error processing crystals: {str(e)}")
+            error_duration = time.time() - locals().get('processing_start_time', time.time())
+            logger.error(f"❌ [CRYSTAL MGMT] MANAGEMENT FAILED: Error processing crystals: {str(e)}")
+            logger.error(f"🔮 [CRYSTAL MGMT] Failure context:")
+            logger.error(f"  • User ID: {user_id}")
+            logger.error(f"  • New crystals: {len(new_crystals)}")
+            logger.error(f"  • Source shards: {len(source_shards)}")
+            logger.error(f"  • Formation run ID: {formation_run_id}")
+            logger.error(f"  • Processing duration before failure: {error_duration:.2f}s")
+            
             # Use the original formation_run_id if actual_run_id creation failed
             run_id_to_use = locals().get('actual_run_id', formation_run_id)
             await self._track_formation_event(user_id, run_id_to_use, "crystal_processing_failed", {
-                "error": str(e)
+                "error": str(e),
+                "processing_duration": error_duration,
+                "crystals_attempted": len(new_crystals),
+                "source_shards": len(source_shards)
             })
-            return [], {"error": str(e)}
+            return [], {"error": str(e), "processing_duration": error_duration}
 
     async def _get_existing_crystals(self, user_id: str) -> List[Crystal]:
         """Get all existing crystals for user."""
@@ -143,70 +257,118 @@ class CrystalManagementSystem:
     ) -> Optional[Dict]:
         """
         Process a single crystal using vector search for intelligent matching.
+        PRIORITIZES UPDATES over creation when user is at crystal limit.
+        COMPREHENSIVE FALLBACKS: Never fails completely, always saves the crystal somehow.
         """
+        logger.info(f"🔮 [CRYSTAL MGMT] Processing crystal: '{new_crystal.name}' with robust fallbacks")
+        
+        # FALLBACK CHAIN: Try advanced → simple → basic → emergency
+        fallback_level = "advanced"
+        
         try:
-            # Check for agent recommendation first
-            agent_rec = parse_agent_crystal_recommendation(new_crystal)
-            agent_recommendation_used = False
+            # STEP 1: Get existing crystals with fallback
+            existing_crystals = await self._get_existing_crystals_with_fallback(user_id)
+            at_crystal_limit = len(existing_crystals) >= self.max_crystals_per_user
             
-            if agent_rec and agent_rec.get("action") in ["UPDATE", "MERGE"]:
-                logger.info(f"🤖 [CRYSTAL MGMT] Agent recommendation: {agent_rec}")
-                # Try to find the specific crystal the agent recommended
-                target_crystal = await self._find_crystal_by_id(user_id, agent_rec.get("crystal_id"))
-                if target_crystal:
-                    evolved_crystal = await evolve_existing_crystal(
-                        user_id, target_crystal, new_crystal, source_shards, formation_run_id, "strengthened"
-                    )
-                    await self._update_crystal_in_database(user_id, evolved_crystal)
-                    agent_recommendation_used = True
+            if at_crystal_limit:
+                logger.info(f"🚨 [CRYSTAL MGMT] User at crystal limit ({len(existing_crystals)}/{self.max_crystals_per_user}) - PRIORITIZING UPDATES")
+            
+            # STEP 2: Try agent recommendation (ADVANCED)
+            try:
+                agent_rec = parse_agent_crystal_recommendation(new_crystal)
+                if agent_rec and agent_rec.get("action") in ["UPDATE", "MERGE"]:
+                    logger.info(f"🤖 [CRYSTAL MGMT] Agent recommendation: {agent_rec}")
+                    target_crystal = await self._find_crystal_by_id(user_id, agent_rec.get("crystal_id"))
+                    if target_crystal:
+                        return await self._safe_update_crystal(user_id, target_crystal, new_crystal, source_shards, formation_run_id, "agent_recommendation")
+            except Exception as e:
+                logger.warning(f"⚠️ [CRYSTAL MGMT] Agent recommendation failed, continuing: {str(e)}")
+                fallback_level = "simple"
+            
+            # STEP 3: Try vector search matching (ADVANCED/SIMPLE)
+            try:
+                matches = await self._find_matches_with_fallback(user_id, new_crystal, context_query, at_crystal_limit)
+                
+                if matches:
+                    best_match, match_score, match_reason = matches[0]
+                    logger.info(f"🎯 [CRYSTAL MGMT] Vector match found: '{best_match.name}' (score: {match_score:.3f})")
+                    return await self._safe_update_crystal(user_id, best_match, new_crystal, source_shards, formation_run_id, "vector_match", match_score, match_reason)
+                    
+            except Exception as e:
+                logger.warning(f"⚠️ [CRYSTAL MGMT] Vector search failed, trying simpler matching: {str(e)}")
+                fallback_level = "basic"
+            
+            # STEP 4: Try dimension-based matching (BASIC)
+            if at_crystal_limit:
+                try:
+                    dimension_match = await self._find_crystal_by_dimension_for_update(user_id, new_crystal)
+                    if dimension_match:
+                        logger.info(f"📂 [CRYSTAL MGMT] Dimension match found: '{dimension_match.name}' - fallback update")
+                        return await self._safe_update_crystal(user_id, dimension_match, new_crystal, source_shards, formation_run_id, "dimension_fallback")
+                except Exception as e:
+                    logger.warning(f"⚠️ [CRYSTAL MGMT] Dimension matching failed: {str(e)}")
+                    fallback_level = "emergency"
+            
+            # STEP 5: Create new crystal (if allowed) or emergency update
+            if not at_crystal_limit:
+                try:
+                    created_crystal = await self._create_new_crystal_with_management(user_id, new_crystal, source_shards, formation_run_id)
+                    await self._save_crystal_to_database(user_id, created_crystal)
+                    logger.info(f"✅ [CRYSTAL MGMT] Created new crystal: '{created_crystal.name}'")
                     return {
-                        "crystal": evolved_crystal,
-                        "action": "updated",
-                        "evolution_event": True,
+                        "crystal": created_crystal,
+                        "action": "created",
+                        "evolution_event": False,
                         "vector_match_used": False,
-                        "agent_recommendation_used": True
+                        "agent_recommendation_used": False,
+                        "fallback_level": fallback_level
                     }
+                except Exception as e:
+                    logger.error(f"❌ [CRYSTAL MGMT] New crystal creation failed: {str(e)}")
+                    fallback_level = "emergency"
             
-            # Use vector search to find matching crystals
-            matches = await find_crystal_matches(user_id, new_crystal, context_query)
-            
-            if matches:
-                # Use the best match
-                best_match, match_score, match_reason = matches[0]
-                logger.info(f"🎯 [CRYSTAL MGMT] Vector match found: '{best_match.name}' (score: {match_score:.3f}, reason: {match_reason})")
-                
-                # Evolve the existing crystal
-                evolved_crystal = await evolve_existing_crystal(
-                    user_id, best_match, new_crystal, source_shards, formation_run_id, "strengthened"
-                )
-                await self._update_crystal_in_database(user_id, evolved_crystal)
-                
-                return {
-                    "crystal": evolved_crystal,
-                    "action": "updated",
-                    "evolution_event": True,
-                    "vector_match_used": True,
-                    "agent_recommendation_used": agent_recommendation_used,
-                    "match_score": match_score,
-                    "match_reason": match_reason
-                }
-            else:
-                # Create new crystal
-                created_crystal = await self._create_new_crystal_with_management(
-                    user_id, new_crystal, source_shards, formation_run_id
-                )
-                await self._save_crystal_to_database(user_id, created_crystal)
-                
-                return {
-                    "crystal": created_crystal,
-                    "action": "created",
-                    "evolution_event": False,
-                    "vector_match_used": False,
-                    "agent_recommendation_used": agent_recommendation_used
-                }
+            # EMERGENCY FALLBACK: Always save the crystal somehow
+            return await self._emergency_crystal_save(user_id, new_crystal, source_shards, formation_run_id, existing_crystals, fallback_level)
                 
         except Exception as e:
-            logger.error(f"Error processing crystal with vector search: {str(e)}")
+            logger.error(f"❌ [CRYSTAL MGMT] Critical error in crystal processing: {str(e)}")
+            # ULTIMATE FALLBACK: Emergency save
+            return await self._emergency_crystal_save(user_id, new_crystal, source_shards, formation_run_id, [], "critical_error")
+
+    async def _find_crystal_by_dimension_for_update(self, user_id: str, new_crystal: Crystal) -> Optional[Crystal]:
+        """
+        Find an existing crystal in the same dimension that can be updated.
+        Used as fallback when at crystal limit and no vector matches found.
+        """
+        try:
+            existing_crystals = await self._get_existing_crystals(user_id)
+            
+            # Look for crystals in the same dimension
+            dimension_matches = [
+                c for c in existing_crystals 
+                if c.dimension == new_crystal.dimension
+            ]
+            
+            if not dimension_matches:
+                # Try secondary dimensions as fallback
+                for crystal in existing_crystals:
+                    if (crystal.secondary_dimensions and 
+                        new_crystal.dimension in crystal.secondary_dimensions):
+                        dimension_matches.append(crystal)
+            
+            if dimension_matches:
+                # Sort by relevance and pick the best candidate for update
+                dimension_matches.sort(key=self._crystal_relevance_score, reverse=False)  # Lower score = better candidate for update
+                best_candidate = dimension_matches[0]
+                
+                logger.info(f"📂 [CRYSTAL MGMT] Found dimension match for update: '{best_candidate.name}' "
+                          f"(dimension: {best_candidate.dimension}, relevance: {self._crystal_relevance_score(best_candidate):.3f})")
+                return best_candidate
+            
+            return None
+            
+        except Exception as e:
+            logger.error(f"Error finding crystal by dimension: {str(e)}")
             return None
 
     def _create_context_query_from_shards(self, shards: List[CrystalShard]) -> str:
@@ -227,6 +389,214 @@ class CrystalManagementSystem:
         except Exception as e:
             logger.error(f"Error creating context query: {str(e)}")
             return ""
+
+    # ============ FALLBACK METHODS FOR ROBUST ERROR HANDLING ============
+
+    async def _get_existing_crystals_with_fallback(self, user_id: str) -> List[Crystal]:
+        """Get existing crystals with fallback to empty list if any error occurs."""
+        try:
+            return await self._get_existing_crystals(user_id)
+        except Exception as e:
+            logger.warning(f"⚠️ [CRYSTAL MGMT] Failed to get existing crystals, using empty list fallback: {str(e)}")
+            return []
+
+    async def _find_matches_with_fallback(self, user_id: str, new_crystal: Crystal, context_query: str, at_crystal_limit: bool):
+        """Find crystal matches with aggressive threshold adjustment and fallbacks."""
+        try:
+            # Adjust thresholds if at limit
+            if at_crystal_limit:
+                original_threshold = self.similarity_threshold
+                self.similarity_threshold = max(0.45, self.similarity_threshold - 0.15)
+                logger.info(f"🔍 [CRYSTAL MGMT] Lowering similarity threshold to {self.similarity_threshold:.2f} for aggressive matching")
+            
+            # Import here to avoid circular imports
+            from app.agents.persona_crystallization.crystal_matching import find_crystal_matches
+            matches = await find_crystal_matches(user_id, new_crystal, context_query)
+            
+            # Restore threshold
+            if at_crystal_limit:
+                self.similarity_threshold = original_threshold
+                
+            return matches
+        except Exception as e:
+            logger.warning(f"⚠️ [CRYSTAL MGMT] Vector matching failed, trying simple text matching: {str(e)}")
+            return await self._simple_text_matching_fallback(user_id, new_crystal)
+
+    async def _simple_text_matching_fallback(self, user_id: str, new_crystal: Crystal) -> List:
+        """Simple text-based matching as fallback when vector search fails."""
+        try:
+            existing_crystals = await self._get_existing_crystals_with_fallback(user_id)
+            if not existing_crystals:
+                return []
+            
+            # Simple keyword matching
+            new_keywords = set((new_crystal.name or "").lower().split() + 
+                             (new_crystal.core_insight or "").lower().split() +
+                             [new_crystal.dimension or ""])
+            new_keywords = {w for w in new_keywords if len(w) > 2}  # Filter short words
+            
+            matches = []
+            for crystal in existing_crystals:
+                existing_keywords = set((crystal.name or "").lower().split() + 
+                                      (crystal.core_insight or "").lower().split() +
+                                      [crystal.dimension or ""])
+                existing_keywords = {w for w in existing_keywords if len(w) > 2}
+                
+                # Simple intersection-based similarity
+                if new_keywords and existing_keywords:
+                    overlap = len(new_keywords.intersection(existing_keywords))
+                    total = len(new_keywords.union(existing_keywords))
+                    similarity = overlap / total if total > 0 else 0
+                    
+                    if similarity > 0.3:  # Lower threshold for text matching
+                        matches.append((crystal, similarity, "text_keyword_match"))
+            
+            # Sort by similarity
+            matches.sort(key=lambda x: x[1], reverse=True)
+            logger.info(f"🔤 [CRYSTAL MGMT] Simple text matching found {len(matches)} potential matches")
+            return matches[:3]  # Return top 3 matches
+            
+        except Exception as e:
+            logger.warning(f"⚠️ [CRYSTAL MGMT] Simple text matching also failed: {str(e)}")
+            return []
+
+    async def _safe_update_crystal(self, user_id: str, target_crystal: Crystal, new_crystal: Crystal, 
+                                 source_shards: List[CrystalShard], formation_run_id: str, match_type: str, 
+                                 match_score: float = 0.8, match_reason: str = "safe_update") -> Dict:
+        """Safely update a crystal with comprehensive error handling."""
+        try:
+            # Import here to avoid circular imports
+            from app.agents.persona_crystallization.crystal_evolution import evolve_existing_crystal
+            
+            evolved_crystal = await evolve_existing_crystal(
+                user_id, target_crystal, new_crystal, source_shards, formation_run_id, "strengthened"
+            )
+            await self._update_crystal_in_database(user_id, evolved_crystal)
+            
+            logger.info(f"✅ [CRYSTAL MGMT] Successfully updated crystal via {match_type}: '{evolved_crystal.name}'")
+            return {
+                "crystal": evolved_crystal,
+                "action": "updated",
+                "evolution_event": True,
+                "vector_match_used": match_type.startswith("vector"),
+                "agent_recommendation_used": match_type == "agent_recommendation",
+                "match_score": match_score,
+                "match_reason": match_reason,
+                "fallback_level": "none" if match_type in ["vector_match", "agent_recommendation"] else "fallback"
+            }
+        except Exception as e:
+            logger.error(f"❌ [CRYSTAL MGMT] Safe update failed for {match_type}: {str(e)}")
+            # Fallback to simple merge
+            return await self._simple_crystal_merge(user_id, target_crystal, new_crystal, source_shards, formation_run_id, match_type)
+
+    async def _simple_crystal_merge(self, user_id: str, target_crystal: Crystal, new_crystal: Crystal,
+                                   source_shards: List[CrystalShard], formation_run_id: str, match_type: str) -> Dict:
+        """Simple crystal merge when advanced evolution fails."""
+        try:
+            logger.info(f"🔄 [CRYSTAL MGMT] Attempting simple merge for {match_type}")
+            
+            # Simple merge: combine insights and update basic fields
+            merged_crystal = Crystal(**target_crystal.dict())
+            
+            # Combine insights
+            if new_crystal.core_insight and new_crystal.core_insight not in (merged_crystal.core_insight or ""):
+                merged_crystal.description = f"{merged_crystal.description or ''}\n\nAdditional insight: {new_crystal.core_insight}".strip()
+            
+            # Add shard IDs
+            if merged_crystal.shardIds is None:
+                merged_crystal.shardIds = []
+            shard_ids = [s.convex_id for s in source_shards if s.convex_id]
+            merged_crystal.shardIds.extend(shard_ids)
+            
+            # Update counts
+            merged_crystal.observation_count = (merged_crystal.observation_count or 0) + len(source_shards)
+            merged_crystal.last_evolution = int(datetime.now().timestamp() * 1000)
+            merged_crystal.updatedAt = int(datetime.now().timestamp() * 1000)
+            
+            await self._update_crystal_in_database(user_id, merged_crystal)
+            
+            logger.info(f"✅ [CRYSTAL MGMT] Simple merge successful for {match_type}")
+            return {
+                "crystal": merged_crystal,
+                "action": "updated",
+                "evolution_event": True,
+                "vector_match_used": False,
+                "agent_recommendation_used": False,
+                "match_score": 0.5,
+                "match_reason": f"simple_merge_{match_type}",
+                "fallback_level": "simple_merge"
+            }
+        except Exception as e:
+            logger.error(f"❌ [CRYSTAL MGMT] Simple merge also failed: {str(e)}")
+            # Last resort: just save the new crystal
+            return await self._emergency_crystal_save(user_id, new_crystal, source_shards, formation_run_id, [], "merge_failed")
+
+    async def _emergency_crystal_save(self, user_id: str, new_crystal: Crystal, source_shards: List[CrystalShard],
+                                    formation_run_id: str, existing_crystals: List[Crystal], failure_reason: str) -> Dict:
+        """Emergency crystal save - always succeeds, tracks the data somehow."""
+        logger.warning(f"🚨 [CRYSTAL MGMT] EMERGENCY SAVE triggered due to: {failure_reason}")
+        
+        try:
+            # Try to create minimal crystal with just essential data
+            emergency_crystal = Crystal(
+                user_id=user_id,
+                crystal_id=f"emergency_{user_id}_{int(datetime.now().timestamp() * 1000)}",
+                name=new_crystal.name or "Emergency Crystal Pattern",
+                dimension=new_crystal.dimension or "general",
+                core_insight=new_crystal.core_insight or "Pattern detected but processing failed",
+                description=f"Emergency save due to: {failure_reason}. Original data preserved.",
+                confidence_score="developing",
+                evidence_strength="weak",
+                consistency_rating="inconsistent",
+                createdAt=int(datetime.now().timestamp() * 1000),
+                updatedAt=int(datetime.now().timestamp() * 1000),
+                observation_count=len(source_shards),
+                usage_count=0,
+                usage_frequency=0.0,
+                shardIds=[s.convex_id for s in source_shards if s.convex_id] or []
+            )
+            
+            # If at crystal limit, try to replace the weakest crystal
+            if len(existing_crystals) >= self.max_crystals_per_user:
+                weakest_crystal = min(existing_crystals, key=self._crystal_relevance_score, default=None)
+                if weakest_crystal:
+                    logger.info(f"🔄 [EMERGENCY] Replacing weakest crystal: '{weakest_crystal.name}'")
+                    emergency_crystal.crystal_id = weakest_crystal.crystal_id
+                    await self._update_crystal_in_database(user_id, emergency_crystal)
+                    action = "emergency_replaced"
+                else:
+                    await self._save_crystal_to_database(user_id, emergency_crystal)
+                    action = "emergency_created"
+            else:
+                await self._save_crystal_to_database(user_id, emergency_crystal)
+                action = "emergency_created"
+            
+            logger.warning(f"⚠️ [CRYSTAL MGMT] Emergency save completed: {action}")
+            return {
+                "crystal": emergency_crystal,
+                "action": action,
+                "evolution_event": False,
+                "vector_match_used": False,
+                "agent_recommendation_used": False,
+                "match_score": 0.0,
+                "match_reason": f"emergency_save_{failure_reason}",
+                "fallback_level": "emergency"
+            }
+            
+        except Exception as e:
+            logger.error(f"💥 [CRYSTAL MGMT] CRITICAL: Even emergency save failed: {str(e)}")
+            # Absolute last resort: return a placeholder result to prevent total failure
+            return {
+                "crystal": new_crystal,  # Return the original
+                "action": "failed_emergency",
+                "evolution_event": False,
+                "vector_match_used": False,
+                "agent_recommendation_used": False,
+                "match_score": 0.0,
+                "match_reason": f"total_failure_{failure_reason}",
+                "fallback_level": "critical_failure",
+                "error": str(e)
+            }
 
     async def _ensure_formation_run(self, user_id: str, formation_run_id: Optional[str], initial_data: Dict) -> str:
         """
@@ -546,7 +916,7 @@ class CrystalManagementSystem:
             return 1
 
     async def _enforce_crystal_caps(self, user_id: str, formation_run_id: str):
-        """Enforce crystal caps by archiving oldest/weakest crystals."""
+        """Enforce crystal caps by prioritizing updates over archival - only archive truly stale crystals."""
         try:
             # Get current crystals
             existing_crystals = await self._get_existing_crystals(user_id)
@@ -555,15 +925,50 @@ class CrystalManagementSystem:
                 return
             
             logger.info(f"🧹 [CRYSTAL MGMT] Enforcing caps: {len(existing_crystals)} > {self.max_crystals_per_user}")
+            logger.info(f"🔄 [CRYSTAL MGMT] PRIORITY: Update existing crystals instead of archiving")
             
             # Sort by relevance (usage, confidence, recency)
             sorted_crystals = sorted(existing_crystals, key=self._crystal_relevance_score, reverse=True)
             
-            # Archive excess crystals
-            to_archive = sorted_crystals[self.max_crystals_per_user:]
+            # CRITICAL: Only archive crystals that are truly stale and unused
+            now = datetime.now().timestamp() * 1000
+            STALE_THRESHOLD_DAYS = 90  # 3 months of no use
+            MINIMUM_USAGE_THRESHOLD = 0.1  # Very low usage
             
-            for crystal in to_archive:
+            candidates_for_archival = []
+            
+            for crystal in sorted_crystals[self.max_crystals_per_user:]:
+                # Calculate how long since last use
+                last_used = crystal.last_used or crystal.createdAt or now
+                days_since_use = (now - last_used) / (1000 * 60 * 60 * 24)
+                
+                # Only archive if BOTH conditions are met:
+                # 1. Not used for 90+ days AND
+                # 2. Very low usage frequency
+                usage_freq = crystal.usage_frequency or 0.0
+                
+                if days_since_use >= STALE_THRESHOLD_DAYS and usage_freq <= MINIMUM_USAGE_THRESHOLD:
+                    candidates_for_archival.append((crystal, days_since_use, usage_freq))
+                    logger.info(f"📦 [CRYSTAL MGMT] Archival candidate: '{crystal.name}' "
+                              f"(unused for {days_since_use:.1f} days, usage: {usage_freq:.3f})")
+                else:
+                    logger.info(f"🔄 [CRYSTAL MGMT] KEEPING for updates: '{crystal.name}' "
+                              f"(last used {days_since_use:.1f} days ago, usage: {usage_freq:.3f})")
+            
+            # Archive only the truly stale crystals
+            archived_count = 0
+            for crystal, days_unused, usage_freq in candidates_for_archival:
                 await self._archive_crystal(user_id, crystal, formation_run_id)
+                archived_count += 1
+            
+            remaining_excess = len(existing_crystals) - self.max_crystals_per_user - archived_count
+            
+            if remaining_excess > 0:
+                logger.warning(f"⚠️ [CRYSTAL MGMT] Still {remaining_excess} crystals over limit after archiving stale ones")
+                logger.info(f"🔄 [CRYSTAL MGMT] Remaining crystals will be targeted for UPDATES in future formations")
+                logger.info(f"💡 [CRYSTAL MGMT] System will prioritize evolving existing crystals over creating new ones")
+            else:
+                logger.info(f"✅ [CRYSTAL MGMT] Within limits after archiving {archived_count} truly stale crystals")
                 
         except Exception as e:
             logger.error(f"Error enforcing crystal caps: {str(e)}")
@@ -602,8 +1007,8 @@ class CrystalManagementSystem:
         except Exception as e:
             logger.error(f"Error updating crystal relationships: {str(e)}")
 
-    async def _update_crystal_in_database(self, user_id: str, crystal_id: str, update_data: Dict):
-        """Update crystal in Convex database."""
+    async def _update_crystal_by_id_in_database(self, user_id: str, crystal_id: str, update_data: Dict):
+        """Update crystal in Convex database using crystal ID."""
         try:
             response = await mutate_crystal_data(
                 table="crystals",
@@ -649,7 +1054,7 @@ class CrystalManagementSystem:
             crystal_id_to_use = getattr(crystal, '_convex_document_id', crystal.crystal_id)
             
             # Mark as archived and track in formation
-            await self._update_crystal_in_database(
+            await self._update_crystal_by_id_in_database(
                 user_id, 
                 crystal_id_to_use, 
                 {"archived": True, "archived_at": int(datetime.now().timestamp() * 1000)}

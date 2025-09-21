@@ -24,6 +24,7 @@ class BackgroundFormationService:
     def __init__(self):
         self.max_users_per_batch = 50
         self.processing_delay_seconds = 0.5  # Delay between user processing to avoid overwhelming
+        self.check_interval_hours = 5  # Run every 5 hours to complement 6-hour manual cooldown
         
     async def run_formation_check_cycle(self) -> Dict[str, any]:
         """

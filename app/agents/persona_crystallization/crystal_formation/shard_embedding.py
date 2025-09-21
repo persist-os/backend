@@ -63,7 +63,7 @@ def _validate_shard_preservation(input_shards, output_clusters) -> bool:
 
 async def semantic_split_cluster(shards) -> Dict[str, List]:
     """
-    Split a large cluster using semantic embeddings with comprehensive memory management.
+    Split a large cluster using semantic embeddings with simplified approach and timeout protection.
     
     This is the expensive step that uses API calls, so we only do it for clusters 
     that passed the ML clustering quality gate.
@@ -78,10 +78,7 @@ async def semantic_split_cluster(shards) -> Dict[str, List]:
         # Too small to split further
         return {"semantic_cluster_0": shards}
     
-    # Get the embedding memory manager
-    embedding_manager = get_embedding_manager()
-    
-    # Step 1: Prepare content for embedding
+    # Step 1: Prepare content for embedding (simplified approach)
     embedding_content = []
     
     for shard in shards:
@@ -103,63 +100,58 @@ async def semantic_split_cluster(shards) -> Dict[str, List]:
         
         content = " | ".join(content_parts) if content_parts else "Empty shard"
         embedding_content.append(content)
-        # Explicitly drop loop-scoped list to avoid lingering refs
-        del content_parts
     
-    # Step 2: Generate embeddings with memory management
+    # Step 2: Generate embeddings with timeout protection
     try:
-        operation_id = f"semantic_split_{len(shards)}_shards"
-        embeddings = await embedding_manager.generate_embeddings_with_management(
-            contents=embedding_content,
-            operation_id=operation_id
-        )
+        # Import the embedding function directly to avoid complex memory management
+        from app.convex_toolkit.api.vector_search_convex import generate_embedding
+        
+        # Set a reasonable timeout for the entire embedding operation
+        timeout_seconds = 45  # Reduced from default to prevent hanging
+        
+        async def generate_all_embeddings():
+            embeddings = []
+            for i, content in enumerate(embedding_content):
+                try:
+                    # Add a small delay between requests to avoid overwhelming the API
+                    if i > 0:
+                        await asyncio.sleep(0.1)
+                    
+                    embedding_result = await generate_embedding(content)
+                    if embedding_result and 'data' in embedding_result:
+                        embeddings.append(embedding_result['data'])
+                    else:
+                        print(f"Warning: Invalid embedding response for shard {i}")
+                        # Use a zero vector as fallback
+                        embeddings.append([0.0] * 1536)  # Standard OpenAI embedding size
+                except Exception as e:
+                    print(f"Warning: Embedding failed for shard {i}: {e}")
+                    # Use a zero vector as fallback
+                    embeddings.append([0.0] * 1536)
+            return embeddings
+        
+        # Apply timeout to the entire embedding generation process
+        embeddings = await asyncio.wait_for(generate_all_embeddings(), timeout=timeout_seconds)
         
         # Clear embedding content after successful generation
         embedding_content.clear()
-        del embedding_content
         
+    except asyncio.TimeoutError:
+        print(f"Embedding generation timed out after {timeout_seconds}s, falling back to single cluster")
+        return {"semantic_cluster_0": shards}
     except Exception as e:
-        print(f"Embedding generation failed with memory management: {e}")
-        # Clean up and return fallback
-        try:
-            embedding_content.clear()
-            del embedding_content
-        except Exception:
-            pass
-        gc.collect()
+        print(f"Embedding generation failed: {e}")
         return {"semantic_cluster_0": shards}
     
-    # Step 3: Semantic clustering using embeddings with memory management
+    # Step 3: Semantic clustering using embeddings (simplified)
     try:
-        resource_manager = get_resource_manager()
+        result_clusters = _cluster_by_embeddings(shards, embeddings)
         
-        async def clustering_operation():
-            return _cluster_by_embeddings(shards, embeddings)
-        
-        def cleanup_embeddings():
-            """Clean up embeddings after clustering."""
-            try:
-                embeddings.clear()
-                del embeddings
-            except Exception:
-                pass
-            gc.collect()
-        
-        result_clusters = await resource_manager.execute_with_memory_management(
-            operation_id=f"clustering_{len(shards)}_shards",
-            operation=clustering_operation,
-            cleanup_func=cleanup_embeddings
-        )
+        # Clear embeddings after use
+        embeddings.clear()
         
     except Exception as e:
         print(f"Clustering operation failed: {e}")
-        # Clean up embeddings and return fallback
-        try:
-            embeddings.clear()
-            del embeddings
-        except Exception:
-            pass
-        gc.collect()
         return {"semantic_cluster_0": shards}
     
     # Step 4: Validate shard preservation
@@ -190,14 +182,14 @@ def _cluster_by_embeddings(shards, embeddings) -> Dict[str, List]:
         except Exception:
             embeddings = None
         
-        # Determine optimal number of clusters (2-4 for most cases)
+        # Determine optimal number of clusters (reduced for broader crystals)
         n_shards = len(shards)
-        if n_shards <= 6:
-            n_clusters = 2
-        elif n_shards <= 12:
-            n_clusters = 3
+        if n_shards <= 8:
+            n_clusters = 1  # Single broad cluster for small groups
+        elif n_shards <= 15:
+            n_clusters = 2  # Max 2 clusters for medium groups
         else:
-            n_clusters = 4
+            n_clusters = 3  # Max 3 clusters for large groups
         
         # KMeans clustering - use context manager pattern for memory efficiency
         kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)

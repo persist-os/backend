@@ -246,3 +246,11 @@ app.include_router(project_widgets_router, tags=["Project Widgets"])
 # System Health routes
 from app.routes.system_health import router as system_health_router
 app.include_router(system_health_router, prefix="/api/v1", tags=["System Health"])
+
+# Crystal Formation routes
+from app.routes.crystal_formation import router as crystal_formation_router
+app.include_router(crystal_formation_router, tags=["Crystal Formation"])
+
+# Background Tasks routes
+from app.routes.background_tasks import router as background_tasks_router
+app.include_router(background_tasks_router, tags=["Background Tasks"])

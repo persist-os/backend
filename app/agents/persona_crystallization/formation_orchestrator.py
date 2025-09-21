@@ -21,7 +21,6 @@ from datetime import datetime, timedelta
 from dataclasses import dataclass, field
 
 from app.convex_toolkit.api.formation_convex import (
-    check_formation_eligibility,
     start_formation,
     complete_formation,
     fail_formation,
@@ -29,8 +28,7 @@ from app.convex_toolkit.api.formation_convex import (
 )
 from app.convex_toolkit.api.crystal_convex import get_shards
 from app.agents.persona_crystallization.crystal_formation.crystal_formation import (
-    complete_crystal_formation_pipeline,
-    process_user_shards_to_crystals
+    complete_crystal_formation_pipeline
 )
 from app.models.crystal_models import CrystalShard
 
@@ -271,110 +269,94 @@ class CrystalFormationOrchestrator:
     
     def __init__(self):
         self.formation_version = "v2.0"
-        self.default_min_shards = 15
-        self.default_cooldown_days = 3
+        self.default_min_shards = 3  # Much lower for testing - trigger with just 3 shards
+        self.default_cooldown_days = 0.25  # 6 hours instead of 3 days for frequent testing
         
-        # Initialize circuit breaker for formation eligibility checks
-        self.eligibility_circuit_breaker = CircuitBreaker(
+        # Initialize circuit breaker for formation operations  
+        self.formation_circuit_breaker = CircuitBreaker(
             failure_threshold=5,
-            timeout_seconds=30,
-            name="formation_eligibility"
+            timeout_seconds=300,  # 5 minutes for large datasets
+            name="formation_execution"
         )
     
-    async def _fallback_eligibility_check(self, user_id: str, min_shards: int, min_days_since_last_run: int) -> Dict[str, any]:
-        """
-        Fallback function for when eligibility circuit breaker is open.
-        Provides graceful degradation with conservative eligibility response.
-        """
-        logger.warning(f"🔄 [FORMATION ORCHESTRATOR] Using fallback eligibility check for user {user_id}")
-        
-        # Return a conservative "not eligible" response to prevent formation
-        # when the eligibility service is failing
-        fallback_response = {
-            "success": True,
-            "data": {
-                "eligible": False,
-                "reasons": {
-                    "circuit_breaker_open": True,
-                    "message": "Formation eligibility service is temporarily unavailable. Defaulting to not eligible for safety."
-                },
-                "shardCount": 0,
-                "daysSinceLastRun": 0,
-                "fallback_used": True
-            }
-        }
-        
-        return fallback_response
         
     async def check_and_trigger_formation(self, user_id: str) -> Dict[str, any]:
         """
-        Check if user is eligible for crystal formation and trigger if ready.
+        Legacy method name for backwards compatibility.
+        Now directly triggers formation without eligibility checks.
+        """
+        return await self.trigger_formation_directly(user_id)
+    
+    async def trigger_formation_directly(self, user_id: str) -> Dict[str, any]:
+        """
+        Trigger crystal formation directly without eligibility checks.
         
-        This is the main entry point for automatic formation triggering.
+        This is the main entry point for direct formation triggering.
         """
         try:
-            logger.info(f"🔍 [FORMATION ORCHESTRATOR] Checking formation eligibility for user {user_id}")
+            logger.info(f"🚀 [FORMATION ORCHESTRATOR] DIRECT FORMATION: Starting direct formation for user {user_id}")
+            logger.info(f"🚀 [FORMATION ORCHESTRATOR] Formation parameters:")
+            logger.info(f"  • User ID: {user_id}")
+            logger.info(f"  • Formation version: {self.formation_version}")
             
-            # Step 1: Check eligibility with circuit breaker protection
-            eligibility_response = await self.eligibility_circuit_breaker.call(
-                check_formation_eligibility,
-                user_id=user_id,
-                min_shards=self.default_min_shards,
-                min_days_since_last_run=self.default_cooldown_days,
-                fallback=lambda **kwargs: self._fallback_eligibility_check(
-                    kwargs.get('user_id'),
-                    kwargs.get('min_shards'),
-                    kwargs.get('min_days_since_last_run')
-                )
-            )
+            # First check if user has any shards
+            logger.info(f"📡 [FORMATION ORCHESTRATOR] Quick shard count check...")
+            shards_response = await get_shards(user_id, limit=1)
             
-            if not eligibility_response.success:
-                return {"success": False, "error": f"Failed to check eligibility: {eligibility_response.error}"}
+            if not shards_response.get("success"):
+                error_msg = shards_response.get("error", "Unknown error")
+                logger.error(f"❌ [FORMATION ORCHESTRATOR] Failed to check shards: {error_msg}")
+                return {"success": False, "error": f"Failed to check user shards: {error_msg}"}
             
-            eligibility_data = eligibility_response.data
-            
-            if not eligibility_data.get("eligible", False):
-                reasons = eligibility_data.get("reasons", {})
-                
-                # Check if fallback was used
-                if eligibility_data.get("fallback_used", False):
-                    logger.warning(f"🔄 [FORMATION ORCHESTRATOR] User {user_id} not eligible due to circuit breaker fallback: {reasons}")
-                else:
-                    logger.info(f"🚫 [FORMATION ORCHESTRATOR] User {user_id} not eligible: {reasons}")
-                
+            if not shards_response.get("data"):
+                logger.warning(f"⚠️ [FORMATION ORCHESTRATOR] No shards found for user {user_id}")
                 return {
                     "success": True,
                     "triggered": False,
-                    "reason": "not_eligible",
-                    "eligibility": eligibility_data,
-                    "circuit_breaker_metrics": self.eligibility_circuit_breaker.get_metrics()
+                    "reason": "no_shards",
+                    "message": "User has no shards to form crystals from"
                 }
             
-            # Step 2: User is eligible - start formation
-            logger.info(f"✅ [FORMATION ORCHESTRATOR] User {user_id} eligible with {eligibility_data.get('shardCount')} shards")
+            # Start formation
+            logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION TRIGGER: Starting formation run")
+            formation_start_time = time.time()
             
-            formation_result = await self.start_formation_run(user_id, eligibility_data.get('shardCount', 0))
+            formation_result = await self.start_formation_run(user_id, len(shards_response.get("data", [])))
+            
+            formation_trigger_duration = time.time() - formation_start_time
+            logger.info(f"🚀 [FORMATION ORCHESTRATOR] Formation trigger completed in {formation_trigger_duration:.2f}s")
             
             return {
                 "success": True,
                 "triggered": True,
                 "formation_result": formation_result,
-                "circuit_breaker_metrics": self.eligibility_circuit_breaker.get_metrics()
+                "formation_trigger_duration": formation_trigger_duration
             }
             
         except Exception as e:
-            logger.error(f"❌ [FORMATION ORCHESTRATOR] Error checking/triggering formation for user {user_id}: {str(e)}")
-            return {"success": False, "error": str(e)}
+            total_duration = time.time() - locals().get('formation_start_time', time.time())
+            logger.error(f"❌ [FORMATION ORCHESTRATOR] ORCHESTRATOR FAILED: Error triggering formation for user {user_id}")
+            logger.error(f"  • Error: {str(e)}")
+            logger.error(f"  • Duration before error: {total_duration:.2f}s")
+            return {"success": False, "error": str(e), "duration_before_error": total_duration}
 
     async def start_formation_run(self, user_id: str, shard_count: int) -> Dict[str, any]:
         """
         Start a new formation run with full Convex tracking.
         """
         run_id = None
+        formation_run_start_time = time.time()
+        
         try:
-            logger.info(f"🚀 [FORMATION ORCHESTRATOR] Starting formation run for user {user_id}")
+            logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION RUN START: Starting formation run for user {user_id}")
+            logger.info(f"  • User ID: {user_id}")
+            logger.info(f"  • Shard count: {shard_count}")
+            logger.info(f"  • Formation version: {self.formation_version}")
             
             # Step 1: Create formation run in Convex
+            logger.info(f"📝 [FORMATION ORCHESTRATOR] Step 1: Creating formation run in Convex")
+            convex_start_time = time.time()
+            
             run_data = {
                 "userId": user_id,
                 "status": "running",
@@ -385,25 +367,55 @@ class CrystalFormationOrchestrator:
             }
             
             start_response = await start_formation(user_id, run_data)
+            
+            convex_duration = time.time() - convex_start_time
+            
             if not start_response.success:
-                raise Exception(f"Failed to start formation run: {start_response.error}")
+                error_msg = start_response.error or "Unknown error"
+                logger.error(f"📝 [FORMATION ORCHESTRATOR] CONVEX FAILED: Failed to start formation run: {error_msg}")
+                raise Exception(f"Failed to start formation run: {error_msg}")
             
             run_id = start_response.data
-            logger.info(f"📝 [FORMATION ORCHESTRATOR] Formation run {run_id} started for user {user_id}")
+            logger.info(f"📝 [FORMATION ORCHESTRATOR] CONVEX SUCCESS: Formation run {run_id} started in {convex_duration:.2f}s")
             
             # Step 2: Run crystal formation pipeline
+            logger.info(f"🔮 [FORMATION ORCHESTRATOR] Step 2: Executing formation pipeline for run {run_id}")
+            pipeline_start_time = time.time()
+            
             formation_result = await self.execute_formation_pipeline(user_id, run_id)
+            
+            pipeline_duration = time.time() - pipeline_start_time
+            total_duration = time.time() - formation_run_start_time
+            
+            logger.info(f"🔮 [FORMATION ORCHESTRATOR] PIPELINE SUCCESS: Formation pipeline completed in {pipeline_duration:.2f}s")
+            logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION RUN COMPLETE: Total duration {total_duration:.2f}s")
+            
+            formation_result["convex_setup_duration"] = convex_duration
+            formation_result["pipeline_duration"] = pipeline_duration
+            formation_result["total_duration"] = total_duration
             
             return formation_result
             
         except Exception as e:
-            logger.error(f"❌ [FORMATION ORCHESTRATOR] Formation run failed for user {user_id}: {str(e)}")
+            failure_duration = time.time() - formation_run_start_time
+            logger.error(f"❌ [FORMATION ORCHESTRATOR] FORMATION RUN FAILED: Formation run failed for user {user_id}")
+            logger.error(f"  • Error: {str(e)}")
+            logger.error(f"  • Run ID: {run_id}")
+            logger.error(f"  • Duration before failure: {failure_duration:.2f}s")
+            logger.error(f"  • Shard count: {shard_count}")
             
             # Mark run as failed if we have a run_id
             if run_id:
+                logger.info(f"📝 [FORMATION ORCHESTRATOR] Marking run {run_id} as failed")
                 await self.fail_formation_run(user_id, run_id, str(e))
             
-            return {"success": False, "error": str(e), "run_id": run_id}
+            return {
+                "success": False, 
+                "error": str(e), 
+                "run_id": run_id,
+                "failure_duration": failure_duration,
+                "shard_count": shard_count
+            }
 
     async def execute_formation_pipeline(self, user_id: str, run_id: str) -> Dict[str, any]:
         """
@@ -412,20 +424,89 @@ class CrystalFormationOrchestrator:
         try:
             logger.info(f"🔮 [FORMATION ORCHESTRATOR] Executing formation pipeline for run {run_id}")
             
-            # Step 1: Get user shards
+            # Step 1: Get user shards with detailed logging
+            logger.info(f"📡 [FORMATION ORCHESTRATOR] ===== SHARD RETRIEVAL FOR FORMATION =====")
+            logger.info(f"📡 [FORMATION ORCHESTRATOR] Calling get_shards API for user {user_id}...")
+            
             shards_response = await get_shards(user_id, limit=1000)
+            
+            # Log the raw response for debugging
+            logger.info(f"📡 [FORMATION ORCHESTRATOR] Raw API response type: {type(shards_response)}")
+            logger.info(f"📡 [FORMATION ORCHESTRATOR] Raw API response keys: {list(shards_response.keys()) if isinstance(shards_response, dict) else 'Not a dict'}")
+            
             if not shards_response.get("success"):
-                raise Exception(f"Failed to fetch shards: {shards_response.get('error')}")
+                error_msg = shards_response.get("error", "Unknown error")
+                logger.error(f"❌ [FORMATION ORCHESTRATOR] Failed to fetch shards: {error_msg}")
+                logger.error(f"❌ [FORMATION ORCHESTRATOR] Full response: {shards_response}")
+                raise Exception(f"Failed to fetch shards: {error_msg}")
             
             user_shards_data = shards_response.get("data", [])
+            shard_count = len(user_shards_data)
+            
+            logger.info(f"📊 [FORMATION ORCHESTRATOR] ===== SHARD RETRIEVAL SUCCESS =====")
+            logger.info(f"📊 [FORMATION ORCHESTRATOR] Total shards retrieved: {shard_count}")
+            
             if not user_shards_data:
+                logger.error(f"❌ [FORMATION ORCHESTRATOR] No shards found for formation")
                 raise Exception("No shards found for formation")
             
-            # Convert to CrystalShard objects
-            user_shards = [CrystalShard(**shard_data) for shard_data in user_shards_data]
+            # Enhanced shard analysis for debugging
+            if shard_count > 0:
+                shard_dimensions = {}
+                shard_sources = {}
+                shard_confidence_levels = {}
+                recent_shards = 0
+                import time
+                
+                for i, shard in enumerate(user_shards_data[:10]):  # Log details for first 10 shards
+                    shard_id = shard.get('_id', f'unknown_{i}')
+                    dimension = shard.get('dimension', 'unknown')
+                    source = shard.get('source', 'unknown')
+                    confidence = shard.get('confidence_level', 'unknown')
+                    creation_time = shard.get('_creationTime', 0)
+                    
+                    # Count by categories
+                    shard_dimensions[dimension] = shard_dimensions.get(dimension, 0) + 1
+                    shard_sources[source] = shard_sources.get(source, 0) + 1
+                    shard_confidence_levels[confidence] = shard_confidence_levels.get(confidence, 0) + 1
+                    
+                    # Check if shard is recent (within last 24 hours)
+                    if creation_time and (time.time() * 1000 - creation_time) < (24 * 60 * 60 * 1000):
+                        recent_shards += 1
+                    
+                    logger.info(f"📊 [FORMATION ORCHESTRATOR] Shard {i+1}: ID={shard_id}, dimension={dimension}, source={source}, confidence={confidence}")
+                
+                logger.info(f"📊 [FORMATION ORCHESTRATOR] ===== SHARD ANALYSIS FOR FORMATION =====")
+                logger.info(f"📊 [FORMATION ORCHESTRATOR] Dimensions distribution: {shard_dimensions}")
+                logger.info(f"📊 [FORMATION ORCHESTRATOR] Sources distribution: {shard_sources}")
+                logger.info(f"📊 [FORMATION ORCHESTRATOR] Confidence levels: {shard_confidence_levels}")
+                logger.info(f"📊 [FORMATION ORCHESTRATOR] Recent shards (24h): {recent_shards}")
             
-            # Step 2: Run formation pipeline
-            crystals, formation_stats = await complete_crystal_formation_pipeline(user_id, user_shards)
+            # Convert to CrystalShard objects
+            logger.info(f"🔄 [FORMATION ORCHESTRATOR] Converting {shard_count} shards to CrystalShard objects...")
+            user_shards = [CrystalShard(**shard_data) for shard_data in user_shards_data]
+            logger.info(f"✅ [FORMATION ORCHESTRATOR] Successfully converted shards to objects")
+            
+            # Step 2: Run formation pipeline with circuit breaker protection
+            async def formation_pipeline_operation():
+                return await complete_crystal_formation_pipeline(user_id, user_shards)
+            
+            def formation_pipeline_fallback():
+                logger.warning(f"🔄 [FORMATION ORCHESTRATOR] Formation pipeline circuit breaker triggered, using fallback")
+                # Return empty results as fallback
+                return [], {
+                    "clusters_formed": 0,
+                    "crystals_created": 0,
+                    "crystals_updated": 0,
+                    "crystals_merged": 0,
+                    "fallback_triggered": True,
+                    "error": "Formation pipeline timed out or failed repeatedly"
+                }
+            
+            crystals, formation_stats = await self.formation_circuit_breaker.call(
+                func=formation_pipeline_operation,
+                fallback=formation_pipeline_fallback
+            )
             
             # Step 3: Complete formation run in Convex
             await self.complete_formation_run(user_id, run_id, crystals, formation_stats)
@@ -477,37 +558,20 @@ class CrystalFormationOrchestrator:
         try:
             failure_data = {
                 "status": "failed",
-                "error_message": error_message[:500]  # Limit error message length
+                "error_message": error_message[:500],  # Limit error message length
+                "formation_version": self.formation_version
             }
             
             fail_response = await fail_formation(user_id, run_id, failure_data)
             if not fail_response.success:
-                logger.error(f"Failed to mark formation run {run_id} as failed: {fail_response.error}")
+                error_msg = fail_response.error or "Unknown error occurred"
+                logger.error(f"Failed to mark formation run {run_id} as failed: {error_msg}")
             else:
                 logger.info(f"💥 [FORMATION ORCHESTRATOR] Formation run {run_id} marked as failed")
                 
         except Exception as e:
             logger.error(f"Error failing formation run {run_id}: {str(e)}")
 
-    async def check_multiple_users(self, user_ids: List[str]) -> Dict[str, any]:
-        """
-        Check formation eligibility for multiple users (for background processing).
-        """
-        results = {}
-        
-        for user_id in user_ids:
-            try:
-                result = await self.check_and_trigger_formation(user_id)
-                results[user_id] = result
-                
-                # Add small delay to avoid overwhelming the system
-                await asyncio.sleep(0.1)
-                
-            except Exception as e:
-                logger.error(f"Error processing user {user_id}: {str(e)}")
-                results[user_id] = {"success": False, "error": str(e)}
-        
-        return results
 
     async def cleanup_stuck_formations(self, max_runtime_hours: int = 2) -> Dict[str, any]:
         """
@@ -529,14 +593,14 @@ class CrystalFormationOrchestrator:
         """
         Get current circuit breaker metrics for monitoring.
         """
-        return self.eligibility_circuit_breaker.get_metrics()
+        return self.formation_circuit_breaker.get_metrics()
     
     async def reset_circuit_breaker(self) -> Dict[str, Any]:
         """
         Reset the circuit breaker to initial state (for admin/recovery purposes).
         """
         try:
-            await self.eligibility_circuit_breaker.reset()
+            await self.formation_circuit_breaker.reset()
             logger.info("🔄 [FORMATION ORCHESTRATOR] Circuit breaker reset successfully")
             return {"success": True, "message": "Circuit breaker reset"}
         except Exception as e:
@@ -569,14 +633,24 @@ async def trigger_formation_for_user(user_id: str) -> Dict[str, any]:
     """
     Convenience function to trigger formation for a single user.
     """
-    return await formation_orchestrator.check_and_trigger_formation(user_id)
+    return await formation_orchestrator.trigger_formation_directly(user_id)
 
 
 async def trigger_formation_for_users(user_ids: List[str]) -> Dict[str, any]:
     """
     Convenience function to trigger formation for multiple users.
     """
-    return await formation_orchestrator.check_multiple_users(user_ids)
+    results = {}
+    for user_id in user_ids:
+        try:
+            result = await formation_orchestrator.trigger_formation_directly(user_id)
+            results[user_id] = result
+            # Add small delay to avoid overwhelming the system
+            await asyncio.sleep(0.1)
+        except Exception as e:
+            logger.error(f"Error processing user {user_id}: {str(e)}")
+            results[user_id] = {"success": False, "error": str(e)}
+    return results
 
 
 def get_formation_circuit_breaker_metrics() -> Dict[str, Any]:

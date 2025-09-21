@@ -39,6 +39,11 @@ from .crystal_formation import (
     process_user_shards_to_crystals
 )
 
+from .eligibility import (
+    check_formation_eligibility,
+    EligibilityResponse
+)
+
 __all__ = [
     # Main orchestrators
     'complete_crystal_formation_pipeline',
@@ -65,5 +70,9 @@ __all__ = [
     
     # Crystal synthesis utilities
     'prepare_cluster_for_llm',
-    'save_crystal_with_embedding'
+    'save_crystal_with_embedding',
+    
+    # Eligibility checking
+    'check_formation_eligibility',
+    'EligibilityResponse'
 ]

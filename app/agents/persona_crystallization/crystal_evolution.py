@@ -304,7 +304,7 @@ class CrystalEvolutionTracker:
                     "crystal_id": crystal_id,
                     "evolution_type": evolution_entry["change_type"],
                     "timestamp": evolution_entry["timestamp"],
-                    "shard_count": evolution_entry["triggering_shard_count"],
+                    "triggering_shard_id": evolution_entry["triggering_shard_id"],
                     "metadata": evolution_entry.get("metadata", {})
                 }
             )

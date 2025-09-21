@@ -254,11 +254,11 @@ max_items = 20              # Safety item threshold
 max_wait_seconds = 300      # Time trigger (5 minutes)
 ```
 
-### **Formation Criteria**
+### **Formation Criteria** 
 
 ```python
-default_min_shards = 15     # Minimum shards for formation
-default_cooldown_days = 3   # Days between formation runs
+default_min_shards = 3      # Minimum shards for formation (testing-friendly)
+default_cooldown_days = 0.25 # Days between formation runs (6 hours for testing)
 similarity_threshold = 0.75 # Crystal matching threshold
 ```
 

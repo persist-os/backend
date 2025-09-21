@@ -18,8 +18,8 @@ def pre_filter_shards_for_clustering(shards):
     for shard in high_quality_shards:
         dimension_groups[shard.dimension].append(shard)
     
-    # Filter 3: Only keep groups with 3+ shards
-    return {k: v for k, v in dimension_groups.items() if len(v) >= 3}
+    # Filter 3: Only keep groups with 2+ shards (reduced for broader clustering)
+    return {k: v for k, v in dimension_groups.items() if len(v) >= 2}
 
 def extract_shard_features(shard):
     return {

@@ -5,6 +5,7 @@ import pandas as pd
 from collections import defaultdict
 import numpy as np
 import logging
+import time
 from .shard_collector import extract_shard_features, pre_filter_shards_for_clustering
 from .shard_embedding import semantic_split_cluster, refine_cluster_with_constraints
 
@@ -24,23 +25,68 @@ async def cluster_shards_for_crystal_formation(user_shards):
     Returns:
         Dict of shard clusters ready for crystal formation
     """
+    logger.info(f"🧩 [SHARD CLUSTERING] CLUSTERING START: Processing {len(user_shards)} shards for clustering")
+    
     if not user_shards:
+        logger.warning(f"🧩 [SHARD CLUSTERING] NO SHARDS: No shards provided for clustering")
         return {}
     
+    clustering_start_time = time.time()
+    
+    # Log shard statistics
+    dimension_counts = {}
+    for shard in user_shards:
+        dim = shard.dimension or "unknown"
+        dimension_counts[dim] = dimension_counts.get(dim, 0) + 1
+    
+    logger.info(f"🧩 [SHARD CLUSTERING] Shard distribution: {dimension_counts}")
+    
     # Step 1: Pre-filter for quality and grouping
+    logger.info(f"🧩 [SHARD CLUSTERING] Step 1: Pre-filtering shards for quality and grouping")
+    filter_start_time = time.time()
+    
     filtered_groups = pre_filter_shards_for_clustering(user_shards)
+    
+    filter_duration = time.time() - filter_start_time
+    logger.info(f"🧩 [SHARD CLUSTERING] Pre-filtering completed in {filter_duration:.2f}s")
+    logger.info(f"🧩 [SHARD CLUSTERING] Filtered groups: {[(dim, len(shards)) for dim, shards in filtered_groups.items()]}")
     
     all_clusters = {}
     
     # Step 2: Process each dimension group through the full pipeline
-    for dimension, dimension_shards in filtered_groups.items():
-        if len(dimension_shards) >= 3:  # Minimum for meaningful clustering
+    logger.info(f"🧩 [SHARD CLUSTERING] Step 2: Processing {len(filtered_groups)} dimension groups")
+    
+    for i, (dimension, dimension_shards) in enumerate(filtered_groups.items(), 1):
+        logger.info(f"🧩 [SHARD CLUSTERING] DIMENSION PROCESSING ({i}/{len(filtered_groups)}): '{dimension}' with {len(dimension_shards)} shards")
+        
+        if len(dimension_shards) >= 5:  # Increased minimum for broader clusters
+            logger.info(f"🧩 [SHARD CLUSTERING] Running hybrid clustering pipeline for dimension '{dimension}'")
+            pipeline_start_time = time.time()
+            
             dimension_clusters = await hybrid_clustering_pipeline(dimension_shards)
+            
+            pipeline_duration = time.time() - pipeline_start_time
+            logger.info(f"🧩 [SHARD CLUSTERING] Hybrid pipeline completed for '{dimension}' in {pipeline_duration:.2f}s")
+            logger.info(f"🧩 [SHARD CLUSTERING] Generated {len(dimension_clusters)} clusters for dimension '{dimension}'")
             
             # Prefix cluster names with dimension for uniqueness
             for cluster_name, cluster_shards in dimension_clusters.items():
                 unique_name = f"{dimension}_{cluster_name}"
                 all_clusters[unique_name] = cluster_shards
+                logger.info(f"  • Cluster '{unique_name}': {len(cluster_shards)} shards")
+        else:
+            # For small groups, create one broad cluster per dimension
+            cluster_name = f"{dimension}_broad_pattern"
+            all_clusters[cluster_name] = dimension_shards
+            logger.info(f"🧩 [SHARD CLUSTERING] Small dimension '{dimension}': Created broad cluster with {len(dimension_shards)} shards")
+    
+    clustering_duration = time.time() - clustering_start_time
+    logger.info(f"🧩 [SHARD CLUSTERING] CLUSTERING COMPLETE:")
+    logger.info(f"  • Input shards: {len(user_shards)}")
+    logger.info(f"  • Dimension groups: {len(filtered_groups)}")
+    logger.info(f"  • Final clusters: {len(all_clusters)}")
+    logger.info(f"  • Total clustering time: {clustering_duration:.2f}s")
+    logger.info(f"  • Average time per dimension: {clustering_duration/max(1, len(filtered_groups)):.2f}s")
     
     return all_clusters
 
@@ -72,8 +118,8 @@ def cluster_shards_with_ml(shards):
         pca = PCA(n_components=15)
         all_features = pca.fit_transform(all_features)
     
-    # Step 6: Cluster
-    clusterer = HDBSCAN(min_cluster_size=3, min_samples=2)
+    # Step 6: Cluster with broader settings for fewer clusters
+    clusterer = HDBSCAN(min_cluster_size=5, min_samples=3, cluster_selection_epsilon=0.2)
     cluster_labels = clusterer.fit_predict(all_features)
     
     # Step 7: Group shards by cluster
