@@ -293,6 +293,8 @@ class CrystalFormationOrchestrator:
         
         This is the main entry point for direct formation triggering.
         """
+        formation_start_time = time.time()  # Initialize at method start to avoid scope issues
+        
         try:
             logger.info(f"🚀 [FORMATION ORCHESTRATOR] DIRECT FORMATION: Starting direct formation for user {user_id}")
             logger.info(f"🚀 [FORMATION ORCHESTRATOR] Formation parameters:")
@@ -319,7 +321,6 @@ class CrystalFormationOrchestrator:
             
             # Start formation
             logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION TRIGGER: Starting formation run")
-            formation_start_time = time.time()
             
             formation_result = await self.start_formation_run(user_id, len(shards_response.get("data", [])))
             
@@ -334,7 +335,7 @@ class CrystalFormationOrchestrator:
             }
             
         except Exception as e:
-            total_duration = time.time() - locals().get('formation_start_time', time.time())
+            total_duration = time.time() - formation_start_time
             logger.error(f"❌ [FORMATION ORCHESTRATOR] ORCHESTRATOR FAILED: Error triggering formation for user {user_id}")
             logger.error(f"  • Error: {str(e)}")
             logger.error(f"  • Duration before error: {total_duration:.2f}s")
@@ -343,6 +344,7 @@ class CrystalFormationOrchestrator:
     async def start_formation_run(self, user_id: str, shard_count: int) -> Dict[str, any]:
         """
         Start a new formation run with full Convex tracking.
+        GUARANTEES that formations are properly tracked even on failures.
         """
         run_id = None
         formation_run_start_time = time.time()
@@ -404,10 +406,27 @@ class CrystalFormationOrchestrator:
             logger.error(f"  • Duration before failure: {failure_duration:.2f}s")
             logger.error(f"  • Shard count: {shard_count}")
             
-            # Mark run as failed if we have a run_id
-            if run_id:
-                logger.info(f"📝 [FORMATION ORCHESTRATOR] Marking run {run_id} as failed")
-                await self.fail_formation_run(user_id, run_id, str(e))
+            # CRITICAL: Always mark run as failed if we have a run_id
+            # NOTE: execute_formation_pipeline handles its own status updates in finally block,
+            # so we only need to handle failures that happen before pipeline execution
+            if run_id and "execute_formation_pipeline" not in str(e):
+                logger.info(f"📝 [FORMATION ORCHESTRATOR] Marking run {run_id} as failed due to early failure")
+                try:
+                    await self.fail_formation_run(user_id, run_id, str(e))
+                except Exception as fail_error:
+                    logger.error(f"💥 [FORMATION ORCHESTRATOR] Failed to mark formation as failed: {str(fail_error)}")
+                    # Emergency cleanup
+                    try:
+                        from app.convex_toolkit.api.formation_convex import mutate_formation_data
+                        await mutate_formation_data(
+                            operation="force_reset",
+                            user_id=user_id,
+                            reason=f"Emergency cleanup after fail_formation error: {str(fail_error)}",
+                            maxToDelete=1
+                        )
+                        logger.warning(f"🚨 [FORMATION ORCHESTRATOR] Emergency cleanup completed for user {user_id}")
+                    except Exception as emergency_error:
+                        logger.error(f"💀 [FORMATION ORCHESTRATOR] Emergency cleanup failed: {str(emergency_error)}")
             
             return {
                 "success": False, 
@@ -420,7 +439,13 @@ class CrystalFormationOrchestrator:
     async def execute_formation_pipeline(self, user_id: str, run_id: str) -> Dict[str, any]:
         """
         Execute the crystal formation pipeline and update Convex with results.
+        GUARANTEES that formation status is always updated, even on unexpected failures.
         """
+        pipeline_start_time = time.time()
+        crystals = []
+        formation_stats = {}
+        pipeline_error = None
+        
         try:
             logger.info(f"🔮 [FORMATION ORCHESTRATOR] Executing formation pipeline for run {run_id}")
             
@@ -456,7 +481,6 @@ class CrystalFormationOrchestrator:
                 shard_sources = {}
                 shard_confidence_levels = {}
                 recent_shards = 0
-                import time
                 
                 for i, shard in enumerate(user_shards_data[:10]):  # Log details for first 10 shards
                     shard_id = shard.get('_id', f'unknown_{i}')
@@ -500,7 +524,8 @@ class CrystalFormationOrchestrator:
                     "crystals_updated": 0,
                     "crystals_merged": 0,
                     "fallback_triggered": True,
-                    "error": "Formation pipeline timed out or failed repeatedly"
+                    "error": "Formation pipeline timed out or failed repeatedly",
+                    "duration_seconds": time.time() - pipeline_start_time
                 }
             
             crystals, formation_stats = await self.formation_circuit_breaker.call(
@@ -508,10 +533,12 @@ class CrystalFormationOrchestrator:
                 fallback=formation_pipeline_fallback
             )
             
-            # Step 3: Complete formation run in Convex
-            await self.complete_formation_run(user_id, run_id, crystals, formation_stats)
+            # Ensure formation_stats has duration
+            if "duration_seconds" not in formation_stats:
+                formation_stats["duration_seconds"] = time.time() - pipeline_start_time
             
-            logger.info(f"✅ [FORMATION ORCHESTRATOR] Formation run {run_id} completed successfully")
+            # Step 3: Complete formation run in Convex (this happens in finally block)
+            logger.info(f"✅ [FORMATION ORCHESTRATOR] Formation pipeline execution completed successfully for run {run_id}")
             
             return {
                 "success": True,
@@ -521,9 +548,60 @@ class CrystalFormationOrchestrator:
             }
             
         except Exception as e:
+            pipeline_error = e
             logger.error(f"❌ [FORMATION ORCHESTRATOR] Pipeline execution failed for run {run_id}: {str(e)}")
-            await self.fail_formation_run(user_id, run_id, str(e))
+            
+            # Ensure we have formation stats even on failure
+            if not formation_stats:
+                formation_stats = {
+                    "clusters_formed": 0,
+                    "crystals_created": 0,
+                    "crystals_updated": 0,
+                    "crystals_merged": 0,
+                    "crystals_failed": 0,
+                    "error": str(e),
+                    "duration_seconds": time.time() - pipeline_start_time
+                }
+            else:
+                formation_stats["error"] = str(e)
+                formation_stats["duration_seconds"] = time.time() - pipeline_start_time
+            
+            # Will be marked as failed in finally block
             raise
+            
+        finally:
+            # CRITICAL: ALWAYS update formation status, regardless of success or failure
+            try:
+                total_duration = time.time() - pipeline_start_time
+                formation_stats["duration_seconds"] = total_duration
+                
+                if pipeline_error:
+                    # Mark as failed
+                    logger.info(f"🔄 [FORMATION ORCHESTRATOR] FINALLY: Marking run {run_id} as FAILED due to: {str(pipeline_error)}")
+                    await self.fail_formation_run(user_id, run_id, str(pipeline_error))
+                else:
+                    # Mark as completed
+                    logger.info(f"🔄 [FORMATION ORCHESTRATOR] FINALLY: Marking run {run_id} as COMPLETED")
+                    await self.complete_formation_run(user_id, run_id, crystals, formation_stats)
+                    
+            except Exception as status_update_error:
+                # Last resort: log error but don't fail the entire operation
+                logger.error(f"💥 [FORMATION ORCHESTRATOR] CRITICAL: Failed to update formation status for run {run_id}: {str(status_update_error)}")
+                logger.error(f"💥 [FORMATION ORCHESTRATOR] This formation may remain in 'running' state and require manual cleanup")
+                
+                # Try one more time with force_reset as emergency cleanup
+                try:
+                    from app.convex_toolkit.api.formation_convex import mutate_formation_data
+                    await mutate_formation_data(
+                        operation="force_reset",
+                        user_id=user_id,
+                        reason=f"Emergency cleanup after status update failure: {str(status_update_error)}",
+                        maxToDelete=1
+                    )
+                    logger.warning(f"🚨 [FORMATION ORCHESTRATOR] Emergency force_reset completed for user {user_id}")
+                except Exception as emergency_error:
+                    logger.error(f"💀 [FORMATION ORCHESTRATOR] EMERGENCY CLEANUP FAILED: {str(emergency_error)}")
+                    logger.error(f"💀 [FORMATION ORCHESTRATOR] Formation {run_id} may require manual intervention")
 
     async def complete_formation_run(self, user_id: str, run_id: str, crystals: List, formation_stats: Dict):
         """
@@ -539,7 +617,8 @@ class CrystalFormationOrchestrator:
                 "evolution_events": formation_stats.get("evolution_events", 0),
                 "crystals_failed": formation_stats.get("crystals_failed", 0),
                 "raw_crystals_generated": formation_stats.get("raw_crystals_generated", 0),
-                "duration_seconds": formation_stats.get("duration_seconds", 0)
+                "duration_ms": formation_stats.get("duration_seconds", 0) * 1000,  # Convert seconds to milliseconds
+                "completed_at": time.time() * 1000  # Timestamp in milliseconds
             }
             
             complete_response = await complete_formation(user_id, run_id, completion_data)
@@ -554,23 +633,58 @@ class CrystalFormationOrchestrator:
     async def fail_formation_run(self, user_id: str, run_id: str, error_message: str):
         """
         Mark formation run as failed in Convex.
+        ROBUST: Includes fallback mechanisms to ensure formation is marked as failed.
         """
         try:
             failure_data = {
                 "status": "failed",
                 "error_message": error_message[:500],  # Limit error message length
-                "formation_version": self.formation_version
+                "formation_version": self.formation_version,
+                "completed_at": int(datetime.now().timestamp() * 1000),
+                "duration_ms": int(datetime.now().timestamp() * 1000)  # Will be recalculated in Convex
             }
             
             fail_response = await fail_formation(user_id, run_id, failure_data)
             if not fail_response.success:
                 error_msg = fail_response.error or "Unknown error occurred"
                 logger.error(f"Failed to mark formation run {run_id} as failed: {error_msg}")
+                
+                # Fallback: Try to mark as failed using force_reset
+                logger.warning(f"🔄 [FORMATION ORCHESTRATOR] Attempting fallback force_reset for failed formation {run_id}")
+                try:
+                    from app.convex_toolkit.api.formation_convex import mutate_formation_data
+                    reset_response = await mutate_formation_data(
+                        operation="force_reset",
+                        user_id=user_id,
+                        reason=f"Fallback after fail_formation failed: {error_msg}. Original error: {error_message[:200]}",
+                        maxToDelete=1
+                    )
+                    if reset_response.get("success"):
+                        logger.warning(f"🔄 [FORMATION ORCHESTRATOR] Fallback force_reset successful for user {user_id}")
+                    else:
+                        logger.error(f"💥 [FORMATION ORCHESTRATOR] Fallback force_reset also failed: {reset_response.get('error')}")
+                except Exception as fallback_error:
+                    logger.error(f"💥 [FORMATION ORCHESTRATOR] Fallback force_reset failed with exception: {str(fallback_error)}")
             else:
                 logger.info(f"💥 [FORMATION ORCHESTRATOR] Formation run {run_id} marked as failed")
                 
         except Exception as e:
             logger.error(f"Error failing formation run {run_id}: {str(e)}")
+            
+            # Last resort: Try direct force_reset
+            logger.warning(f"🚨 [FORMATION ORCHESTRATOR] Last resort: Emergency force_reset for formation {run_id}")
+            try:
+                from app.convex_toolkit.api.formation_convex import mutate_formation_data
+                await mutate_formation_data(
+                    operation="force_reset",
+                    user_id=user_id,
+                    reason=f"Emergency force_reset after fail_formation exception: {str(e)}. Original error: {error_message[:200]}",
+                    maxToDelete=1
+                )
+                logger.warning(f"🚨 [FORMATION ORCHESTRATOR] Emergency force_reset completed for user {user_id}")
+            except Exception as emergency_error:
+                logger.error(f"💀 [FORMATION ORCHESTRATOR] Emergency force_reset failed: {str(emergency_error)}")
+                logger.error(f"💀 [FORMATION ORCHESTRATOR] Formation {run_id} may remain in 'running' state and require manual intervention")
 
 
     async def cleanup_stuck_formations(self, max_runtime_hours: int = 2) -> Dict[str, any]:

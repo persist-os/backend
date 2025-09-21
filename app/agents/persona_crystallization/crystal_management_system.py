@@ -51,6 +51,20 @@ class CrystalManagementSystem:
         4. Enforce caps and maintain quality
         """
         try:
+            # Step 0: Deduplicate input crystals to prevent saving the same crystal twice
+            unique_crystals = []
+            seen_crystal_ids = set()
+            for crystal in new_crystals:
+                if crystal.crystal_id not in seen_crystal_ids:
+                    unique_crystals.append(crystal)
+                    seen_crystal_ids.add(crystal.crystal_id)
+                else:
+                    logger.warning(f"🔄 [CRYSTAL MGMT] Duplicate crystal detected and filtered: {crystal.crystal_id}")
+            
+            if len(unique_crystals) < len(new_crystals):
+                logger.warning(f"🔄 [CRYSTAL MGMT] Filtered {len(new_crystals) - len(unique_crystals)} duplicate crystals from input")
+                new_crystals = unique_crystals
+            
             logger.info(f"🔮 [CRYSTAL MGMT] MANAGEMENT STARTING: Processing {len(new_crystals)} crystals for user {user_id} (formation: {formation_run_id})")
             logger.info(f"🔮 [CRYSTAL MGMT] Management trigger details:")
             logger.info(f"  • User ID: {user_id}")
@@ -1029,8 +1043,15 @@ class CrystalManagementSystem:
             raise
 
     async def _save_crystal_to_database(self, user_id: str, crystal: Crystal):
-        """Save new crystal to Convex database."""
+        """Save new crystal to Convex database with duplicate check."""
         try:
+            # First check if a crystal with this crystal_id already exists
+            existing_crystals = await self._get_existing_crystals(user_id)
+            for existing in existing_crystals:
+                if existing.crystal_id == crystal.crystal_id:
+                    logger.warning(f"🔄 [CRYSTAL MGMT] Crystal with ID {crystal.crystal_id} already exists, skipping save")
+                    return  # Don't save duplicate
+            
             crystal_data = crystal.to_convex_payload()
             crystal_data["userId"] = user_id
             
