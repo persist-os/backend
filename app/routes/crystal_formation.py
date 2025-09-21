@@ -98,7 +98,7 @@ async def trigger_manual_formation(
             
             if reason == "not_eligible":
                 shard_count = eligibility.get("shardCount", 0)
-                min_shards = eligibility.get("minimumShards", 20)
+                min_shards = eligibility.get("minimumShards", 25)
                 days_since_last = eligibility.get("daysSinceLastRun", 0)
                 min_days = eligibility.get("minimumDaysSinceLastRun", 7)
                 
@@ -175,7 +175,7 @@ async def get_formation_status(
             "user_id": user_id,
             "eligible": is_eligible,
             "shard_count": eligibility_data.get("shardCount", 0),
-            "minimum_shards": eligibility_data.get("minimumShards", 20),
+            "minimum_shards": eligibility_data.get("minimumShards", 25),
             "days_since_last_run": eligibility_data.get("daysSinceLastRun", 0),
             "minimum_days_since_last_run": eligibility_data.get("minimumDaysSinceLastRun", 7),
             "last_formation_date": eligibility_data.get("lastFormationDate"),

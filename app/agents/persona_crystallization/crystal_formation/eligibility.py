@@ -24,7 +24,7 @@ class EligibilityResponse:
 
 async def check_formation_eligibility(
     user_id: str,
-    min_shards: int = 3,  # Very low for testing
+    min_shards: int = 10,  # Increased requirement for crystal formation
     min_days_since_last_run: float = 0.25  # Added parameter for consistency with orchestrator
 ) -> EligibilityResponse:
     """
@@ -32,7 +32,7 @@ async def check_formation_eligibility(
     
     Args:
         user_id: User ID to check
-        min_shards: Minimum shards required (default: 3 for testing)
+        min_shards: Minimum shards required (default: 10)
         min_days_since_last_run: Minimum days since last formation run (default: 0.25 = 6 hours)
         
     Returns:

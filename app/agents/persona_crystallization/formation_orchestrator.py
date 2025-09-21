@@ -269,7 +269,7 @@ class CrystalFormationOrchestrator:
     
     def __init__(self):
         self.formation_version = "v2.0"
-        self.default_min_shards = 3  # Much lower for testing - trigger with just 3 shards
+        self.default_min_shards = 10 
         self.default_cooldown_days = 0.25  # 6 hours instead of 3 days for frequent testing
         
         # Initialize circuit breaker for formation operations  

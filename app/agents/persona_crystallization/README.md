@@ -257,7 +257,7 @@ max_wait_seconds = 300      # Time trigger (5 minutes)
 ### **Formation Criteria** 
 
 ```python
-default_min_shards = 3      # Minimum shards for formation (testing-friendly)
+default_min_shards = 10     # Minimum shards for formation (increased requirement)
 default_cooldown_days = 0.25 # Days between formation runs (6 hours for testing)
 similarity_threshold = 0.75 # Crystal matching threshold
 ```
@@ -294,7 +294,7 @@ status = get_dam_status(user_id)
 log_dam_status(user_id, "HEALTH_CHECK")
 
 # Formation status
-eligibility = await check_formation_eligibility(user_id, min_shards=15)
+eligibility = await check_formation_eligibility(user_id, min_shards=20)
 ```
 
 ### **Debugging**

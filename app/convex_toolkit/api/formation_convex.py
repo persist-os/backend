@@ -89,7 +89,7 @@ async def get_formation_stats(user_id: str, time_range_hours: int = 24) -> Conve
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to get formation stats: {str(e)}")
 
-async def check_formation_eligibility(user_id: str, min_shards: int = 15, min_days_since_last_run: int = 3) -> ConvexResponse:
+async def check_formation_eligibility(user_id: str, min_shards: int = 20, min_days_since_last_run: int = 3) -> ConvexResponse:
     """
     Check if a user is eligible to start a new formation.
     """

@@ -14,6 +14,7 @@ from typing import List, Dict, Optional
 from datetime import datetime, timedelta
 
 from app.convex_toolkit.api.crystal_convex import query_crystal_data
+from app.convex_toolkit.api.formation_convex import query_formation_data
 from .formation_orchestrator import formation_orchestrator
 
 logger = logging.getLogger(__name__)
@@ -90,28 +91,42 @@ class BackgroundFormationService:
         a recent formation run.
         """
         try:
-            # We need to query users with enough shards
-            # This is a simplified approach - in practice, you might want to:
-            # 1. Query users with recent shard activity
-            # 2. Check formation run history
-            # 3. Apply business logic for priority users
-            
-            # For now, return a placeholder list
-            # In production, this would query the Convex database for users with 15+ shards
-            
             logger.info("🔍 [BACKGROUND FORMATION] Querying candidate users from database")
             
-            # Placeholder implementation - replace with actual query
-            candidate_users = []
+            # Query Convex for formation candidates using the new query
+            response = await query_formation_data(
+                user_id="",  # Empty user_id for system query
+                operation="get_formation_candidates",
+                minShards=20,  # Minimum shards for formation
+                minDaysSinceLastRun=3,  # Days since last formation run
+                limit=self.max_users_per_batch
+            )
             
-            # TODO: Implement actual query to Convex for users with enough shards
-            # This might look like:
-            # response = await query_crystal_data("", "get_formation_candidates", min_shards=15)
+            if not response.get("success"):
+                logger.error(f"❌ [BACKGROUND FORMATION] Failed to get candidates: {response.get('error', 'Unknown error')}")
+                return []
             
-            return candidate_users
+            candidates = response.get("data", [])
+            
+            # Extract user IDs from eligible candidates only
+            eligible_user_ids = [
+                candidate["userId"] 
+                for candidate in candidates 
+                if candidate.get("eligible", False)
+            ]
+            
+            logger.info(f"📊 [BACKGROUND FORMATION] Found {len(eligible_user_ids)} eligible candidates out of {len(candidates)} total")
+            
+            # Log some stats for debugging
+            if candidates:
+                eligible_count = len(eligible_user_ids)
+                avg_shards = sum(c.get("shardCount", 0) for c in candidates) / len(candidates)
+                logger.info(f"📈 [BACKGROUND FORMATION] Candidates stats: {eligible_count} eligible, avg {avg_shards:.1f} shards")
+            
+            return eligible_user_ids
             
         except Exception as e:
-            logger.error(f"Error getting candidate users: {str(e)}")
+            logger.error(f"❌ [BACKGROUND FORMATION] Error getting candidate users: {str(e)}")
             return []
 
     async def process_users_in_batches(self, user_ids: List[str]) -> Dict[str, any]:
@@ -160,16 +175,48 @@ class BackgroundFormationService:
         try:
             logger.info(f"🎯 [BACKGROUND FORMATION] Checking formations for users active in last {hours_lookback} hours")
             
-            # Get users with recent activity (placeholder)
-            # In practice, this would query for users with recent shards, notes, or other activity
-            active_users = []  # TODO: Implement query for recently active users
+            # Query Convex for active formation candidates
+            response = await query_formation_data(
+                user_id="",  # Empty user_id for system query
+                operation="get_active_formation_candidates",
+                minShards=15,  # Slightly lower threshold for active users
+                minDaysSinceLastRun=2,  # Shorter cooldown for active users
+                hoursLookback=hours_lookback,
+                limit=min(self.max_users_per_batch, 25)  # Smaller batch for active users
+            )
             
-            if not active_users:
+            if not response.get("success"):
+                logger.error(f"❌ [BACKGROUND FORMATION] Failed to get active candidates: {response.get('error', 'Unknown error')}")
+                return {"success": False, "error": response.get("error", "Unknown error")}
+            
+            active_candidates = response.get("data", [])
+            
+            # Extract user IDs from eligible active candidates
+            active_user_ids = [
+                candidate["userId"] 
+                for candidate in active_candidates 
+                if candidate.get("eligible", False)
+            ]
+            
+            logger.info(f"📊 [BACKGROUND FORMATION] Found {len(active_user_ids)} eligible active users out of {len(active_candidates)} total")
+            
+            if not active_user_ids:
                 return {"success": True, "users_processed": 0, "formations_triggered": 0}
             
-            results = await formation_orchestrator.check_multiple_users(active_users)
+            # Log activity stats for debugging
+            if active_candidates:
+                activity_types = {}
+                for candidate in active_candidates:
+                    for activity_type in candidate.get("activityTypes", []):
+                        activity_types[activity_type] = activity_types.get(activity_type, 0) + 1
+                logger.info(f"📈 [BACKGROUND FORMATION] Activity breakdown: {activity_types}")
+            
+            # Process the active users through the formation orchestrator
+            results = await formation_orchestrator.check_multiple_users(active_user_ids)
             
             formations_triggered = sum(1 for r in results.values() if r.get("triggered", False))
+            
+            logger.info(f"✅ [BACKGROUND FORMATION] Active user check completed: {formations_triggered}/{len(active_user_ids)} formations triggered")
             
             return {
                 "success": True,
@@ -179,7 +226,7 @@ class BackgroundFormationService:
             }
             
         except Exception as e:
-            logger.error(f"Error in active user formation check: {str(e)}")
+            logger.error(f"❌ [BACKGROUND FORMATION] Error in active user formation check: {str(e)}")
             return {"success": False, "error": str(e)}
 
 
