@@ -132,16 +132,17 @@ class CrystalShard(BaseModel):
         alias_generator=selective_alias_generator,
         populate_by_name=True,
         use_enum_values=True,
-        validate_assignment=True
+        validate_assignment=True,
+        extra="allow"  # Allow additional fields not defined in the model
     )
     
     # === CONVEX ID FIELD (CRITICAL FOR CRYSTAL FORMATION) ===
     convex_id: Optional[str] = Field(None, alias="_id", description="Convex database ID - CRITICAL for crystal formation")
     
-    # === REQUIRED FIELDS ONLY ===
-    user_id: str = Field(..., alias="userId", description="User ID - REQUIRED")
-    created_at: float = Field(default_factory=lambda: datetime.now().timestamp(), description="Creation timestamp - REQUIRED")
-    updated_at: float = Field(default_factory=lambda: datetime.now().timestamp(), description="Update timestamp - REQUIRED")
+    # === MINIMAL REQUIRED FIELDS ===
+    user_id: str = Field(default="", alias="userId", description="User ID - loosely required")
+    created_at: float = Field(default_factory=lambda: datetime.now().timestamp(), description="Creation timestamp")
+    updated_at: float = Field(default_factory=lambda: datetime.now().timestamp(), description="Update timestamp")
     
     # === ALL CONTENT FIELDS ARE OPTIONAL ===
     exact_quote: Optional[str] = Field(None, description="Optional: Exact text that was captured")
@@ -150,17 +151,17 @@ class CrystalShard(BaseModel):
     situation_context: Optional[str] = Field(None, description="Optional: Context in which this was said")
     
     # === ALL METADATA FIELDS ARE OPTIONAL ===
-    confidence_level: Optional[ConfidenceLevel] = Field(None, description="Optional: low/medium/high")
-    emotional_weight: Optional[EmotionalWeight] = Field(None, description="Optional: neutral/mild/strong") 
-    linguistic_intensity: Optional[LinguisticIntensity] = Field(None, description="Optional: weak/moderate/strong")
-    specificity: Optional[Specificity] = Field(None, description="Optional: vague/specific/very_specific")
+    confidence_level: Optional[str] = Field(None, description="Optional: low/medium/high")
+    emotional_weight: Optional[str] = Field(None, description="Optional: neutral/mild/strong") 
+    linguistic_intensity: Optional[str] = Field(None, description="Optional: weak/moderate/strong")
+    specificity: Optional[str] = Field(None, description="Optional: vague/specific/very_specific")
     temporal_context: Optional[str] = Field(None, description="Optional: Temporal relevance")
-    recency_weight: Optional[RecencyWeight] = Field(None, description="Optional: recent/moderate/old")
+    recency_weight: Optional[str] = Field(None, description="Optional: recent/moderate/old")
     reference_count: Optional[float] = Field(None, description="Optional: Reference count as float")
     last_referenced: Optional[float] = Field(None, description="Optional: When last referenced")
     
     # === ALL EXTRACTION METADATA IS OPTIONAL ===
-    extraction_method: Optional[ExtractionMethod] = Field(None, description="Optional: direct_quote/behavioral_inference/pattern_synthesis")
+    extraction_method: Optional[str] = Field(None, description="Optional: direct_quote/behavioral_inference/pattern_synthesis")
     extraction_timestamp: Optional[float] = Field(None, description="Optional: When extracted")
     
     # === ALL CATEGORIZATION FIELDS ARE OPTIONAL ===
@@ -298,17 +299,22 @@ class Crystal(ConvexBaseModel):
         alias_generator=selective_alias_generator,
         populate_by_name=True,
         use_enum_values=True,
-        validate_assignment=True
+        validate_assignment=True,
+        extra="allow"  # Allow additional fields not defined in the model
     )
     
     # === CORE IDENTIFICATION ===
-    user_id: str = Field(..., alias="userId", description="User ID - REQUIRED")
-    crystal_id: str = Field(..., description="Unique identifier")
+    user_id: str = Field(default="", alias="userId", description="User ID - REQUIRED")
+    crystal_id: str = Field(default="", description="Unique identifier")
+    
+    # === REQUIRED METADATA ===
+    created_at: float = Field(default_factory=lambda: time.time(), alias="createdAt", description="Creation timestamp")
+    updated_at: float = Field(default_factory=lambda: time.time(), alias="updatedAt", description="Update timestamp")
     
     # === CRYSTAL DEFINITION ===
-    name: str = Field(..., description="Crystal name like 'Morning Productivity Pattern'")
-    crystal_type: CrystalType = Field(..., description="Type of crystal/pattern this represents")
-    dimension: str = Field(..., description="Primary identity dimension")
+    name: str = Field(default="", description="Crystal name like 'Morning Productivity Pattern'")
+    crystal_type: Optional[str] = Field(default="behavioral_pattern", description="Type of crystal/pattern this represents")
+    dimension: str = Field(default="", description="Primary identity dimension")
     secondary_dimensions: Optional[List[str]] = Field(default_factory=list, description="Other dimensions this crystal touches")
     
     # === CONSOLIDATED INSIGHT ===
@@ -321,9 +327,9 @@ class Crystal(ConvexBaseModel):
     supporting_quotes: Optional[List[str]] = Field(default_factory=list, description="Supporting evidence quotes")
     
     # === CONFIDENCE & RELIABILITY ===
-    confidence_score: Optional[CrystalConfidenceScore] = Field(default=CrystalConfidenceScore.developing, description="Overall confidence in this crystal")
-    evidence_strength: Optional[EvidenceStrength] = Field(default=EvidenceStrength.weak, description="Strength of supporting evidence")
-    consistency_rating: Optional[ConsistencyRating] = Field(default=ConsistencyRating.mostly_consistent, description="How consistent the pattern is")
+    confidence_score: Optional[str] = Field(default="medium", description="Overall confidence in this crystal")
+    evidence_strength: Optional[str] = Field(default="moderate", description="Strength of supporting evidence")
+    consistency_rating: Optional[str] = Field(default="mostly_consistent", description="How consistent the pattern is")
     observation_count: Optional[float] = Field(default=0.0, description="Number of times we've observed this pattern")
     time_span_days: Optional[float] = Field(default=0.0, description="How long we've been observing this pattern")
     
@@ -337,8 +343,8 @@ class Crystal(ConvexBaseModel):
     contradiction_analysis: Optional[str] = Field(default="", description="How contradictions are resolved/understood")
     
     # === EVOLUTION TRACKING ===
-    evolution_history: Optional[List[EvolutionHistory]] = Field(default_factory=list, description="History of how this crystal has evolved")
-    stability_trend: Optional[StabilityTrend] = Field(default=StabilityTrend.stable, description="Current stability trend of this crystal")
+    evolution_history: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="History of how this crystal has evolved")
+    stability_trend: Optional[str] = Field(default="stable", description="Current stability trend of this crystal")
     last_evolution: Optional[float] = Field(default_factory=time.time, description="Unix timestamp when this crystal last changed significantly")
     
     # === CROSS-CRYSTAL RELATIONSHIPS ===
@@ -348,21 +354,22 @@ class Crystal(ConvexBaseModel):
     # === UTILIZATION METADATA ===
     usage_count: Optional[float] = Field(default=0.0, description="How many times this crystal has been used")
     usage_frequency: Optional[float] = Field(default=0.0, description="How often this crystal is referenced")
-    last_used: Optional[float] = Field(default_factory=time.time, description="Unix timestamp when this was last used for AI decisions")
-    next_review_due: Optional[float] = Field(default_factory=lambda: time.time() + 86400 * 30, description="Review due in 30 days")
-    review_priority: Optional[ReviewPriority] = Field(default=ReviewPriority.medium, description="Priority level for review")
+    last_used: Optional[float] = Field(default=None, description="Unix timestamp when this was last used for AI decisions")
+    next_review_due: Optional[float] = Field(default=None, description="Review due in 30 days")
+    review_priority: Optional[str] = Field(default="medium", description="Priority level for review")
+    
+    # === ARCHIVAL FIELDS (FOR CAPACITY MANAGEMENT) ===
+    archived: Optional[bool] = Field(default=None, description="Whether this crystal has been archived")
+    archived_at: Optional[float] = Field(default=None, description="Unix timestamp when this crystal was archived")
     
     @field_validator('core_insight')
     @classmethod
     def validate_core_insight(cls, v):
-        """Ensure core insight is concise but meaningful (when provided)"""
+        """Flexible validation for core insight"""
         if v is None or v == "":
-            return v  # Allow empty/None values since field is now optional
-        if len(v.strip()) < 10:
-            raise ValueError("Core insight must be at least 10 characters when provided")
-        if len(v) > 200:
-            raise ValueError("Core insight should be concise (max 200 characters)")
-        return v.strip()
+            return v  # Allow empty/None values
+        # Just strip whitespace - no length requirements
+        return v.strip() if isinstance(v, str) else str(v)
 
 
 # === REQUEST/RESPONSE MODELS ===

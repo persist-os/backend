@@ -250,38 +250,6 @@ async def vector_search_crystals(user_id: str, query: str, limit: Optional[int] 
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to perform vector search on crystals: {str(e)}")
 
-async def ensure_crystal_shard_embedding(user_id: str, shard_id: str) -> ConvexResponse:
-    """
-    Ensure a crystal shard has an embedding for vector search.
-    This should be called when crystal shards are created or updated.
-    
-    Args:
-        user_id: The user ID who owns the crystal shard
-        shard_id: The ID of the crystal shard to ensure has an embedding
-    
-    Returns:
-        ConvexResponse indicating success or failure of embedding creation
-    """
-    try:
-        path = "api/crystal/ensure-embedding"
-        
-        request_data = {
-            "userId": user_id,
-            "shardId": shard_id
-        }
-        
-        response = await call_convex_api(path, method="POST", args=request_data)
-        
-        if response.get("success", False):
-            return ConvexResponse.success_response(
-                response.get("data"), 
-                "Crystal shard embedding ensured successfully"
-            )
-        else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred while ensuring embedding"))
-            
-    except Exception as e:
-        return ConvexResponse.error_response(f"Failed to ensure crystal shard embedding: {str(e)}")
 
 async def get_relevant_crystals_for_context(user_id: str, context_query: str, limit: int = 20) -> ConvexResponse:
     """

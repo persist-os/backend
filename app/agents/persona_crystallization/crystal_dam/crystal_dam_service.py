@@ -19,6 +19,7 @@ from .dam_storage import (
 from .timer_manager import TimerManager
 from .batch_processor import process_batch_to_shards_with_validation, update_stats_after_processing
 from .error_handler import handle_processing_error
+from .distributed_lock_manager import distributed_lock_manager
 
 logger = logging.getLogger(__name__)
 
@@ -36,12 +37,12 @@ class CrystalDam:
         # Storage
         self._user_dams: Dict[str, deque] = defaultdict(deque)
         self._user_locks: Dict[str, Lock] = defaultdict(Lock)
-        self._processing_locks: Dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._user_token_counts: Dict[str, int] = defaultdict(int)
         self._user_word_counts: Dict[str, int] = defaultdict(int)
         
         # Managers
         self._timer_manager = TimerManager()
+        self._lock_manager = distributed_lock_manager
         
         # Stats
         self._stats = {"total_added": 0, "total_processed": 0, "total_batches": 0, 
@@ -99,46 +100,65 @@ class CrystalDam:
             await self._process_user_dam(user_id)
 
     async def _process_user_dam(self, user_id: str):
-        """Process all content in user's dam."""
-        async with self._processing_locks[user_id]:
-            self._timer_manager.cancel_timer(user_id)
-            
-            with self._user_locks[user_id]:
-                if get_dam_size(self._user_dams[user_id]) == 0:
-                    logger.debug(f"🏔️ No content to process for user {user_id}")
-                    return
-                batch_content = clear_dam_contents(self._user_dams[user_id])
-                batch_tokens, batch_words = reset_user_counters(self._user_token_counts, self._user_word_counts, user_id)
-            
-            if not batch_content:
-                logger.debug(f"🏔️ Empty batch for user {user_id}")
-                return
-            
-            # Log dam processing start with detailed metrics
-            logger.info(
-                f"🏔️ PROCESSING DAM for user {user_id}: "
-                f"{len(batch_content)} items, {batch_tokens} tokens, {batch_words} words"
-            )
-            
-            try:
-                await process_batch_to_shards_with_validation(user_id, batch_content)
-                update_stats_after_processing(self._stats, len(batch_content), batch_tokens, batch_words)
+        """Process all content in user's dam with distributed locking."""
+        resource_key = f"dam_processing:{user_id}"
+        
+        try:
+            # Use distributed lock with 5-minute timeout for dam processing
+            async with self._lock_manager.lock(resource_key, timeout_seconds=300, owner_id=f"crystal_dam_{user_id}"):
+                self._timer_manager.cancel_timer(user_id)
                 
+                with self._user_locks[user_id]:
+                    if get_dam_size(self._user_dams[user_id]) == 0:
+                        logger.debug(f"🏔️ No content to process for user {user_id}")
+                        return
+                    batch_content = clear_dam_contents(self._user_dams[user_id])
+                    batch_tokens, batch_words = reset_user_counters(self._user_token_counts, self._user_word_counts, user_id)
+                
+                if not batch_content:
+                    logger.debug(f"🏔️ Empty batch for user {user_id}")
+                    return
+                
+                # Log dam processing start with detailed metrics
                 logger.info(
-                    f"✅ DAM PROCESSED for user {user_id}: "
-                    f"Successfully processed {len(batch_content)} items "
-                    f"({batch_tokens} tokens, {batch_words} words)"
+                    f"🏔️ PROCESSING DAM for user {user_id}: "
+                    f"{len(batch_content)} items, {batch_tokens} tokens, {batch_words} words "
+                    f"(distributed lock acquired)"
                 )
-            except Exception as e:
-                logger.error(
-                    f"❌ DAM PROCESSING FAILED for user {user_id}: "
-                    f"Failed to process {len(batch_content)} items "
-                    f"({batch_tokens} tokens, {batch_words} words) - {str(e)}"
+                
+                try:
+                    await process_batch_to_shards_with_validation(user_id, batch_content)
+                    update_stats_after_processing(self._stats, len(batch_content), batch_tokens, batch_words)
+                    
+                    logger.info(
+                        f"✅ DAM PROCESSED for user {user_id}: "
+                        f"Successfully processed {len(batch_content)} items "
+                        f"({batch_tokens} tokens, {batch_words} words)"
+                    )
+                except Exception as e:
+                    logger.error(
+                        f"❌ DAM PROCESSING FAILED for user {user_id}: "
+                        f"Failed to process {len(batch_content)} items "
+                        f"({batch_tokens} tokens, {batch_words} words) - {str(e)}"
+                    )
+                    handle_processing_error(e, user_id, batch_content, batch_tokens, batch_words, self.max_items,
+                                          self._user_dams[user_id], self._user_token_counts, self._user_word_counts, 
+                                          self._user_locks[user_id])
+                    raise
+                    
+        except RuntimeError as e:
+            if "Failed to acquire lock" in str(e):
+                logger.warning(
+                    f"🔒 DAM PROCESSING SKIPPED for user {user_id}: "
+                    f"Could not acquire distributed lock (likely already processing)"
                 )
-                handle_processing_error(e, user_id, batch_content, batch_tokens, batch_words, self.max_items,
-                                      self._user_dams[user_id], self._user_token_counts, self._user_word_counts, 
-                                      self._user_locks[user_id])
+                # Don't raise the error - this is expected behavior when another instance is processing
+                return
+            else:
                 raise
+        except Exception as e:
+            logger.error(f"❌ Unexpected error in dam processing for user {user_id}: {str(e)}")
+            raise
 
     def get_dam_status(self, user_id: str) -> Dict:
         """Get comprehensive dam status for user."""
@@ -151,22 +171,31 @@ class CrystalDam:
         trigger_status = get_trigger_status(total_tokens, self.max_tokens, total_words, self.max_words, dam_size, self.max_items)
         fullness_metrics = get_dam_fullness_metrics(total_tokens, self.max_tokens, total_words, self.max_words, dam_size, self.max_items)
         
+        # Check if dam is currently being processed (distributed lock status)
+        resource_key = f"dam_processing:{user_id}"
+        lock_status = self._lock_manager.get_lock_status(resource_key)
+        is_processing = lock_status is not None and not lock_status.get('is_expired', True)
+        
         return {
             "user_id": user_id, "dam_size": dam_size, "total_tokens": total_tokens, "total_words": total_words,
             "token_threshold": self.max_tokens, "word_threshold": self.max_words, "item_threshold": self.max_items,
             **trigger_status, **fullness_metrics, "has_timer": self._timer_manager.has_timer(user_id),
             "oldest_content_age": calculate_content_age(oldest_timestamp),
-            "processing": user_id in self._processing_locks and self._processing_locks[user_id].locked(),
+            "processing": is_processing,
+            "processing_lock_info": lock_status,
             "dam_items": dam_items
         }
 
     def get_system_stats(self) -> Dict:
-        """Get overall system statistics."""
+        """Get overall system statistics including distributed lock metrics."""
+        lock_metrics = self._lock_manager.get_metrics()
+        
         return {
             **self._stats, "active_dams": sum(1 for dam in self._user_dams.values() if dam),
             "active_timers": self._timer_manager.get_active_count(),
             "total_pending_tokens": sum(self._user_token_counts.values()),
             "total_pending_words": sum(self._user_word_counts.values()),
+            "distributed_lock_metrics": lock_metrics,
             "config": {"max_tokens": self.max_tokens, "max_words": self.max_words, "max_items": self.max_items,
                       "max_wait_seconds": self.max_wait_seconds, "min_content_length": self.min_content_length}
         }
@@ -218,6 +247,27 @@ class CrystalDam:
             "overall_progress": status["overall_progress"]
         }
         log_dam_fullness(user_id, fullness_metrics, context)
+    
+    async def get_lock_contention_info(self) -> Dict:
+        """Get detailed information about lock contention and performance."""
+        return self._lock_manager.get_metrics()
+    
+    async def cleanup_expired_locks(self):
+        """Clean up expired locks to prevent resource leaks."""
+        await self._lock_manager.cleanup_expired_locks()
+    
+    def get_processing_status(self, user_id: str) -> Dict:
+        """Get detailed processing status for a specific user."""
+        resource_key = f"dam_processing:{user_id}"
+        lock_status = self._lock_manager.get_lock_status(resource_key)
+        
+        return {
+            "user_id": user_id,
+            "resource_key": resource_key,
+            "is_processing": lock_status is not None and not lock_status.get('is_expired', True),
+            "lock_details": lock_status,
+            "has_timer": self._timer_manager.has_timer(user_id)
+        }
 
 
 # Global instance

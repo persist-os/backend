@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 
 from app.models.crystal_models import Crystal, CrystalShard
 from app.convex_toolkit.api.crystal_convex import get_crystals, mutate_crystal_data
-from app.convex_toolkit.api.formation_convex import mutate_formation_data
+from app.convex_toolkit.api.formation_convex import mutate_formation_data, start_formation
 from app.utility.id_validation import (
     is_valid_convex_id, validate_convex_id, handle_legacy_id, 
     formation_run_id_validator, ValidationPatterns
@@ -119,7 +119,15 @@ class CrystalManagementSystem:
             response = await get_crystals(user_id, limit=1000)
             if response.get("success"):
                 crystal_data = response.get("data", [])
-                return [Crystal(**data) for data in crystal_data if isinstance(data, dict)]
+                crystals = []
+                for data in crystal_data:
+                    if isinstance(data, dict):
+                        crystal = Crystal(**data)
+                        # Store the Convex document ID for archiving operations
+                        if "_id" in data:
+                            crystal._convex_document_id = data["_id"]
+                        crystals.append(crystal)
+                return crystals
             return []
         except Exception as e:
             logger.error(f"Error fetching existing crystals: {str(e)}")
@@ -243,19 +251,15 @@ class CrystalManagementSystem:
                 "crystal_count": initial_data.get("crystal_count", 0),
             }
             
-            response = await mutate_formation_data(
-                operation="start",
-                user_id=user_id,
-                data=formation_data
-            )
+            response = await start_formation(user_id, formation_data)
             
-            if response.get("success") and response.get("data"):
-                # The response should contain the new formation run ID (Convex-generated)
-                new_run_id = response["data"]
+            if response.success:
+                # The response.data contains the new formation run ID (Convex-generated)
+                new_run_id = response.data
                 logger.info(f"🔮 [CRYSTAL MGMT] Created new formation run: {new_run_id}")
                 return new_run_id
             else:
-                error_msg = response.get('error', 'Unknown error')
+                error_msg = response.error or 'Unknown error'
                 logger.error(f"Failed to create formation run: {error_msg}")
                 raise Exception(f"Failed to create formation run: {error_msg}")
                 
@@ -327,9 +331,14 @@ class CrystalManagementSystem:
             crystal_data = crystal.to_convex_payload()
             crystal_data["userId"] = user_id
             
+            # Remove archival fields from regular updates - archival should only happen through _archive_crystal
+            crystal_data.pop('archived', None)
+            crystal_data.pop('archived_at', None)
+            
             response = await mutate_crystal_data(
                 table="crystals",
                 operation="update",
+                crystalId=crystal.crystal_id,
                 data={
                     "userId": user_id,
                     "crystal_id": crystal.crystal_id,
@@ -590,6 +599,7 @@ class CrystalManagementSystem:
             response = await mutate_crystal_data(
                 table="crystals",
                 operation="update",
+                crystalId=crystal_id,
                 data={
                     "userId": user_id,
                     "crystal_id": crystal_id,
@@ -626,10 +636,13 @@ class CrystalManagementSystem:
     async def _archive_crystal(self, user_id: str, crystal: Crystal, formation_run_id: str):
         """Archive a crystal (soft delete or move to archive table)."""
         try:
+            # Use the Convex document ID if available, otherwise fall back to crystal_id
+            crystal_id_to_use = getattr(crystal, '_convex_document_id', crystal.crystal_id)
+            
             # Mark as archived and track in formation
             await self._update_crystal_in_database(
                 user_id, 
-                crystal.crystal_id, 
+                crystal_id_to_use, 
                 {"archived": True, "archived_at": int(datetime.now().timestamp() * 1000)}
             )
             

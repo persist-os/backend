@@ -106,8 +106,12 @@ class CrystalEvolutionTracker:
     def _merge_crystal_content(self, existing: Crystal, new: Crystal) -> Crystal:
         """Intelligently merge crystal content."""
         try:
-            # Start with existing crystal as base
-            evolved = Crystal(**existing.__dict__)
+            # Start with existing crystal as base, but exclude archival fields
+            # Evolution means the crystal is active and relevant, so it should never be archived
+            existing_dict = existing.__dict__.copy()
+            existing_dict.pop('archived', None)
+            existing_dict.pop('archived_at', None)
+            evolved = Crystal(**existing_dict)
             
             # Merge core insight (most critical)
             evolved.core_insight = self._merge_core_insights(existing.core_insight, new.core_insight)

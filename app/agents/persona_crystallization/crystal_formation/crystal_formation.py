@@ -239,7 +239,7 @@ async def form_crystals_from_clusters(
             # Step 4: Process each crystal from the cluster
             for i, parsed_crystal in enumerate(parsed_crystals):
                 try:
-                    # Create crystal object with metadata
+                    # Create crystal object with metadata (includes name validation)
                     crystal = create_crystal_from_response(
                         user_id=user_id,
                         cluster_name=f"{cluster_name}_{i}" if len(parsed_crystals) > 1 else cluster_name,
@@ -253,6 +253,17 @@ async def form_crystals_from_clusters(
                     
                     logger.info(f"✅ [CRYSTAL SYNTHESIS] Crystal '{crystal.name}' prepared successfully")
                     
+                except ValueError as ve:
+                    # Handle validation errors (like invalid crystal names) specifically
+                    if "Invalid crystal name" in str(ve):
+                        error_msg = f"Crystal {i} from cluster '{cluster_name}' rejected due to invalid name: {str(ve)}"
+                        logger.warning(f"⚠️ [CRYSTAL SYNTHESIS] {error_msg}")
+                    else:
+                        error_msg = f"Crystal {i} from cluster '{cluster_name}' validation failed: {str(ve)}"
+                        logger.error(f"❌ [CRYSTAL SYNTHESIS] {error_msg}")
+                    stats["crystals_failed"] += 1
+                    stats["errors"].append(error_msg)
+                    continue
                 except Exception as e:
                     error_msg = f"Failed to create crystal {i} from cluster '{cluster_name}': {str(e)}"
                     logger.error(f"❌ [CRYSTAL SYNTHESIS] {error_msg}")
@@ -482,8 +493,18 @@ def create_crystal_from_response(
         
     Returns:
         Complete Crystal object ready for storage
+        
+    Raises:
+        ValueError: If crystal name is invalid (None, empty, or whitespace-only)
     """
     current_time = time.time()
+    
+    # Validate crystal name first - reject invalid names immediately
+    crystal_name = llm_response.name
+    if not crystal_name or not crystal_name.strip():
+        error_msg = f"❌ INVALID CRYSTAL: Crystal name is invalid ('{crystal_name}') for cluster '{cluster_name}'. LLM returned malformed response."
+        logger.error(error_msg)
+        raise ValueError(f"Invalid crystal name: '{crystal_name}'. Crystal names cannot be None, empty, or whitespace-only.")
     
     # Extract shard IDs using the centralized ID validation utility
     extracted_ids = [safe_id_extract(shard) for shard in cluster_shards]
@@ -519,8 +540,8 @@ def create_crystal_from_response(
         user_id=user_id,
         crystal_id=f"{user_id}_{cluster_name}_{int(current_time)}",
         
-        # LLM-generated core content
-        name=llm_response.name,
+        # LLM-generated core content (name is already validated)
+        name=crystal_name.strip(),
         crystal_type=llm_response.crystal_type,
         dimension=llm_response.dimension,
         description=llm_response.description,

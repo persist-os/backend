@@ -14,8 +14,11 @@ Key Features:
 
 import asyncio
 import logging
-from typing import Dict, List, Optional, Tuple
+import time
+from enum import Enum
+from typing import Dict, List, Optional, Tuple, Callable, Any
 from datetime import datetime, timedelta
+from dataclasses import dataclass, field
 
 from app.convex_toolkit.api.formation_convex import (
     check_formation_eligibility,
@@ -33,6 +36,236 @@ from app.models.crystal_models import CrystalShard
 
 logger = logging.getLogger(__name__)
 
+
+class CircuitBreakerState(Enum):
+    """Circuit breaker states."""
+    CLOSED = "closed"      # Normal operation
+    OPEN = "open"          # Failing fast, not calling the function
+    HALF_OPEN = "half_open"  # Testing if the function is healthy again
+
+
+@dataclass
+class CircuitBreakerMetrics:
+    """Metrics for circuit breaker monitoring."""
+    total_calls: int = 0
+    successful_calls: int = 0
+    failed_calls: int = 0
+    consecutive_failures: int = 0
+    last_failure_time: Optional[float] = None
+    last_success_time: Optional[float] = None
+    state_changes: int = 0
+    time_in_open_state: float = 0.0
+    
+    @property
+    def failure_rate(self) -> float:
+        """Calculate current failure rate."""
+        if self.total_calls == 0:
+            return 0.0
+        return self.failed_calls / self.total_calls
+    
+    @property
+    def success_rate(self) -> float:
+        """Calculate current success rate."""
+        return 1.0 - self.failure_rate
+
+
+class CircuitBreakerException(Exception):
+    """Exception raised when circuit breaker is open."""
+    pass
+
+
+class CircuitBreaker:
+    """
+    Circuit breaker implementation for protecting against cascading failures.
+    
+    Features:
+    - Configurable failure threshold and timeout
+    - Metrics tracking for monitoring
+    - Graceful degradation with fallback support
+    - Health check in HALF_OPEN state
+    """
+    
+    def __init__(
+        self,
+        failure_threshold: int = 5,
+        timeout_seconds: int = 30,
+        name: str = "circuit_breaker"
+    ):
+        self.failure_threshold = failure_threshold
+        self.timeout_seconds = timeout_seconds
+        self.name = name
+        
+        self.state = CircuitBreakerState.CLOSED
+        self.metrics = CircuitBreakerMetrics()
+        self._state_change_time = time.time()
+        self._lock = asyncio.Lock()
+        
+        logger.info(f"🔌 [CIRCUIT BREAKER] {self.name} initialized with threshold={failure_threshold}, timeout={timeout_seconds}s")
+    
+    async def call(self, func: Callable, *args, fallback: Optional[Callable] = None, **kwargs) -> Any:
+        """
+        Execute function with circuit breaker protection.
+        
+        Args:
+            func: The function to call
+            *args: Function arguments
+            fallback: Optional fallback function to call when circuit is open
+            **kwargs: Function keyword arguments
+            
+        Returns:
+            Function result or fallback result
+            
+        Raises:
+            CircuitBreakerException: When circuit is open and no fallback provided
+        """
+        async with self._lock:
+            # Check if we should transition states
+            await self._check_state_transition()
+            
+            if self.state == CircuitBreakerState.OPEN:
+                if fallback:
+                    logger.warning(f"⚡ [CIRCUIT BREAKER] {self.name} is OPEN, using fallback")
+                    return await self._execute_fallback(fallback, *args, **kwargs)
+                else:
+                    logger.error(f"⚡ [CIRCUIT BREAKER] {self.name} is OPEN, no fallback available")
+                    raise CircuitBreakerException(f"Circuit breaker {self.name} is OPEN")
+            
+            # Execute the function
+            return await self._execute_function(func, *args, **kwargs)
+    
+    async def _execute_function(self, func: Callable, *args, **kwargs) -> Any:
+        """Execute the protected function and handle results."""
+        start_time = time.time()
+        self.metrics.total_calls += 1
+        
+        try:
+            if asyncio.iscoroutinefunction(func):
+                result = await func(*args, **kwargs)
+            else:
+                result = func(*args, **kwargs)
+            
+            # Success
+            await self._record_success()
+            execution_time = time.time() - start_time
+            logger.debug(f"✅ [CIRCUIT BREAKER] {self.name} call succeeded in {execution_time:.3f}s")
+            return result
+            
+        except Exception as e:
+            # Failure
+            await self._record_failure(e)
+            execution_time = time.time() - start_time
+            logger.error(f"❌ [CIRCUIT BREAKER] {self.name} call failed in {execution_time:.3f}s: {str(e)}")
+            raise
+    
+    async def _execute_fallback(self, fallback: Callable, *args, **kwargs) -> Any:
+        """Execute fallback function."""
+        try:
+            if asyncio.iscoroutinefunction(fallback):
+                return await fallback(*args, **kwargs)
+            else:
+                return fallback(*args, **kwargs)
+        except Exception as e:
+            logger.error(f"❌ [CIRCUIT BREAKER] {self.name} fallback failed: {str(e)}")
+            raise
+    
+    async def _record_success(self):
+        """Record a successful call."""
+        self.metrics.successful_calls += 1
+        self.metrics.consecutive_failures = 0
+        self.metrics.last_success_time = time.time()
+        
+        # If we're in HALF_OPEN state, transition back to CLOSED
+        if self.state == CircuitBreakerState.HALF_OPEN:
+            await self._transition_to_closed()
+    
+    async def _record_failure(self, exception: Exception):
+        """Record a failed call."""
+        self.metrics.failed_calls += 1
+        self.metrics.consecutive_failures += 1
+        self.metrics.last_failure_time = time.time()
+        
+        # Check if we should open the circuit
+        if (self.state == CircuitBreakerState.CLOSED and 
+            self.metrics.consecutive_failures >= self.failure_threshold):
+            await self._transition_to_open()
+        elif self.state == CircuitBreakerState.HALF_OPEN:
+            # Failed health check, go back to OPEN
+            await self._transition_to_open()
+    
+    async def _check_state_transition(self):
+        """Check if we should transition from OPEN to HALF_OPEN."""
+        if (self.state == CircuitBreakerState.OPEN and 
+            time.time() - self._state_change_time >= self.timeout_seconds):
+            await self._transition_to_half_open()
+    
+    async def _transition_to_open(self):
+        """Transition circuit breaker to OPEN state."""
+        if self.state != CircuitBreakerState.OPEN:
+            old_state = self.state
+            self.state = CircuitBreakerState.OPEN
+            self._state_change_time = time.time()
+            self.metrics.state_changes += 1
+            logger.warning(f"🔴 [CIRCUIT BREAKER] {self.name} transitioned {old_state.value} -> OPEN (failures: {self.metrics.consecutive_failures})")
+    
+    async def _transition_to_half_open(self):
+        """Transition circuit breaker to HALF_OPEN state."""
+        if self.state == CircuitBreakerState.OPEN:
+            # Track time spent in OPEN state
+            self.metrics.time_in_open_state += time.time() - self._state_change_time
+            
+            self.state = CircuitBreakerState.HALF_OPEN
+            self._state_change_time = time.time()
+            self.metrics.state_changes += 1
+            logger.info(f"🟡 [CIRCUIT BREAKER] {self.name} transitioned OPEN -> HALF_OPEN (health check)")
+    
+    async def _transition_to_closed(self):
+        """Transition circuit breaker to CLOSED state."""
+        if self.state != CircuitBreakerState.CLOSED:
+            old_state = self.state
+            self.state = CircuitBreakerState.CLOSED
+            self._state_change_time = time.time()
+            self.metrics.state_changes += 1
+            logger.info(f"🟢 [CIRCUIT BREAKER] {self.name} transitioned {old_state.value} -> CLOSED (healthy)")
+    
+    def get_metrics(self) -> Dict[str, Any]:
+        """Get current circuit breaker metrics."""
+        current_time = time.time()
+        total_time_in_open = self.metrics.time_in_open_state
+        
+        # Add current time in OPEN state if currently open
+        if self.state == CircuitBreakerState.OPEN:
+            total_time_in_open += current_time - self._state_change_time
+        
+        return {
+            "name": self.name,
+            "state": self.state.value,
+            "failure_threshold": self.failure_threshold,
+            "timeout_seconds": self.timeout_seconds,
+            "metrics": {
+                "total_calls": self.metrics.total_calls,
+                "successful_calls": self.metrics.successful_calls,
+                "failed_calls": self.metrics.failed_calls,
+                "consecutive_failures": self.metrics.consecutive_failures,
+                "failure_rate": self.metrics.failure_rate,
+                "success_rate": self.metrics.success_rate,
+                "state_changes": self.metrics.state_changes,
+                "total_time_in_open_state": total_time_in_open,
+                "last_failure_time": self.metrics.last_failure_time,
+                "last_success_time": self.metrics.last_success_time,
+                "time_since_last_state_change": current_time - self._state_change_time
+            }
+        }
+    
+    async def reset(self):
+        """Reset circuit breaker to initial state."""
+        async with self._lock:
+            old_state = self.state
+            self.state = CircuitBreakerState.CLOSED
+            self.metrics = CircuitBreakerMetrics()
+            self._state_change_time = time.time()
+            logger.info(f"🔄 [CIRCUIT BREAKER] {self.name} reset from {old_state.value} to CLOSED")
+
+
 class CrystalFormationOrchestrator:
     """Orchestrates automatic crystal formation with full Convex integration."""
     
@@ -40,6 +273,38 @@ class CrystalFormationOrchestrator:
         self.formation_version = "v2.0"
         self.default_min_shards = 15
         self.default_cooldown_days = 3
+        
+        # Initialize circuit breaker for formation eligibility checks
+        self.eligibility_circuit_breaker = CircuitBreaker(
+            failure_threshold=5,
+            timeout_seconds=30,
+            name="formation_eligibility"
+        )
+    
+    async def _fallback_eligibility_check(self, user_id: str, min_shards: int, min_days_since_last_run: int) -> Dict[str, any]:
+        """
+        Fallback function for when eligibility circuit breaker is open.
+        Provides graceful degradation with conservative eligibility response.
+        """
+        logger.warning(f"🔄 [FORMATION ORCHESTRATOR] Using fallback eligibility check for user {user_id}")
+        
+        # Return a conservative "not eligible" response to prevent formation
+        # when the eligibility service is failing
+        fallback_response = {
+            "success": True,
+            "data": {
+                "eligible": False,
+                "reasons": {
+                    "circuit_breaker_open": True,
+                    "message": "Formation eligibility service is temporarily unavailable. Defaulting to not eligible for safety."
+                },
+                "shardCount": 0,
+                "daysSinceLastRun": 0,
+                "fallback_used": True
+            }
+        }
+        
+        return fallback_response
         
     async def check_and_trigger_formation(self, user_id: str) -> Dict[str, any]:
         """
@@ -50,11 +315,17 @@ class CrystalFormationOrchestrator:
         try:
             logger.info(f"🔍 [FORMATION ORCHESTRATOR] Checking formation eligibility for user {user_id}")
             
-            # Step 1: Check eligibility
-            eligibility_response = await check_formation_eligibility(
+            # Step 1: Check eligibility with circuit breaker protection
+            eligibility_response = await self.eligibility_circuit_breaker.call(
+                check_formation_eligibility,
                 user_id=user_id,
                 min_shards=self.default_min_shards,
-                min_days_since_last_run=self.default_cooldown_days
+                min_days_since_last_run=self.default_cooldown_days,
+                fallback=lambda **kwargs: self._fallback_eligibility_check(
+                    kwargs.get('user_id'),
+                    kwargs.get('min_shards'),
+                    kwargs.get('min_days_since_last_run')
+                )
             )
             
             if not eligibility_response.success:
@@ -64,12 +335,19 @@ class CrystalFormationOrchestrator:
             
             if not eligibility_data.get("eligible", False):
                 reasons = eligibility_data.get("reasons", {})
-                logger.info(f"🚫 [FORMATION ORCHESTRATOR] User {user_id} not eligible: {reasons}")
+                
+                # Check if fallback was used
+                if eligibility_data.get("fallback_used", False):
+                    logger.warning(f"🔄 [FORMATION ORCHESTRATOR] User {user_id} not eligible due to circuit breaker fallback: {reasons}")
+                else:
+                    logger.info(f"🚫 [FORMATION ORCHESTRATOR] User {user_id} not eligible: {reasons}")
+                
                 return {
                     "success": True,
                     "triggered": False,
                     "reason": "not_eligible",
-                    "eligibility": eligibility_data
+                    "eligibility": eligibility_data,
+                    "circuit_breaker_metrics": self.eligibility_circuit_breaker.get_metrics()
                 }
             
             # Step 2: User is eligible - start formation
@@ -80,7 +358,8 @@ class CrystalFormationOrchestrator:
             return {
                 "success": True,
                 "triggered": True,
-                "formation_result": formation_result
+                "formation_result": formation_result,
+                "circuit_breaker_metrics": self.eligibility_circuit_breaker.get_metrics()
             }
             
         except Exception as e:
@@ -245,6 +524,40 @@ class CrystalFormationOrchestrator:
         except Exception as e:
             logger.error(f"Error during cleanup: {str(e)}")
             return {"success": False, "error": str(e)}
+    
+    def get_circuit_breaker_metrics(self) -> Dict[str, Any]:
+        """
+        Get current circuit breaker metrics for monitoring.
+        """
+        return self.eligibility_circuit_breaker.get_metrics()
+    
+    async def reset_circuit_breaker(self) -> Dict[str, Any]:
+        """
+        Reset the circuit breaker to initial state (for admin/recovery purposes).
+        """
+        try:
+            await self.eligibility_circuit_breaker.reset()
+            logger.info("🔄 [FORMATION ORCHESTRATOR] Circuit breaker reset successfully")
+            return {"success": True, "message": "Circuit breaker reset"}
+        except Exception as e:
+            logger.error(f"❌ [FORMATION ORCHESTRATOR] Failed to reset circuit breaker: {str(e)}")
+            return {"success": False, "error": str(e)}
+    
+    def get_health_status(self) -> Dict[str, Any]:
+        """
+        Get overall health status including circuit breaker state.
+        """
+        cb_metrics = self.get_circuit_breaker_metrics()
+        
+        return {
+            "formation_orchestrator": {
+                "version": self.formation_version,
+                "default_min_shards": self.default_min_shards,
+                "default_cooldown_days": self.default_cooldown_days,
+                "circuit_breaker": cb_metrics,
+                "health": "healthy" if cb_metrics["state"] == "closed" else "degraded"
+            }
+        }
 
 
 # Global orchestrator instance
@@ -264,3 +577,24 @@ async def trigger_formation_for_users(user_ids: List[str]) -> Dict[str, any]:
     Convenience function to trigger formation for multiple users.
     """
     return await formation_orchestrator.check_multiple_users(user_ids)
+
+
+def get_formation_circuit_breaker_metrics() -> Dict[str, Any]:
+    """
+    Convenience function to get circuit breaker metrics.
+    """
+    return formation_orchestrator.get_circuit_breaker_metrics()
+
+
+async def reset_formation_circuit_breaker() -> Dict[str, Any]:
+    """
+    Convenience function to reset the circuit breaker.
+    """
+    return await formation_orchestrator.reset_circuit_breaker()
+
+
+def get_formation_health_status() -> Dict[str, Any]:
+    """
+    Convenience function to get formation orchestrator health status.
+    """
+    return formation_orchestrator.get_health_status()

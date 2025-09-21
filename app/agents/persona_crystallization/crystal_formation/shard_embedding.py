@@ -7,12 +7,14 @@ Only use embeddings for clusters that pass the quality gate.
 
 import asyncio
 import gc
-from typing import List, Dict
+from typing import List, Dict, Any
 from collections import defaultdict
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.metrics.pairwise import cosine_similarity
 from app.convex_toolkit.api.vector_search_convex import generate_embedding
+from .memory_manager import get_embedding_manager, get_resource_manager, setup_memory_callbacks
+
 
 def _validate_shard_preservation(input_shards, output_clusters) -> bool:
     """
@@ -61,7 +63,7 @@ def _validate_shard_preservation(input_shards, output_clusters) -> bool:
 
 async def semantic_split_cluster(shards) -> Dict[str, List]:
     """
-    Split a large cluster using semantic embeddings.
+    Split a large cluster using semantic embeddings with comprehensive memory management.
     
     This is the expensive step that uses API calls, so we only do it for clusters 
     that passed the ML clustering quality gate.
@@ -76,8 +78,10 @@ async def semantic_split_cluster(shards) -> Dict[str, List]:
         # Too small to split further
         return {"semantic_cluster_0": shards}
     
-    # Step 1: Generate embeddings for each shard's content
-    embeddings = []
+    # Get the embedding memory manager
+    embedding_manager = get_embedding_manager()
+    
+    # Step 1: Prepare content for embedding
     embedding_content = []
     
     for shard in shards:
@@ -102,97 +106,66 @@ async def semantic_split_cluster(shards) -> Dict[str, List]:
         # Explicitly drop loop-scoped list to avoid lingering refs
         del content_parts
     
-    # Generate embeddings in parallel for efficiency
-    embedding_tasks = [
-        generate_embedding(content)
-        for content in embedding_content
-    ]
-    
+    # Step 2: Generate embeddings with memory management
     try:
-        embedding_results = await asyncio.gather(*embedding_tasks)
-        # Drop tasks list reference as soon as results arrive
-        del embedding_tasks
-        embeddings = [result for result in embedding_results if result is not None]
+        operation_id = f"semantic_split_{len(shards)}_shards"
+        embeddings = await embedding_manager.generate_embeddings_with_management(
+            contents=embedding_content,
+            operation_id=operation_id
+        )
         
-        # Explicit garbage collection after embedding generation
-        gc.collect()
-        
-        if len(embeddings) != len(shards):
-            # Some embeddings failed, fall back to single cluster
-            # Clear temporary data before returning
-            try:
-                del embedding_results
-            except Exception:
-                embedding_results = None
-            try:
-                del embeddings
-            except Exception:
-                embeddings = None
-            try:
-                del embedding_content
-            except Exception:
-                embedding_content = None
-            gc.collect()
-            return {"semantic_cluster_0": shards}
+        # Clear embedding content after successful generation
+        embedding_content.clear()
+        del embedding_content
         
     except Exception as e:
-        print(f"Embedding generation failed: {e}")
-        # Clear temporary data on error
+        print(f"Embedding generation failed with memory management: {e}")
+        # Clean up and return fallback
         try:
-            del embedding_tasks
-        except Exception:
-            embedding_tasks = None
-        try:
-            del embedding_results
-        except Exception:
-            embedding_results = None
-        try:
-            del embeddings
-        except Exception:
-            embeddings = None
-        try:
+            embedding_content.clear()
             del embedding_content
         except Exception:
-            embedding_content = None
+            pass
         gc.collect()
         return {"semantic_cluster_0": shards}
     
-    # Step 2: Semantic clustering using embeddings
-    result_clusters = _cluster_by_embeddings(shards, embeddings)
+    # Step 3: Semantic clustering using embeddings with memory management
+    try:
+        resource_manager = get_resource_manager()
+        
+        async def clustering_operation():
+            return _cluster_by_embeddings(shards, embeddings)
+        
+        def cleanup_embeddings():
+            """Clean up embeddings after clustering."""
+            try:
+                embeddings.clear()
+                del embeddings
+            except Exception:
+                pass
+            gc.collect()
+        
+        result_clusters = await resource_manager.execute_with_memory_management(
+            operation_id=f"clustering_{len(shards)}_shards",
+            operation=clustering_operation,
+            cleanup_func=cleanup_embeddings
+        )
+        
+    except Exception as e:
+        print(f"Clustering operation failed: {e}")
+        # Clean up embeddings and return fallback
+        try:
+            embeddings.clear()
+            del embeddings
+        except Exception:
+            pass
+        gc.collect()
+        return {"semantic_cluster_0": shards}
     
-    # Step 3: Validate shard preservation
+    # Step 4: Validate shard preservation
     if not _validate_shard_preservation(shards, result_clusters):
         print("CRITICAL: Shard preservation failed, returning single cluster as fallback")
-        # Clear temporary data before returning fallback
-        try:
-            del embedding_results
-        except Exception:
-            embedding_results = None
-        try:
-            del embeddings
-        except Exception:
-            embeddings = None
-        try:
-            del embedding_content
-        except Exception:
-            embedding_content = None
-        gc.collect()
         return {"semantic_cluster_0": shards}
-    
-    # Clear temporary data before returning successful result
-    try:
-        del embedding_results
-    except Exception:
-        embedding_results = None
-    try:
-        del embeddings
-    except Exception:
-        embeddings = None
-    try:
-        del embedding_content
-    except Exception:
-        embedding_content = None
-    gc.collect()
     
     return result_clusters
 
@@ -413,3 +386,82 @@ async def refine_cluster_with_constraints(shards, must_link_pairs=None, cannot_l
     # This is where constrained clustering would go
     # For now, fall back to standard semantic clustering
     return await semantic_split_cluster(shards)
+
+
+def setup_embedding_memory_management(enable_leak_alerts: bool = True, enable_pressure_alerts: bool = True):
+    """
+    Setup memory management for embedding operations with optional callbacks.
+    
+    Args:
+        enable_leak_alerts: Whether to enable memory leak detection alerts
+        enable_pressure_alerts: Whether to enable memory pressure alerts
+    """
+    def memory_leak_callback(operation_id: str, memory_growth_mb: float):
+        """Handle memory leak alerts."""
+        print(f"🚨 MEMORY LEAK DETECTED in {operation_id}: {memory_growth_mb:.1f}MB growth")
+        
+        # Get resource manager for cleanup
+        resource_manager = get_resource_manager()
+        summary = resource_manager.get_operation_summary()
+        
+        print(f"📊 Memory Summary: {summary['current_memory_mb']:.1f}MB current, "
+              f"{summary['pressure_level']} pressure ({summary['system_memory_percent']:.1f}%)")
+        
+        # Force cleanup if memory growth is significant
+        if memory_growth_mb > 100.0:
+            print("🧹 Forcing comprehensive cleanup due to significant memory growth...")
+            resource_manager.force_cleanup()
+    
+    def memory_pressure_callback(context: str, pressure_percent: float):
+        """Handle memory pressure alerts."""
+        if pressure_percent >= 90.0:
+            print(f"🔴 CRITICAL MEMORY PRESSURE: {pressure_percent:.1f}% - {context}")
+        elif pressure_percent >= 80.0:
+            print(f"🟡 HIGH MEMORY PRESSURE: {pressure_percent:.1f}% - {context}")
+        
+        # Get operation summary
+        resource_manager = get_resource_manager()
+        summary = resource_manager.get_operation_summary()
+        
+        print(f"📊 Active operations: {summary['active_operations']}, "
+              f"Memory growth: {summary['memory_growth_mb']:.1f}MB")
+        
+        # Suggest cleanup if pressure is critical
+        if pressure_percent >= 90.0:
+            print("💡 Consider calling force_cleanup() or reducing concurrent operations")
+    
+    # Setup callbacks based on preferences
+    leak_cb = memory_leak_callback if enable_leak_alerts else None
+    pressure_cb = memory_pressure_callback if enable_pressure_alerts else None
+    
+    setup_memory_callbacks(leak_callback=leak_cb, pressure_callback=pressure_cb)
+    
+    print("✅ Memory management setup complete for embedding operations")
+    
+    # Print initial memory state
+    resource_manager = get_resource_manager()
+    summary = resource_manager.get_operation_summary()
+    print(f"📊 Initial state: {summary['current_memory_mb']:.1f}MB, "
+          f"{summary['pressure_level']} pressure ({summary['system_memory_percent']:.1f}%)")
+
+
+def get_memory_summary() -> Dict[str, Any]:
+    """
+    Get a summary of current memory usage and management state.
+    
+    Returns:
+        Dictionary with memory statistics and operation status
+    """
+    resource_manager = get_resource_manager()
+    return resource_manager.get_operation_summary()
+
+
+def force_memory_cleanup():
+    """
+    Force comprehensive memory cleanup and garbage collection.
+    
+    Use this function when you detect memory issues or want to ensure
+    clean state before intensive operations.
+    """
+    resource_manager = get_resource_manager()
+    resource_manager.force_cleanup()

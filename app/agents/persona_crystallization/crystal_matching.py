@@ -56,12 +56,84 @@ class CrystalMatcher:
                 logger.warning(f"Vector search failed: {response.message}")
                 return []
             
+            # Debug: Log the response structure
+            logger.debug(f"[CRYSTAL MATCHER] Vector search response type: {type(response.data)}")
+            if isinstance(response.data, list):
+                logger.debug(f"[CRYSTAL MATCHER] Response contains {len(response.data)} items")
+                if response.data:
+                    logger.debug(f"[CRYSTAL MATCHER] First item type: {type(response.data[0])}")
+            else:
+                logger.debug(f"[CRYSTAL MATCHER] Response data structure: {response.data}")
+            
             # Convert results to Crystal objects and calculate match scores
             matches = []
-            for crystal_data in response.data:
+            
+            # Ensure response.data is a list of crystal objects
+            crystal_results = response.data
+            if not isinstance(crystal_results, list):
+                logger.warning(f"[CRYSTAL MATCHER] Expected list in response.data, got: {type(crystal_results)}")
+                # Sometimes the response might be double-wrapped, try to extract the actual data
+                if isinstance(crystal_results, dict) and 'data' in crystal_results:
+                    logger.info(f"[CRYSTAL MATCHER] Attempting to extract data from nested response structure")
+                    crystal_results = crystal_results['data']
+                    if not isinstance(crystal_results, list):
+                        logger.error(f"[CRYSTAL MATCHER] Nested data is also not a list: {type(crystal_results)}")
+                        return []
+                else:
+                    return []
+            
+            for crystal_data in crystal_results:
+                # Skip if crystal_data is not a dictionary or contains metadata strings
+                if not isinstance(crystal_data, dict):
+                    logger.warning(f"[CRYSTAL MATCHER] Skipping non-dict crystal data: {type(crystal_data)} - {crystal_data}")
+                    continue
+                
+                # Skip if this looks like response metadata rather than crystal data
+                if self._is_response_metadata(crystal_data):
+                    logger.debug(f"[CRYSTAL MATCHER] Skipping response metadata: {crystal_data}")
+                    continue
+                    
                 try:
+                    # Extract core fields needed for Crystal object
+                    crystal_fields = {
+                        'user_id': crystal_data.get('userId', crystal_data.get('user_id', '')),
+                        'crystal_id': crystal_data.get('crystal_id', crystal_data.get('_id', '')),
+                        'name': crystal_data.get('name', ''),
+                        'crystal_type': crystal_data.get('crystal_type', 'behavioral_pattern'),
+                        'dimension': crystal_data.get('dimension', ''),
+                        'secondary_dimensions': crystal_data.get('secondary_dimensions', []),
+                        'description': crystal_data.get('description', ''),
+                        'core_insight': crystal_data.get('core_insight', ''),
+                        'detailed_analysis': crystal_data.get('detailed_analysis', ''),
+                        'shardIds': crystal_data.get('shardIds', crystal_data.get('shard_ids', [])),
+                        'supporting_quotes': crystal_data.get('supporting_quotes', []),
+                        'confidence_score': crystal_data.get('confidence_score', 'medium'),
+                        'evidence_strength': crystal_data.get('evidence_strength', 'moderate'),
+                        'consistency_rating': crystal_data.get('consistency_rating', 'mostly_consistent'),
+                        'observation_count': crystal_data.get('observation_count', 0.0),
+                        'time_span_days': crystal_data.get('time_span_days', 0.0),
+                        'tags': crystal_data.get('tags', []),
+                        'behavioral_implications': crystal_data.get('behavioral_implications', []),
+                        'interaction_guidance': crystal_data.get('interaction_guidance', []),
+                        'contradicting_shards': crystal_data.get('contradicting_shards', []),
+                        'contradiction_analysis': crystal_data.get('contradiction_analysis', ''),
+                        'evolution_history': crystal_data.get('evolution_history', []),
+                        'stability_trend': crystal_data.get('stability_trend', 'stable'),
+                        'last_evolution': crystal_data.get('last_evolution'),
+                        'related_crystals': crystal_data.get('related_crystals', []),
+                        'conflicting_crystals': crystal_data.get('conflicting_crystals', []),
+                        'usage_count': crystal_data.get('usage_count', 0.0),
+                        'usage_frequency': crystal_data.get('usage_frequency', 0.0),
+                        'last_used': crystal_data.get('last_used'),
+                        'next_review_due': crystal_data.get('next_review_due'),
+                        'review_priority': crystal_data.get('review_priority', 'medium')
+                    }
+                    
+                    # Remove None values to let defaults take over
+                    crystal_fields = {k: v for k, v in crystal_fields.items() if v is not None}
+                    
                     # Convert to Crystal object
-                    existing_crystal = Crystal(**crystal_data)
+                    existing_crystal = Crystal(**crystal_fields)
                     
                     # Calculate comprehensive match score
                     match_score, match_reason = self._calculate_comprehensive_match_score(
@@ -85,6 +157,33 @@ class CrystalMatcher:
         except Exception as e:
             logger.error(f"❌ [CRYSTAL MATCHER] Error finding crystal matches: {str(e)}")
             return []
+    
+    def _is_response_metadata(self, data: dict) -> bool:
+        """
+        Check if a dictionary contains response metadata rather than actual crystal data.
+        
+        This helps filter out ConvexResponse metadata that might get mixed into the data array.
+        """
+        # Check for typical response metadata keys
+        metadata_keys = {'success', 'data', 'error', 'message'}
+        
+        # If it only contains metadata keys and no crystal-specific keys, it's metadata
+        data_keys = set(data.keys())
+        crystal_keys = {'crystal_id', 'name', 'crystal_type', 'dimension', 'core_insight', 'userId', 'user_id', '_id'}
+        
+        # If it has any crystal-specific keys, it's likely a crystal object
+        if any(key in data_keys for key in crystal_keys):
+            return False
+        
+        # If it only has metadata keys, it's likely metadata
+        if data_keys.issubset(metadata_keys):
+            return True
+        
+        # If it's a small dict with only string values that look like metadata, it's metadata
+        if len(data_keys) <= 3 and all(isinstance(v, str) for v in data.values()):
+            return True
+        
+        return False
     
     def _create_search_query(self, crystal: Crystal, context_query: str = "") -> str:
         """Create an effective search query from crystal content."""
