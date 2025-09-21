@@ -30,7 +30,7 @@ class CrystalManagementSystem:
     """Manages crystal lifecycle to prevent endless creation and ensure proper evolution."""
     
     def __init__(self):
-        self.max_crystals_per_user = 50  # Cap to prevent explosion
+        self.max_crystals_per_user = 15  # Cap to prevent explosion
         self.max_crystals_per_dimension = 8  # Dimension-specific cap
         self.similarity_threshold = 0.75  # For crystal matching
         self.evolution_confidence_threshold = 0.1  # When to trigger evolution
