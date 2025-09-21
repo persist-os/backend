@@ -15,6 +15,127 @@ from app.utility.id_validation import safe_id_extract, filter_valid_ids
 logger = logging.getLogger(__name__)
 
 
+def extract_crystal_data_from_agent_response(run_output: Any) -> Crystal:
+    """
+    Safely extract Crystal data from RunOutput object returned by agent.run().
+    
+    Args:
+        run_output: RunOutput object from crystal_agent.run()
+        
+    Returns:
+        Crystal object with the extracted data
+        
+    Raises:
+        ValueError: If the response format is not recognized or parseable
+    """
+    logger.debug(f"🔍 [CRYSTAL EXTRACTOR] Processing RunOutput type: {type(run_output)}")
+    
+    # Handle RunOutput object with content attribute (Agno v2.0 pattern)
+    if hasattr(run_output, 'content'):
+        content = run_output.content
+        logger.debug(f"🔍 [CRYSTAL EXTRACTOR] Extracted content type: {type(content)}")
+        
+        # Handle CrystalListResponse wrapper
+        if hasattr(content, 'crystals'):
+            crystals_list = content.crystals
+            if crystals_list and len(crystals_list) > 0:
+                # Return the first crystal from the list
+                crystal = crystals_list[0]
+                logger.info(f"✅ [CRYSTAL EXTRACTOR] Extracted crystal from CrystalListResponse: '{crystal.name}'")
+                return crystal
+            else:
+                raise ValueError("CrystalListResponse contains no crystals")
+                
+        # Handle direct Crystal object
+        elif isinstance(content, Crystal):
+            logger.info(f"✅ [CRYSTAL EXTRACTOR] Direct Crystal object: '{content.name}'")
+            return content
+            
+        # Handle dictionary that needs to be converted to Crystal
+        elif isinstance(content, dict):
+            try:
+                crystal = Crystal(**content)
+                logger.info(f"✅ [CRYSTAL EXTRACTOR] Converted dict to Crystal: '{crystal.name}'")
+                return crystal
+            except Exception as e:
+                raise ValueError(f"Failed to convert dict to Crystal: {e}")
+                
+        # Handle JSON string
+        elif isinstance(content, str):
+            try:
+                import json
+                parsed = json.loads(content)
+                crystal = Crystal(**parsed)
+                logger.info(f"✅ [CRYSTAL EXTRACTOR] Parsed JSON string to Crystal: '{crystal.name}'")
+                return crystal
+            except Exception as e:
+                raise ValueError(f"Failed to parse JSON string to Crystal: {e}")
+        else:
+            raise ValueError(f"Unexpected content type in RunOutput: {type(content)}")
+    
+    # Handle direct Crystal object (fallback)
+    elif isinstance(run_output, Crystal):
+        logger.info(f"✅ [CRYSTAL EXTRACTOR] Direct Crystal object: '{run_output.name}'")
+        return run_output
+        
+    # Handle dictionary (fallback)
+    elif isinstance(run_output, dict):
+        try:
+            crystal = Crystal(**run_output)
+            logger.info(f"✅ [CRYSTAL EXTRACTOR] Converted dict to Crystal: '{crystal.name}'")
+            return crystal
+        except Exception as e:
+            raise ValueError(f"Failed to convert dict to Crystal: {e}")
+    
+    else:
+        raise ValueError(f"Unrecognized agent response type: {type(run_output)}")
+
+
+def extract_crystals_list_from_agent_response(run_output: Any) -> List[Crystal]:
+    """
+    Safely extract list of Crystal data from RunOutput object.
+    
+    Args:
+        run_output: RunOutput object from crystal_agent.run()
+        
+    Returns:
+        List of Crystal objects
+        
+    Raises:
+        ValueError: If the response format is not recognized or parseable
+    """
+    logger.debug(f"🔍 [CRYSTALS LIST EXTRACTOR] Processing RunOutput type: {type(run_output)}")
+    
+    # Handle RunOutput object with content attribute
+    if hasattr(run_output, 'content'):
+        content = run_output.content
+        
+        # Handle CrystalListResponse wrapper
+        if hasattr(content, 'crystals'):
+            crystals_list = content.crystals
+            logger.info(f"✅ [CRYSTALS LIST EXTRACTOR] Extracted {len(crystals_list)} crystals from CrystalListResponse")
+            return crystals_list
+            
+        # Handle single Crystal object - wrap in list
+        elif isinstance(content, Crystal):
+            logger.info(f"✅ [CRYSTALS LIST EXTRACTOR] Single Crystal object wrapped in list: '{content.name}'")
+            return [content]
+            
+        # Handle list of crystals directly
+        elif isinstance(content, list):
+            logger.info(f"✅ [CRYSTALS LIST EXTRACTOR] Direct list of {len(content)} crystals")
+            return content
+            
+        else:
+            # Try to extract single crystal and wrap in list
+            crystal = extract_crystal_data_from_agent_response(run_output)
+            return [crystal]
+    
+    # Fallback to single crystal extraction
+    crystal = extract_crystal_data_from_agent_response(run_output)
+    return [crystal]
+
+
 async def save_crystal_with_embedding(
     user_id: str, 
     crystal: Crystal
@@ -301,12 +422,22 @@ async def form_crystals_from_clusters(
             crystal_agent = create_crystal_agent(user_id)
             cluster_context = prepare_cluster_for_llm_with_context(cluster_shards, cluster_name, existing_crystals)
             
-            # Get LLM response
-            llm_response = crystal_agent.run(cluster_context)
+            # Get LLM response (RunOutput object)
+            agent_response = crystal_agent.run(cluster_context)
             
-            if llm_response:
+            if agent_response:
+                # Extract Crystal object from RunOutput
+                try:
+                    extracted_crystal = extract_crystal_data_from_agent_response(agent_response)
+                    logger.info(f"✅ [CRYSTAL PROCESSOR] Successfully extracted crystal '{extracted_crystal.name}' from agent response")
+                except Exception as e:
+                    logger.error(f"❌ [CRYSTAL PROCESSOR] Failed to extract crystal from agent response for cluster '{cluster_name}': {str(e)}")
+                    stats["crystals_failed"] += 1
+                    stats["errors"].append(f"Failed to extract crystal data for cluster '{cluster_name}': {str(e)}")
+                    continue
+                
                 # Create complete crystal object
-                crystal = create_crystal_from_response(user_id, cluster_name, cluster_shards, llm_response)
+                crystal = create_crystal_from_response(user_id, cluster_name, cluster_shards, extracted_crystal)
                 
                 # Save crystal with embedding
                 crystal_saved, embedding_generated = await save_crystal_with_embedding(user_id, crystal)
