@@ -64,10 +64,9 @@ Chat/Note Input → Crystal Dam → Shard Generation → Crystal Formation → I
 asyncio.create_task(add_chat_content(user_id, conversation_text, session_id))
 
 # Dam triggers shard generation automatically
-await process_batch_to_shards_with_validation(user_id, batch_content)
+await process_batch_to_shards_unified(user_id, batch_content, enable_formation_check=True)
 
-# Shard generation triggers formation eligibility check
-asyncio.create_task(check_formation_eligibility_after_shards(user_id))
+# Formation eligibility check is handled automatically by the unified processor
 ```
 
 ### **2. Shard Formation (`shard_formation/`)**
@@ -190,8 +189,11 @@ if not formation_run_id or not is_valid_convex_id(formation_run_id):
 **Mitigation:** Comprehensive logging and error tracking
 
 ```python
-asyncio.create_task(check_formation_eligibility_after_shards(user_id))
-# Includes try/catch with detailed error logging
+from app.agents.persona_crystallization.crystal_dam.processing_utils import FormationCheckUtility
+
+# Formation eligibility check with robust error handling
+await FormationCheckUtility.check_formation_eligibility(user_id)
+# Includes automatic retry logic and fallback scheduling
 ```
 
 ---

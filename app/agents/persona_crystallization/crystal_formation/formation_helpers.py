@@ -65,7 +65,8 @@ def finalize_formation_stats(
 ) -> Dict[str, Any]:
     """Finalize formation statistics with all results."""
     formation_stats["end_time"] = time.time()
-    formation_stats["total_duration"] = formation_stats["end_time"] - formation_stats["start_time"]
+    formation_stats["duration_seconds"] = formation_stats["end_time"] - formation_stats["start_time"]
+    formation_stats["total_duration"] = formation_stats["duration_seconds"]  # Backwards compatibility
     formation_stats["crystals_created"] = len(crystals)
     
     # Merge cluster stats
@@ -168,7 +169,8 @@ def handle_formation_error(
     logger.error(f"❌ [CRYSTAL FORMATION] Pipeline failed: {error_msg}")
     
     formation_stats["end_time"] = time.time()
-    formation_stats["total_duration"] = formation_stats["end_time"] - formation_stats["start_time"]
+    formation_stats["duration_seconds"] = formation_stats["end_time"] - formation_stats["start_time"]
+    formation_stats["total_duration"] = formation_stats["duration_seconds"]  # Backwards compatibility
     formation_stats["pipeline_failed"] = True
     formation_stats["error"] = error_msg
     
@@ -187,11 +189,15 @@ async def mark_all_shards_consumed(
     
     for crystal in crystals:
         if crystal.shardIds:
-            success = await lifecycle_manager.mark_shards_as_consumed(crystal.shardIds, crystal.crystal_id)
-            if success:
-                total_consumed += len(crystal.shardIds)
+            result = await lifecycle_manager.mark_shards_consumed(crystal.shardIds, crystal.crystal_id)
+            if isinstance(result, dict) and result.get('markedCount', 0) > 0:
+                marked_count = result['markedCount']
+                total_consumed += marked_count
+                logger.info(f"✅ [FORMATION HELPERS] Marked {marked_count} shards as consumed for crystal {crystal.crystal_id}")
             else:
-                logger.warning(f"Failed to mark shards as consumed for crystal {crystal.crystal_id}")
+                logger.warning(f"Failed to mark shards as consumed for crystal {crystal.crystal_id}: {result}")
+                if isinstance(result, dict) and 'error' in result:
+                    logger.error(f"Error details: {result['error']}")
     
     formation_stats["shards_consumed"] = total_consumed
     logger.info(f"🔄 [FORMATION HELPERS] Marked {total_consumed} shards as consumed")

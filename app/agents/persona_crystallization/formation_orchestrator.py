@@ -31,6 +31,7 @@ from app.agents.persona_crystallization.crystal_formation.crystal_formation impo
     complete_crystal_formation_pipeline
 )
 from app.models.crystal_models import CrystalShard
+from .shard_lifecycle_manager import ShardLifecycleManager
 
 logger = logging.getLogger(__name__)
 
@@ -282,10 +283,36 @@ class CrystalFormationOrchestrator:
         
     async def check_and_trigger_formation(self, user_id: str) -> Dict[str, any]:
         """
-        Legacy method name for backwards compatibility.
-        Now directly triggers formation without eligibility checks.
+        Check formation eligibility with shard count threshold before triggering.
         """
-        return await self.trigger_formation_directly(user_id)
+        formation_start_time = time.time()
+        
+        try:
+            logger.info(f"🔍 [FORMATION ORCHESTRATOR] Checking formation eligibility for user {user_id}")
+            
+            # Get unprocessed shards count
+            lifecycle_manager = ShardLifecycleManager()
+            unprocessed_shards = await lifecycle_manager.get_unprocessed_shards(user_id, limit=20)
+            
+            # Apply loose threshold (15 as guide, but not too strict)
+            min_shards_required = 12  # Loose threshold
+            if len(unprocessed_shards) < min_shards_required:
+                logger.info(f"⏳ [FORMATION ORCHESTRATOR] Not enough unprocessed shards: {len(unprocessed_shards)}/{min_shards_required}")
+                return {
+                    "success": True,
+                    "triggered": False,
+                    "reason": "insufficient_shards",
+                    "shard_count": len(unprocessed_shards),
+                    "required": min_shards_required
+                }
+            
+            # If we have enough shards, proceed with formation
+            logger.info(f"✅ [FORMATION ORCHESTRATOR] Formation eligible: {len(unprocessed_shards)} unprocessed shards")
+            return await self.trigger_formation_directly(user_id)
+            
+        except Exception as e:
+            logger.error(f"❌ [FORMATION ORCHESTRATOR] Eligibility check failed: {str(e)}")
+            return {"success": False, "error": str(e)}
     
     async def trigger_formation_directly(self, user_id: str) -> Dict[str, any]:
         """

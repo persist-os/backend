@@ -417,6 +417,41 @@ class DistributedLockManager:
         finally:
             if lock_info:
                 await self.release_lock(lock_info)
+
+    @asynccontextmanager
+    async def timed_lock(
+        self,
+        resource_key: str,
+        timeout_seconds: int = 60,
+        owner_id: Optional[str] = None,
+        operation_name: Optional[str] = None
+    ):
+        """
+        Context manager with basic timing and logging for lock acquisition.
+        
+        Args:
+            resource_key: Unique identifier for the resource to lock
+            timeout_seconds: Lock timeout (max 5 minutes)
+            owner_id: Optional owner identifier
+            operation_name: Optional operation name for logging
+        """
+        start_time = time.time()
+        lock_info = None
+        
+        try:
+            lock_info = await self.acquire_lock(resource_key, timeout_seconds, owner_id)
+            if not lock_info:
+                raise RuntimeError(f"Failed to acquire lock for resource: {resource_key}")
+            
+            if operation_name:
+                acquisition_time = time.time() - start_time
+                logger.info(f"🔒 Lock acquired for {operation_name} in {acquisition_time:.2f}s")
+            
+            yield lock_info
+            
+        finally:
+            if lock_info:
+                await self.release_lock(lock_info)
     
     async def _check_deadlocks(self):
         """Check for potential deadlocks and resolve them."""

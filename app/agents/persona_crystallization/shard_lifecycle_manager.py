@@ -10,7 +10,7 @@ import time
 from typing import List, Optional, Dict, Any
 from app.models.crystal_models import CrystalShard, ShardStatus
 from app.convex_toolkit.api import crystal_convex
-from app.convex_toolkit.convex_response_handler import unwrap_convex_list, unwrap_convex_dict
+from app.convex_toolkit.convex_response_handler import unwrap_convex_list, unwrap_convex_dict, unwrap_convex_response
 
 logger = logging.getLogger(__name__)
 
@@ -75,48 +75,37 @@ class ShardLifecycleManager:
             logger.error(f"❌ [SHARD LIFECYCLE] Error getting unprocessed shards: {str(e)}")
             return []
     
-    async def mark_shards_as_consumed(
-        self, 
-        shard_ids: List[str], 
-        crystal_id: str,
-        consumption_type: str = "crystal_creation"
-    ) -> bool:
+    async def mark_shards_consumed(self, shard_ids: List[str], crystal_id: str) -> Dict[str, any]:
         """
-        Mark shards as consumed by a specific crystal.
+        Mark shards as consumed by a specific crystal but preserve them.
+        Old shards stay linked to their crystals.
         
         Args:
             shard_ids: List of shard Convex IDs to mark as consumed
             crystal_id: Crystal ID that consumed these shards
-            consumption_type: Type of consumption (crystal_creation, crystal_evolution)
             
         Returns:
-            True if successful, False otherwise
+            Dict with success status, updated count, and any errors
         """
         try:
             logger.info(f"🔄 [SHARD LIFECYCLE] Marking {len(shard_ids)} shards as consumed by crystal {crystal_id}")
             
-            # Use the new dedicated API endpoint
+            # Mark shards as used but preserve them
             response = await crystal_convex.mark_shards_as_consumed(shard_ids, crystal_id)
+            result = unwrap_convex_response(response, context="mark_shards_consumed")
             
-            # Use centralized response handler to extract result data
-            result_data = unwrap_convex_dict(response, context="mark_shards_consumed")
+            # Verify the marking was successful
+            if isinstance(result, dict) and result.get('markedCount'):
+                success_count = result['markedCount']
+                logger.info(f"✅ [SHARD LIFECYCLE] Successfully marked {success_count}/{len(shard_ids)} shards as consumed ({success_count/len(shard_ids)*100:.1f}%)")
+            else:
+                logger.warning(f"⚠️ [SHARD LIFECYCLE] Unexpected response format: {result}")
             
-            marked_count = result_data.get("markedCount", 0)
-            failed_count = result_data.get("failedCount", 0)
-            errors = result_data.get("errors", [])
-            
-            if errors:
-                for error in errors[:3]:  # Log first 3 errors
-                    logger.warning(f"⚠️ [SHARD LIFECYCLE] {error}")
-            
-            success_rate = marked_count / len(shard_ids) if shard_ids else 0
-            logger.info(f"✅ [SHARD LIFECYCLE] Successfully marked {marked_count}/{len(shard_ids)} shards as consumed ({success_rate:.1%})")
-            
-            return success_rate > 0.8  # Consider successful if >80% of shards were updated
+            return result
             
         except Exception as e:
-            logger.error(f"❌ [SHARD LIFECYCLE] Error marking shards as consumed: {str(e)}")
-            return False
+            logger.error(f"❌ [SHARD LIFECYCLE] Error marking shards consumed: {str(e)}")
+            return {"success": False, "error": str(e)}
     
     async def get_shard_consumption_stats(self, user_id: str) -> Dict[str, Any]:
         """
@@ -252,9 +241,9 @@ async def get_unprocessed_shards(user_id: str, limit: Optional[int] = None) -> L
     """Get unprocessed shards for a user."""
     return await shard_lifecycle_manager.get_unprocessed_shards(user_id, limit)
 
-async def mark_shards_consumed(shard_ids: List[str], crystal_id: str) -> bool:
+async def mark_shards_consumed(shard_ids: List[str], crystal_id: str) -> Dict[str, Any]:
     """Mark shards as consumed by a crystal."""
-    return await shard_lifecycle_manager.mark_shards_as_consumed(shard_ids, crystal_id)
+    return await shard_lifecycle_manager.mark_shards_consumed(shard_ids, crystal_id)
 
 async def validate_shard_allocation(user_id: str, shard_ids: List[str]) -> Dict[str, Any]:
     """Validate that shards can be used for crystal creation."""

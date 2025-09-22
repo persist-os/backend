@@ -8,48 +8,117 @@ logger = logging.getLogger(__name__)
 convex_toolkit = ConvexToolkit()
 
 
-async def get_user_info_and_crystals(user_id: str) -> Optional[Dict[str, Any]]:
+async def get_user_info_and_crystals(user_id: str, max_retries: int = 3, timeout: int = 30) -> Optional[Dict[str, Any]]:
     """
-    Fetches user information and crystal data (shards + crystals) from Convex API.
+    Fetches user information and crystal data (shards + crystals) from Convex API with robust error handling.
 
     Args:
         user_id: The ID of the user to fetch.
+        max_retries: Maximum number of retry attempts for transient errors
+        timeout: Timeout in seconds for each request
 
     Returns:
         A dictionary containing user info and crystal data, or None if fetching fails.
         Format: {"user": {...}, "crystals": {"user_id": str, "shards": [...], "crystals": [...]}}
     """
+    import asyncio
+    from app.utility.async_resource_manager import TimeoutManager
+    
     # Log the user ID being requested
     logger.info(f"Fetching user info and crystals for user_id: {user_id}")
     
-    try:
-        user_resp = await convex_toolkit.get_user_by_id(user_id)
-        logger.debug(f"User API response: {user_resp!r}")
-        user_info = parse_convex_response(user_resp, label="user")
-        logger.debug(f"Parsed user info: {user_info!r}")
-    except Exception as e:
-        logger.error(f"Error fetching user: {e}")
-        user_info = None
-        
-    try:
-        crystal_data = await CrystalService.get_user_crystals_and_shards(user_id, shard_limit=10, crystal_limit=5)
-        logger.debug(f"Crystal data response: {crystal_data!r}")
-        if crystal_data:
-            logger.info(f"Successfully fetched crystal data with {len(crystal_data.get('shards', []))} shards and {len(crystal_data.get('crystals', []))} crystals")
-            logger.debug(f"Fetched crystal details: {crystal_data!r}")
-        else:
-            logger.warning(f"Failed to fetch crystal data, got None.")
-    except Exception as e:
-        logger.error(f"Error fetching crystal data: {e}")
-        crystal_data = None
-        
+    user_info = None
+    crystal_data = None
+    
+    # Fetch user info with retry logic
+    for attempt in range(max_retries):
+        try:
+            logger.debug(f"Attempting to fetch user info (attempt {attempt + 1}/{max_retries})")
+            
+            # Wrap user fetch in timeout management
+            user_resp = await TimeoutManager.with_timeout(
+                convex_toolkit.get_user_by_id(user_id),
+                timeout,
+                f"user_fetch_attempt_{attempt + 1}",
+                cleanup_callback=None
+            )
+            
+            logger.debug(f"User API response: {user_resp!r}")
+            user_info = parse_convex_response(user_resp, label="user")
+            logger.debug(f"Parsed user info: {user_info!r}")
+            logger.info(f"Successfully fetched user info on attempt {attempt + 1}")
+            break
+            
+        except asyncio.CancelledError:
+            logger.warning(f"User info fetch cancelled for user {user_id} on attempt {attempt + 1}")
+            if attempt == max_retries - 1:
+                logger.error(f"User info fetch finally cancelled after {max_retries} attempts for user {user_id}")
+            raise  # Re-raise cancellation to allow proper cleanup
+            
+        except asyncio.TimeoutError:
+            logger.warning(f"User info fetch timed out for user {user_id} on attempt {attempt + 1}/{max_retries}")
+            if attempt == max_retries - 1:
+                logger.error(f"User info fetch finally timed out after {max_retries} attempts for user {user_id}")
+            else:
+                await asyncio.sleep(2 ** attempt)  # Exponential backoff
+                
+        except Exception as e:
+            logger.warning(f"Error fetching user info for user {user_id} on attempt {attempt + 1}/{max_retries}: {e}")
+            if attempt == max_retries - 1:
+                logger.error(f"User info fetch finally failed after {max_retries} attempts for user {user_id}: {e}")
+            else:
+                await asyncio.sleep(2 ** attempt)  # Exponential backoff
+    
+    # Fetch crystal data with retry logic
+    for attempt in range(max_retries):
+        try:
+            logger.debug(f"Attempting to fetch crystal data (attempt {attempt + 1}/{max_retries})")
+            
+            # Wrap crystal fetch in timeout management
+            crystal_data = await TimeoutManager.with_timeout(
+                CrystalService.get_user_crystals_and_shards(user_id, shard_limit=10, crystal_limit=5),
+                timeout,
+                f"crystal_fetch_attempt_{attempt + 1}",
+                cleanup_callback=None
+            )
+            
+            logger.debug(f"Crystal data response: {crystal_data!r}")
+            if crystal_data:
+                logger.info(f"Successfully fetched crystal data with {len(crystal_data.get('shards', []))} shards and {len(crystal_data.get('crystals', []))} crystals on attempt {attempt + 1}")
+                logger.debug(f"Fetched crystal details: {crystal_data!r}")
+            else:
+                logger.warning(f"Crystal data fetch returned None on attempt {attempt + 1}")
+            break
+            
+        except asyncio.CancelledError:
+            logger.warning(f"Crystal data fetch cancelled for user {user_id} on attempt {attempt + 1}")
+            if attempt == max_retries - 1:
+                logger.error(f"Crystal data fetch finally cancelled after {max_retries} attempts for user {user_id}")
+            # Don't re-raise cancellation for crystal data - it's optional
+            break
+            
+        except asyncio.TimeoutError:
+            logger.warning(f"Crystal data fetch timed out for user {user_id} on attempt {attempt + 1}/{max_retries}")
+            if attempt == max_retries - 1:
+                logger.error(f"Crystal data fetch finally timed out after {max_retries} attempts for user {user_id}")
+            else:
+                await asyncio.sleep(2 ** attempt)  # Exponential backoff
+                
+        except Exception as e:
+            logger.warning(f"Error fetching crystal data for user {user_id} on attempt {attempt + 1}/{max_retries}: {e}")
+            if attempt == max_retries - 1:
+                logger.error(f"Crystal data fetch finally failed after {max_retries} attempts for user {user_id}: {e}")
+            else:
+                await asyncio.sleep(2 ** attempt)  # Exponential backoff
+    
+    # Return result if we have at least some data
     if user_info or crystal_data:
         result = {"user": user_info, "crystals": crystal_data}
-        logger.info(f"Assembled user and crystal info successfully")
+        logger.info(f"Assembled user and crystal info successfully (user: {'✓' if user_info else '✗'}, crystals: {'✓' if crystal_data else '✗'})")
         logger.debug(f"Final user info object: {result!r}")
         return result
     
-    logger.warning(f"No user or crystal info found for user_id: {user_id}")
+    logger.warning(f"No user or crystal info found for user_id: {user_id} after all retry attempts")
     return None
 
 

@@ -4,12 +4,13 @@ Batch processing utilities for crystal dam.
 import asyncio
 import logging
 import time
-from typing import List, Tuple, Dict, Any, Optional
+from typing import List, Tuple, Dict, Any, Optional, Union
 from enum import Enum
 from app.models.crystal_dam_models import DamContent
 from app.agents.persona_crystallization.shard_formation.shard_agent import process_batch_to_shards
 from .dam_storage import combine_content_text, create_batch_metadata
 from .timer_manager import TimerManager
+from .processing_utils import FormationCheckUtility, ShardDictConverter
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ class TaskStatus(Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     RETRYING = "retrying"
+    CANCELLED = "cancelled"
     SCHEDULED_FALLBACK = "scheduled_fallback"
 
 
@@ -111,15 +113,9 @@ async def robust_formation_eligibility_check(user_id: str) -> Dict[str, Any]:
                 logger.info(f"🔄 [ROBUST TASK] Retry attempt {attempt}/{max_retries} for user {user_id} after {delay}s delay")
                 await asyncio.sleep(delay)
             
-            # Import here to avoid circular imports
-            from app.agents.persona_crystallization.formation_orchestrator import formation_orchestrator
-            
             logger.info(f"🔍 [ROBUST TASK] Checking formation eligibility for user {user_id} (attempt {attempt}/{max_retries})")
             
-            # Add a small delay to ensure shards are fully saved before checking
-            await asyncio.sleep(2.0)
-            
-            result = await formation_orchestrator.check_and_trigger_formation(user_id)
+            result = await FormationCheckUtility.check_formation_eligibility(user_id)
             
             # Success - log and track completion
             _task_monitor.track_task(task_id, user_id, TaskStatus.COMPLETED)
@@ -139,7 +135,15 @@ async def robust_formation_eligibility_check(user_id: str) -> Dict[str, Any]:
             
         except asyncio.CancelledError:
             logger.warning(f"⚠️ [ROBUST TASK] Formation eligibility check cancelled for user {user_id} (attempt {attempt})")
-            _task_monitor.track_task(task_id, user_id, TaskStatus.FAILED)
+            _task_monitor.track_task(task_id, user_id, TaskStatus.CANCELLED)
+            
+            # If this is not the last attempt and cancellation occurred early, try fallback
+            if attempt < max_retries:
+                logger.info(f"🔄 [ROBUST TASK] Attempting graceful recovery from cancellation for user {user_id}")
+                await asyncio.sleep(min(2 ** attempt, 30))  # Exponential backoff with cap
+                continue
+            
+            logger.error(f"❌ [ROBUST TASK] Final cancellation for user {user_id} after {attempt} attempts")
             raise  # Re-raise cancellation
             
         except Exception as e:
@@ -220,10 +224,7 @@ async def _fallback_formation_check(user_id: str, original_task_id: str) -> None
     try:
         logger.info(f"⏰ [FALLBACK TASK] Executing delayed formation eligibility check for user {user_id}")
         
-        # Import here to avoid circular imports
-        from app.agents.persona_crystallization.formation_orchestrator import formation_orchestrator
-        
-        result = await formation_orchestrator.check_and_trigger_formation(user_id)
+        result = await FormationCheckUtility.check_formation_eligibility(user_id)
         
         if result.get("triggered", False):
             logger.info(f"✅ [FALLBACK TASK] Formation triggered for user {user_id} via fallback")
@@ -248,74 +249,127 @@ def get_failure_metrics() -> Dict[str, int]:
     return _task_monitor.get_failure_metrics()
 
 
-async def process_batch_to_shards_with_validation(
-    user_id: str, 
-    batch_content: List[DamContent]
-) -> List[Tuple[str, any]]:
-    """Process batch content to shards with validation."""
-    combined_content = combine_content_text(batch_content)
-    batch_metadata = create_batch_metadata(batch_content)
-    
-    formatted_content = f"BATCH METADATA: {batch_metadata}\n\n{combined_content}"
-    
-    shards = await process_batch_to_shards(user_id, formatted_content)
-    
-    # Validate all shards were saved
-    for i, (convex_id, shard) in enumerate(shards):
-        if not convex_id:
-            raise ValueError(f"Shard {i} was not saved properly - no Convex ID returned")
-    
-    # After successful shard generation, check if user is eligible for crystal formation
-    # Using robust error handling with retry logic and fallback scheduling
-    task = asyncio.create_task(robust_formation_eligibility_check(user_id))
-    
-    # Add task completion monitoring to prevent fire-and-forget issues
-    def task_completion_callback(completed_task):
-        """Handle task completion and any errors."""
-        try:
-            if completed_task.exception():
-                logger.error(f"❌ [BATCH PROCESSOR] Formation eligibility task failed for user {user_id}: {completed_task.exception()}")
-                # Task monitor already handles failure tracking in robust_formation_eligibility_check
-            else:
-                logger.debug(f"✅ [BATCH PROCESSOR] Formation eligibility task completed successfully for user {user_id}")
-        except Exception as e:
-            logger.error(f"❌ [BATCH PROCESSOR] Error in task completion callback for user {user_id}: {e}")
-    
-    task.add_done_callback(task_completion_callback)
-    
-    logger.debug(f"🔄 [BATCH PROCESSOR] Started robust formation eligibility check task for user {user_id} with monitoring")
-    
-    return shards
-
-
-async def check_formation_eligibility_after_shards(user_id: str):
+async def process_batch_to_shards_unified(
+    user_id: str,
+    batch_content: Union[List[Dict], List[DamContent]],
+    return_format: str = "tuples",
+    enable_formation_check: bool = True,
+    validate_convex_ids: bool = True
+) -> Union[Dict[str, Any], List[Tuple[str, Any]]]:
     """
-    DEPRECATED: Use robust_formation_eligibility_check instead.
+    UNIFIED batch processing function that handles all shard generation scenarios.
     
-    Legacy function kept for backward compatibility.
-    Check if user is eligible for crystal formation after generating new shards.
-    This runs asynchronously to avoid blocking the dam processing.
+    This is the unified function that replaces all legacy batch processing functions.
+    
+    Args:
+        user_id: User identifier
+        batch_content: Either List[Dict] or List[DamContent] to process
+        return_format: "dict" for success/error dict, "tuples" for List[Tuple[str, shard]]
+        enable_formation_check: Whether to trigger formation eligibility check after processing
+        validate_convex_ids: Whether to validate all shards were saved with valid Convex IDs
+        
+    Returns:
+        Dict with success/error info OR List of (convex_id, shard) tuples based on return_format
+        
+    Raises:
+        ValueError: If validate_convex_ids=True and any shard fails to save
     """
-    logger.warning(f"⚠️ [DEPRECATED] Using legacy check_formation_eligibility_after_shards for user {user_id}. Consider using robust_formation_eligibility_check instead.")
-    
     try:
-        # Import here to avoid circular imports
-        from app.agents.persona_crystallization.formation_orchestrator import formation_orchestrator
+        logger.info(f"🔨 [BATCH PROCESSOR] Starting unified shard generation for user {user_id}")
+        logger.info(f"🔨 [BATCH PROCESSOR] Processing {len(batch_content)} content items")
         
-        logger.info(f"🔍 [DAM PROCESSOR] Checking formation eligibility for user {user_id} after shard generation")
-        
-        # Add a small delay to ensure shards are fully saved before checking
-        await asyncio.sleep(2.0)
-        
-        result = await formation_orchestrator.check_and_trigger_formation(user_id)
-        
-        if result.get("triggered", False):
-            logger.info(f"✅ [DAM PROCESSOR] Formation triggered for user {user_id}")
-        else:
-            logger.debug(f"ℹ️ [DAM PROCESSOR] Formation not triggered for user {user_id}: {result.get('reason', 'unknown')}")
+        # Handle different input types and convert to text
+        if batch_content and isinstance(batch_content[0], dict):
+            # Raw dict content
+            combined_text = "\n\n".join([
+                content.get('content', str(content)) 
+                for content in batch_content
+            ])
             
+            batch_metadata = {
+                "batch_size": len(batch_content),
+                "processed_at": time.time(),
+                "user_id": user_id
+            }
+        else:
+            # DamContent objects
+            combined_text = combine_content_text(batch_content)
+            batch_metadata = create_batch_metadata(batch_content)
+        
+        # Format content with metadata
+        formatted_content = f"BATCH METADATA: {batch_metadata}\n\n{combined_text}"
+        
+        # Process through shard agent
+        shard_tuples = await process_batch_to_shards(user_id, formatted_content)
+        
+        # Validate Convex IDs if requested
+        if validate_convex_ids:
+            for i, (convex_id, shard) in enumerate(shard_tuples):
+                if not convex_id:
+                    raise ValueError(f"Shard {i} was not saved properly - no Convex ID returned")
+        
+        # Filter out shards without Convex IDs (if validation disabled)
+        valid_shards = []
+        for convex_id, shard in shard_tuples:
+            if convex_id:
+                valid_shards.append((convex_id, shard))
+            else:
+                logger.warning(f"⚠️ [BATCH PROCESSOR] Shard was not saved properly - no Convex ID returned")
+        
+        success_count = len(valid_shards)
+        logger.info(f"✅ [BATCH PROCESSOR] Created {success_count} shards from {len(batch_content)} content items")
+        
+        # Log shard details for debugging
+        for i, (convex_id, shard) in enumerate(valid_shards[:3]):  # First 3 shards
+            shard_title = getattr(shard, 'title', 'Untitled')
+            logger.debug(f"🔹 [BATCH PROCESSOR] Shard {i+1}: {shard_title} (ID: {convex_id})")
+        
+        # Trigger formation eligibility check if enabled
+        if enable_formation_check and success_count > 0:
+            task = asyncio.create_task(robust_formation_eligibility_check(user_id))
+            
+            # Add task completion monitoring
+            def task_completion_callback(completed_task):
+                """Handle task completion and any errors."""
+                try:
+                    if completed_task.exception():
+                        logger.error(f"❌ [BATCH PROCESSOR] Formation eligibility task failed for user {user_id}: {completed_task.exception()}")
+                    else:
+                        logger.debug(f"✅ [BATCH PROCESSOR] Formation eligibility task completed successfully for user {user_id}")
+                except Exception as e:
+                    logger.error(f"❌ [BATCH PROCESSOR] Error in task completion callback for user {user_id}: {e}")
+            
+            task.add_done_callback(task_completion_callback)
+            logger.debug(f"🔄 [BATCH PROCESSOR] Started robust formation eligibility check task for user {user_id}")
+        
+        # Return in requested format
+        if return_format == "dict":
+            # Convert shards to dict format for response
+            shard_dicts = ShardDictConverter.shards_to_dicts(valid_shards, user_id)
+            
+            return {
+                "success": True,
+                "shards": shard_dicts,
+                "shard_count": success_count,
+                "processed_items": len(batch_content)
+            }
+        else:
+            # Return tuples format
+            return valid_shards
+        
     except Exception as e:
-        logger.error(f"❌ [DAM PROCESSOR] Error checking formation eligibility for user {user_id}: {str(e)}")
+        logger.error(f"❌ [BATCH PROCESSOR] Error in unified shard generation: {str(e)}")
+        
+        if return_format == "dict":
+            return {
+                "success": False,
+                "error": str(e),
+                "shards": [],
+                "shard_count": 0
+            }
+        else:
+            # For tuple format, re-raise the exception
+            raise
 
 
 def get_active_fallback_timers() -> int:

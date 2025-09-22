@@ -114,6 +114,11 @@ async def call_convex_api(
             # For 5xx server errors and 429 rate limiting, retry
             last_error = f"Request failed with status code {response.status_code}: {response.text}"
 
+        except asyncio.CancelledError:
+            last_error = "Request was cancelled (likely due to client disconnect or resource cleanup)"
+            logger.warning(f"Convex API request cancelled: {method} {path}")
+            # Don't retry on cancellation - return immediately
+            break
         except asyncio.TimeoutError:
             last_error = f"Request timed out after {timeout} seconds"
         except httpx.TimeoutException:
