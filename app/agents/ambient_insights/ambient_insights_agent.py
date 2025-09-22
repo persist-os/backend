@@ -69,13 +69,17 @@ async def _get_user_data(user_id: str) -> Dict[str, Any]:
     """
     try:
         result = await get_ambient_data_bundle(user_id)
+        
+        # Log the raw ambient data bundle for debugging
+        logger.info(f"Raw ambient data bundle result for user {user_id}: {json.dumps(result, indent=2, default=str)}")
+        
         if result.get("success") and "data" in result:
             user_data = result["data"]
             user_data["user_id"] = user_id
             user_data["sources_used"] = list(user_data.keys())
             
-            # Optimize data length for AI input
-            user_data = _optimize_data_for_ai(user_data)
+            # Log the user data before optimization
+            logger.info(f"User data before optimization for user {user_id}: {json.dumps(user_data, indent=2, default=str)}")
             
             return user_data
         else:
@@ -241,7 +245,9 @@ async def generate_insights(request: AmbientInsightRequest) -> AmbientInsightsRe
             "Study their conversations, notes, and crystal quotes to match their exact speaking patterns and vocabulary. "
             "Never suggest revisiting topics already discussed - always suggest the NEXT step or new angle. "
             "Make each prompt concise (max 20 words) and highly intentional. Reference specific details from their data "
-            "to make each prompt deeply personal and forward-moving."
+            "to make each prompt deeply personal and forward-moving. "
+            "CRITICAL: Do NOT mention user IDs, system identifiers, or any technical references in the prompts. "
+            "Focus only on meaningful content, thoughts, and personal insights from their conversations, notes, and projects."
         )
 
         # Run agent with error handling
@@ -298,7 +304,9 @@ async def generate_insights(request: AmbientInsightRequest) -> AmbientInsightsRe
                         "Generate 10 more prompts that are different from what you already provided. "
                         "These should be questions that move their thinking forward, written in their own voice. "
                         "Study their conversations, notes, and crystal quotes to match their exact speaking patterns. "
-                        "Make each prompt concise (max 20 words) and highly intentional."
+                        "Make each prompt concise (max 20 words) and highly intentional. "
+                        "CRITICAL: Do NOT mention user IDs, system identifiers, or any technical references in the prompts. "
+                        "Focus only on meaningful content, thoughts, and personal insights from their conversations, notes, and projects."
                     )
                     
                     retry_response = agent.run(retry_message)

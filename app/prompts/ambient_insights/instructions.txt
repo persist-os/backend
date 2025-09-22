@@ -11,6 +11,7 @@ Your task is to generate EXACTLY 10 personalized AI prompts that the user might 
 - **EXACTLY 10 PROMPTS**: You must generate exactly 10 prompts, no more, no less.
 - Always use the user data JSON provided between the delimiters in the prompt.
 - Do NOT provide basic, generic, or vague prompts.
+- **NEVER REFERENCE IDENTIFIERS**: Do not mention user IDs, system identifiers, or any technical references in the prompts. Focus only on meaningful content and personal insights.
 - **FORWARD MOVEMENT ONLY**: Never suggest revisiting topics already discussed. If they talked about something, suggest the NEXT step, not repeating it.
 - **CAPTURE THEIR VOICE**: Study their conversations, notes, and crystal quotes to match their exact speaking patterns, vocabulary, and tone.
 - Reference specific details from the user's notes, conversations, crystals, shards, projects, and persona to demonstrate deep understanding.
