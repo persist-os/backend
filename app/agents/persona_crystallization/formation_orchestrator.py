@@ -15,10 +15,8 @@ Key Features:
 import asyncio
 import logging
 import time
-from enum import Enum
 from typing import Dict, List, Optional, Tuple, Callable, Any
 from datetime import datetime, timedelta
-from dataclasses import dataclass, field
 
 from app.convex_toolkit.api.formation_convex import (
     start_formation,
@@ -32,251 +30,32 @@ from app.agents.persona_crystallization.crystal_formation.crystal_formation impo
 )
 from app.models.crystal_models import CrystalShard
 from .shard_lifecycle_manager import ShardLifecycleManager
+from .circuit_breaker import CircuitBreaker
 
 logger = logging.getLogger(__name__)
 
 
-class CircuitBreakerState(Enum):
-    """Circuit breaker states."""
-    CLOSED = "closed"      # Normal operation
-    OPEN = "open"          # Failing fast, not calling the function
-    HALF_OPEN = "half_open"  # Testing if the function is healthy again
-
-
-@dataclass
-class CircuitBreakerMetrics:
-    """Metrics for circuit breaker monitoring."""
-    total_calls: int = 0
-    successful_calls: int = 0
-    failed_calls: int = 0
-    consecutive_failures: int = 0
-    last_failure_time: Optional[float] = None
-    last_success_time: Optional[float] = None
-    state_changes: int = 0
-    time_in_open_state: float = 0.0
-    
-    @property
-    def failure_rate(self) -> float:
-        """Calculate current failure rate."""
-        if self.total_calls == 0:
-            return 0.0
-        return self.failed_calls / self.total_calls
-    
-    @property
-    def success_rate(self) -> float:
-        """Calculate current success rate."""
-        return 1.0 - self.failure_rate
-
-
-class CircuitBreakerException(Exception):
-    """Exception raised when circuit breaker is open."""
-    pass
-
-
-class CircuitBreaker:
-    """
-    Circuit breaker implementation for protecting against cascading failures.
-    
-    Features:
-    - Configurable failure threshold and timeout
-    - Metrics tracking for monitoring
-    - Graceful degradation with fallback support
-    - Health check in HALF_OPEN state
-    """
-    
-    def __init__(
-        self,
-        failure_threshold: int = 5,
-        timeout_seconds: int = 30,
-        name: str = "circuit_breaker"
-    ):
-        self.failure_threshold = failure_threshold
-        self.timeout_seconds = timeout_seconds
-        self.name = name
-        
-        self.state = CircuitBreakerState.CLOSED
-        self.metrics = CircuitBreakerMetrics()
-        self._state_change_time = time.time()
-        self._lock = asyncio.Lock()
-        
-        logger.info(f"🔌 [CIRCUIT BREAKER] {self.name} initialized with threshold={failure_threshold}, timeout={timeout_seconds}s")
-    
-    async def call(self, func: Callable, *args, fallback: Optional[Callable] = None, **kwargs) -> Any:
-        """
-        Execute function with circuit breaker protection.
-        
-        Args:
-            func: The function to call
-            *args: Function arguments
-            fallback: Optional fallback function to call when circuit is open
-            **kwargs: Function keyword arguments
-            
-        Returns:
-            Function result or fallback result
-            
-        Raises:
-            CircuitBreakerException: When circuit is open and no fallback provided
-        """
-        async with self._lock:
-            # Check if we should transition states
-            await self._check_state_transition()
-            
-            if self.state == CircuitBreakerState.OPEN:
-                if fallback:
-                    logger.warning(f"⚡ [CIRCUIT BREAKER] {self.name} is OPEN, using fallback")
-                    return await self._execute_fallback(fallback, *args, **kwargs)
-                else:
-                    logger.error(f"⚡ [CIRCUIT BREAKER] {self.name} is OPEN, no fallback available")
-                    raise CircuitBreakerException(f"Circuit breaker {self.name} is OPEN")
-            
-            # Execute the function
-            return await self._execute_function(func, *args, **kwargs)
-    
-    async def _execute_function(self, func: Callable, *args, **kwargs) -> Any:
-        """Execute the protected function and handle results."""
-        start_time = time.time()
-        self.metrics.total_calls += 1
-        
-        try:
-            if asyncio.iscoroutinefunction(func):
-                result = await func(*args, **kwargs)
-            else:
-                result = func(*args, **kwargs)
-            
-            # Success
-            await self._record_success()
-            execution_time = time.time() - start_time
-            logger.debug(f"✅ [CIRCUIT BREAKER] {self.name} call succeeded in {execution_time:.3f}s")
-            return result
-            
-        except Exception as e:
-            # Failure
-            await self._record_failure(e)
-            execution_time = time.time() - start_time
-            logger.error(f"❌ [CIRCUIT BREAKER] {self.name} call failed in {execution_time:.3f}s: {str(e)}")
-            raise
-    
-    async def _execute_fallback(self, fallback: Callable, *args, **kwargs) -> Any:
-        """Execute fallback function."""
-        try:
-            if asyncio.iscoroutinefunction(fallback):
-                return await fallback(*args, **kwargs)
-            else:
-                return fallback(*args, **kwargs)
-        except Exception as e:
-            logger.error(f"❌ [CIRCUIT BREAKER] {self.name} fallback failed: {str(e)}")
-            raise
-    
-    async def _record_success(self):
-        """Record a successful call."""
-        self.metrics.successful_calls += 1
-        self.metrics.consecutive_failures = 0
-        self.metrics.last_success_time = time.time()
-        
-        # If we're in HALF_OPEN state, transition back to CLOSED
-        if self.state == CircuitBreakerState.HALF_OPEN:
-            await self._transition_to_closed()
-    
-    async def _record_failure(self, exception: Exception):
-        """Record a failed call."""
-        self.metrics.failed_calls += 1
-        self.metrics.consecutive_failures += 1
-        self.metrics.last_failure_time = time.time()
-        
-        # Check if we should open the circuit
-        if (self.state == CircuitBreakerState.CLOSED and 
-            self.metrics.consecutive_failures >= self.failure_threshold):
-            await self._transition_to_open()
-        elif self.state == CircuitBreakerState.HALF_OPEN:
-            # Failed health check, go back to OPEN
-            await self._transition_to_open()
-    
-    async def _check_state_transition(self):
-        """Check if we should transition from OPEN to HALF_OPEN."""
-        if (self.state == CircuitBreakerState.OPEN and 
-            time.time() - self._state_change_time >= self.timeout_seconds):
-            await self._transition_to_half_open()
-    
-    async def _transition_to_open(self):
-        """Transition circuit breaker to OPEN state."""
-        if self.state != CircuitBreakerState.OPEN:
-            old_state = self.state
-            self.state = CircuitBreakerState.OPEN
-            self._state_change_time = time.time()
-            self.metrics.state_changes += 1
-            logger.warning(f"🔴 [CIRCUIT BREAKER] {self.name} transitioned {old_state.value} -> OPEN (failures: {self.metrics.consecutive_failures})")
-    
-    async def _transition_to_half_open(self):
-        """Transition circuit breaker to HALF_OPEN state."""
-        if self.state == CircuitBreakerState.OPEN:
-            # Track time spent in OPEN state
-            self.metrics.time_in_open_state += time.time() - self._state_change_time
-            
-            self.state = CircuitBreakerState.HALF_OPEN
-            self._state_change_time = time.time()
-            self.metrics.state_changes += 1
-            logger.info(f"🟡 [CIRCUIT BREAKER] {self.name} transitioned OPEN -> HALF_OPEN (health check)")
-    
-    async def _transition_to_closed(self):
-        """Transition circuit breaker to CLOSED state."""
-        if self.state != CircuitBreakerState.CLOSED:
-            old_state = self.state
-            self.state = CircuitBreakerState.CLOSED
-            self._state_change_time = time.time()
-            self.metrics.state_changes += 1
-            logger.info(f"🟢 [CIRCUIT BREAKER] {self.name} transitioned {old_state.value} -> CLOSED (healthy)")
-    
-    def get_metrics(self) -> Dict[str, Any]:
-        """Get current circuit breaker metrics."""
-        current_time = time.time()
-        total_time_in_open = self.metrics.time_in_open_state
-        
-        # Add current time in OPEN state if currently open
-        if self.state == CircuitBreakerState.OPEN:
-            total_time_in_open += current_time - self._state_change_time
-        
-        return {
-            "name": self.name,
-            "state": self.state.value,
-            "failure_threshold": self.failure_threshold,
-            "timeout_seconds": self.timeout_seconds,
-            "metrics": {
-                "total_calls": self.metrics.total_calls,
-                "successful_calls": self.metrics.successful_calls,
-                "failed_calls": self.metrics.failed_calls,
-                "consecutive_failures": self.metrics.consecutive_failures,
-                "failure_rate": self.metrics.failure_rate,
-                "success_rate": self.metrics.success_rate,
-                "state_changes": self.metrics.state_changes,
-                "total_time_in_open_state": total_time_in_open,
-                "last_failure_time": self.metrics.last_failure_time,
-                "last_success_time": self.metrics.last_success_time,
-                "time_since_last_state_change": current_time - self._state_change_time
-            }
-        }
-    
-    async def reset(self):
-        """Reset circuit breaker to initial state."""
-        async with self._lock:
-            old_state = self.state
-            self.state = CircuitBreakerState.CLOSED
-            self.metrics = CircuitBreakerMetrics()
-            self._state_change_time = time.time()
-            logger.info(f"🔄 [CIRCUIT BREAKER] {self.name} reset from {old_state.value} to CLOSED")
-
-
 class CrystalFormationOrchestrator:
-    """Orchestrates automatic crystal formation with full Convex integration."""
+    """
+    Orchestrates automatic crystal formation with full Convex integration.
+    
+    Manages the complete formation lifecycle from eligibility checking through
+    pipeline execution to status tracking. Implements robust error handling
+    and circuit breaker patterns to prevent cascading failures during
+    resource-intensive crystal formation operations.
+    """
     
     def __init__(self):
         self.formation_version = "v2.0"
         self.default_min_shards = 10 
+        # Reduced cooldown for testing - prevents formation spam while allowing frequent iteration
         self.default_cooldown_days = 0.25  # 6 hours instead of 3 days for frequent testing
         
-        # Initialize circuit breaker for formation operations  
+        # Circuit breaker protects against formation pipeline failures that could
+        # cascade and overwhelm the system during high load or resource constraints
         self.formation_circuit_breaker = CircuitBreaker(
-            failure_threshold=5,
-            timeout_seconds=300,  # 5 minutes for large datasets
+            failure_threshold=5,  # Open after 5 consecutive failures
+            timeout_seconds=300,  # 5 minutes for large datasets - allows recovery time
             name="formation_execution"
         )
     
@@ -284,17 +63,22 @@ class CrystalFormationOrchestrator:
     async def check_and_trigger_formation(self, user_id: str) -> Dict[str, any]:
         """
         Check formation eligibility with shard count threshold before triggering.
+        
+        Implements business logic to prevent premature formations while ensuring
+        users have sufficient data for meaningful crystal generation. Uses loose
+        thresholds to balance formation frequency with data quality.
         """
         formation_start_time = time.time()
         
         try:
             logger.info(f"🔍 [FORMATION ORCHESTRATOR] Checking formation eligibility for user {user_id}")
             
-            # Get unprocessed shards count
+            # Get unprocessed shards count - these are the raw materials for formation
             lifecycle_manager = ShardLifecycleManager()
             unprocessed_shards = await lifecycle_manager.get_unprocessed_shards(user_id, limit=20)
             
-            # Apply loose threshold (15 as guide, but not too strict)
+            # Apply loose threshold to balance formation frequency with data quality
+            # Lower than strict 15 to allow more frequent formations during development
             min_shards_required = 12  # Loose threshold
             if len(unprocessed_shards) < min_shards_required:
                 logger.info(f"⏳ [FORMATION ORCHESTRATOR] Not enough unprocessed shards: {len(unprocessed_shards)}/{min_shards_required}")
@@ -318,7 +102,9 @@ class CrystalFormationOrchestrator:
         """
         Trigger crystal formation directly without eligibility checks.
         
-        This is the main entry point for direct formation triggering.
+        Main entry point for direct formation triggering. Performs lightweight
+        validation to ensure user has shards before starting the full formation
+        pipeline. This bypasses threshold checks for manual/admin triggers.
         """
         formation_start_time = time.time()  # Initialize at method start to avoid scope issues
         
@@ -328,7 +114,8 @@ class CrystalFormationOrchestrator:
             logger.info(f"  • User ID: {user_id}")
             logger.info(f"  • Formation version: {self.formation_version}")
             
-            # First check if user has any shards
+            # Quick validation: ensure user has at least one shard before proceeding
+            # This prevents wasted formation runs on users with no data
             logger.info(f"📡 [FORMATION ORCHESTRATOR] Quick shard count check...")
             shards_response = await get_shards(user_id, limit=1)
             
@@ -346,7 +133,7 @@ class CrystalFormationOrchestrator:
                     "message": "User has no shards to form crystals from"
                 }
             
-            # Start formation
+            # Start formation with full pipeline execution
             logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION TRIGGER: Starting formation run")
             
             formation_result = await self.start_formation_run(user_id, len(shards_response.get("data", [])))
@@ -371,7 +158,10 @@ class CrystalFormationOrchestrator:
     async def start_formation_run(self, user_id: str, shard_count: int) -> Dict[str, any]:
         """
         Start a new formation run with full Convex tracking.
+        
         GUARANTEES that formations are properly tracked even on failures.
+        Implements two-phase approach: first creates tracking record in Convex,
+        then executes the formation pipeline with comprehensive error handling.
         """
         run_id = None
         formation_run_start_time = time.time()
@@ -382,7 +172,8 @@ class CrystalFormationOrchestrator:
             logger.info(f"  • Shard count: {shard_count}")
             logger.info(f"  • Formation version: {self.formation_version}")
             
-            # Step 1: Create formation run in Convex
+            # Step 1: Create formation run in Convex for tracking and audit trail
+            # This ensures we have a record even if the pipeline fails
             logger.info(f"📝 [FORMATION ORCHESTRATOR] Step 1: Creating formation run in Convex")
             convex_start_time = time.time()
             
@@ -407,7 +198,8 @@ class CrystalFormationOrchestrator:
             run_id = start_response.data
             logger.info(f"📝 [FORMATION ORCHESTRATOR] CONVEX SUCCESS: Formation run {run_id} started in {convex_duration:.2f}s")
             
-            # Step 2: Run crystal formation pipeline
+            # Step 2: Execute the actual crystal formation pipeline
+            # This is where the heavy computational work happens
             logger.info(f"🔮 [FORMATION ORCHESTRATOR] Step 2: Executing formation pipeline for run {run_id}")
             pipeline_start_time = time.time()
             
@@ -442,7 +234,7 @@ class CrystalFormationOrchestrator:
                     await self.fail_formation_run(user_id, run_id, str(e))
                 except Exception as fail_error:
                     logger.error(f"💥 [FORMATION ORCHESTRATOR] Failed to mark formation as failed: {str(fail_error)}")
-                    # Emergency cleanup
+                    # Emergency cleanup - last resort to prevent stuck formations
                     try:
                         from app.convex_toolkit.api.formation_convex import mutate_formation_data
                         await mutate_formation_data(
@@ -466,7 +258,10 @@ class CrystalFormationOrchestrator:
     async def execute_formation_pipeline(self, user_id: str, run_id: str) -> Dict[str, any]:
         """
         Execute the crystal formation pipeline and update Convex with results.
+        
         GUARANTEES that formation status is always updated, even on unexpected failures.
+        This is the core formation logic that processes shards into crystals using
+        circuit breaker protection and comprehensive error handling.
         """
         pipeline_start_time = time.time()
         crystals = []
@@ -476,13 +271,13 @@ class CrystalFormationOrchestrator:
         try:
             logger.info(f"🔮 [FORMATION ORCHESTRATOR] Executing formation pipeline for run {run_id}")
             
-            # Step 1: Get user shards with detailed logging
+            # Step 1: Retrieve and analyze user shards - the raw materials for crystal formation
             logger.info(f"📡 [FORMATION ORCHESTRATOR] ===== SHARD RETRIEVAL FOR FORMATION =====")
             logger.info(f"📡 [FORMATION ORCHESTRATOR] Calling get_shards API for user {user_id}...")
             
             shards_response = await get_shards(user_id, limit=1000)
             
-            # Log the raw response for debugging
+            # Log the raw response for debugging - critical for troubleshooting API issues
             logger.info(f"📡 [FORMATION ORCHESTRATOR] Raw API response type: {type(shards_response)}")
             logger.info(f"📡 [FORMATION ORCHESTRATOR] Raw API response keys: {list(shards_response.keys()) if isinstance(shards_response, dict) else 'Not a dict'}")
             
@@ -502,26 +297,28 @@ class CrystalFormationOrchestrator:
                 logger.error(f"❌ [FORMATION ORCHESTRATOR] No shards found for formation")
                 raise Exception("No shards found for formation")
             
-            # Enhanced shard analysis for debugging
+            # Enhanced shard analysis for debugging and quality assessment
+            # This helps understand the composition of data being processed
             if shard_count > 0:
                 shard_dimensions = {}
                 shard_sources = {}
                 shard_confidence_levels = {}
                 recent_shards = 0
                 
-                for i, shard in enumerate(user_shards_data[:10]):  # Log details for first 10 shards
+                # Analyze first 10 shards for detailed logging (performance optimization)
+                for i, shard in enumerate(user_shards_data[:10]):
                     shard_id = shard.get('_id', f'unknown_{i}')
                     dimension = shard.get('dimension', 'unknown')
                     source = shard.get('source', 'unknown')
                     confidence = shard.get('confidence_level', 'unknown')
                     creation_time = shard.get('_creationTime', 0)
                     
-                    # Count by categories
+                    # Count by categories for distribution analysis
                     shard_dimensions[dimension] = shard_dimensions.get(dimension, 0) + 1
                     shard_sources[source] = shard_sources.get(source, 0) + 1
                     shard_confidence_levels[confidence] = shard_confidence_levels.get(confidence, 0) + 1
                     
-                    # Check if shard is recent (within last 24 hours)
+                    # Check if shard is recent (within last 24 hours) - indicates fresh data
                     if creation_time and (time.time() * 1000 - creation_time) < (24 * 60 * 60 * 1000):
                         recent_shards += 1
                     
@@ -533,18 +330,20 @@ class CrystalFormationOrchestrator:
                 logger.info(f"📊 [FORMATION ORCHESTRATOR] Confidence levels: {shard_confidence_levels}")
                 logger.info(f"📊 [FORMATION ORCHESTRATOR] Recent shards (24h): {recent_shards}")
             
-            # Convert to CrystalShard objects
+            # Convert raw shard data to CrystalShard objects for processing
+            # This transformation enables type-safe operations in the formation pipeline
             logger.info(f"🔄 [FORMATION ORCHESTRATOR] Converting {shard_count} shards to CrystalShard objects...")
             user_shards = [CrystalShard(**shard_data) for shard_data in user_shards_data]
             logger.info(f"✅ [FORMATION ORCHESTRATOR] Successfully converted shards to objects")
             
-            # Step 2: Run formation pipeline with circuit breaker protection
+            # Step 2: Execute formation pipeline with circuit breaker protection
+            # This prevents cascading failures during resource-intensive operations
             async def formation_pipeline_operation():
                 return await complete_crystal_formation_pipeline(user_id, user_shards)
             
             def formation_pipeline_fallback():
                 logger.warning(f"🔄 [FORMATION ORCHESTRATOR] Formation pipeline circuit breaker triggered, using fallback")
-                # Return empty results as fallback
+                # Return empty results as fallback to prevent complete system failure
                 return [], {
                     "clusters_formed": 0,
                     "crystals_created": 0,
@@ -560,11 +359,11 @@ class CrystalFormationOrchestrator:
                 fallback=formation_pipeline_fallback
             )
             
-            # Ensure formation_stats has duration
+            # Ensure formation_stats has duration for performance tracking
             if "duration_seconds" not in formation_stats:
                 formation_stats["duration_seconds"] = time.time() - pipeline_start_time
             
-            # Step 3: Complete formation run in Convex (this happens in finally block)
+            # Step 3: Status update happens in finally block to guarantee execution
             logger.info(f"✅ [FORMATION ORCHESTRATOR] Formation pipeline execution completed successfully for run {run_id}")
             
             return {
@@ -578,7 +377,7 @@ class CrystalFormationOrchestrator:
             pipeline_error = e
             logger.error(f"❌ [FORMATION ORCHESTRATOR] Pipeline execution failed for run {run_id}: {str(e)}")
             
-            # Ensure we have formation stats even on failure
+            # Ensure we have formation stats even on failure for debugging
             if not formation_stats:
                 formation_stats = {
                     "clusters_formed": 0,
@@ -598,16 +397,17 @@ class CrystalFormationOrchestrator:
             
         finally:
             # CRITICAL: ALWAYS update formation status, regardless of success or failure
+            # This ensures formations never get stuck in 'running' state
             try:
                 total_duration = time.time() - pipeline_start_time
                 formation_stats["duration_seconds"] = total_duration
                 
                 if pipeline_error:
-                    # Mark as failed
+                    # Mark as failed with error details
                     logger.info(f"🔄 [FORMATION ORCHESTRATOR] FINALLY: Marking run {run_id} as FAILED due to: {str(pipeline_error)}")
                     await self.fail_formation_run(user_id, run_id, str(pipeline_error))
                 else:
-                    # Mark as completed
+                    # Mark as completed with results
                     logger.info(f"🔄 [FORMATION ORCHESTRATOR] FINALLY: Marking run {run_id} as COMPLETED")
                     await self.complete_formation_run(user_id, run_id, crystals, formation_stats)
                     
@@ -633,6 +433,9 @@ class CrystalFormationOrchestrator:
     async def complete_formation_run(self, user_id: str, run_id: str, crystals: List, formation_stats: Dict):
         """
         Mark formation run as completed in Convex with results.
+        
+        Records comprehensive formation metrics for monitoring and debugging.
+        Converts timing data to milliseconds for Convex compatibility.
         """
         try:
             completion_data = {
@@ -644,8 +447,8 @@ class CrystalFormationOrchestrator:
                 "evolution_events": formation_stats.get("evolution_events", 0),
                 "crystals_failed": formation_stats.get("crystals_failed", 0),
                 "raw_crystals_generated": formation_stats.get("raw_crystals_generated", 0),
-                "duration_ms": formation_stats.get("duration_seconds", 0) * 1000,  # Convert seconds to milliseconds
-                "completed_at": time.time() * 1000  # Timestamp in milliseconds
+                "duration_ms": formation_stats.get("duration_seconds", 0) * 1000,  # Convert seconds to milliseconds for Convex
+                "completed_at": time.time() * 1000  # Timestamp in milliseconds for Convex compatibility
             }
             
             complete_response = await complete_formation(user_id, run_id, completion_data)
@@ -660,12 +463,15 @@ class CrystalFormationOrchestrator:
     async def fail_formation_run(self, user_id: str, run_id: str, error_message: str):
         """
         Mark formation run as failed in Convex.
+        
         ROBUST: Includes fallback mechanisms to ensure formation is marked as failed.
+        Implements multi-tier error handling: primary failure marking, fallback force_reset,
+        and emergency cleanup to prevent formations from getting stuck in 'running' state.
         """
         try:
             failure_data = {
                 "status": "failed",
-                "error_message": error_message[:500],  # Limit error message length
+                "error_message": error_message[:500],  # Limit error message length to prevent overflow
                 "formation_version": self.formation_version,
                 "completed_at": int(datetime.now().timestamp() * 1000),
                 "duration_ms": int(datetime.now().timestamp() * 1000)  # Will be recalculated in Convex
@@ -676,7 +482,8 @@ class CrystalFormationOrchestrator:
                 error_msg = fail_response.error or "Unknown error occurred"
                 logger.error(f"Failed to mark formation run {run_id} as failed: {error_msg}")
                 
-                # Fallback: Try to mark as failed using force_reset
+                # Fallback: Try to mark as failed using force_reset operation
+                # This is a more aggressive cleanup that can handle corrupted formation records
                 logger.warning(f"🔄 [FORMATION ORCHESTRATOR] Attempting fallback force_reset for failed formation {run_id}")
                 try:
                     from app.convex_toolkit.api.formation_convex import mutate_formation_data
@@ -698,7 +505,8 @@ class CrystalFormationOrchestrator:
         except Exception as e:
             logger.error(f"Error failing formation run {run_id}: {str(e)}")
             
-            # Last resort: Try direct force_reset
+            # Last resort: Try direct force_reset as emergency cleanup
+            # This prevents formations from remaining in 'running' state indefinitely
             logger.warning(f"🚨 [FORMATION ORCHESTRATOR] Last resort: Emergency force_reset for formation {run_id}")
             try:
                 from app.convex_toolkit.api.formation_convex import mutate_formation_data
@@ -717,13 +525,16 @@ class CrystalFormationOrchestrator:
     async def cleanup_stuck_formations(self, max_runtime_hours: int = 2) -> Dict[str, any]:
         """
         Cancel formations that have been running too long (recovery mechanism).
+        
+        Prevents formations from running indefinitely due to system failures or
+        resource constraints. This is a safety mechanism for production environments.
         """
         try:
             # This would need a query to find long-running formations
             # Implementation depends on having a query for formations by duration
             logger.info(f"🧹 [FORMATION ORCHESTRATOR] Cleaning up formations running longer than {max_runtime_hours} hours")
             
-            # For now, return placeholder
+            # For now, return placeholder - would need Convex query implementation
             return {"success": True, "cleaned_up": 0}
             
         except Exception as e:
@@ -733,12 +544,18 @@ class CrystalFormationOrchestrator:
     def get_circuit_breaker_metrics(self) -> Dict[str, Any]:
         """
         Get current circuit breaker metrics for monitoring.
+        
+        Provides operational insights for debugging formation pipeline issues
+        and monitoring system health in production environments.
         """
         return self.formation_circuit_breaker.get_metrics()
     
     async def reset_circuit_breaker(self) -> Dict[str, Any]:
         """
         Reset the circuit breaker to initial state (for admin/recovery purposes).
+        
+        Allows manual recovery from circuit breaker OPEN state when the underlying
+        service issues have been resolved. Use with caution in production.
         """
         try:
             await self.formation_circuit_breaker.reset()
@@ -751,6 +568,10 @@ class CrystalFormationOrchestrator:
     def get_health_status(self) -> Dict[str, Any]:
         """
         Get overall health status including circuit breaker state.
+        
+        Provides comprehensive health information for monitoring dashboards
+        and automated health checks. Circuit breaker state indicates system
+        resilience and potential service degradation.
         """
         cb_metrics = self.get_circuit_breaker_metrics()
         
@@ -765,14 +586,17 @@ class CrystalFormationOrchestrator:
         }
 
 
-# Global orchestrator instance
+# Global orchestrator instance - singleton pattern for consistent state management
 formation_orchestrator = CrystalFormationOrchestrator()
 
 
-# Convenience functions for external use
+# Convenience functions for external use - provide clean API for other modules
 async def trigger_formation_for_user(user_id: str) -> Dict[str, any]:
     """
     Convenience function to trigger formation for a single user.
+    
+    Provides simple API for external modules to trigger crystal formation
+    without needing to instantiate the orchestrator directly.
     """
     return await formation_orchestrator.trigger_formation_directly(user_id)
 
@@ -780,13 +604,16 @@ async def trigger_formation_for_user(user_id: str) -> Dict[str, any]:
 async def trigger_formation_for_users(user_ids: List[str]) -> Dict[str, any]:
     """
     Convenience function to trigger formation for multiple users.
+    
+    Implements batch processing with rate limiting to prevent system overload.
+    Each user is processed sequentially with small delays between operations.
     """
     results = {}
     for user_id in user_ids:
         try:
             result = await formation_orchestrator.trigger_formation_directly(user_id)
             results[user_id] = result
-            # Add small delay to avoid overwhelming the system
+            # Add small delay to avoid overwhelming the system during batch operations
             await asyncio.sleep(0.1)
         except Exception as e:
             logger.error(f"Error processing user {user_id}: {str(e)}")
@@ -797,6 +624,9 @@ async def trigger_formation_for_users(user_ids: List[str]) -> Dict[str, any]:
 def get_formation_circuit_breaker_metrics() -> Dict[str, Any]:
     """
     Convenience function to get circuit breaker metrics.
+    
+    Provides external access to formation pipeline health metrics
+    for monitoring and debugging purposes.
     """
     return formation_orchestrator.get_circuit_breaker_metrics()
 
@@ -804,6 +634,9 @@ def get_formation_circuit_breaker_metrics() -> Dict[str, Any]:
 async def reset_formation_circuit_breaker() -> Dict[str, Any]:
     """
     Convenience function to reset the circuit breaker.
+    
+    Allows external modules to reset the circuit breaker state
+    for recovery purposes without direct orchestrator access.
     """
     return await formation_orchestrator.reset_circuit_breaker()
 
@@ -811,5 +644,8 @@ async def reset_formation_circuit_breaker() -> Dict[str, Any]:
 def get_formation_health_status() -> Dict[str, Any]:
     """
     Convenience function to get formation orchestrator health status.
+    
+    Provides external access to comprehensive health information
+    for monitoring dashboards and health check endpoints.
     """
     return formation_orchestrator.get_health_status()

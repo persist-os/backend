@@ -22,7 +22,7 @@ Chat/Note Input → Crystal Dam → Shard Generation → Crystal Formation → I
 
 - **Entry Point:** `add_chat_content()` called from chat API (fire-and-forget)
 - **Storage:** Crystal Dam accumulates content with intelligent batching
-- **Triggers:** Token (2000), Word (1500), Item (20), or Time (5min) thresholds
+- **Triggers:** Token (2000), Word (1500), or Item (20) thresholds
 
 ### **Stage 2: Shard Extraction**
 
@@ -253,7 +253,6 @@ await FormationCheckUtility.check_formation_eligibility(user_id)
 TOKEN_DAM_CAP = 2000        # Token trigger threshold
 max_words = 1500            # Word trigger threshold  
 max_items = 20              # Safety item threshold
-max_wait_seconds = 300      # Time trigger (5 minutes)
 ```
 
 ### **Formation Criteria** 
@@ -324,7 +323,7 @@ persona_crystallization/
 │   ├── crystal_dam_service.py         # Core dam logic
 │   ├── batch_processor.py             # Shard generation trigger
 │   ├── dam_triggers.py                # Threshold management
-│   └── timer_manager.py               # Time-based triggers
+│   └── timer_manager.py               # Fallback scheduling (used by batch_processor)
 ├── shard_formation/                    # AI insight extraction
 │   ├── shard_agent.py                 # Main shard API
 │   ├── field_utils.py                 # Programmatic fields

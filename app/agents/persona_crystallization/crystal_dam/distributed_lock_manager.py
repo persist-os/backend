@@ -3,6 +3,9 @@ Distributed Lock Manager for Crystal Dam Processing
 
 Provides robust distributed locking with Redis backend, database fallback,
 timeout mechanisms, deadlock detection, and comprehensive monitoring.
+
+Ensures each user's dam is processed by only one instance at a time, maintaining data consistency and preventing race conditions. Robust cleanup and error handling/fallbacks are built in to prevent data loss and ensure reliability.
+
 """
 import asyncio
 import time

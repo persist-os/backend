@@ -1,6 +1,12 @@
 """
 Processing utilities for crystal dam operations.
 Consolidates common patterns and helper functions.
+
+Features: 
+- Formation eligibility check
+- Shard dictionary conversion
+- Metrics building
+- Processing status helper
 """
 import asyncio
 import logging

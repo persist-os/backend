@@ -1,5 +1,6 @@
 """
 Crystal Dam: Clean, modular content accumulation and batch processing service.
+Provides functions to add content, check triggers, process user dam, and various utility functions to check dam status, clear the dam, and more. 
 """
 import asyncio
 import os
@@ -14,7 +15,6 @@ from .token_utils import get_content_stats, validate_content_length
 from .dam_triggers import determine_trigger_reason, get_trigger_status, get_dam_fullness_metrics, log_dam_fullness
 from .dam_storage import get_oldest_timestamp, calculate_content_age
 from .dam_state_manager import DamStateManager
-from .timer_manager import TimerManager
 from .batch_processor import process_batch_to_shards_unified, update_stats_after_processing
 from .distributed_lock_manager import distributed_lock_manager
 from .processing_utils import ProcessingStatusHelper, MetricsBuilder
@@ -25,11 +25,10 @@ logger = logging.getLogger(__name__)
 class CrystalDam:
     """Accumulates user content and processes it in batches for shard generation."""
     
-    def __init__(self, max_tokens=None, max_words=1500, max_items=20, max_wait_seconds=300, min_content_length=50):
+    def __init__(self, max_tokens=None, max_words=1500, max_items=20, min_content_length=50):
         self.max_tokens = int(os.getenv('TOKEN_DAM_CAP', '2000')) if max_tokens is None else max_tokens
         self.max_words = max_words
         self.max_items = max_items
-        self.max_wait_seconds = max_wait_seconds
         self.min_content_length = min_content_length
         
         # Storage
@@ -39,7 +38,6 @@ class CrystalDam:
         self._user_word_counts: Dict[str, int] = defaultdict(int)
         
         # Managers
-        self._timer_manager = TimerManager()
         self._lock_manager = distributed_lock_manager
         self._state_manager = DamStateManager(self._user_dams, self._user_token_counts, self._user_word_counts)
         self._status_helper = ProcessingStatusHelper(self._lock_manager)
@@ -63,7 +61,6 @@ class CrystalDam:
         logger.info(f"  • Source: {source.value if hasattr(source, 'value') else source}")
         logger.info(f"  • Source ID: {source_id}")
         logger.info(f"  • Content length: {len(content)} chars")
-        logger.info(f"  • Content preview: '{content[:100]}{'...' if len(content) > 100 else ''}'")
         
         if not validate_content_length(content, self.min_content_length):
             logger.warning(f"🚫 [CRYSTAL DAM] CONTENT REJECTED: Below minimum length ({self.min_content_length}) for user {user_id}")
@@ -80,18 +77,12 @@ class CrystalDam:
                 user_id, dam_content, tokens, words
             )
         
+               # Log detailed content addition
+        logger.info(f"📝 [CRYSTAL DAM] CONTENT ADDED: Successfully added to dam for user {user_id}")
         # Log detailed dam fullness after adding content
         fullness_metrics = get_dam_fullness_metrics(total_tokens, self.max_tokens, total_words, self.max_words, dam_size, self.max_items)
         log_dam_fullness(user_id, fullness_metrics, "ADD_CONTENT")
-        
-        # Log detailed content addition
-        logger.info(f"📝 [CRYSTAL DAM] CONTENT ADDED: Successfully added to dam for user {user_id}")
-        logger.info(f"  • Tokens added: +{tokens}")
-        logger.info(f"  • Words added: +{words}")
-        logger.info(f"  • Items added: +1")
-        logger.info(f"  • New dam size: {dam_size} items")
-        logger.info(f"  • Total tokens: {total_tokens}/{self.max_tokens}")
-        logger.info(f"  • Total words: {total_words}/{self.max_words}")
+   
         logger.info(f"  • Fullness: {fullness_metrics['overall_percentage']:.1f}%")
         
         self._stats["total_added"] += 1
@@ -116,20 +107,6 @@ class CrystalDam:
         else:
             logger.debug(f"🌊 [CRYSTAL DAM] TRIGGER PENDING: Waiting for dam to fill for user {user_id}")
 
-    async def _timer_callback(self, user_id: str):
-        """Timer callback to process dam when time threshold is hit."""
-        logger.info(f"⏰ [CRYSTAL DAM] TIMER CALLBACK: Timer triggered for user {user_id}")
-        
-        with self._user_locks[user_id]:
-            has_content = self._state_manager.has_content(user_id)
-            
-        logger.info(f"⏰ [CRYSTAL DAM] Timer check: has_content={has_content} for user {user_id}")
-        
-        if has_content:
-            logger.info(f"⏰ [CRYSTAL DAM] TIMER PROCESSING: Triggering dam processing via timer for user {user_id}")
-            await self._process_user_dam(user_id)
-        else:
-            logger.info(f"⏰ [CRYSTAL DAM] TIMER SKIPPED: No content to process for user {user_id}")
 
     async def _process_user_dam(self, user_id: str):
         """Process all content in user's dam with distributed locking."""
@@ -139,7 +116,8 @@ class CrystalDam:
         processing_start_time = time.time()
         
         try:
-            # Use distributed lock with timing for dam processing
+            # Distributed lock prevents multiple instances from processing same user's dam
+            # Redis backend with 5min timeout and automatic cleanup
             async with self._lock_manager.timed_lock(
                 resource_key, 
                 timeout_seconds=300, 
@@ -147,16 +125,17 @@ class CrystalDam:
                 operation_name="DAM PROCESSING"
             ):
                 
-                self._timer_manager.cancel_timer(user_id)
-                logger.info(f"⏰ [CRYSTAL DAM] Timer cancelled for user {user_id}")
                 
-                # Get batch content under lock
+                # Local lock nested inside distributed lock - ensures atomic content extraction
                 batch_prep_start = time.time()
+        
                 with self._user_locks[user_id]:
+                    # Check content exists inside lock to prevent race conditions
                     if not self._state_manager.has_content(user_id):
                         logger.info(f"🏔️ [CRYSTAL DAM] PROCESSING SKIPPED: No content to process for user {user_id}")
                         return
                     
+                    # ATOMIC: Extract content and clear dam immediately to prevent double-processing
                     batch_content, batch_tokens, batch_words = self._state_manager.clear_dam_with_counters(user_id)
                 
                 batch_prep_duration = time.time() - batch_prep_start
@@ -165,12 +144,7 @@ class CrystalDam:
                 if not batch_content:
                     logger.info(f"🏔️ [CRYSTAL DAM] PROCESSING SKIPPED: Empty batch for user {user_id}")
                     return
-                
-                # Log sample content for debugging
-                sample_content = batch_content[0] if batch_content else None
-                if sample_content:
-                    logger.info(f"🏔️ [CRYSTAL DAM] Sample content: source={sample_content.source}, preview='{sample_content.content[:50]}...'")
-                
+       
                 logger.info(f"🏔️ [CRYSTAL DAM] SHARD GENERATION: Starting batch processing to shards")
                 shard_generation_start = time.time()
                 
@@ -246,7 +220,6 @@ class CrystalDam:
             "item_threshold": self.max_items,
             **trigger_status, 
             **fullness_metrics, 
-            "has_timer": self._timer_manager.has_timer(user_id),
             "processing": processing_status["is_processing"],
             "processing_lock_info": processing_status["lock_status"]
         }
@@ -257,12 +230,11 @@ class CrystalDam:
         
         return {
             **self._stats, "active_dams": sum(1 for dam in self._user_dams.values() if dam),
-            "active_timers": self._timer_manager.get_active_count(),
             "total_pending_tokens": sum(self._user_token_counts.values()),
             "total_pending_words": sum(self._user_word_counts.values()),
             "distributed_lock_metrics": lock_metrics,
             "config": {"max_tokens": self.max_tokens, "max_words": self.max_words, "max_items": self.max_items,
-                      "max_wait_seconds": self.max_wait_seconds, "min_content_length": self.min_content_length}
+                      "min_content_length": self.min_content_length}
         }
 
     async def force_process_user(self, user_id: str) -> bool:
@@ -279,7 +251,6 @@ class CrystalDam:
         with self._user_locks[user_id]:
             cleared_content, tokens_cleared, words_cleared = self._state_manager.clear_dam_with_counters(user_id)
         
-        self._timer_manager.cancel_timer(user_id)
         
         items_cleared = len(cleared_content)
         logger.info(f"🧹 CLEARED DAM for user {user_id}: {items_cleared} items, {tokens_cleared} tokens, {words_cleared} words")
@@ -310,7 +281,6 @@ class CrystalDam:
             "user_id": user_id,
             **processing_status,
             "lock_details": processing_status["lock_status"],
-            "has_timer": self._timer_manager.has_timer(user_id)
         }
 
 

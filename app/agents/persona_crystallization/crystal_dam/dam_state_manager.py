@@ -1,6 +1,8 @@
 """
 Dam State Manager: Atomic operations for managing dam content and counters together.
 Eliminates repeated operation pairs by providing unified state management.
+
+Atomic operations are critical for ensuring data consistency and preventing race conditions. The difference between normal operations and atomic operations is that atomic operations are guaranteed to be executed in a single thread, while normal operations are not.
 """
 import logging
 from typing import Dict, List, Optional, Tuple

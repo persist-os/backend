@@ -1,5 +1,7 @@
 """
 Timer management utilities for crystal dam.
+
+Simple functions like start_timer, cancel_timer, and has_timer.
 """
 import asyncio
 import logging

@@ -8,7 +8,6 @@ The dam operates on multiple triggers (whichever is hit first):
 1. Token threshold: Process when reaching TOKEN_DAM_CAP tokens (default: 2000)
 2. Word threshold: Process when reaching max_words (default: 1500)
 3. Item threshold: Process when reaching max_items (default: 20, safety fallback)
-4. Time threshold: Process after max_wait_seconds (default: 300 seconds / 5 minutes)
 
 All operations are thread-safe and user-specific, with automatic cleanup and error handling.
 """
@@ -33,7 +32,7 @@ async def add_content(
     Add content to the crystal dam for a specific user.
     
     The dam accumulates content until it reaches a trigger threshold (tokens, words, 
-    items, or time), then automatically processes the batch to generate persona shards.
+    or items), then automatically processes the batch to generate persona shards.
     
     Args:
         user_id (str): Unique identifier for the user
@@ -119,7 +118,7 @@ def get_dam_status(user_id: str) -> Dict:
     Get the current status of a user's crystal dam.
     
     Provides information about the dam's current state including size,
-    token/word counts, timer status, and processing state.
+    token/word counts and processing state.
     
     Args:
         user_id (str): Unique identifier for the user
@@ -132,15 +131,14 @@ def get_dam_status(user_id: str) -> Dict:
             - total_words (int): Total words in the dam
             - token_progress (str): Progress towards token threshold
             - word_progress (str): Progress towards word threshold
-            - has_timer (bool): Whether a time-based timer is active
             - oldest_content_age (Optional[float]): Age of oldest content in seconds
             - processing (bool): Whether the dam is currently being processed
     
     Example:
         >>> status = get_dam_status("user123")
         >>> print(f"Dam has {status['dam_size']} items")
-        >>> if status['has_timer']:
-        ...     print("Timer is active")
+        >>> if status['processing']:
+        ...     print("Dam is being processed")
     """
     try:
         return crystal_dam.get_dam_status(user_id)
@@ -164,7 +162,6 @@ def get_system_stats() -> Dict:
             - total_words_processed (int): Total words processed
             - total_batches (int): Total batches processed
             - active_dams (int): Number of users with non-empty dams
-            - active_timers (int): Number of active time-based timers
             - total_pending_tokens (int): Total tokens across all pending dams
             - total_pending_words (int): Total words across all pending dams
             - config (Dict): Current configuration settings
@@ -185,7 +182,7 @@ def clear_user_dam(user_id: str) -> Dict:
     """
     Clear all content from a user's crystal dam.
     
-    Removes all accumulated content and cancels any active timers for the user.
+    Removes all accumulated content for the user.
     This is useful for cleanup or when a user wants to reset their dam.
     
     Args:
@@ -220,14 +217,13 @@ def get_dam_config() -> Dict:
             - max_tokens (int): Maximum tokens before token trigger (default: 2000, from TOKEN_DAM_CAP)
             - max_words (int): Maximum words before word trigger (default: 1500)
             - max_items (int): Maximum items before safety trigger (default: 20)
-            - max_wait_seconds (int): Maximum wait time before time trigger (default: 300)
             - min_content_length (int): Minimum content length to accept (default: 50)
     
     Example:
         >>> config = get_dam_config()
         >>> print(f"Max tokens: {config['max_tokens']}")
         >>> print(f"Max words: {config['max_words']}")
-        >>> print(f"Max wait: {config['max_wait_seconds']} seconds")
+        >>> print(f"Min content length: {config['min_content_length']} chars")
     """
     try:
         stats = crystal_dam.get_system_stats()
@@ -334,7 +330,6 @@ def debug_dam_status(user_id: str = None) -> Dict:
             status = crystal_dam.get_dam_status(user_id)
             print(f"\n=== CRYSTAL DAM DEBUG STATUS FOR USER {user_id} ===")
             print(f"Dam size: {status['dam_size']}")
-            print(f"Has timer: {status['has_timer']}")
             print(f"Processing: {status['processing']}")
             if status['oldest_content_age']:
                 print(f"Oldest content age: {status['oldest_content_age']:.2f} seconds")
@@ -353,7 +348,6 @@ def debug_dam_status(user_id: str = None) -> Dict:
             print(f"Total processed: {stats['total_processed']}")
             print(f"Total batches: {stats['total_batches']}")
             print(f"Active dams: {stats['active_dams']}")
-            print(f"Active timers: {stats['active_timers']}")
             print(f"Config: {stats['config']}")
             return stats
             

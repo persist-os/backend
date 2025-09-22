@@ -1,6 +1,8 @@
 """
 Dam trigger utilities for determining when content should be processed.
 Each function has a single, focused responsibility.
+
+Includes detailed logging and metrics for trigger evaluation.
 """
 import logging
 from typing import Dict, Tuple
@@ -51,9 +53,6 @@ def log_trigger_event(user_id: str, reason: str):
     logger.info(f"Trigger hit for user {user_id}: {reason}")
 
 
-def log_timer_start(user_id: str, current_tokens: int, current_words: int, current_items: int):
-    """Log when a timer is started for a user."""
-    logger.debug(f"Starting timer for user {user_id} - current: {current_tokens} tokens, {current_words} words, {current_items} items")
 
 
 def calculate_progress_percentage(current: int, maximum: int) -> float:
