@@ -169,6 +169,25 @@ async def get_shard_consumption_stats(user_id: str) -> dict:
     
     return response
 
+async def initialize_legacy_shard_status(user_id: str) -> dict:
+    """
+    Initialize shard status for legacy shards that don't have explicit status.
+    
+    Args:
+        user_id: User identifier
+        
+    Returns:
+        ConvexResponse with initialization results
+    """
+    path = "api/shard-lifecycle/initialize-legacy"
+    
+    response = await call_convex_api(path, method="POST", args={
+        "userId": user_id,
+        "confirmInitialization": True
+    })
+    
+    return response
+
 async def validate_shard_allocation(user_id: str, shard_ids: list) -> dict:
     """
     Validate that proposed shards can be used for crystal creation.

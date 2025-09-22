@@ -202,6 +202,10 @@ class CrystalShard(BaseModel):
         # Ensure userId is present (it should be aliased from user_id)
         if 'userId' not in data and hasattr(self, 'user_id'):
             data['userId'] = self.user_id
+        
+        # CRITICAL: Ensure shard_status is always included for lifecycle tracking
+        if hasattr(self, 'shard_status') and self.shard_status is not None:
+            data['shard_status'] = self.shard_status.value if hasattr(self.shard_status, 'value') else str(self.shard_status)
             
         return data
     

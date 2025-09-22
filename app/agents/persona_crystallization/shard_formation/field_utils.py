@@ -14,7 +14,8 @@ from app.models.crystal_models import (
     CrystalShardAI,
     SourceType,
     ExtractionMethod,
-    RecencyWeight
+    RecencyWeight,
+    ShardStatus
 )
 
 
@@ -77,6 +78,11 @@ def insert_programmatic_fields(
         recency_weight=calculate_recency_weight(current_timestamp),
         reference_count=0.0,  # Start with no references
         last_referenced=None,  # Not referenced yet
+        
+        # === SHARD LIFECYCLE STATUS (CRITICAL) ===
+        shard_status=ShardStatus.unprocessed,  # Explicitly set to unprocessed
+        used_in_crystal_id=None,  # Not used yet
+        date_consumed=None,  # Not consumed yet
         
         # === AI-GENERATED FIELDS (copied from AI model) ===
         exact_quote=ai_shard.exact_quote,

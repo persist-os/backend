@@ -102,6 +102,10 @@ class ShardManagementSystem:
             shard.reinforces = shard.reinforces or []
             shard.contradicts = shard.contradicts or []
             
+            # Ensure shard status is properly set (critical for lifecycle tracking)
+            if not shard.shard_status:
+                shard.shard_status = "unprocessed"  # Explicitly set status for new shards
+            
             # Timestamps
             shard.createdAt = now
             shard.updatedAt = now
