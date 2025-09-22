@@ -54,15 +54,17 @@ class CrystalManagementSystem:
         4. Enforce caps and maintain quality
         """
         try:
-            # Step 0: Deduplicate input crystals to prevent saving the same crystal twice
+            # Step 0: Deduplicate input crystals based on content, not empty IDs
             unique_crystals = []
-            seen_crystal_ids = set()
+            seen_crystal_signatures = set()
             for crystal in new_crystals:
-                if crystal.crystal_id not in seen_crystal_ids:
+                # Create a content-based signature since crystal_id is empty
+                crystal_signature = f"{crystal.name}|{crystal.dimension}|{crystal.core_insight or ''}"
+                if crystal_signature not in seen_crystal_signatures:
                     unique_crystals.append(crystal)
-                    seen_crystal_ids.add(crystal.crystal_id)
+                    seen_crystal_signatures.add(crystal_signature)
                 else:
-                    logger.warning(f"🔄 [CRYSTAL MGMT] Duplicate crystal detected and filtered: {crystal.crystal_id}")
+                    logger.warning(f"🔄 [CRYSTAL MGMT] Duplicate crystal detected and filtered: '{crystal.name}' (content-based)")
             
             if len(unique_crystals) < len(new_crystals):
                 logger.warning(f"🔄 [CRYSTAL MGMT] Filtered {len(new_crystals) - len(unique_crystals)} duplicate crystals from input")

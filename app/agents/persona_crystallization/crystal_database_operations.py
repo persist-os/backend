@@ -66,15 +66,9 @@ class CrystalDatabaseOperations:
             return None
 
     async def save_crystal_to_database(self, user_id: str, crystal: Crystal):
-        """Save new crystal to Convex database with duplicate check."""
+        """Save new crystal to Convex database."""
         try:
-            # First check if a crystal with this crystal_id already exists
-            existing_crystals = await self.get_existing_crystals(user_id)
-            for existing in existing_crystals:
-                if existing.crystal_id == crystal.crystal_id:
-                    logger.warning(f"🔄 [CRYSTAL DB] Crystal with ID {crystal.crystal_id} already exists, skipping save")
-                    return  # Don't save duplicate
-            
+            # Duplicate prevention is handled at the management system level
             crystal_data = crystal.to_convex_payload()
             crystal_data["userId"] = user_id
             
@@ -171,6 +165,7 @@ class CrystalDatabaseOperations:
         except Exception as e:
             logger.error(f"Error archiving crystal: {str(e)}")
             raise
+
 
 
 # Global instance

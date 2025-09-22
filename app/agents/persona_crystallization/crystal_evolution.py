@@ -86,11 +86,10 @@ class CrystalEvolutionTracker:
         # Get the first available shard ID as the triggering shard
         triggering_shard_id = next((s.convex_id for s in source_shards if s.convex_id), None)
         
+        # If no shard ID available, use a placeholder that indicates the issue
         if not triggering_shard_id:
-            # If no shard ID available, we can't create a valid evolution entry
-            # This shouldn't happen in normal flow, but let's handle it gracefully
-            logger.warning(f"No triggering shard ID available for evolution entry")
-            return None
+            logger.warning(f"No triggering shard ID available for evolution entry - using placeholder")
+            triggering_shard_id = f"missing_shard_id_{formation_run_id}"
         
         # Create description with additional context
         base_description = self.evolution_types.get(evolution_type, "Crystal updated")

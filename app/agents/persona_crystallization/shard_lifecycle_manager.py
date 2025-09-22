@@ -95,13 +95,17 @@ class ShardLifecycleManager:
             result = unwrap_convex_response(response, context="mark_shards_consumed")
             
             # Verify the marking was successful
-            if isinstance(result, dict) and result.get('markedCount'):
-                success_count = result['markedCount']
-                logger.info(f"✅ [SHARD LIFECYCLE] Successfully marked {success_count}/{len(shard_ids)} shards as consumed ({success_count/len(shard_ids)*100:.1f}%)")
+            if result.success and isinstance(result.data, dict):
+                data = result.data
+                success_count = data.get('markedCount', 0)
+                if success_count > 0:
+                    logger.info(f"✅ [SHARD LIFECYCLE] Successfully marked {success_count}/{len(shard_ids)} shards as consumed ({success_count/len(shard_ids)*100:.1f}%)")
+                else:
+                    logger.warning(f"⚠️ [SHARD LIFECYCLE] No shards marked as consumed: {data}")
             else:
-                logger.warning(f"⚠️ [SHARD LIFECYCLE] Unexpected response format: {result}")
+                logger.warning(f"⚠️ [SHARD LIFECYCLE] Failed to mark shards: {result.error}")
             
-            return result
+            return result.data if result.success else result
             
         except Exception as e:
             logger.error(f"❌ [SHARD LIFECYCLE] Error marking shards consumed: {str(e)}")

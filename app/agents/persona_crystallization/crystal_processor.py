@@ -141,16 +141,17 @@ class CrystalProcessor:
             
             # Evolution tracking - use 'created' for initial creation and include required triggering_shard_id
             triggering_shard_id = next((s.convex_id for s in source_shards if s.convex_id), None)
-            if triggering_shard_id:
-                new_crystal.evolution_history = [{
-                    "timestamp": now,
-                    "change_type": "created",  # Use 'created' for initial crystal formation
-                    "description": f"Initial crystal formation from {len(source_shards)} shards",
-                    "triggering_shard_id": triggering_shard_id  # Required field - use first available shard ID
-                }]
-            else:
-                # If no shard IDs available, don't add evolution history for now
-                new_crystal.evolution_history = []
+            if not triggering_shard_id:
+                # Use a placeholder if no shard IDs available
+                triggering_shard_id = f"missing_shard_id_{formation_run_id}"
+                logger.warning(f"No shard IDs available for evolution history - using placeholder: {triggering_shard_id}")
+            
+            new_crystal.evolution_history = [{
+                "timestamp": now,
+                "change_type": "created",  # Use 'created' for initial crystal formation
+                "description": f"Initial crystal formation from {len(source_shards)} shards",
+                "triggering_shard_id": triggering_shard_id  # Required field - use first available shard ID or placeholder
+            }]
             
             # Usage and observation tracking
             new_crystal.observation_count = len(source_shards)
