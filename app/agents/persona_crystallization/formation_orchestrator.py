@@ -24,12 +24,12 @@ from app.convex_toolkit.api.formation_convex import (
     fail_formation,
     cancel_formation
 )
-from app.convex_toolkit.api.crystal_convex import get_shards
+from app.convex_toolkit.api import crystal_convex
 from app.agents.persona_crystallization.crystal_formation.crystal_formation import (
     complete_crystal_formation_pipeline
 )
 from app.models.crystal_models import CrystalShard
-from .shard_lifecycle_manager import ShardLifecycleManager
+from . import shard_utils
 from .circuit_breaker import CircuitBreaker
 
 logger = logging.getLogger(__name__)
@@ -74,8 +74,7 @@ class CrystalFormationOrchestrator:
             logger.info(f"🔍 [FORMATION ORCHESTRATOR] Checking formation eligibility for user {user_id}")
             
             # Get unprocessed shards count - these are the raw materials for formation
-            lifecycle_manager = ShardLifecycleManager()
-            unprocessed_shards = await lifecycle_manager.get_unprocessed_shards(user_id, limit=20)
+            unprocessed_shards = await shard_utils.get_unprocessed_shards(user_id, limit=20)
             
             # Apply loose threshold to balance formation frequency with data quality
             # Lower than strict 15 to allow more frequent formations during development
@@ -273,9 +272,9 @@ class CrystalFormationOrchestrator:
             
             # Step 1: Retrieve and analyze user shards - the raw materials for crystal formation
             logger.info(f"📡 [FORMATION ORCHESTRATOR] ===== SHARD RETRIEVAL FOR FORMATION =====")
-            logger.info(f"📡 [FORMATION ORCHESTRATOR] Calling get_shards API for user {user_id}...")
+            logger.info(f"📡 [FORMATION ORCHESTRATOR] Calling get_unprocessed_shards API for user {user_id}...")
             
-            shards_response = await get_shards(user_id, limit=1000)
+            shards_response = await crystal_convex.get_unprocessed_shards(user_id, limit=1000)
             
             # Log the raw response for debugging - critical for troubleshooting API issues
             logger.info(f"📡 [FORMATION ORCHESTRATOR] Raw API response type: {type(shards_response)}")

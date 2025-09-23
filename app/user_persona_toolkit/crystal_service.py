@@ -41,11 +41,6 @@ class CrystalService:
             logger.info(f"📡 [CRYSTAL SERVICE] Calling get_shards API for user {user_id} (limit: {shard_limit})")
             shards_response = await get_shards(user_id, limit=shard_limit)
             
-            # Log the raw response for debugging consistency
-            logger.debug(f"📡 [CRYSTAL SERVICE] Raw API response type: {type(shards_response)}")
-            logger.debug(f"📡 [CRYSTAL SERVICE] Raw API response keys: {list(shards_response.keys()) if isinstance(shards_response, dict) else 'Not a dict'}")
-            logger.debug(f"📡 [CRYSTAL SERVICE] Shards API response: {shards_response}")
-            
             if shards_response and shards_response.get("success"):
                 shards_data = shards_response.get("data", [])
                 logger.info(f"📊 [CRYSTAL SERVICE] Successfully fetched {len(shards_data)} shards")

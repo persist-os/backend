@@ -182,14 +182,13 @@ async def mark_all_shards_consumed(
     formation_stats: Dict[str, Any]
 ) -> None:
     """Mark all crystal shards as consumed and update stats."""
-    from ..shard_lifecycle_manager import ShardLifecycleManager
+    from .. import shard_utils
     
-    lifecycle_manager = ShardLifecycleManager()
     total_consumed = 0
     
     for crystal in crystals:
         if crystal.shardIds:
-            result = await lifecycle_manager.mark_shards_consumed(crystal.shardIds, crystal.crystal_id)
+            result = await shard_utils.mark_shards_consumed(crystal.shardIds, crystal.crystal_id)
             # Handle response from shard lifecycle manager
             if isinstance(result, dict) and result.get('markedCount', 0) > 0:
                 marked_count = result['markedCount']

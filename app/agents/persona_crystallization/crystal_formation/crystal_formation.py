@@ -37,7 +37,7 @@ from app.convex_toolkit.api.formation_convex import (
 )
 from ..crystal_management_system import process_crystals_with_management
 from ..shard_management_system import update_shard_usage_tracking
-from ..shard_lifecycle_manager import ShardLifecycleManager
+# ShardLifecycleManager replaced with pure functions in shard_utils
 from app.utility.async_resource_manager import TimeoutManager, AsyncBatchProcessor
 from app.utility.id_validation import (
     safe_id_extract, filter_valid_ids, shard_id_validator, 
@@ -76,8 +76,8 @@ async def complete_crystal_formation_pipeline(
     )
     
     # PHASE 1: Get only unprocessed shards (critical for preventing reuse)
-    lifecycle_manager = ShardLifecycleManager()
-    unprocessed_shards = await lifecycle_manager.get_unprocessed_shards(user_id, limit=1000)
+    from .. import shard_utils
+    unprocessed_shards = await shard_utils.get_unprocessed_shards(user_id, limit=1000)
     
     # Validate shard requirements
     is_valid, error_message = validate_shard_requirements(unprocessed_shards)
