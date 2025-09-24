@@ -254,3 +254,7 @@ app.include_router(crystal_formation_router, tags=["Crystal Formation"])
 # Background Tasks routes
 from app.routes.background_tasks import router as background_tasks_router
 app.include_router(background_tasks_router, tags=["Background Tasks"])
+
+# Chat routes (with context intelligence)
+from app.routes.chat import router as chat_router
+app.include_router(chat_router, tags=["Chat"])

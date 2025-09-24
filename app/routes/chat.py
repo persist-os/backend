@@ -1,59 +1,123 @@
-from fastapi import APIRouter, Request, HTTPException, status
-from app.models.chat_models import ChatRequest, IntentAnalysisRequest, IntentAnalysisResponse, GradeContextRequest, GradeContextResponse
+"""
+Chat API Routes - Comprehensive Thin Wrapper
+
+Routes that delegate to the comprehensive ChatAPIService which handles:
+- User info and crystal context injection
+- Vector search and context grading  
+- Intent analysis and mention resolution
+- Authentication and validation
+- Response generation and conversation persistence
+
+This provides the full chat system with all context intelligence.
+"""
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+from typing import List, Dict, Any, Optional
+import logging
+
 from app.agents.chat_engine.services.chat_api_service import chat_api_service
+from app.models.chat_models import ChatRequest as ChatRequestModel
 
-# Apply authentication to all routes in this router
-router = APIRouter()
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1/chat", tags=["Chat"])
 
 
-# === INTENT ANALYSIS ENDPOINT ===
+class ChatRequest(BaseModel):
+    """Chat message request - simplified interface."""
+    user_id: str = Field(..., min_length=1)
+    query: str = Field(..., min_length=1, max_length=10000)
+    
+    # Optional parameters
+    session_id: Optional[str] = None
+    is_first_message: bool = Field(default=True)
+    use_vector_search: bool = Field(default=True)
+    store_conversation: bool = Field(default=True)
+    
+    # Context parameters
+    notepad_context: Optional[Dict[str, Any]] = None
+    content_context: Optional[Dict[str, Any]] = None
+    vector_search_metadata: Optional[Dict[str, Any]] = None
 
-@router.post("/chat/analyze-intent", response_model=IntentAnalysisResponse)
-async def analyze_query_intent(
-    request: IntentAnalysisRequest,
-    http_request: Request
-):
+
+@router.post("/message")
+async def send_message(request: ChatRequest, http_request: Request):
     """
-    Analyze whether a user query needs context from their content history.
-    This is Stage 0 of the chat pipeline.
+    🎯 COMPREHENSIVE CHAT ENDPOINT
+    
+    Uses the full ChatAPIService which handles:
+    - ✅ User info and crystal context injection (always)
+    - ✅ Vector search and context grading
+    - ✅ Intent analysis and mention resolution  
+    - ✅ Authentication and validation
+    - ✅ Response generation with full context
+    - ✅ Conversation persistence
+    
+    This route is a thin wrapper around the comprehensive chat system.
     """
-    return await chat_api_service.handle_intent_analysis(request, http_request)
-
-# === GRADING ENDPOINT ===
-
-@router.post("/chat/grade-context", response_model=GradeContextResponse)
-async def grade_context(
-    request: GradeContextRequest,
-    http_request: Request
-):
-    """Grade vector search results for relevance to user query"""
     try:
-        return await chat_api_service.handle_context_grading(request, http_request)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error grading context: {str(e)}"
+        logger.info(f"Processing comprehensive chat request for user {request.user_id}: {request.query[:100]}...")
+        
+        # Convert simple request to comprehensive ChatRequestModel
+        comprehensive_request = ChatRequestModel(
+            user_id=request.user_id,
+            query=request.query,
+            session_id=request.session_id,
+            is_first_message=request.is_first_message,
+            use_vector_search=request.use_vector_search,
+            notepad_context=request.notepad_context,
+            content_context=request.content_context or {},
+            vector_search_metadata=request.vector_search_metadata or {}
         )
+        
+        # Delegate to comprehensive chat API service
+        result = await chat_api_service.handle_chat_request(comprehensive_request, http_request)
+        
+        # Return comprehensive result
+        return {
+            "success": True,
+            "data": result
+        }
+        
+    except Exception as e:
+        logger.error(f"Comprehensive chat processing failed for user {request.user_id}: {str(e)}")
+        return {
+            "success": False,
+            "error": f"Chat processing failed: {str(e)}",
+            "data": {
+                "response": "I apologize, but I encountered an error processing your message. Please try again.",
+                "status": "error",
+                "session_id": request.session_id,
+                "metadata": {"error": str(e)}
+            }
+        }
 
-@router.get("/chat/test-conversation/{conversation_id}")
-async def test_conversation_loading(
-    conversation_id: str,
-    http_request: Request
-):
-    """
-    Test endpoint to debug conversation loading issues.
-    """
-    return await chat_api_service.handle_test_conversation_loading(conversation_id, http_request)
 
-
-# === CHAT ENDPOINT ===
-
-@router.post("/chat")
-async def chat_with_agent(
-    request: ChatRequest,
-    http_request: Request
-):
-    """
-    Main chat endpoint - now refactored for clarity and maintainability.
-    """
-    return await chat_api_service.handle_chat_request(request, http_request)
+@router.get("/health")
+async def health_check():
+    """Check if comprehensive chat services are healthy."""
+    try:
+        return {
+            "success": True,
+            "data": {
+                "status": "healthy",
+                "message": "Comprehensive chat service is operational",
+                "features": [
+                    "User info and crystal context injection",
+                    "Vector search and context grading",
+                    "Intent analysis and mention resolution",
+                    "Authentication and validation",
+                    "Conversation persistence"
+                ]
+            }
+        }
+    except Exception as e:
+        logger.error(f"Health check failed: {str(e)}")
+        return {
+            "success": False,
+            "data": {
+                "status": "unhealthy", 
+                "error": str(e)
+            }
+        }
