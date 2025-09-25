@@ -110,6 +110,7 @@ origins = [
     "backend.hicontent.co",
     "https://www.heycontent.co", "http://www.heycontent.co",
     "https://www.heycontext.co", "http://www.heycontext.co",
+    "https://heycontext.co", "http://heycontext.co",
     # Allow all origins in development mode for easier testing
     #"*"
 ]

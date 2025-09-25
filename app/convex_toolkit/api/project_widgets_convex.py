@@ -3,28 +3,28 @@ Convex API functions for project widgets operations.
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from app.convex_toolkit.api.base import call_convex_api
 
 logger = logging.getLogger(__name__)
 
 
-async def create_project_widgets(widgets_data: Dict[str, Any]) -> str:
+async def create_project_widgets(widgets_data: Dict[str, Any]) -> List[str]:
     """
-    Create a new project widgets record in Convex.
+    Create individual widget entries in Convex.
     
     Args:
-        widgets_data: The widgets data to store
+        widgets_data: The widgets data containing individual widget entries
         
     Returns:
-        The ID of the created widgets record
+        List of IDs of the created individual widgets
     """
     try:
-        logger.info(f"[create_project_widgets] Creating widgets for project {widgets_data.get('projectId')}")
+        logger.info(f"[create_project_widgets] Creating individual widgets for project {widgets_data.get('projectId')}")
 
-        # Call the Convex mutation
+        # Call the Convex mutation for creating individual widgets
         result = await call_convex_api(
-            path="api/project-widgets/createProjectWidgets",
+            path="api/projectWidgetsMutations/createWidgetsFromAgent",
             method="POST",
             args=widgets_data
         )
@@ -33,14 +33,9 @@ async def create_project_widgets(widgets_data: Dict[str, Any]) -> str:
 
         # Extract the actual data from the formatted response
         if result and result.get("success") and result.get("data"):
-            # The data might be wrapped again, so extract the actual widget ID
-            widgets_data = result["data"]
-            if isinstance(widgets_data, dict) and "data" in widgets_data:
-                widgets_id = widgets_data["data"]
-            else:
-                widgets_id = widgets_data
-            logger.info(f"[create_project_widgets] Created widgets with ID: {widgets_id}")
-            return widgets_id
+            widget_ids = result["data"]
+            logger.info(f"[create_project_widgets] Created {len(widget_ids)} individual widgets")
+            return widget_ids
         else:
             error_msg = result.get("error", "Unknown error") if result else "Empty response from Convex"
             logger.error(f"[create_project_widgets] Failed to create widgets: {error_msg}")
@@ -85,22 +80,22 @@ async def get_project_widgets(widgets_id: str) -> Optional[Dict[str, Any]]:
         raise Exception(f"Failed to fetch widgets: {str(e)}")
 
 
-async def get_project_widgets_by_project(project_id: str) -> Optional[Dict[str, Any]]:
+async def get_project_widgets_by_project(project_id: str) -> Optional[List[Dict[str, Any]]]:
     """
-    Get project widgets by project ID from Convex.
+    Get individual widgets by project ID from Convex.
     
     Args:
         project_id: The ID of the project
         
     Returns:
-        The widgets data or None if not found
+        List of individual widget data or None if not found
     """
     try:
-        logger.info(f"[get_project_widgets_by_project] Fetching widgets for project {project_id}")
+        logger.info(f"[get_project_widgets_by_project] Fetching individual widgets for project {project_id}")
 
-        # Call the Convex query
+        # Call the Convex query for individual widgets
         result = await call_convex_api(
-            path="api/project-widgets/getProjectWidgetsByProject",
+            path="api/projectWidgetsQueries/getWidgetsByProject",
             method="GET",
             args={"projectId": project_id}
         )
@@ -109,16 +104,9 @@ async def get_project_widgets_by_project(project_id: str) -> Optional[Dict[str, 
         
         # Extract the actual data from the formatted response
         if result and result.get("success") and result.get("data"):
-            # The data might be wrapped again, so extract the actual widgets data
             widgets_data = result["data"]
-            if isinstance(widgets_data, dict) and "data" in widgets_data:
-                actual_data = widgets_data["data"]
-                if actual_data is None:
-                    logger.warning(f"[get_project_widgets_by_project] No widgets found for project: {project_id}")
-                    return None
-                return actual_data
-            else:
-                return widgets_data
+            logger.info(f"[get_project_widgets_by_project] Found {len(widgets_data)} individual widgets")
+            return widgets_data
         else:
             logger.warning(f"[get_project_widgets_by_project] No widgets found for project: {project_id}")
             return None
@@ -160,24 +148,25 @@ async def update_project_widgets(widgets_id: str, updates: Dict[str, Any]) -> bo
         raise Exception(f"Failed to update widgets: {str(e)}")
 
 
-async def delete_project_widgets(widgets_id: str) -> bool:
+async def delete_project_widgets(project_id: str, user_id: str) -> bool:
     """
-    Delete project widgets from Convex.
+    Delete all widgets for a project from Convex.
     
     Args:
-        widgets_id: The ID of the widgets record
+        project_id: The ID of the project
+        user_id: The ID of the user
         
     Returns:
         True if successful, False otherwise
     """
     try:
-        logger.info(f"[delete_project_widgets] Deleting widgets {widgets_id}")
+        logger.info(f"[delete_project_widgets] Deleting all widgets for project {project_id}")
 
         # Call the Convex mutation
         result = await call_convex_api(
-            path="api/project-widgets/deleteProjectWidgets",
+            path="api/projectWidgetsMutations/deleteProjectWidgets",
             method="POST",
-            args={"widgetsId": widgets_id}
+            args={"projectId": project_id, "userId": user_id}
         )
 
         logger.info(f"[delete_project_widgets] Convex response: {result}")

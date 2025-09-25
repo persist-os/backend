@@ -5,7 +5,7 @@ Handles widget generation requests from the frontend.
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -31,7 +31,7 @@ class GenerateWidgetsResponse(BaseModel):
     """Response model for widget generation."""
     success: bool = Field(..., description="Whether the operation was successful")
     widgets: Optional[Dict[str, Any]] = Field(None, description="Generated widgets data")
-    widgets_id: Optional[str] = Field(None, description="ID of the created widgets record")
+    widget_ids: Optional[List[str]] = Field(None, description="IDs of the created individual widgets")
     error: Optional[str] = Field(None, description="Error message if unsuccessful")
 
 
@@ -40,47 +40,35 @@ async def _save_widgets_to_convex(
     project_id: str,
     fingerprint_id: str,
     user_id: str
-) -> str:
+) -> List[str]:
     """
-    Save the generated widgets to Convex.
+    Save the generated individual widgets to Convex.
     """
     try:
-        logger.info(f"Saving widgets to Convex for project {project_id}")
+        logger.info(f"Saving individual widgets to Convex for project {project_id}")
 
-        # Prepare the widgets data for Convex
+        # Prepare the widgets data for Convex - each widget becomes a separate entry
         convex_widgets = {
             "projectId": project_id,
-            "fingerprintId": fingerprint_id,
             "userId": user_id,
-            "categories": widgets_data.get("categories", []),
+            "fingerprintId": fingerprint_id,
             "widgets": widgets_data.get("widgets", []),
-            "layout_type": widgets_data.get("layout_type", "grid"),
-            "columns": widgets_data.get("columns", 3),
-            "rows": widgets_data.get("rows", 4),
-            "global_theme": widgets_data.get("global_theme", "clean"),
-            "color_scheme": widgets_data.get("color_scheme", "monochrome"),
-            "font_style": widgets_data.get("font_style", "modern"),
-            "allow_customization": widgets_data.get("allow_customization", True),
-            "allow_reordering": widgets_data.get("allow_reordering", True),
-            "allow_resizing": widgets_data.get("allow_resizing", True),
-            "required_integrations": widgets_data.get("required_integrations", []),
-            "data_refresh_strategy": widgets_data.get("data_refresh_strategy", "daily"),
             "version": widgets_data.get("version", "1.0.0"),
             "confidence": widgets_data.get("confidence", 0.8)
         }
-
-        # Call Convex API to create the widgets
-        widgets_id = await create_project_widgets(convex_widgets)
-        logger.info(f"[_save_widgets_to_convex] Created widgets with ID: {widgets_id} (type: {type(widgets_id)})")
-
-        if not widgets_id:
-            raise Exception("Convex did not return a widgets ID")
-
-        # Widgets are stored as separate rows in project_widgets table
-        # No need to update project with widgetId since the relationship is through projectId in widgets
         
-        logger.info(f"Widgets saved to Convex with ID: {widgets_id}")
-        return widgets_id
+        logger.info(f"[_save_widgets_to_convex] Prepared convex_widgets: {convex_widgets}")
+        logger.info(f"[_save_widgets_to_convex] Number of widgets to save: {len(convex_widgets.get('widgets', []))}")
+
+        # Call Convex API to create the individual widgets
+        widget_ids = await create_project_widgets(convex_widgets)
+        logger.info(f"[_save_widgets_to_convex] Created {len(widget_ids)} individual widgets")
+
+        if not widget_ids or len(widget_ids) == 0:
+            raise Exception("Convex did not return widget IDs")
+
+        logger.info(f"Individual widgets saved to Convex: {len(widget_ids)} widgets created")
+        return widget_ids
 
     except Exception as e:
         logger.error(f"Failed to save widgets to Convex: {str(e)}")
@@ -201,29 +189,24 @@ async def generate_widgets(
         if result['success']:
             widgets_data = result['widgets']
             
-            # Save the generated widgets to Convex
+            # Save the generated individual widgets to Convex
             if existing_widgets:
-                # Update existing widgets
-                widgets_id = await _update_widgets_in_convex(
-                    widgets_data=widgets_data,
-                    existing_widgets=existing_widgets,
-                    project_id=request.project_id,
-                    fingerprint_id=request.fingerprint_id,
-                    user_id=user_id
-                )
-            else:
-                # Create new widgets
-                widgets_id = await _save_widgets_to_convex(
-                    widgets_data=widgets_data,
-                    project_id=request.project_id,
-                    fingerprint_id=request.fingerprint_id,
-                    user_id=user_id
-                )
+                # Delete existing widgets and create new ones
+                from app.convex_toolkit.api.project_widgets_convex import delete_project_widgets
+                await delete_project_widgets(request.project_id, user_id)
+            
+            # Create new individual widgets
+            widget_ids = await _save_widgets_to_convex(
+                widgets_data=widgets_data,
+                project_id=request.project_id,
+                fingerprint_id=request.fingerprint_id,
+                user_id=user_id
+            )
 
             return GenerateWidgetsResponse(
                 success=True,
                 widgets=widgets_data,
-                widgets_id=widgets_id
+                widget_ids=widget_ids
             )
         else:
             logger.error(f"Widget generation failed: {result.get('error', 'Unknown error')}")
