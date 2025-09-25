@@ -55,6 +55,7 @@ REDIS_SHORT_TIMEOUT = 2.0  # Short timeout for Redis operations
 # =======================================================================
 METERED_ROUTE_PREFIXES = [
     "/api/v1/chat",                        # AI chat endpoint
+    "/api/v1/project-discovery",           # Project discovery conversations (AI)
     "/api/v1/instagram/analyze",           # Instagram analysis (AI)
     "/api/v1/instagram/analytics",         # Instagram user analytics (AI)
     "/api/v1/instagram/account-insights",  # Instagram account insights (AI)
@@ -346,6 +347,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         headers={
                             "X-Free-Tier-Limit": str(included_requests),
                             "X-Free-Tier-Used": str(current_usage),
+                            "X-Subscription-Required": "true",  # CRITICAL: Required for frontend modal detection
+                            "X-Free-Tier-Exceeded": "true",    # Additional flag for free tier specific handling
                         },
                     )
         except Exception as gate_e:

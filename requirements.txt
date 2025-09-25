@@ -40,3 +40,4 @@ notion-client
 resend
 jinja2
 pendulum>=3.0.0
+scikit-learn

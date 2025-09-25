@@ -1,7 +1,7 @@
 """
 Fingerprint Evolution Agent Runner and Orchestration Logic.
 
-Handles the execution of fingerprint evolution based on conversation summaries,
+Handles the execution of fingerprint evolution based on conversation history,
 including incremental building and decision-making about completion.
 """
 
@@ -29,16 +29,16 @@ class FingerprintEvolutionRunner:
     
     async def evolve_fingerprint(
         self, 
-        conversation_summary: Dict[str, Any],
+        conversation_history: List[Dict[str, str]],
         current_fingerprint: Optional[Dict[str, Any]] = None,
         project_name: str = "",
         project_description: Optional[str] = None
     ) -> Dict[str, Any]:
         """
-        Evolve project fingerprint based on conversation summary.
+        Evolve project fingerprint based on conversation history.
         
         Args:
-            conversation_summary: Summary from conversation summarizer
+            conversation_history: Raw conversation messages
             current_fingerprint: Current fingerprint state (if any)
             project_name: Name of the project
             project_description: Optional project description
@@ -51,7 +51,7 @@ class FingerprintEvolutionRunner:
             
             # Prepare the evolution context
             evolution_context = self._prepare_evolution_context(
-                conversation_summary,
+                conversation_history,
                 current_fingerprint,
                 project_name,
                 project_description
@@ -61,25 +61,33 @@ class FingerprintEvolutionRunner:
             agent_context = {
                 "project_name": project_name,
                 "current_fingerprint": current_fingerprint,
-                "conversation_summary": conversation_summary
+                "conversation_history": conversation_history
             }
-            
-            # Add content context if available
-            if conversation_summary.get('project_context'):
-                agent_context["content_context"] = conversation_summary['project_context']
-                logger.info("Added project context to agent dependencies")
             
             # Create agent with context
             agent = create_fingerprint_evolution_agent(context=agent_context)
             
             # Execute the agent
             logger.info("Executing fingerprint evolution agent...")
-            result = await agent.run(
-                input=f"Evolve the project fingerprint based on this conversation summary:\n\n{evolution_context}"
+            result = agent.run(
+                input=f"Evolve the project fingerprint based on this conversation history:\n\n{evolution_context}"
             )
             
             # Process and validate the result
             evolution_data = self._process_agent_result(result)
+            
+            # Validate confidence progression
+            previous_confidence = None
+            if current_fingerprint:
+                previous_confidence = current_fingerprint.get('confidence_score', 0.0)
+            
+            current_confidence = evolution_data.get('confidence_score', 0.0)
+            confidence_validation = self._validate_confidence_progression(
+                current_confidence, previous_confidence
+            )
+            
+            # Add validation results to metadata
+            evolution_data['confidence_validation'] = confidence_validation
             
             logger.info("Fingerprint evolution completed successfully")
             return {
@@ -89,7 +97,10 @@ class FingerprintEvolutionRunner:
                     "generated_at": datetime.now().isoformat(),
                     "project_name": project_name,
                     "agent_version": "1.0.0",
-                    "evolution_trigger": evolution_data.get("evolution_trigger", "unknown")
+                    "evolution_trigger": evolution_data.get("evolution_trigger", "unknown"),
+                    "confidence_progression": confidence_validation["confidence_progression"],
+                    "confidence_warnings": confidence_validation["warnings"],
+                    "confidence_recommendations": confidence_validation["recommendations"]
                 }
             }
             
@@ -108,12 +119,12 @@ class FingerprintEvolutionRunner:
     
     def _prepare_evolution_context(
         self,
-        conversation_summary: Dict[str, Any],
+        conversation_history: List[Dict[str, str]],
         current_fingerprint: Optional[Dict[str, Any]],
         project_name: str,
         project_description: Optional[str]
     ) -> str:
-        """Prepare the evolution context for the agent."""
+        """Prepare the evolution context for the agent from conversation history, focusing on recent messages."""
         
         context_parts = []
         
@@ -131,79 +142,63 @@ class FingerprintEvolutionRunner:
             context_parts.append(f"- Collaboration: {current_fingerprint.get('collaboration_style', 'Not set')}")
             context_parts.append(f"- Core Intention: {current_fingerprint.get('core_intention', 'Not set')}")
             context_parts.append(f"- Working Style: {', '.join(current_fingerprint.get('working_style', []))}")
+            context_parts.append(f"- Previous Confidence: {current_fingerprint.get('confidence_score', 0.0)}")
             context_parts.append("")
         else:
             context_parts.append("CURRENT FINGERPRINT STATE: None (starting fresh)")
             context_parts.append("")
         
-        # Add conversation summary
-        context_parts.append("CONVERSATION SUMMARY:")
-        context_parts.append(f"- Segment ID: {conversation_summary.get('segment_id', 'unknown')}")
-        context_parts.append(f"- Message Count: {conversation_summary.get('message_count', 0)}")
-        context_parts.append(f"- Goal Clarity: {conversation_summary.get('goal_clarity', 'unknown')}")
-        context_parts.append(f"- Emotional Tone: {conversation_summary.get('emotional_tone', 'unknown')}")
+        # Focus on recent conversation messages for incremental learning
+        context_parts.append("RECENT CONVERSATION MESSAGES (Focus on these for incremental insights):")
+        
+        # Take the most recent 8 messages for focused analysis
+        recent_messages = conversation_history[-8:] if len(conversation_history) > 8 else conversation_history
+        
+        for i, message in enumerate(recent_messages, 1):
+            role = message.get('role', 'unknown')
+            content = message.get('content', '')
+            timestamp = message.get('timestamp', '')
+            context_parts.append(f"{i}. [{role.upper()}] {timestamp}: {content}")
+        
         context_parts.append("")
+        context_parts.append(f"CONVERSATION CONTEXT:")
+        context_parts.append(f"- Total messages: {len(conversation_history)}")
+        context_parts.append(f"- Recent messages analyzed: {len(recent_messages)}")
+        if len(conversation_history) > 8:
+            context_parts.append(f"- Earlier messages: {len(conversation_history) - 8} (not analyzed in this evolution)")
         
-        # Add key insights
-        key_insights = conversation_summary.get('key_insights', [])
-        if key_insights:
-            context_parts.append("KEY INSIGHTS:")
-            for insight in key_insights:
-                context_parts.append(f"- [{insight.get('insight_type', 'unknown')}] {insight.get('content', '')} (confidence: {insight.get('confidence', 0)})")
-            context_parts.append("")
-        
-        # Add working style hints
-        working_style_hints = conversation_summary.get('working_style_hints', [])
-        if working_style_hints:
-            context_parts.append("WORKING STYLE HINTS:")
-            for hint in working_style_hints:
-                context_parts.append(f"- {hint}")
-            context_parts.append("")
-        
-        # Add collaboration preferences
-        collaboration_preferences = conversation_summary.get('collaboration_preferences', [])
-        if collaboration_preferences:
-            context_parts.append("COLLABORATION PREFERENCES:")
-            for pref in collaboration_preferences:
-                context_parts.append(f"- {pref}")
-            context_parts.append("")
-        
-        # Add time preferences
-        time_preferences = conversation_summary.get('time_preferences', [])
-        if time_preferences:
-            context_parts.append("TIME PREFERENCES:")
-            for pref in time_preferences:
-                context_parts.append(f"- {pref}")
-            context_parts.append("")
-        
-        # Add complexity indicators
-        complexity_indicators = conversation_summary.get('complexity_indicators', [])
-        if complexity_indicators:
-            context_parts.append("COMPLEXITY INDICATORS:")
-            for indicator in complexity_indicators:
-                context_parts.append(f"- {indicator}")
-            context_parts.append("")
-        
-        # Add next questions
-        next_questions = conversation_summary.get('next_questions', [])
-        if next_questions:
-            context_parts.append("SUGGESTED NEXT QUESTIONS:")
-            for question in next_questions:
-                context_parts.append(f"- {question}")
-            context_parts.append("")
-        
-        # Add summary
-        summary = conversation_summary.get('summary', '')
-        if summary:
-            context_parts.append("CONVERSATION SUMMARY:")
-            context_parts.append(summary)
+        context_parts.append("")
+        context_parts.append("EVOLUTION INSTRUCTIONS:")
+        context_parts.append("- Focus on incremental improvements to existing fingerprint fields")
+        context_parts.append("- Extract insights primarily from the recent messages above")
+        context_parts.append("- Build confidence in existing understanding rather than adding many new fields")
+        context_parts.append("- Note specific incremental updates and new insights gained")
         
         return "\n".join(context_parts)
     
     def _process_agent_result(self, result: Any) -> Dict[str, Any]:
-        """Process and validate the agent result."""
+        """Process and validate the agent result following Agno v2.0 patterns."""
         
-        if isinstance(result, FingerprintEvolution):
+        # Handle Agno v2.0 RunOutput object
+        if hasattr(result, 'content') and hasattr(result, 'metadata'):
+            # This is a RunOutput object from Agno v2.0
+            logger.info(f"Processing Agno v2.0 RunOutput: content type={type(result.content)}")
+            
+            if isinstance(result.content, FingerprintEvolution):
+                evolution_data = result.content.dict()
+            elif isinstance(result.content, dict):
+                evolution_data = result.content
+            else:
+                # Try to parse JSON if it's a string
+                try:
+                    import json
+                    if isinstance(result.content, str):
+                        evolution_data = json.loads(result.content)
+                    else:
+                        evolution_data = result.content
+                except (json.JSONDecodeError, TypeError):
+                    raise Exception("Failed to parse evolution data from agent response")
+        elif isinstance(result, FingerprintEvolution):
             # Convert Pydantic model to dict
             evolution_data = result.dict()
         elif isinstance(result, dict):
@@ -216,7 +211,8 @@ class FingerprintEvolutionRunner:
         
         # Validate required fields
         required_fields = [
-            'evolution_trigger', 'confidence_score', 'reasoning', 'learning_captured', 'decision'
+            'evolution_trigger', 'confidence_score', 'confidence_progression', 'reasoning', 
+            'learning_captured', 'decision'
         ]
         
         for field in required_fields:
@@ -230,14 +226,79 @@ class FingerprintEvolutionRunner:
                 decision['should_continue'] = True
             if 'confidence_level' not in decision:
                 decision['confidence_level'] = 0.5
+            if 'confidence_increase' not in decision:
+                decision['confidence_increase'] = 0.1
             if 'missing_areas' not in decision:
                 decision['missing_areas'] = []
             if 'next_focus' not in decision:
                 decision['next_focus'] = []
+            if 'incremental_ready' not in decision:
+                decision['incremental_ready'] = True
             if 'reasoning' not in decision:
                 decision['reasoning'] = "Continuing evolution based on available information"
         
+        # Validate confidence progression
+        confidence_score = evolution_data.get('confidence_score', 0.0)
+        confidence_progression = evolution_data.get('confidence_progression', 0.0)
+        
+        if confidence_progression < 0:
+            logger.warning(f"Confidence progression is negative: {confidence_progression}")
+            evolution_data['confidence_progression'] = 0.0
+        
+        # Ensure new fields have default values if missing
+        if 'incremental_updates' not in evolution_data:
+            evolution_data['incremental_updates'] = []
+        if 'new_insights' not in evolution_data:
+            evolution_data['new_insights'] = []
+        if 'fields_improved' not in evolution_data:
+            evolution_data['fields_improved'] = []
+        
         return evolution_data
+    
+    def _validate_confidence_progression(
+        self, 
+        current_confidence: float, 
+        previous_confidence: Optional[float] = None
+    ) -> Dict[str, Any]:
+        """Validate that confidence is progressing appropriately."""
+        
+        validation_result = {
+            "is_valid": True,
+            "confidence_progression": 0.0,
+            "warnings": [],
+            "recommendations": []
+        }
+        
+        if previous_confidence is not None:
+            confidence_progression = current_confidence - previous_confidence
+            validation_result["confidence_progression"] = confidence_progression
+            
+            # Check for concerning patterns
+            if confidence_progression < -0.1:
+                validation_result["warnings"].append(
+                    f"Significant confidence decrease: {confidence_progression:.2f}"
+                )
+                validation_result["is_valid"] = False
+            
+            elif confidence_progression < 0:
+                validation_result["warnings"].append(
+                    f"Minor confidence decrease: {confidence_progression:.2f}"
+                )
+            
+            elif confidence_progression == 0:
+                validation_result["warnings"].append(
+                    "No confidence progression - evolution may not be adding value"
+                )
+                validation_result["recommendations"].append(
+                    "Focus on extracting more specific insights from recent messages"
+                )
+            
+            elif confidence_progression > 0.3:
+                validation_result["recommendations"].append(
+                    f"Large confidence increase: {confidence_progression:.2f} - verify accuracy"
+                )
+        
+        return validation_result
 
 
 # Create a global instance for easy access
@@ -245,7 +306,7 @@ fingerprint_evolution_runner = FingerprintEvolutionRunner()
 
 
 async def evolve_fingerprint(
-    conversation_summary: Dict[str, Any],
+    conversation_history: List[Dict[str, str]],
     current_fingerprint: Optional[Dict[str, Any]] = None,
     project_name: str = "",
     project_description: Optional[str] = None
@@ -254,7 +315,7 @@ async def evolve_fingerprint(
     Convenience function to evolve a project fingerprint.
     
     Args:
-        conversation_summary: Summary from conversation summarizer
+        conversation_history: Raw conversation messages
         current_fingerprint: Current fingerprint state (if any)
         project_name: Name of the project
         project_description: Optional project description
@@ -263,7 +324,7 @@ async def evolve_fingerprint(
         Dict containing the evolved fingerprint and decision
     """
     return await fingerprint_evolution_runner.evolve_fingerprint(
-        conversation_summary=conversation_summary,
+        conversation_history=conversation_history,
         current_fingerprint=current_fingerprint,
         project_name=project_name,
         project_description=project_description

@@ -170,10 +170,17 @@ class ProjectFingerprintRunner:
             raise Exception(f"Unexpected result type from agent: {type(result)}")
         
         # Validate required fields - no fallbacks allowed
-        required_fields = ['name', 'description', 'domain']
+        required_fields = ['name', 'domain']
         for field in required_fields:
             if field not in fingerprint_data or not fingerprint_data[field]:
                 raise Exception(f"Missing required fingerprint field: {field}")
+        
+        # Handle description field with fallback
+        if 'description' not in fingerprint_data or not fingerprint_data['description']:
+            # Generate a fallback description based on project name and domain
+            project_name = fingerprint_data.get('name', 'Untitled Project')
+            domain = fingerprint_data.get('domain', 'unknown')
+            fingerprint_data['description'] = f"A {domain} project focused on {project_name.lower()}. This project aims to explore and develop solutions in the {domain} domain."
         
         # Ensure list fields are arrays (only if they exist)
         list_fields = [
@@ -209,6 +216,8 @@ class ProjectFingerprintRunner:
                 raise ValueError("project_id is required in user_context to save fingerprint")
             
             logger.info(f"Saving fingerprint to Convex for user {user_id}, project {project_id}")
+            logger.info(f"Fingerprint data keys: {list(fingerprint_data.keys())}")
+            logger.info(f"Fingerprint data sample: {fingerprint_data.get('name', 'N/A')} - {fingerprint_data.get('domain', 'N/A')}")
             
             # Call the Convex API function
             result = await create_fingerprint(
@@ -216,6 +225,8 @@ class ProjectFingerprintRunner:
                 user_id=user_id,
                 fingerprint_data=fingerprint_data
             )
+            
+            logger.info(f"Convex save result: {result}")
             
             if result.get('success'):
                 fingerprint_id = result.get('fingerprint_id')

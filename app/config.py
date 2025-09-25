@@ -68,9 +68,9 @@ def set_up():
     REDIS_HOST = os.getenv("REDIS_HOST", "10.70.222.107")  # Direct VPC IP
     REDIS_PORT = os.getenv("REDIS_PORT", "6379")
     
-    # Automatically disable Redis in local environments
-    # Only enable Redis when explicitly set or running in Cloud Run
-    default_redis_enabled = "true" if IS_CLOUD_RUN else "false"
+    # Enable Redis by default for conversation state persistence
+    # Redis is required for conversation state caching and confidence score persistence
+    default_redis_enabled = "true"  # Enable Redis by default
     REDIS_ENABLED = os.getenv("REDIS_ENABLED", default_redis_enabled).lower() == "true"
     
     # New Redis settings for better Google Cloud Run compatibility

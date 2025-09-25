@@ -11,10 +11,18 @@ from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel, Field
 
 from app.agents.project_fingerprint.runner import generate_project_fingerprint
+from app.agents.project_discovery_orchestrator import project_discovery_orchestrator
 from app.auth.api_keys.jwt_utils import validate_firebase_jwt
 from app.convex_toolkit.api.project_fingerprint_convex import (
     create_fingerprint as convex_create_fingerprint,
     get_fingerprint as convex_get_fingerprint
+)
+from app.models.enhanced_discovery import (
+    ProjectDiscoveryRequest,
+    EnhancedProjectDiscoveryResponse,
+    PartialFingerprintRequest,
+    PartialFingerprintResponse,
+    ConversationStatusResponse
 )
 
 
@@ -344,4 +352,209 @@ async def get_fingerprint(
         raise HTTPException(
             status_code=500,
             detail="Failed to retrieve fingerprint"
+        )
+
+
+@router.post("/discovery-chat", response_model=EnhancedProjectDiscoveryResponse)
+async def enhanced_discovery_chat(
+    request: ProjectDiscoveryRequest,
+    user_id: str = Depends(verify_firebase_token)
+):
+    """
+    Enhanced project discovery chat endpoint with field-based confidence tracking.
+    
+    Processes user messages and returns AI responses with detailed field completion
+    tracking, confidence scoring, and intelligent suggestions.
+    """
+    try:
+        logger.info(f"Enhanced discovery request for user {user_id}, project {request.project_id}")
+        
+        # Use the enhanced orchestrator with field-based tracking
+        result = await project_discovery_orchestrator.process_message(
+            user_message=request.message,
+            user_id=user_id,
+            project_id=request.project_id,
+            conversation_history=[],  # Will be retrieved from conversation state
+            project_name="",  # Will be extracted from conversation
+            project_description=None,
+            user_context=request.user_context,
+            force_fingerprint_generation=request.force_fingerprint_generation
+        )
+        
+        if result.get('success'):
+            # Extract field completion information
+            fingerprint_state = result.get('fingerprint_state', {})
+            field_completion = result.get('field_completion')
+            
+            logger.info(f"Discovery completed with confidence: {fingerprint_state.get('confidence_score', 0):.3f}")
+            if field_completion:
+                summary = field_completion.get('summary', {})
+                logger.info(f"Field completion: {summary.get('complete_fields', 0)}/{summary.get('total_fields', 0)} fields complete")
+        
+        return EnhancedProjectDiscoveryResponse(
+            success=result.get('success', False),
+            response=result.get('response', ''),
+            suggestions=result.get('suggestions', []),
+            fingerprint_state=fingerprint_state,
+            field_completion=field_completion,
+            conversation_state=result.get('conversation_state', {}),
+            metadata=result.get('metadata', {}),
+            error=result.get('error')
+        )
+        
+    except Exception as e:
+        logger.error(f"Enhanced discovery chat failed: {str(e)}")
+        return EnhancedProjectDiscoveryResponse(
+            success=False,
+            error=str(e)
+        )
+
+
+@router.post("/partial-fingerprint", response_model=PartialFingerprintResponse)
+async def partial_fingerprint_generation(
+    request: PartialFingerprintRequest,
+    user_id: str = Depends(verify_firebase_token)
+):
+    """
+    Generate partial fingerprint from accumulated conversation data.
+    
+    Allows users to generate fingerprints at any confidence level with detailed
+    field completion information.
+    """
+    try:
+        logger.info(f"Partial fingerprint generation for user {user_id}, project {request.project_id}")
+        
+        # Get conversation status to check current state
+        conversation_status = await project_discovery_orchestrator.get_conversation_status(user_id, request.project_id)
+        
+        if not conversation_status.get('exists'):
+            return PartialFingerprintResponse(
+                success=False,
+                confidence=0.0,
+                field_based_confidence=0.0,
+                completed_fields=0,
+                total_fields=0,
+                message="No conversation found for this project",
+                error="Conversation not found"
+            )
+        
+        # Force fingerprint generation using the existing orchestrator
+        result = await project_discovery_orchestrator.process_message(
+            user_message="Generate fingerprint now",
+            user_id=user_id,
+            project_id=request.project_id,
+            conversation_history=[],  # Will be retrieved from conversation state
+            project_name=conversation_status.get('project_name', ''),
+            project_description=None,
+            user_context=request.user_context,
+            force_fingerprint_generation=True
+        )
+        
+        if result.get('success'):
+            fingerprint_state = result.get('fingerprint_state', {})
+            field_completion = result.get('field_completion')
+            
+            # Extract fingerprint data if available
+            fingerprint_data = None
+            fingerprint_id = None
+            if fingerprint_state.get('current_fingerprint'):
+                fingerprint_data = fingerprint_state['current_fingerprint'].get('fingerprint')
+                fingerprint_id = fingerprint_state['current_fingerprint'].get('fingerprint_id')
+            
+            return PartialFingerprintResponse(
+                success=True,
+                confidence=fingerprint_state.get('confidence_score', 0.0),
+                field_based_confidence=fingerprint_state.get('field_based_confidence', 0.0),
+                completed_fields=field_completion.get('summary', {}).get('complete_fields', 0) if field_completion else 0,
+                total_fields=field_completion.get('summary', {}).get('total_fields', 0) if field_completion else 0,
+                field_completion=field_completion,
+                fingerprint_data=fingerprint_data,
+                fingerprint_id=fingerprint_id,
+                message=f"Partial fingerprint generated with {fingerprint_state.get('confidence_score', 0):.1%} confidence"
+            )
+        else:
+            return PartialFingerprintResponse(
+                success=False,
+                confidence=0.0,
+                field_based_confidence=0.0,
+                completed_fields=0,
+                total_fields=0,
+                message="Failed to generate fingerprint",
+                error=result.get('error', 'Unknown error')
+            )
+        
+    except Exception as e:
+        logger.error(f"Partial fingerprint generation failed: {e}")
+        return PartialFingerprintResponse(
+            success=False,
+            confidence=0.0,
+            field_based_confidence=0.0,
+            completed_fields=0,
+            total_fields=0,
+            message="Internal error during fingerprint generation",
+            error=str(e)
+        )
+
+
+@router.get("/conversation-status/{project_id}", response_model=ConversationStatusResponse)
+async def get_conversation_status(
+    project_id: str,
+    user_id: str = Depends(verify_firebase_token)
+):
+    """
+    Get the current status of a project discovery conversation.
+    
+    Returns detailed information about field completion, confidence scores,
+    and conversation progress.
+    """
+    try:
+        logger.info(f"Getting conversation status for user {user_id}, project {project_id}")
+        
+        # Get conversation status from orchestrator
+        status = await project_discovery_orchestrator.get_conversation_status(user_id, project_id)
+        
+        if not status.get('exists'):
+            return ConversationStatusResponse(
+                exists=False,
+                status="not_found"
+            )
+        
+        # Extract field completion information if available
+        field_completion = None
+        if status.get('conversation_state'):
+            conversation_state = status['conversation_state']
+            if conversation_state.get('field_completion_tracking') and conversation_state.get('field_states'):
+                # Create field completion summary from conversation state
+                field_states = conversation_state.get('field_states', {})
+                field_mapper = project_discovery_orchestrator.field_mapper
+                field_summary = field_mapper.get_field_completion_summary(field_states)
+                
+                field_completion = {
+                    'summary': field_summary,
+                    'states': field_states
+                }
+        
+        return ConversationStatusResponse(
+            exists=True,
+            status=status.get('status', 'active'),
+            fingerprint_complete=status.get('fingerprint_complete', False),
+            confidence_score=status.get('confidence_score', 0.0),
+            field_based_confidence=status.get('field_based_confidence', 0.0),
+            field_completion=field_completion,
+            missing_areas=status.get('missing_areas', []),
+            missing_fields=status.get('missing_fields', []),
+            next_priority_field=status.get('next_priority_field'),
+            conversation_segments=status.get('conversation_segments', 0),
+            confidence_history=status.get('confidence_history', []),
+            last_updated=status.get('last_updated'),
+            project_name=status.get('project_name', ''),
+            error=status.get('error')
+        )
+        
+    except Exception as e:
+        logger.error(f"Failed to get conversation status: {str(e)}")
+        return ConversationStatusResponse(
+            exists=False,
+            status="error",
+            error=str(e)
         )

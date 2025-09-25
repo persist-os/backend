@@ -1,13 +1,12 @@
 from fastapi import APIRouter, Request, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from typing import Optional, Dict, Any, List
 from app.agents.project_discovery_agent import create_project_discovery_agent
-from app.agents.chat_engine.context_grader import context_grader
+from app.agents.chat_engine.context.context_grader import context_grader
 from app.auth.auth_service import auth_service
 from app.utils.runoutput_utils import extract_content_from_runoutput, process_agent_result_with_fallback
+from app.agents.project_discovery_orchestrator import process_project_discovery_message
 import time
-import uuid
-import json
 
 # Apply authentication to all routes in this router
 router = APIRouter()
@@ -16,14 +15,31 @@ router = APIRouter()
 
 class ProjectDiscoveryRequest(BaseModel):
     user_id: str
-    query: str
+    query: Optional[str] = None  # Allow query to be optional for fingerprint generation
+    user_message: Optional[str] = None  # Alternative field name for user message
+    project_id: Optional[str] = None
+    project_name: str = "Untitled Project"
+    project_description: Optional[str] = None
+    conversation_history: Optional[List[Dict[str, Any]]] = []
+    user_context: Optional[Dict[str, Any]] = None
+    content_context: Optional[Dict[str, Any]] = None
     is_first_message: bool = False
     session_id: Optional[str] = None
-    content_context: Optional[Dict[str, Any]] = None
-    project_name: str = ""
-    project_description: Optional[str] = None
+    force_fingerprint_generation: bool = False
 
     def validate(self):
+        # Ensure we have either query or user_message
+        if not self.query and not self.user_message:
+            raise ValueError("Either 'query' or 'user_message' is required")
+        
+        # Use user_message as query if query is not provided
+        if not self.query and self.user_message:
+            self.query = self.user_message
+            
+        # Ensure user_id is not empty
+        if not self.user_id or self.user_id.strip() == "":
+            raise ValueError("user_id is required and cannot be empty")
+            
         if self.is_first_message and self.session_id is not None:
             raise ValueError("session_id must be None for first messages")
         if not self.is_first_message and self.session_id is None:
@@ -67,13 +83,16 @@ async def project_discovery_conversation(
         else:
             print(f"[project_discovery_conversation] ⚠️ No project context provided")
 
-        # Validate required fields
-        if not request.user_id or not request.query:
+        # Validate required fields using the model's validate method
+        try:
+            request.validate()
+        except ValueError as validation_error:
+            print(f"[project_discovery_conversation] Validation error: {validation_error}")
             return ProjectDiscoveryResponse(
-                response="Invalid request parameters",
+                response=f"Invalid request parameters: {validation_error}",
                 status="error",
                 session_id=request.session_id or "",
-                user_message=request.query
+                user_message=request.query or request.user_message or ""
             )
             
         # Get the authenticated user ID from request state
@@ -92,16 +111,7 @@ async def project_discovery_conversation(
                 detail="You can only access your own project data"
             )
 
-        # Validate session_id rules
-        try:
-            request.validate()
-        except ValueError as e:
-            return ProjectDiscoveryResponse(
-                response=str(e),
-                status="error",
-                session_id=request.session_id or "",
-                user_message=request.query
-            )
+        # Additional validation already done above, no need to duplicate
 
         # Generate session ID if this is the first message
         session_id = request.session_id
@@ -109,139 +119,36 @@ async def project_discovery_conversation(
             session_id = f"project_discovery_{request.user_id}_{int(time.time())}"
             print(f"[project_discovery_conversation] Generated new session ID: {session_id}")
 
-        # Prepare enhanced context message for project discovery
-        if request.content_context:
-            project_title = request.content_context.get('title', request.project_name or 'Unnamed Project')
-            project_analysis = request.content_context.get('analysis', '')
-            additional_context = request.content_context.get('additionalContext', '')
-            
-            # Build comprehensive project context message
-            context_message = f"""I'm helping you explore and understand your project: "{project_title}".
-
-PROJECT CONTEXT:
-{additional_context if additional_context else project_analysis if project_analysis else 'No detailed project information available yet.'}
-
-USER'S QUESTION: {request.query}
-
-As your project discovery assistant, I'll help you:
-- Understand your project's current state and potential
-- Identify patterns in your work and approach
-- Explore your goals, challenges, and opportunities
-- Develop insights about your working style and preferences
-
-Please provide a thoughtful, project-focused response that helps the user gain deeper insights into their project and working approach."""
-
-            print(f"[project_discovery_conversation] 🔍 Enhanced context message length: {len(context_message)}")
-            
-            user_input = context_message
-        else:
-            # No project context - guide user to provide more information
-            user_input = f"""I'm here to help you explore and understand your project through conversation.
-
-USER'S MESSAGE: {request.query}
-
-Since I don't have specific project context yet, I'll help you:
-- Clarify your project goals and vision
-- Understand your working style and preferences  
-- Identify opportunities and challenges
-- Develop insights about your approach
-
-Please respond in a way that helps the user share more about their project and discover insights about their working style."""
-
-        # Prepare agent context with project and user information
-        agent_context = {
-            "user_id": request.user_id,
-            "session_id": session_id,
-            "project_name": request.project_name or request.content_context.get('title', 'Unnamed Project') if request.content_context else 'Unnamed Project',
-            "is_first_message": request.is_first_message
-        }
-        
-        # Add project context if available
-        if request.content_context:
-            agent_context["project_context"] = request.content_context
-            
-        # Extract user context for additional insights
-        user_context, context_was_graded, grading_metadata = context_grader.extract_user_context({})
-        if user_context:
-            agent_context["user_info"] = user_context
-
-        # Create and run the dedicated project discovery agent
+        # Delegate to Orchestrator (single stable endpoint)
         start_time = time.time()
-        
-        project_agent = create_project_discovery_agent(context=agent_context)
-        agent_result = project_agent.run(input=user_input)  # Agno returns RunOutput directly
-        
-        processing_time_ms = int((time.time() - start_time) * 1000)
-        
-        # Extract the response content using our utility function
-        response_content = extract_content_from_runoutput(
-            agent_result, 
-            fallback_content="I'm here to help you explore your project. What would you like to discuss?"
+        orchestrated = await process_project_discovery_message(
+            user_message=request.query or "",
+            user_id=authenticated_user_id,
+            project_id=request.project_id or (request.content_context.get('contentId') if request.content_context else ""),
+            conversation_history=request.conversation_history or [],
+            project_name=request.project_name,
+            project_description=request.project_description,
+            user_context=request.content_context or request.user_context or {},
+            force_fingerprint_generation=request.force_fingerprint_generation or False,
         )
-        
-        # Process the full result for additional metadata
-        processed_result = process_agent_result_with_fallback(agent_result)
-        
-        # Format the result to match expected response structure
-        result = {
-            "response": response_content,
-            "status": "success",
-            "session_id": session_id,
-            "user_message": request.query
-        }
-        
-        print(f"[project_discovery_conversation] Project discovery agent completed in {processing_time_ms}ms")
-        print(f"[project_discovery_conversation] Agent result type: {processed_result.get('result_type')}")
-        print(f"[project_discovery_conversation] Processing success: {processed_result.get('processing_success')}")
-        print(f"[project_discovery_conversation] Response length: {len(response_content)} characters")
+        processing_time_ms = int((time.time() - start_time) * 1000)
 
-        # Create metadata for the response
-        metadata = {
+        resp_text = orchestrated.get('response') or orchestrated.get('chat_response', '') or "I'm here to help you explore your project. Could you tell me more about what you're working on?"
+        suggestions = orchestrated.get('suggestions', [])
+        metadata = orchestrated.get('metadata', {})
+        metadata.update({
             'is_project_discovery': True,
             'processing_time_ms': processing_time_ms,
-            'project_name': request.project_name or request.content_context.get('title', 'Unnamed Project') if request.content_context else 'Unnamed Project',
-            'has_project_context': bool(request.content_context),
-            'agent_type': 'project_discovery',
-            'agent_processing': {
-                'result_type': processed_result.get('result_type', 'unknown'),
-                'original_type': processed_result.get('original_type', 'unknown'),
-                'processing_success': processed_result.get('processing_success', False)
-            }
-        }
-        
-        # Add grading metadata if context was graded
-        if context_was_graded and grading_metadata:
-            metadata['context_graded'] = True
-            metadata['grading_summary'] = grading_metadata
-        else:
-            metadata['context_graded'] = False
-            
-        # Generate project discovery specific suggestions
-        suggestions = []
-        if request.content_context:
-            suggestions = [
-                "What challenges are you currently facing with this project?",
-                "How do you typically approach projects like this?",
-                "What would success look like for this project?"
-            ]
-        else:
-            suggestions = [
-                "Tell me more about what you're working on",
-                "What are your main goals for this project?",
-                "What's your preferred way of working on projects?"
-            ]
-        
-        # Update result with metadata and suggestions
-        result['metadata'] = metadata
-        result['suggestions'] = suggestions
+            'agent_type': 'project_discovery_orchestrator'
+        })
 
         return ProjectDiscoveryResponse(
-            response=result.get('response') or result.get('chat_response', ''),
-            status=result.get('status', 'success'),
-            session_id=result.get('session_id', session_id),
-            user_message=result.get('user_message', request.query),
-            suggestions=result.get('suggestions', []),
-            metadata=result.get('metadata', {})
+            response=resp_text,
+            status='success',
+            session_id=session_id or orchestrated.get('session_id', session_id or ""),
+            user_message=request.query or request.user_message or "",
+            suggestions=suggestions,
+            metadata=metadata
         )
 
     except Exception as e:

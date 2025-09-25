@@ -1,0 +1,355 @@
+"""
+Centralized Convex Response Handler
+
+This module provides a unified way to handle ALL Convex API responses, eliminating the 
+scattered response.success, response.data, response.data.data patterns throughout the codebase.
+
+CRITICAL: Every file that touches Convex responses should import and use this handler.
+Never manually check response.success or dig into response.data directly.
+"""
+
+from typing import Any, Dict, List, Optional, Union, Type, TypeVar, Generic
+from dataclasses import dataclass
+import json
+import logging
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar('T')
+
+@dataclass
+class StandardConvexResponse(Generic[T]):
+    """
+    The ONE TRUE response format for all Convex operations.
+    
+    Every Convex response gets normalized to this format.
+    """
+    success: bool
+    data: Optional[T] = None
+    error: Optional[str] = None
+    message: Optional[str] = None
+    
+    def is_success(self) -> bool:
+        """Check if the response indicates success."""
+        return self.success
+    
+    def is_error(self) -> bool:
+        """Check if the response indicates an error."""
+        return not self.success
+    
+    def get_data_or_raise(self) -> T:
+        """Get data or raise an exception if the response failed."""
+        if not self.success:
+            raise ValueError(f"Convex operation failed: {self.error or self.message or 'Unknown error'}")
+        return self.data
+    
+    def get_data_or_default(self, default: T) -> T:
+        """Get data or return default if the response failed."""
+        return self.data if self.success else default
+
+
+class ConvexResponseHandler:
+    """
+    The universal handler for ALL Convex API responses.
+    
+    This class knows how to unwrap all the crazy nested response formats:
+    - response.data.data
+    - response.success with response.data
+    - Direct list responses
+    - Wrapped success/error responses
+    - Empty responses
+    - All the other chaos found in the codebase
+    """
+    
+    @staticmethod
+    def unwrap_convex_response(
+        response: Any, 
+        expected_type: Optional[Type] = None,
+        context: str = "unknown"
+    ) -> StandardConvexResponse:
+        """
+        Universal response unwrapper that handles ALL Convex response formats.
+        
+        Args:
+            response: Raw response from Convex API (any format)
+            expected_type: Optional type hint for validation
+            context: Context for better error messages
+            
+        Returns:
+            StandardConvexResponse: Normalized response object
+        """
+        try:
+            logger.debug(f"[ConvexResponseHandler] Unwrapping {context} response: {type(response)}")
+            
+            # Handle None/empty responses
+            if response is None:
+                return StandardConvexResponse(
+                    success=False,
+                    error="No response received",
+                    message=f"API returned no response for {context}"
+                )
+            
+            # Handle string responses (JSON)
+            if isinstance(response, str):
+                try:
+                    response = json.loads(response)
+                except json.JSONDecodeError as e:
+                    return StandardConvexResponse(
+                        success=False,
+                        error="Invalid JSON response",
+                        message=f"Failed to parse {context} response as JSON: {str(e)}"
+                    )
+            
+            # Handle direct list responses (common in Convex)
+            if isinstance(response, list):
+                return StandardConvexResponse(
+                    success=True,
+                    data=response,
+                    message=f"Retrieved {len(response)} items for {context}"
+                )
+            
+            # Handle ConvexResponse objects (from our own classes)
+            if hasattr(response, 'success') and hasattr(response, 'data'):
+                # This covers both dataclass and Pydantic versions
+                success = getattr(response, 'success', False)
+                data = getattr(response, 'data', None)
+                error = getattr(response, 'error', None)
+                message = getattr(response, 'message', None)
+                
+                return StandardConvexResponse(
+                    success=success,
+                    data=data,
+                    error=error,
+                    message=message
+                )
+            
+            # Handle dictionary responses (the most complex case)
+            if isinstance(response, dict):
+                return ConvexResponseHandler._unwrap_dict_response(response, context)
+            
+            # Handle primitive responses (strings, numbers, booleans)
+            if isinstance(response, (str, int, float, bool)):
+                return StandardConvexResponse(
+                    success=True,
+                    data=response,
+                    message=f"Retrieved primitive value for {context}"
+                )
+            
+            # Fallback for unknown response types
+            logger.warning(f"[ConvexResponseHandler] Unknown response type for {context}: {type(response)}")
+            return StandardConvexResponse(
+                success=False,
+                error="Unknown response format",
+                message=f"Unexpected response type for {context}: {type(response)}"
+            )
+            
+        except Exception as e:
+            logger.error(f"[ConvexResponseHandler] Error unwrapping {context} response: {str(e)}")
+            return StandardConvexResponse(
+                success=False,
+                error="Response unwrapping failed",
+                message=f"Failed to process {context} response: {str(e)}"
+            )
+    
+    @staticmethod
+    def _unwrap_dict_response(response: Dict[str, Any], context: str) -> StandardConvexResponse:
+        """
+        Handle the complex case of dictionary responses with various nesting patterns.
+        
+        This method knows about all the crazy patterns found in the codebase:
+        - response.data.data
+        - response.success with response.data
+        - response.conversations or response.data.conversations
+        - Empty successful responses
+        """
+        # Pattern 1: Standard success/data/error structure
+        if "success" in response:
+            success = response.get("success", False)
+            error = response.get("error")
+            message = response.get("message")
+            
+            if not success:
+                return StandardConvexResponse(
+                    success=False,
+                    error=error or message or "Unknown error",
+                    message=message
+                )
+            
+            # Extract data - this is where the complexity lives
+            data = ConvexResponseHandler._extract_data_from_successful_response(response, context)
+            
+            return StandardConvexResponse(
+                success=True,
+                data=data,
+                message=message or f"Successfully retrieved data for {context}"
+            )
+        
+        # Pattern 2: Check for obvious error indicators
+        if response.get("error"):
+            return StandardConvexResponse(
+                success=False,
+                error=response.get("error"),
+                message=response.get("message", "Error occurred")
+            )
+        
+        # Pattern 3: Direct data response (no success wrapper)
+        # This happens when Convex returns data directly
+        return StandardConvexResponse(
+            success=True,
+            data=response,
+            message=f"Retrieved direct data response for {context}"
+        )
+    
+    @staticmethod
+    def _extract_data_from_successful_response(response: Dict[str, Any], context: str) -> Any:
+        """
+        Extract data from a successful response, handling all the crazy nesting patterns.
+        
+        Known patterns:
+        - response.data
+        - response.data.data (the dreaded double nesting)
+        - response.conversations
+        - response.data.conversations
+        - Empty successful responses
+        """
+        # First, try the standard 'data' field
+        if "data" in response:
+            data = response["data"]
+            
+            # Check for double nesting (response.data.data)
+            if isinstance(data, dict):
+                # If data has its own success/data structure, unwrap it
+                if data.get("success") and "data" in data:
+                    logger.debug(f"[ConvexResponseHandler] Found double-nested response for {context}")
+                    return data["data"]
+                
+                # Check for specific named fields like 'conversations'
+                if context == "conversations" and "conversations" in data:
+                    return data["conversations"]
+            
+            # Return the data as-is
+            return data
+        
+        # Special case: Look for context-specific fields
+        if context == "conversations" and "conversations" in response:
+            return response["conversations"]
+        
+        # Empty successful response
+        if not any(key in response for key in ["data", "conversations", "crystals", "shards"]):
+            logger.debug(f"[ConvexResponseHandler] Empty successful response for {context}")
+            return None
+        
+        # Fallback: Look for any reasonable data field
+        for possible_data_field in ["crystals", "shards", "items", "results"]:
+            if possible_data_field in response:
+                return response[possible_data_field]
+        
+        # Last resort: return the whole response as data
+        logger.warning(f"[ConvexResponseHandler] No clear data field found for {context}, returning full response")
+        return response
+
+
+# Convenience functions for common use cases
+def unwrap_convex_response(
+    response: Any, 
+    expected_type: Optional[Type] = None,
+    context: str = "unknown"
+) -> StandardConvexResponse:
+    """
+    Main entry point for unwrapping Convex responses.
+    
+    Use this function everywhere instead of manually checking response.success
+    """
+    return ConvexResponseHandler.unwrap_convex_response(response, expected_type, context)
+
+
+def unwrap_convex_list(response: Any, context: str = "list") -> List[Any]:
+    """
+    Unwrap a Convex response that should contain a list.
+    
+    Returns empty list if the response failed or doesn't contain a list.
+    """
+    wrapped = unwrap_convex_response(response, List, context)
+    if not wrapped.success:
+        logger.warning(f"[unwrap_convex_list] Failed to get {context}: {wrapped.error}")
+        return []
+    
+    data = wrapped.data
+    if isinstance(data, list):
+        return data
+    elif data is None:
+        return []
+    else:
+        logger.warning(f"[unwrap_convex_list] Expected list for {context}, got {type(data)}")
+        return []
+
+
+def unwrap_convex_dict(response: Any, context: str = "dict") -> Dict[str, Any]:
+    """
+    Unwrap a Convex response that should contain a dictionary.
+    
+    Returns empty dict if the response failed or doesn't contain a dict.
+    """
+    wrapped = unwrap_convex_response(response, Dict, context)
+    if not wrapped.success:
+        logger.warning(f"[unwrap_convex_dict] Failed to get {context}: {wrapped.error}")
+        return {}
+    
+    data = wrapped.data
+    if isinstance(data, dict):
+        return data
+    elif data is None:
+        return {}
+    else:
+        logger.warning(f"[unwrap_convex_dict] Expected dict for {context}, got {type(data)}")
+        return {}
+
+
+def unwrap_convex_id(response: Any, context: str = "id") -> Optional[str]:
+    """
+    Unwrap a Convex response that should contain an ID string.
+    
+    Returns None if the response failed or doesn't contain a valid ID.
+    """
+    wrapped = unwrap_convex_response(response, str, context)
+    if not wrapped.success:
+        logger.warning(f"[unwrap_convex_id] Failed to get {context}: {wrapped.error}")
+        return None
+    
+    data = wrapped.data
+    if isinstance(data, str) and data:
+        return data
+    else:
+        logger.warning(f"[unwrap_convex_id] Expected non-empty string for {context}, got {data}")
+        return None
+
+
+# Migration helpers - these help transition existing code
+def check_response_success(response: Any, context: str = "operation") -> bool:
+    """
+    MIGRATION HELPER: Check if a Convex response indicates success.
+    
+    Use this to replace manual response.success checks during migration.
+    """
+    wrapped = unwrap_convex_response(response, context=context)
+    return wrapped.success
+
+
+def get_response_data(response: Any, context: str = "operation") -> Any:
+    """
+    MIGRATION HELPER: Get data from a Convex response.
+    
+    Use this to replace manual response.data access during migration.
+    """
+    wrapped = unwrap_convex_response(response, context=context)
+    return wrapped.data if wrapped.success else None
+
+
+def get_response_error(response: Any, context: str = "operation") -> Optional[str]:
+    """
+    MIGRATION HELPER: Get error message from a Convex response.
+    
+    Use this to replace manual response.error access during migration.
+    """
+    wrapped = unwrap_convex_response(response, context=context)
+    return wrapped.error if not wrapped.success else None

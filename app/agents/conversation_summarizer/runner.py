@@ -59,7 +59,7 @@ class ConversationSummarizerRunner:
             
             # Execute the agent
             logger.info("Executing conversation summarizer agent...")
-            result = await self.agent.run(
+            result = self.agent.run(
                 input=f"Analyze this conversation segment and extract key insights:\n\n{conversation_context}",
                 context={"segment_id": segment_id}
             )
@@ -128,7 +128,26 @@ class ConversationSummarizerRunner:
     def _process_agent_result(self, result: Any) -> Dict[str, Any]:
         """Process and validate the agent result."""
         
-        if isinstance(result, ConversationSummary):
+        # Handle Agno v2.0 RunOutput object
+        if hasattr(result, 'content') and hasattr(result, 'metadata'):
+            # This is a RunOutput object from Agno v2.0
+            logger.info(f"Processing Agno v2.0 RunOutput: content type={type(result.content)}")
+            
+            if isinstance(result.content, ConversationSummary):
+                summary_data = result.content.dict()
+            elif isinstance(result.content, dict):
+                summary_data = result.content
+            else:
+                # Try to parse JSON if it's a string
+                try:
+                    import json
+                    if isinstance(result.content, str):
+                        summary_data = json.loads(result.content)
+                    else:
+                        summary_data = result.content
+                except (json.JSONDecodeError, TypeError):
+                    raise Exception("Failed to parse summary data from agent response")
+        elif isinstance(result, ConversationSummary):
             # Convert Pydantic model to dict
             summary_data = result.dict()
         elif isinstance(result, dict):

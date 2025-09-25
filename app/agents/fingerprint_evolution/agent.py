@@ -1,8 +1,10 @@
 """
 Fingerprint Evolution Agent for incremental fingerprint building.
 
-This agent takes conversation summaries and gradually builds up a project fingerprint,
-deciding when enough information has been gathered to create a complete fingerprint.
+This agent takes conversation history and gradually builds up a project fingerprint
+through incremental updates, deciding when enough information has been gathered to 
+create a complete fingerprint. It focuses on recent messages to make incremental
+improvements rather than complete fingerprint replacements.
 """
 
 from agno.agent import Agent
@@ -19,8 +21,10 @@ class EvolutionDecision(BaseModel):
     """Decision about whether to continue evolving or finalize fingerprint."""
     should_continue: bool = Field(..., description="Whether to continue gathering information")
     confidence_level: float = Field(..., ge=0.0, le=1.0, description="Confidence in current fingerprint completeness")
+    confidence_increase: float = Field(..., ge=0.0, le=1.0, description="How much confidence increased in this evolution")
     missing_areas: List[str] = Field(..., description="Areas that still need more information")
     next_focus: List[str] = Field(..., description="Areas to focus on in next conversation")
+    incremental_ready: bool = Field(default=True, description="Whether this evolution is ready for incremental use")
     reasoning: str = Field(..., description="Reasoning for the decision")
 
 
@@ -96,8 +100,12 @@ class FingerprintEvolution(BaseModel):
     # Evolution metadata
     evolution_trigger: str = Field(..., description="What triggered this evolution")
     confidence_score: float = Field(..., ge=0.0, le=1.0, description="Confidence in this evolution")
+    confidence_progression: float = Field(..., ge=0.0, le=1.0, description="How much confidence has increased from previous state")
     reasoning: str = Field(..., description="Reasoning for this evolution")
-    learning_captured: str = Field(..., description="What was learned from this evolution")
+    learning_captured: str = Field(..., description="What was learned from recent conversation messages")
+    incremental_updates: List[str] = Field(default_factory=list, description="Specific incremental updates made to existing fields")
+    new_insights: List[str] = Field(default_factory=list, description="New insights gained from recent messages")
+    fields_improved: List[str] = Field(default_factory=list, description="Existing fields that were refined or improved")
     decision: EvolutionDecision = Field(..., description="Decision about continuing evolution")
 
 

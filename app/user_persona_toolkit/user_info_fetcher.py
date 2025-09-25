@@ -2,55 +2,135 @@ import json
 from typing import Optional, Dict, Any, List, Union
 from app.convex_toolkit import ConvexToolkit
 import logging
-from app.convex_toolkit.api.persona_convex import get_persona_convex
+from app.user_persona_toolkit.crystal_service import CrystalService
 
 logger = logging.getLogger(__name__)
 convex_toolkit = ConvexToolkit()
 
 
-async def get_user_info_and_persona(user_id: str) -> Optional[Dict[str, Any]]:
+async def get_user_info_and_crystals(user_id: str, max_retries: int = 3, timeout: int = 30) -> Optional[Dict[str, Any]]:
     """
-    Fetches user and persona information from Convex API.
+    Fetches user information and crystal data (shards + crystals) from Convex API with robust error handling.
 
     Args:
         user_id: The ID of the user to fetch.
+        max_retries: Maximum number of retry attempts for transient errors
+        timeout: Timeout in seconds for each request
 
     Returns:
-        A dictionary containing the user and persona info, or None if fetching fails.
-        Format: {"user": {...}, "persona": {...}}
+        A dictionary containing user info and crystal data, or None if fetching fails.
+        Format: {"user": {...}, "crystals": {"user_id": str, "shards": [...], "crystals": [...]}}
     """
-    # Log the user ID being requested
-    logger.info(f"Fetching user info for user_id: {user_id}")
+    import asyncio
+    from app.utility.async_resource_manager import TimeoutManager
     
-    try:
-        user_resp = await convex_toolkit.get_user_by_id(user_id)
-        logger.debug(f"User API response: {user_resp!r}")
-        user_info = parse_convex_response(user_resp, label="user")
-        logger.debug(f"Parsed user info: {user_info!r}")
-    except Exception as e:
-        logger.error(f"Error fetching user: {e}")
-        user_info = None
-        
-    try:
-        persona_info = await get_persona_convex(user_id)
-        logger.debug(f"Persona API response: {persona_info!r}")
-        if persona_info:
-            logger.info(f"Successfully fetched persona info with structure: {type(persona_info)}")
-            logger.debug(f"Fetched persona details: {persona_info!r}")
-        else:
-            logger.warning(f"Failed to fetch persona, got None.")
-    except Exception as e:
-        logger.error(f"Error fetching persona: {e}")
-        persona_info = None
-        
-    if user_info or persona_info:
-        result = {"user": user_info, "persona": persona_info}
-        logger.info(f"Assembled user and persona info successfully")
+    # Log the user ID being requested
+    logger.info(f"Fetching user info and crystals for user_id: {user_id}")
+    
+    user_info = None
+    crystal_data = None
+    
+    # Fetch user info with retry logic
+    for attempt in range(max_retries):
+        try:
+            logger.debug(f"Attempting to fetch user info (attempt {attempt + 1}/{max_retries})")
+            
+            # Wrap user fetch in timeout management
+            user_resp = await TimeoutManager.with_timeout(
+                convex_toolkit.get_user_by_id(user_id),
+                timeout,
+                f"user_fetch_attempt_{attempt + 1}",
+                cleanup_callback=None
+            )
+            
+            logger.debug(f"User API response: {user_resp!r}")
+            user_info = parse_convex_response(user_resp, label="user")
+            logger.debug(f"Parsed user info: {user_info!r}")
+            logger.info(f"Successfully fetched user info on attempt {attempt + 1}")
+            break
+            
+        except asyncio.CancelledError:
+            logger.warning(f"User info fetch cancelled for user {user_id} on attempt {attempt + 1}")
+            if attempt == max_retries - 1:
+                logger.error(f"User info fetch finally cancelled after {max_retries} attempts for user {user_id}")
+            raise  # Re-raise cancellation to allow proper cleanup
+            
+        except asyncio.TimeoutError:
+            logger.warning(f"User info fetch timed out for user {user_id} on attempt {attempt + 1}/{max_retries}")
+            if attempt == max_retries - 1:
+                logger.error(f"User info fetch finally timed out after {max_retries} attempts for user {user_id}")
+            else:
+                await asyncio.sleep(2 ** attempt)  # Exponential backoff
+                
+        except Exception as e:
+            logger.warning(f"Error fetching user info for user {user_id} on attempt {attempt + 1}/{max_retries}: {e}")
+            if attempt == max_retries - 1:
+                logger.error(f"User info fetch finally failed after {max_retries} attempts for user {user_id}: {e}")
+            else:
+                await asyncio.sleep(2 ** attempt)  # Exponential backoff
+    
+    # Fetch crystal data with retry logic
+    for attempt in range(max_retries):
+        try:
+            logger.debug(f"Attempting to fetch crystal data (attempt {attempt + 1}/{max_retries})")
+            
+            # Wrap crystal fetch in timeout management
+            crystal_data = await TimeoutManager.with_timeout(
+                CrystalService.get_user_crystals_and_shards(user_id, shard_limit=10, crystal_limit=5),
+                timeout,
+                f"crystal_fetch_attempt_{attempt + 1}",
+                cleanup_callback=None
+            )
+            
+            logger.debug(f"Crystal data response: {crystal_data!r}")
+            if crystal_data:
+                logger.info(f"Successfully fetched crystal data with {len(crystal_data.get('shards', []))} shards and {len(crystal_data.get('crystals', []))} crystals on attempt {attempt + 1}")
+                logger.debug(f"Fetched crystal details: {crystal_data!r}")
+            else:
+                logger.warning(f"Crystal data fetch returned None on attempt {attempt + 1}")
+            break
+            
+        except asyncio.CancelledError:
+            logger.warning(f"Crystal data fetch cancelled for user {user_id} on attempt {attempt + 1}")
+            if attempt == max_retries - 1:
+                logger.error(f"Crystal data fetch finally cancelled after {max_retries} attempts for user {user_id}")
+            # Don't re-raise cancellation for crystal data - it's optional
+            break
+            
+        except asyncio.TimeoutError:
+            logger.warning(f"Crystal data fetch timed out for user {user_id} on attempt {attempt + 1}/{max_retries}")
+            if attempt == max_retries - 1:
+                logger.error(f"Crystal data fetch finally timed out after {max_retries} attempts for user {user_id}")
+            else:
+                await asyncio.sleep(2 ** attempt)  # Exponential backoff
+                
+        except Exception as e:
+            logger.warning(f"Error fetching crystal data for user {user_id} on attempt {attempt + 1}/{max_retries}: {e}")
+            if attempt == max_retries - 1:
+                logger.error(f"Crystal data fetch finally failed after {max_retries} attempts for user {user_id}: {e}")
+            else:
+                await asyncio.sleep(2 ** attempt)  # Exponential backoff
+    
+    # Return result if we have at least some data
+    if user_info or crystal_data:
+        result = {"user": user_info, "crystals": crystal_data}
+        logger.info(f"Assembled user and crystal info successfully (user: {'✓' if user_info else '✗'}, crystals: {'✓' if crystal_data else '✗'})")
         logger.debug(f"Final user info object: {result!r}")
         return result
     
-    logger.warning(f"No user or persona info found for user_id: {user_id}")
+    logger.warning(f"No user or crystal info found for user_id: {user_id} after all retry attempts")
     return None
+
+
+# Legacy function for backward compatibility - redirects to new crystal-based approach
+async def get_user_info_and_persona(user_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Legacy function for backward compatibility. Now fetches crystal data instead of persona.
+    
+    DEPRECATED: Use get_user_info_and_crystals() instead.
+    """
+    logger.warning("get_user_info_and_persona is deprecated. Use get_user_info_and_crystals() instead.")
+    return await get_user_info_and_crystals(user_id)
 
 
 def parse_convex_response(response, label: str = "object") -> Optional[Dict[str, Any]]:
@@ -155,14 +235,15 @@ def parse_convex_response(response, label: str = "object") -> Optional[Dict[str,
 
 def format_user_info(input_text: str, user_info: Optional[Union[Dict[str, Any], str]] = None, persona_section: Optional[str] = None) -> str:
     """
-    Formats user information into a structured text format for the agent context.
+    Formats user information and crystal data into a structured text format for the agent context.
     
     Args:
         input_text: The original user message
-        user_info: User and persona information dictionary
+        user_info: User and crystal information dictionary with format {"user": {...}, "crystals": {...}}
+        persona_section: Deprecated parameter, ignored
         
     Returns:
-        Formatted text with user context and the original message
+        Formatted text with user context and crystal data, followed by the original message
     """
     if not user_info:
         return input_text
@@ -176,53 +257,40 @@ def format_user_info(input_text: str, user_info: Optional[Union[Dict[str, Any], 
                 f"User Info:\n"
                 f"  Name: {user.get('name', 'N/A')}\n"
                 f"  Email: {user.get('email', 'N/A')}\n"
-                f"  User ID: {user.get('userId', 'N/A')}\n"
+                f"  User ID: {user.get('userId', 'N/A')}\n\n"
             )
         else:
-            user_section = "User Info: Not provided\n"
+            user_section = "User Info: Not provided\n\n"
 
-        # Persona section
-        persona_section = ""
-        persona = user_info.get("persona") if isinstance(user_info, dict) else None
-        if persona:
-            if isinstance(persona, list):
-                persona_section = "Personas:\n"
-                for idx, p in enumerate(persona, 1):
-                    persona_section += (
-                        f"  Persona {idx}:\n"
-                        f"    Current Name: {p.get('current_name', p.get('name', 'N/A'))}\n"
-                        f"    Future Name: {p.get('future_name', 'N/A')}\n"
-                        f"    Current Description: {p.get('current_description', p.get('currentPersona', {}).get('description', 'N/A'))}\n"
-                        f"    Future Vision: {p.get('future_description', p.get('futureVision', {}).get('description', 'N/A'))}\n"
-                        f"    Content Tone: {p.get('content_tone', 'N/A')}\n"
-                        f"    Content Voice: {p.get('content_voice', 'N/A')}\n"
-                        f"    Content Formats: {', '.join(p.get('content_formats', []))}\n"
-                        f"    Primary Topics: {', '.join(p.get('primary_topics', []))}\n"
-                        f"    Audience: {p.get('audience_type', 'N/A')}\n"
-                        f"    Unique Value: {p.get('unique_value', 'N/A')}\n"
-                    )
-            elif isinstance(persona, dict):
-                persona_section = (
-                    "Persona:\n"
-                    f"  Current Name: {persona.get('current_name', persona.get('name', 'N/A'))}\n"
-                    f"  Future Name: {persona.get('future_name', 'N/A')}\n"
-                    f"  Current Description: {persona.get('current_description', persona.get('currentPersona', {}).get('description', 'N/A'))}\n"
-                    f"  Future Vision: {persona.get('future_description', persona.get('futureVision', {}).get('description', 'N/A'))}\n"
-                    f"  Content Tone: {persona.get('content_tone', 'N/A')}\n"
-                    f"  Content Voice: {persona.get('content_voice', 'N/A')}\n"
-                    f"  Content Formats: {', '.join(persona.get('content_formats', []))}\n"
-                    f"  Primary Topics: {', '.join(persona.get('primary_topics', []))}\n"
-                    f"  Secondary Topics: {', '.join(persona.get('secondary_topics', []))}\n"
-                    f"  Audience: {persona.get('audience_type', 'N/A')}\n"
-                    f"  Unique Value: {persona.get('unique_value', 'N/A')}\n"
-                    f"  Goals: {', '.join(persona.get('goals', []))}\n"
-                )
-            else:
-                persona_section = f"Persona: {str(persona)}\n"
+        # Crystal data section - use the new crystal formatting
+        crystal_data = user_info.get("crystals") if isinstance(user_info, dict) else None
+        if crystal_data:
+            # Use the CrystalService formatter with a sensible max length
+            # Subtract user section length to account for total context size
+            available_length = 4000 - len(user_section) - len(f"\n\n{input_text}")
+            crystal_formatted = CrystalService.format_crystal_context("", crystal_data, max_length=available_length)
+            # Remove the empty input_text and user message header from crystal formatter
+            crystal_formatted = crystal_formatted.replace("\n\n=== USER MESSAGE ===\n", "")
+            return f"{user_section}{crystal_formatted}\n\n{input_text}"
         else:
-            persona_section = "Persona: Not provided\n"
+            # No crystal data available
+            return f"{user_section}[No crystal data available]\n\n{input_text}"
 
-        return f"[Context]\n{user_section}{persona_section}\n\n{input_text}"
     except Exception as e:
         logger.error(f"Error formatting user info: {str(e)}")
         return f"[User Info: Error processing user data]\n\n{input_text}"
+
+
+def format_crystal_context(input_text: str, crystal_data: Optional[Dict[str, Any]] = None, max_length: int = 4000) -> str:
+    """
+    Direct wrapper for CrystalService.format_crystal_context for backward compatibility.
+    
+    Args:
+        input_text: The original user message
+        crystal_data: Crystal data dictionary containing shards and crystals
+        max_length: Maximum total character length for the formatted context
+        
+    Returns:
+        Formatted text with crystal context and the original message
+    """
+    return CrystalService.format_crystal_context(input_text, crystal_data, max_length)

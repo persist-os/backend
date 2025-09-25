@@ -1,0 +1,281 @@
+"""
+Project Discovery Suggestion Manager
+
+Specialized suggestion manager for project discovery conversations that generates
+suggestions based on missing fingerprint areas and conversation context using
+agent-based generation with specialized prompts.
+"""
+
+import logging
+from typing import List, Dict, Any, Optional
+from app.agents.agent_factory import create_agent
+from app.utility.util_functions import load_prompt
+
+logger = logging.getLogger(__name__)
+
+
+class ProjectDiscoverySuggestionManager:
+    """
+    Generates contextual suggestions for project discovery conversations using
+    agent-based generation with specialized prompts. Focuses on:
+    1. Missing fingerprint areas from evolution analysis
+    2. Current conversation context and project state
+    3. Confidence levels and readiness status
+    """
+    
+    def __init__(self):
+        """Initialize the suggestion manager."""
+        logger.info("ProjectDiscoverySuggestionManager initialized")
+    
+    async def generate_suggestions(
+        self,
+        missing_areas: List[str],
+        confidence_score: float,
+        conversation_context: Optional[Dict[str, Any]] = None,
+        current_fingerprint: Optional[Dict[str, Any]] = None,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        user_id: str = None,
+        n: int = 3
+    ) -> List[str]:
+        """
+        Generate contextual suggestions using agent-based generation with specialized prompts.
+        
+        Args:
+            missing_areas: List of areas that need more information
+            confidence_score: Current confidence score (0.0-1.0)
+            conversation_context: Current conversation context
+            current_fingerprint: Current fingerprint state
+            conversation_history: Previous conversation messages
+            user_id: User identifier for agent context
+            n: Number of suggestions to generate
+            
+        Returns:
+            List of contextual suggestions
+        """
+        logger.info(f"Generating {n} suggestions for missing areas: {missing_areas}")
+        
+        # Validate input parameters
+        if not isinstance(missing_areas, list):
+            logger.warning("missing_areas is not a list, converting to empty list")
+            missing_areas = []
+        
+        if not isinstance(confidence_score, (int, float)) or not (0.0 <= confidence_score <= 1.0):
+            logger.warning(f"Invalid confidence_score: {confidence_score}, using 0.5")
+            confidence_score = 0.5
+        
+        if not isinstance(n, int) or n <= 0:
+            logger.warning(f"Invalid n: {n}, using 3")
+            n = 3
+        
+        if not user_id or not isinstance(user_id, str):
+            logger.error("Invalid user_id provided")
+            return self._get_fallback_suggestions(missing_areas, n)
+        
+        try:
+            # Prepare conversation summary
+            conversation_summary = self._prepare_conversation_summary(conversation_history)
+            
+            # Prepare missing areas string
+            missing_areas_str = ", ".join(missing_areas) if missing_areas else "None identified"
+            
+            # Prepare conversation context
+            project_name = conversation_context.get('project_name', 'Untitled Project') if conversation_context else 'Untitled Project'
+            conversation_length = conversation_context.get('conversation_length', 0) if conversation_context else 0
+            
+            # Load prompt template and format with actual values
+            prompt_template = load_prompt("project_discovery/project_discovery_user_answers")
+            prompt = prompt_template.format(
+                conversation_summary=conversation_summary,
+                missing_areas=missing_areas_str,
+                confidence_score=int(confidence_score * 100),
+                project_name=project_name,
+                conversation_length=conversation_length,
+                n=n
+            )
+            
+            # Create agent and generate suggestions
+            agent = create_agent(user_id=user_id, session_id=None, notepad_context=None)
+            
+            response = agent.run(
+                input=prompt,
+                stream=False,
+                add_to_memory=False
+            )
+            
+            if response:
+                # Split the response into lines and clean up
+                suggestions = [
+                    line.strip().strip('"\'')
+                    for line in response.get_content_as_string().split('\n')
+                    if line.strip()
+                ]
+                # Return only the first n suggestions
+                suggestions = suggestions[:n]
+                logger.info(f"Generated {len(suggestions)} project discovery suggestions")
+                return suggestions
+            else:
+                logger.warning("No suggestions generated by agent")
+                return self._get_fallback_suggestions(missing_areas, n)
+                
+        except Exception as e:
+            logger.error(f"Error generating project discovery suggestions: {str(e)}")
+            return self._get_fallback_suggestions(missing_areas, n)
+    
+    async def generate_confidence_aware_suggestions(
+        self,
+        missing_areas: List[str],
+        confidence_score: float,
+        is_complete: bool,
+        conversation_context: Optional[Dict[str, Any]] = None,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        user_id: str = None,
+        n: int = 3
+    ) -> List[str]:
+        """
+        Generate suggestions that are aware of confidence levels and completion status.
+        
+        Args:
+            missing_areas: List of areas that need more information
+            confidence_score: Current confidence score (0.0-1.0)
+            is_complete: Whether the fingerprint is complete
+            conversation_context: Current conversation context
+            conversation_history: Previous conversation messages
+            user_id: User identifier for agent context
+            n: Number of suggestions to generate
+            
+        Returns:
+            List of confidence-aware suggestions
+        """
+        logger.info(f"Generating confidence-aware suggestions (confidence: {confidence_score:.2f}, complete: {is_complete})")
+        
+        # If fingerprint is complete, still generate user-friendly answers for exploration
+        if is_complete:
+            # Generate exploration-focused user answers instead of questions
+            return await self.generate_suggestions(
+                missing_areas=["exploration", "next_steps", "deeper_dive"],
+                confidence_score=confidence_score,
+                conversation_context=conversation_context,
+                conversation_history=conversation_history,
+                user_id=user_id,
+                n=n
+            )
+        
+        # Generate suggestions based on missing areas and confidence
+        suggestions = await self.generate_suggestions(
+            missing_areas=missing_areas,
+            confidence_score=confidence_score,
+            conversation_context=conversation_context,
+            conversation_history=conversation_history,
+            user_id=user_id,
+            n=n
+        )
+        
+        logger.info(f"Generated {len(suggestions)} confidence-aware suggestions")
+        return suggestions
+    
+    def _prepare_conversation_summary(self, conversation_history: Optional[List[Dict[str, str]]]) -> str:
+        """
+        Prepare a conversation summary from conversation history.
+        
+        Args:
+            conversation_history: List of conversation messages
+            
+        Returns:
+            Formatted conversation summary
+        """
+        if not conversation_history:
+            return "No previous conversation."
+        
+        # Take last 10 messages for context
+        recent_messages = conversation_history[-10:]
+        
+        summary_parts = []
+        for msg in recent_messages:
+            role = "User" if msg.get("role") == "user" else "Assistant"
+            content = msg.get("content", "").strip()
+            if content:
+                summary_parts.append(f"{role}: {content}")
+        
+        return "\n".join(summary_parts) if summary_parts else "No meaningful conversation yet."
+    
+    def _get_fallback_suggestions(self, missing_areas: List[str], n: int) -> List[str]:
+        """
+        Get fallback suggestions when agent generation fails.
+        
+        Args:
+            missing_areas: List of missing areas
+            n: Number of suggestions to generate
+            
+        Returns:
+            List of fallback user-friendly answers
+        """
+        fallback_suggestions = [
+            "I'm working on something I'm really excited about",
+            "I want to create something that helps people",
+            "I prefer to work alone and focus deeply",
+            "I'm facing some interesting challenges",
+            "This project is about learning and growing"
+        ]
+        
+        # If we have missing areas, try to create targeted answers
+        if missing_areas:
+            area_answers = {
+                "working_style": [
+                    "I prefer to work alone and focus deeply",
+                    "I like collaborating with a small team",
+                    "I work best with clear structure and deadlines"
+                ],
+                "success_vision": [
+                    "I want to create something that helps people",
+                    "I'm focused on learning and personal growth",
+                    "I want to build something scalable and profitable"
+                ],
+                "collaboration_style": [
+                    "I work best independently",
+                    "I prefer small team collaboration",
+                    "I like working with diverse groups"
+                ],
+                "time_horizon": [
+                    "This is a quick project (days/weeks)",
+                    "This is a medium-term project (months)",
+                    "This is a long-term project (years)"
+                ],
+                "complexity_level": [
+                    "This is a simple, straightforward project",
+                    "This has moderate complexity with some challenges",
+                    "This is a complex project with many moving parts"
+                ]
+            }
+            
+            targeted_suggestions = []
+            for area in missing_areas[:n]:
+                if area in area_answers:
+                    # Pick a random answer for this area
+                    import random
+                    targeted_suggestions.append(random.choice(area_answers[area]))
+            
+            if targeted_suggestions:
+                return targeted_suggestions[:n]
+        
+        return fallback_suggestions[:n]
+    
+    def get_confidence_aware_language(self, confidence_score: float) -> str:
+        """
+        Get confidence-aware language based on fingerprint evolution confidence.
+        
+        Args:
+            confidence_score: Confidence score from fingerprint evolution (0.0-1.0)
+            
+        Returns:
+            Confidence-aware language snippet
+        """
+        if confidence_score >= 0.8:
+            return "I'm getting a clear picture of your project and approach."
+        elif confidence_score >= 0.5:
+            return "I'm starting to understand your project better."
+        else:
+            return "I'm learning about your project, but there's still more to discover."
+
+
+# Global instance for easy access
+project_discovery_suggestion_manager = ProjectDiscoverySuggestionManager()

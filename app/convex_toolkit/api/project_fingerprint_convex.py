@@ -35,6 +35,26 @@ async def create_fingerprint(
         # Remove userId from fingerprint_data if it exists to prevent override
         clean_fingerprint_data = {k: v for k, v in fingerprint_data.items() if k != "userId"}
         
+        # Validate required fields before sending to Convex
+        required_fields = ['name', 'domain', 'complexity_level', 'collaboration_style', 'time_horizon']
+        for field in required_fields:
+            if field not in clean_fingerprint_data or clean_fingerprint_data[field] is None:
+                logger.error(f"Missing required field '{field}' in fingerprint data")
+                return {
+                    "success": False,
+                    "error": f"Missing required field: {field}"
+                }
+        
+        # Validate data types and ranges
+        if not isinstance(clean_fingerprint_data.get('complexity_level'), int) or not (1 <= clean_fingerprint_data.get('complexity_level', 0) <= 10):
+            logger.error(f"Invalid complexity_level: {clean_fingerprint_data.get('complexity_level')}")
+            return {
+                "success": False,
+                "error": "complexity_level must be an integer between 1 and 10"
+            }
+        
+        logger.info(f"Data validation passed for fingerprint creation")
+        
         convex_args = {
             "projectId": project_id,
             "userId": user_id,
@@ -108,6 +128,11 @@ async def create_fingerprint(
             "status": clean_fingerprint_data.get("status", "active"),
         }
         
+        # Log the request details for debugging
+        logger.info(f"[create_fingerprint] Sending request to Convex with {len(convex_args)} fields")
+        logger.debug(f"[create_fingerprint] Request data keys: {list(convex_args.keys())}")
+        logger.debug(f"[create_fingerprint] Project ID: {project_id}, User ID: {user_id}")
+        
         # Call the Convex mutation
         result = await call_convex_api(
             path="api/project-fingerprint/createFingerprint",
@@ -116,6 +141,7 @@ async def create_fingerprint(
         )
         
         logger.info(f"[create_fingerprint] Convex response: {result}")
+        logger.debug(f"[create_fingerprint] Response type: {type(result)}, Success: {result.get('success') if result else 'None'}")
         
         if result and result.get("success"):
             return {

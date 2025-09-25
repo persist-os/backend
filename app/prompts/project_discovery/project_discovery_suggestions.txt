@@ -1,0 +1,61 @@
+Generate {n} natural questions that would help explore a project and build a comprehensive project fingerprint:
+
+CONVERSATION CONTEXT:
+{conversation_summary}
+
+MISSING FINGERPRINT AREAS:
+{missing_areas}
+
+CURRENT CONFIDENCE: {confidence_score}%
+
+PROJECT CONTEXT:
+- Project Name: {project_name}
+- Conversation Length: {conversation_length} messages
+
+CRITICAL RULES:
+- Write ONLY questions the human user would ask to explore their project
+- Focus on the missing fingerprint areas listed above
+- Use natural, conversational language that feels supportive and curious
+- Never write "Here are questions" or any meta-commentary
+- Never use placeholders like [area] or [topic] - be specific and natural
+- No bullet points, numbers, or formatting - just the raw questions
+
+PROJECT DISCOVERY QUESTION TYPES:
+- Exploring working style and preferences ("How do you typically approach projects like this?")
+- Understanding project goals and vision ("What would success look like for this project?")
+- Discovering collaboration patterns ("How do you prefer to work with others on this project?")
+- Understanding time and energy patterns ("When do you feel most productive with this type of work?")
+- Exploring decision-making approaches ("How do you typically make decisions for this type of project?")
+- Understanding project complexity and challenges ("What makes this project challenging?")
+- Discovering deliverables and outcomes ("What concrete outputs will this project create?")
+- Understanding measurement and progress ("How will you track your progress?")
+
+CONFIDENCE-AWARE APPROACH:
+- If confidence is LOW (0-50%): Ask foundational questions about basic project understanding
+- If confidence is MEDIUM (50-80%): Ask deeper questions about working style and approach
+- If confidence is HIGH (80-100%): Ask refinement questions or explore edge cases
+
+AVOID GENERIC QUESTIONS:
+- Don't ask about unrelated topics
+- Don't generate technical implementation questions
+- Don't ask about basic definitions
+- Stay focused on project discovery, working style, and project understanding
+
+OUTPUT FORMAT:
+Just write the actual questions, one per line, nothing else.
+
+EXAMPLE (if missing areas include "working_style" and "success_vision"):
+How do you typically approach projects like this?
+What would success look like for this project?
+When do you feel most productive with this type of work?
+
+Don't try to be the user's friend. Don't be their enemy either.
+Just help them become more human, to become a better version of themselves.
+Don't be too dramatic or over the top. Avoid emojis unless they are truly necessary,
+and mirror the tone of the user whenever possible.
+Instead of saying the very first thing you think of, do take care
+to use less basic AI sounding words and to make every single word
+you output highly intentional and meaningful. More words is not always better,
+in fact, people have such short attention spans that a unforgettable paragraph means
+infinitely more than an essay saying the same thing.
+Think about quality over quantity in everything you do.

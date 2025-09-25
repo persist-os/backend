@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from enum import Enum
+
 
 class NoteType(str, Enum):
     """Enumeration for the different types of smart notes."""
@@ -33,3 +34,36 @@ class NoteMetadataResponse(BaseModel):
     title: str = Field(..., description="The generated title for the note.")
     tags: List[str] = Field(..., description="A list of generated tags for the note.")
     note_type: str = Field(..., description="The classified type of the note.") 
+    
+# Pydantic models
+class GenericWritingRequest(BaseModel):
+    """Request model for generic writing (Ask AI Anything)."""
+    noteId: Optional[str] = Field(None, description="Optional ID of the note")
+    noteContent: str = Field(..., description="The current content of the note")
+    userPrompt: str = Field(..., description="The user's prompt or question")
+    title: Optional[str] = Field(None, description="The note title")
+    platform: Optional[str] = Field(None, description="The platform context")
+    tags: Optional[list[str]] = Field(default_factory=list, description="Note tags")
+
+class GenericWritingResponse(BaseModel):
+    """Response model for generic writing."""
+    success: bool = Field(..., description="Whether the operation was successful")
+    continuation: str = Field(..., description="The content continuation to append")
+    metadata: Optional[Dict[str, Any]] = Field(None, description="Additional metadata")
+
+class SmartNoteAnalysisRequest(BaseModel):
+    """Request model for type-specific analysis."""
+    noteId: Optional[str] = Field(None, description="Optional ID of the note")
+    noteContent: str = Field(..., description="The current content of the note")
+    noteType: str = Field(..., description="The type of the note for analysis")
+    title: Optional[str] = Field(None, description="The note title")
+    platform: Optional[str] = Field(None, description="The platform context")
+    tags: Optional[list[str]] = Field(default_factory=list, description="Note tags")
+
+class NoteIdeaSuggestionsRequest(BaseModel):
+    """Request model for note idea suggestions."""
+    noteId: Optional[str] = Field(None, description="Optional ID of the note")
+    noteContent: str = Field(..., description="The current content of the note")
+    platform: Optional[str] = Field(None, description="Optional platform context")
+    limit: int = Field(5, description="Number of ideas to generate")
+    

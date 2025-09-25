@@ -1,0 +1,30 @@
+Analyze the provided conversation and determine the completion status for each project fingerprint field.
+
+For each field, provide:
+1. **status**: "empty" (no information), "partial" (some information but incomplete), or "complete" (substantial, actionable information)
+2. **confidence**: 0.0 to 1.0 indicating how confident you are in the field's completion
+3. **information**: The actual information extracted (null if empty)
+
+**Guidelines:**
+- Be conservative - only mark as "complete" if there's substantial, actionable information
+- Mark as "partial" if there's some relevant information but more detail is needed
+- Consider both explicit mentions and implicit information that can be reasonably inferred
+- For complex fields (like key_phases, change_triggers), require more comprehensive information
+- For simple fields (like name, description), basic information may be sufficient
+- Pay attention to context and user intent, not just direct mentions
+
+**Field Categories:**
+- **Core Identity**: name, description
+- **Project Nature**: domain, complexity_level, collaboration_style, time_horizon
+- **Working Patterns**: primary_pattern, working_style, decision_making, energy_patterns
+- **Intentions**: core_intention, success_vision, value_creation, personal_growth
+- **Timeline**: natural_rhythm, key_phases, flexibility_preference
+- **Outputs**: tangible_deliverables, intangible_benefits, measurement_approach, sharing_intention
+- **Interface**: cognitive_load_preference, information_density, motivation_style, feedback_frequency
+- **Evolution**: learning_sensitivity, change_triggers, stability_zones, growth_edges
+- **AI Coordination**: morning_persona, evening_persona, event_triggers
+- **Prompt Generation**: base_personality, project_voice, question_generation_style, suggestion_approach, clarification_method
+- **Dynamic Intelligence**: dynamic_dimensions
+- **Contextual Awareness**: user_constraints, external_dependencies, support_systems, potential_obstacles
+
+Return a JSON object with each field name as a key and the completion details as the value.

@@ -1,0 +1,49 @@
+Generate {n} clickable answer options that users can select to fill missing project fingerprint fields:
+
+CONVERSATION CONTEXT:
+{conversation_summary}
+
+MISSING FINGERPRINT AREAS:
+{missing_areas}
+
+CURRENT CONFIDENCE: {confidence_score}%
+
+PROJECT CONTEXT:
+- Project Name: {project_name}
+- Conversation Length: {conversation_length} messages
+
+CRITICAL RULES:
+- Write ONLY clickable answer options that users can select
+- Each answer should fill a specific missing fingerprint area
+- Use natural, conversational language that feels like user responses
+- Never write questions or meta-commentary
+- Make answers specific and actionable
+- No bullet points, numbers, or formatting - just the raw answers
+
+ANSWER TYPES FOR MISSING AREAS:
+- working_style: "I prefer to work alone and focus deeply", "I like collaborating with a small team", "I work best with clear structure and deadlines"
+- success_vision: "I want to create something that helps people", "I'm focused on learning and personal growth", "I want to build something scalable and profitable"
+- collaboration_style: "I work best independently", "I prefer small team collaboration", "I like working with diverse groups"
+- time_horizon: "This is a quick project (days/weeks)", "This is a medium-term project (months)", "This is a long-term project (years)"
+- complexity_level: "This is a simple, straightforward project", "This has moderate complexity with some challenges", "This is a complex project with many moving parts"
+- energy_patterns: "I'm most productive in the morning", "I work best in the evening", "I have bursts of energy throughout the day"
+- decision_making: "I make decisions quickly and trust my instincts", "I like to gather information before deciding", "I prefer collaborative decision-making"
+- core_intention: "I want to solve a specific problem", "I'm exploring a new area of interest", "I want to create something meaningful"
+- natural_rhythm: "I work in focused sprints", "I prefer steady, consistent progress", "I work in bursts when inspiration strikes"
+- flexibility_preference: "I like to stick to the plan", "I prefer to adapt as I learn", "I'm comfortable with changing direction"
+
+CONFIDENCE-AWARE APPROACH:
+- If confidence is LOW (0-50%): Generate basic project definition answers
+- If confidence is MEDIUM (50-80%): Generate working style and approach answers  
+- If confidence is HIGH (80-100%): Generate refinement and detail answers
+
+OUTPUT FORMAT:
+Just write the actual answer options, one per line, nothing else.
+
+EXAMPLE (if missing areas include "working_style" and "time_horizon"):
+I prefer to work alone and focus deeply on this project
+This is a medium-term project that will take a few months
+I work best in the morning when I'm most focused
+I like to break this into smaller milestones and track progress
+
+Make each answer feel natural and conversational, like something a real person would say about their project.
