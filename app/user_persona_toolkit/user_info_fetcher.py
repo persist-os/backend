@@ -81,8 +81,6 @@ async def get_user_info_and_crystals(user_id: str, max_retries: int = 3, timeout
                 f"crystal_fetch_attempt_{attempt + 1}",
                 cleanup_callback=None
             )
-            
-            logger.debug(f"Crystal data response: {crystal_data!r}")
             if crystal_data:
                 logger.info(f"Successfully fetched crystal data with {len(crystal_data.get('shards', []))} shards and {len(crystal_data.get('crystals', []))} crystals on attempt {attempt + 1}")
                 logger.debug(f"Fetched crystal details: {crystal_data!r}")

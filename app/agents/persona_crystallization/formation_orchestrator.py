@@ -25,6 +25,7 @@ from app.convex_toolkit.api.formation_convex import (
     cancel_formation
 )
 from app.convex_toolkit.api import crystal_convex
+from app.convex_toolkit.api.crystal_convex import get_shards
 from app.agents.persona_crystallization.crystal_formation.crystal_formation import (
     complete_crystal_formation_pipeline
 )

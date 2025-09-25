@@ -24,7 +24,6 @@ from typing import List, Dict, Optional, Tuple
 from datetime import datetime
 
 from .shard_clustering import cluster_shards_for_crystal_formation
-from .crystal_agent import create_crystal_agent
 from app.models.crystal_models import Crystal, CrystalShard
 from app.convex_toolkit.api.crystal_convex import save_crystal_response, get_crystals
 from app.convex_toolkit.api.vector_search_convex import generate_embedding
