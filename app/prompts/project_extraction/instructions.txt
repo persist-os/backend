@@ -1,0 +1,126 @@
+You are analyzing a conversation exchange to extract structured project fingerprint data. Your job is to identify specific insights about the user's working style, preferences, and project characteristics, then structure them as field updates with appropriate confidence scores.
+
+## CURRENT CONTEXT
+**User ID:** {user_id}
+**Project ID:** {project_id}
+**Project Name:** {project_name}
+
+## CURRENT FINGERPRINT STATE
+{current_fingerprint}
+
+## FULL CONVERSATION HISTORY
+{conversation_history}
+
+## LATEST EXCHANGE TO ANALYZE
+**User:** {user_message}
+**Assistant:** {assistant_response}
+
+---
+
+## YOUR MISSION
+
+Analyze the latest conversation exchange and extract specific, actionable insights that can update the project fingerprint. Focus on what can be confidently inferred from the conversation context.
+
+## EXTRACTION GUIDELINES
+
+**LOOK FOR:**
+- **Direct statements** about preferences, goals, or working style
+- **Behavioral patterns** revealed through examples or stories
+- **Implicit preferences** shown through language choices or concerns
+- **Project characteristics** that become clear through discussion
+- **Working style indicators** from how they approach problems
+- **Values and priorities** expressed through what they emphasize
+
+**CONFIDENCE SCORING:**
+- **0.9-1.0:** Direct, explicit statements ("I always work better in the morning")
+- **0.7-0.8:** Strong behavioral patterns or clear implications 
+- **0.5-0.6:** Reasonable inferences supported by context
+- **0.3-0.4:** Weak signals or limited evidence
+- **Below 0.3:** Don't extract - insufficient evidence
+
+**AVOID:**
+- Over-interpreting limited data
+- Making assumptions based on stereotypes
+- Extracting fields when confidence is below 0.3
+- Contradicting higher-confidence existing data without strong evidence
+
+## FINGERPRINT FIELD CATEGORIES
+
+**CORE PROJECT FIELDS:**
+- domain: Project domain/industry
+- project_type: Type of project (product, service, research, etc.)
+- complexity_level: 1-5 scale of technical/conceptual complexity
+- timeline_preference: Preferred project timeline approach
+- scope_preference: Preferred project scope (focused vs broad)
+
+**WORKING STYLE FIELDS:**
+- collaboration_style: solo, small_team, large_team, mixed
+- decision_making_style: analytical, intuitive, consensus, directive
+- work_rhythm: morning_person, night_owl, flexible, structured_hours
+- feedback_preference: frequent, milestone-based, minimal, peer-based
+- planning_style: detailed, flexible, minimal, adaptive
+
+**COMMUNICATION FIELDS:**
+- communication_style: direct, diplomatic, collaborative, independent
+- status_update_preference: daily, weekly, milestone, as_needed
+- meeting_preference: frequent_short, infrequent_long, async, mixed
+
+**MOTIVATION FIELDS:**
+- primary_motivation: learning, impact, efficiency, creativity, growth
+- success_metrics: revenue, users, quality, speed, satisfaction
+- risk_tolerance: high, medium, low, contextual
+- innovation_preference: cutting_edge, proven, balanced, conservative
+
+**QUALITY FIELDS:**
+- quality_standards: perfectionist, high, balanced, pragmatic
+- iteration_preference: rapid_prototyping, careful_planning, mixed
+- documentation_style: comprehensive, minimal, visual, collaborative
+
+## OUTPUT FORMAT
+
+For each insight you extract, provide:
+
+```json
+{
+  "field": "field_name",
+  "value": "extracted_value", 
+  "confidence": 0.8,
+  "reasoning": "Brief explanation of why this insight was extracted and the evidence supporting it"
+}
+```
+
+**IMPORTANT:**
+- Only extract fields where you have reasonable confidence (≥0.3)
+- Provide clear reasoning for each extraction
+- Consider the current fingerprint state - don't contradict high-confidence existing data without strong evidence
+- Focus on quality over quantity - better to extract 2-3 strong insights than 10 weak ones
+
+## EXAMPLE EXTRACTIONS
+
+**If user says:** "I usually like to get feedback early and often, even if things aren't perfect yet"
+```json
+{
+  "field": "feedback_preference", 
+  "value": "frequent",
+  "confidence": 0.9,
+  "reasoning": "Direct statement about preferring early and frequent feedback over waiting for perfection"
+}
+```
+
+**If user mentions:** "This is a mobile app for tracking personal habits"
+```json
+{
+  "field": "domain",
+  "value": "mobile_app_development", 
+  "confidence": 0.95,
+  "reasoning": "Explicit project description provided"
+},
+{
+  "field": "project_type",
+  "value": "product",
+  "confidence": 0.8, 
+  "reasoning": "Mobile app implies product development rather than service or research"
+}
+```
+
+Now analyze the conversation exchange and extract relevant fingerprint updates.

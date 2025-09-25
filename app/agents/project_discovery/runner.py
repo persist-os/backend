@@ -1,0 +1,393 @@
+"""
+Project Discovery Runner - Two-Agent Orchestration
+
+Orchestrates the discovery and extraction agents for live fingerprint discovery.
+Handles the complete flow: conversation → extraction → fingerprint update → project linking.
+"""
+
+from app.agents.project_discovery.discovery_agent import run_discovery_conversation
+from app.agents.project_discovery.extraction_agent import extract_fingerprint_fields, filter_high_quality_updates
+from app.convex_toolkit.api.project_fingerprint import (
+    get_fingerprint_by_project,
+    create_fingerprint,
+    update_discovery_progress,
+    fingerprint_exists
+)
+from app.convex_toolkit.api.projects import link_fingerprint_to_project
+from app.models.project_discovery_models import (
+    ProjectDiscoveryRequest,
+    ProjectDiscoveryResponse, 
+    DiscoveryAgentContext,
+    ExtractionAgentContext,
+    ProjectFingerprint
+)
+from typing import Dict, Any, List, Optional
+from agno.utils.log import logger
+import uuid
+
+
+async def run_project_discovery(
+    request: ProjectDiscoveryRequest,
+    project_id: str
+) -> ProjectDiscoveryResponse:
+    """
+    Main runner for project discovery with live fingerprint updates.
+    
+    Flow:
+    1. Get/create project fingerprint
+    2. Run discovery conversation with context
+    3. Extract field updates from conversation
+    4. Update fingerprint with new insights
+    5. Link fingerprint to project (if not already linked)
+    6. Return response with suggestions
+    
+    Args:
+        request: The discovery request from frontend
+        project_id: The project ID (real Convex project)
+        
+    Returns:
+        Complete discovery response
+    """
+    try:
+        logger.info(f"[run_project_discovery] Starting discovery for user {request.user_id}, project {project_id}")
+        
+        # Ensure session ID exists
+        session_id = request.session_id or str(uuid.uuid4())
+        
+        # Step 1: Get or create project fingerprint
+        fingerprint_data = await _ensure_project_fingerprint(
+            project_id=project_id,
+            user_id=request.user_id,
+            project_name=request.project_name,
+            project_description=request.project_description
+        )
+        
+        # Step 2: Prepare discovery context
+        discovery_context = DiscoveryAgentContext(
+            user_id=request.user_id,
+            session_id=session_id,
+            project_name=request.project_name,
+            project_description=request.project_description,
+            current_fingerprint=fingerprint_data,
+            is_first_message=request.is_first_message or False,
+            conversation_history=_extract_conversation_history(request)
+        )
+        
+        # Step 3: Run discovery conversation
+        ai_response = await run_discovery_conversation(
+            user_id=request.user_id,
+            session_id=session_id,
+            user_message=request.query,
+            context=discovery_context
+        )
+        
+        # Step 4: Extract fingerprint fields from the conversation
+        conversation_history = discovery_context.conversation_history.copy()
+        conversation_history.extend([
+            {"role": "user", "content": request.query},
+            {"role": "assistant", "content": ai_response}
+        ])
+        
+        extraction_context = ExtractionAgentContext(
+            user_id=request.user_id,
+            project_id=project_id,
+            project_name=request.project_name,
+            current_fingerprint=fingerprint_data,
+            conversation_history=conversation_history,
+            latest_exchange={
+                "user": request.query,
+                "assistant": ai_response
+            }
+        )
+        
+        field_updates = await extract_fingerprint_fields(
+            user_id=request.user_id,
+            context=extraction_context
+        )
+        
+        # Step 5: Filter and apply high-quality updates
+        high_quality_updates = filter_high_quality_updates(field_updates)
+        
+        fingerprint_id = None
+        if high_quality_updates:
+            fingerprint_id = await _apply_fingerprint_updates(
+                project_id=project_id,
+                field_updates=high_quality_updates,
+                conversation_message_id=session_id
+            )
+            logger.info(f"[run_project_discovery] Applied {len(high_quality_updates)} fingerprint updates")
+        
+        # Step 6: Link fingerprint to project (if updates were made and not already linked)
+        if fingerprint_id and high_quality_updates:
+            await _ensure_fingerprint_linked_to_project(
+                project_id=project_id,
+                user_id=request.user_id,
+                fingerprint_id=fingerprint_id
+            )
+        
+        # Step 7: Generate follow-up suggestions
+        suggestions = _generate_follow_up_suggestions(fingerprint_data, field_updates)
+        
+        # Step 8: Return complete response
+        response = ProjectDiscoveryResponse(
+            response=ai_response,
+            status="success",
+            session_id=session_id,
+            user_message=request.query,
+            suggestions=suggestions,
+            metadata={
+                "field_updates_applied": len(high_quality_updates),
+                "total_extractions": len(field_updates),
+                "project_id": project_id,
+                "fingerprint_linked": fingerprint_id is not None
+            }
+        )
+        
+        logger.info(f"[run_project_discovery] Discovery completed successfully")
+        return response
+        
+    except Exception as e:
+        logger.error(f"[run_project_discovery] Discovery failed: {str(e)}")
+        
+        # Return error response that matches frontend expectations
+        return ProjectDiscoveryResponse(
+            response="I encountered an issue while exploring your project. Let me help you in a different way - could you tell me more about what you're working on?",
+            status="error",
+            session_id=request.session_id or str(uuid.uuid4()),
+            user_message=request.query,
+            suggestions=[
+                "What is this project about?",
+                "What are your main goals?", 
+                "How do you like to work on projects?"
+            ],
+            metadata={"error": str(e)}
+        )
+
+
+async def _ensure_project_fingerprint(
+    project_id: str,
+    user_id: str,
+    project_name: str = None,
+    project_description: str = None
+) -> Optional[ProjectFingerprint]:
+    """
+    Get existing fingerprint or create new one.
+    
+    Args:
+        project_id: The project ID
+        user_id: The user ID
+        project_name: Optional project name
+        project_description: Optional project description
+        
+    Returns:
+        ProjectFingerprint model or None
+    """
+    try:
+        # Check if fingerprint exists
+        if await fingerprint_exists(project_id):
+            fingerprint = await get_fingerprint_by_project(project_id)
+            if fingerprint:
+                logger.info(f"[_ensure_project_fingerprint] Using existing fingerprint for project {project_id}")
+                # Convert dict to Pydantic model
+                return ProjectFingerprint(**fingerprint) if isinstance(fingerprint, dict) else fingerprint
+        
+        # Create new fingerprint
+        logger.info(f"[_ensure_project_fingerprint] Creating new fingerprint for project {project_id}")
+        result = await create_fingerprint(
+            project_id=project_id,
+            user_id=user_id,
+            name=project_name or "Project Fingerprint",
+            description=project_description
+        )
+        
+        if result.get("success"):
+            # Fetch the newly created fingerprint
+            fingerprint = await get_fingerprint_by_project(project_id)
+            if fingerprint:
+                return ProjectFingerprint(**fingerprint) if isinstance(fingerprint, dict) else fingerprint
+            return None
+        else:
+            logger.warning(f"[_ensure_project_fingerprint] Failed to create fingerprint: {result.get('error')}")
+            return None
+            
+    except Exception as e:
+        logger.error(f"[_ensure_project_fingerprint] Exception: {str(e)}")
+        return None
+
+
+def _extract_conversation_history(request: ProjectDiscoveryRequest) -> List[Dict[str, str]]:
+    """
+    Extract conversation history from request content context.
+    
+    Args:
+        request: The discovery request
+        
+    Returns:
+        List of conversation messages
+    """
+    # For now, return empty history - this could be enhanced to extract
+    # from request.content_context if conversation history is stored there
+    return []
+
+
+async def _apply_fingerprint_updates(
+    project_id: str,
+    field_updates: List[Any],
+    conversation_message_id: str
+) -> Optional[str]:
+    """
+    Apply field updates to the project fingerprint.
+    
+    Args:
+        project_id: The project ID
+        field_updates: List of field updates to apply
+        conversation_message_id: ID of the conversation message
+        
+    Returns:
+        Fingerprint ID if successful, None otherwise
+    """
+    try:
+        # Convert field updates to dictionary format
+        fields_dict = {}
+        confidence_scores = {}
+        
+        for update in field_updates:
+            fields_dict[update.field] = update.value
+            if update.confidence is not None:
+                confidence_scores[update.field] = update.confidence
+        
+        # Apply the updates
+        result = await update_discovery_progress(
+            project_id=project_id,
+            fields_update=fields_dict,
+            trigger="conversation",
+            confidence_scores=confidence_scores,
+            conversation_message_id=conversation_message_id
+        )
+        
+        if result.get("success"):
+            # Get the fingerprint to return its ID
+            fingerprint = await get_fingerprint_by_project(project_id)
+            if fingerprint:
+                return fingerprint.get('_id') if isinstance(fingerprint, dict) else fingerprint._id
+        else:
+            logger.warning(f"[_apply_fingerprint_updates] Update failed: {result.get('error')}")
+            
+        return None
+            
+    except Exception as e:
+        logger.error(f"[_apply_fingerprint_updates] Exception: {str(e)}")
+        return None
+
+
+async def _ensure_fingerprint_linked_to_project(
+    project_id: str,
+    user_id: str,
+    fingerprint_id: str
+) -> None:
+    """
+    Ensure fingerprint is linked to project.
+    
+    Args:
+        project_id: The project ID
+        user_id: The user ID
+        fingerprint_id: The fingerprint ID
+    """
+    try:
+        logger.info(f"[_ensure_fingerprint_linked_to_project] Linking fingerprint {fingerprint_id} to project {project_id}")
+        
+        result = await link_fingerprint_to_project(
+            project_id=project_id,
+            user_id=user_id,
+            fingerprint_id=fingerprint_id
+        )
+        
+        if result.get("success"):
+            logger.info(f"[_ensure_fingerprint_linked_to_project] Successfully linked fingerprint to project")
+        else:
+            logger.warning(f"[_ensure_fingerprint_linked_to_project] Failed to link: {result.get('error')}")
+            
+    except Exception as e:
+        logger.error(f"[_ensure_fingerprint_linked_to_project] Exception: {str(e)}")
+
+
+def _generate_follow_up_suggestions(
+    fingerprint_data: Optional[ProjectFingerprint],
+    recent_updates: List[Any]
+) -> List[str]:
+    """
+    Generate intelligent follow-up suggestions based on fingerprint state.
+    
+    Args:
+        fingerprint_data: Current fingerprint data
+        recent_updates: Recently extracted field updates
+        
+    Returns:
+        List of follow-up question suggestions
+    """
+    suggestions = []
+    
+    # Default suggestions if no specific context
+    default_suggestions = [
+        "How do you typically like to organize your work?",
+        "What does success look like for this project?",
+        "How do you prefer to collaborate with others?"
+    ]
+    
+    try:
+        # Analyze gaps in fingerprint to suggest relevant questions
+        if not fingerprint_data:
+            return [
+                "What type of project are you working on?",
+                "What are your main goals with this project?",
+                "How do you like to approach new projects?"
+            ]
+        
+        # Check for missing key areas and suggest questions using Pydantic model fields
+        if not _has_field_data(fingerprint_data, ["domain", "complexity_level"]):
+            suggestions.append("What industry or domain is this project in?")
+            
+        if not _has_field_data(fingerprint_data, ["collaboration_style", "decision_making"]):
+            suggestions.append("How do you prefer to work with others on projects like this?")
+            
+        if not _has_field_data(fingerprint_data, ["energy_patterns", "natural_rhythm"]):
+            suggestions.append("What's your ideal work schedule and planning approach?")
+            
+        if not _has_field_data(fingerprint_data, ["success_vision", "core_intention"]):
+            suggestions.append("How will you know when this project is successful?")
+        
+        # Return suggestions or defaults
+        return suggestions[:3] if suggestions else default_suggestions
+        
+    except Exception as e:
+        logger.warning(f"[_generate_follow_up_suggestions] Exception: {str(e)}")
+        return default_suggestions
+
+
+def _has_field_data(fingerprint_data: Optional[ProjectFingerprint], fields: List[str]) -> bool:
+    """
+    Check if fingerprint has data for any of the specified fields.
+    
+    Args:
+        fingerprint_data: The fingerprint data
+        fields: List of field names to check
+        
+    Returns:
+        True if any field has data
+    """
+    if not fingerprint_data:
+        return False
+        
+    for field in fields:
+        value = getattr(fingerprint_data, field, None)
+        if value is not None:
+            # Handle different value types
+            if isinstance(value, str) and value.strip():
+                return True
+            elif isinstance(value, list) and len(value) > 0:
+                return True
+            elif isinstance(value, (int, float)) and value != 0:
+                return True
+            elif hasattr(value, '__dict__'):  # Complex objects
+                return True
+    return False
