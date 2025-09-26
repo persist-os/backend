@@ -8,6 +8,7 @@ Optimized for live fingerprint discovery during project conversations.
 from typing import Dict, Any, Optional, List
 import logging
 from .base import call_convex_api, format_api_response
+from ..convex_response_handler import unwrap_convex_response
 
 logger = logging.getLogger(__name__)
 
@@ -32,22 +33,47 @@ async def create_fingerprint(project_id: str, user_id: str, name: str, descripti
     try:
         logger.info(f"[create_fingerprint] Creating fingerprint for project {project_id}")
 
+        # Build args, excluding None values to match Convex optional fields
+        args = {
+            "projectId": project_id,
+            "userId": user_id,
+            "name": name,
+        }
+        
+        # Only include description if it's not None (Convex expects optional fields to be omitted, not null)
+        if description is not None:
+            args["description"] = description
+
         result = await call_convex_api(
             path="api/project-fingerprint/create",
             method="POST",
-            args={
-                "projectId": project_id,
-                "userId": user_id,
-                "name": name,
-                "description": description
-            }
+            args=args
         )
 
-        return format_api_response(
-            success=result.get('success', False),
-            data={'fingerprint_id': result.get('fingerprintId')} if result.get('success') else None,
-            error=result.get('error') if not result.get('success') else None
-        )
+        # Use the centralized response handler to unwrap the nested data properly
+        wrapped_response = unwrap_convex_response(result, context="create_fingerprint")
+        
+        if wrapped_response.success:
+            # Extract fingerprint_id from the properly unwrapped data
+            data = wrapped_response.data
+            fingerprint_id = None
+            
+            if isinstance(data, dict):
+                fingerprint_id = data.get('fingerprintId') or data.get('_id')
+            elif isinstance(data, str):
+                fingerprint_id = data  # Sometimes the ID is returned directly
+                
+            return format_api_response(
+                success=True,
+                data={'fingerprint_id': fingerprint_id},
+                error=None
+            )
+        else:
+            return format_api_response(
+                success=False,
+                data=None,
+                error=wrapped_response.error
+            )
 
     except Exception as e:
         logger.error(f"[create_fingerprint] Exception: {str(e)}")
@@ -73,9 +99,9 @@ async def get_fingerprint_by_project(project_id: str) -> Optional[Dict[str, Any]
             args={"projectId": project_id}
         )
 
-        if result and result.get("success") and result.get("data"):
-            return result["data"]
-        return None
+        # Use the centralized response handler to unwrap the nested data properly
+        wrapped_response = unwrap_convex_response(result, context="get_fingerprint_by_project")
+        return wrapped_response.data if wrapped_response.success else None
 
     except Exception as e:
         logger.error(f"[get_fingerprint_by_project] Exception: {str(e)}")
@@ -209,8 +235,17 @@ async def fingerprint_exists(project_id: str) -> bool:
             args={"projectId": project_id}
         )
 
-        if result and result.get("success"):
-            return result.get("exists", False)
+        # Use the centralized response handler to unwrap the nested data properly
+        wrapped_response = unwrap_convex_response(result, context="fingerprint_exists")
+        
+        if wrapped_response.success:
+            data = wrapped_response.data
+            if isinstance(data, dict):
+                return data.get("exists", False)
+            elif isinstance(data, bool):
+                return data
+            else:
+                return False
         return False
 
     except Exception as e:

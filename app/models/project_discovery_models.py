@@ -6,7 +6,7 @@ Based on heycontent-web/convex/schema.ts project_fingerprints table.
 """
 
 from pydantic import BaseModel, Field
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Union
 from enum import Enum
 
 
@@ -55,7 +55,7 @@ class DynamicDimension(BaseModel):
     dimension_name: str = Field(..., description="Name of dimension")
     dimension_type: str = Field(..., description="Type: progress_tracker, quality_metric, decision_point, resource_monitor")
     measurement_approach: str = Field(..., description="How to measure this dimension")
-    evolution_sensitivity: float = Field(..., ge=0.0, le=10.0, description="Sensitivity to evolution 1-10")
+    evolution_sensitivity: float = Field(..., ge=0.0, le=10.0, description="Sensitivity to evolution 0-10")
     ui_representation: str = Field(..., description="How to show this in UI")
 
 
@@ -79,7 +79,7 @@ class ProjectFingerprint(BaseModel):
     
     # AI-Discovered Project Nature (flattened for AI searchability)
     domain: Optional[str] = Field(None, description="academic, creative, business, skill_development")
-    complexity_level: Optional[float] = Field(None, ge=1.0, le=10.0, description="1-10 scale")
+    complexity_level: Optional[float] = Field(None, ge=0.0, le=10.0, description="0-10 scale")
     collaboration_style: Optional[str] = Field(None, description="solo, small_team, large_group, community")
     time_horizon: Optional[str] = Field(None, description="sprint, project, journey, lifestyle")
     
@@ -113,7 +113,7 @@ class ProjectFingerprint(BaseModel):
     feedback_frequency: Optional[str] = Field(None, description="How often user wants check-ins")
     
     # Evolution Intelligence
-    learning_sensitivity: Optional[float] = Field(None, ge=1.0, le=10.0, description="How quickly to adapt 1-10")
+    learning_sensitivity: Optional[float] = Field(None, ge=0.0, le=10.0, description="How quickly to adapt 0-10")
     change_triggers: Optional[List[ChangeTrigger]] = Field(None, description="Evolution triggers")
     stability_zones: Optional[List[str]] = Field(None, description="What should rarely change")
     growth_edges: Optional[List[str]] = Field(None, description="What should evolve actively")
@@ -153,7 +153,7 @@ class ProjectFingerprint(BaseModel):
 class FingerprintFieldUpdate(BaseModel):
     """Represents a single field update for fingerprint."""
     field: str = Field(..., description="Field name to update")
-    value: Any = Field(..., description="New field value") 
+    value: Union[str, int, float, bool, List[str], Dict[str, Any]] = Field(..., description="New field value")
     confidence: Optional[float] = Field(None, ge=0.0, le=1.0, description="Confidence score 0-1")
     reasoning: Optional[str] = Field(None, description="Why this field was extracted")
 
@@ -237,18 +237,21 @@ class ExtractionAgentContext(BaseModel):
 # FIELD MAPPING - For extraction validation
 # ============================================================================
 
-# All valid fingerprint fields that can be extracted
+# All valid fingerprint fields that can be extracted (MUST match Convex schema exactly)
 VALID_FINGERPRINT_FIELDS = {
-    # Core Project Nature
+    # Core Identity (from Convex schema)
+    "name", "description",
+    
+    # AI-Discovered Project Nature
     "domain", "complexity_level", "collaboration_style", "time_horizon",
     
-    # Project Archetype  
+    # AI-Generated Project Archetype  
     "primary_pattern", "working_style", "decision_making", "energy_patterns",
     
-    # Intentions
+    # Intentions (User + AI refined)
     "core_intention", "success_vision", "value_creation", "personal_growth",
     
-    # Timeline
+    # Dynamic Timeline
     "natural_rhythm", "key_phases", "flexibility_preference",
     
     # Output Desires
@@ -260,17 +263,20 @@ VALID_FINGERPRINT_FIELDS = {
     # Evolution Intelligence
     "learning_sensitivity", "change_triggers", "stability_zones", "growth_edges",
     
-    # AI Coordination
+    # AI Agent Coordination
     "morning_persona", "evening_persona", "event_triggers",
     
     # AI Prompt Generation
     "base_personality", "project_voice", "question_generation_style", "suggestion_approach", "clarification_method",
     
-    # Dynamic Intelligence
+    # Dynamic Intelligence Fields
     "dynamic_dimensions",
     
     # Contextual Awareness
-    "user_constraints", "external_dependencies", "support_systems", "potential_obstacles"
+    "user_constraints", "external_dependencies", "support_systems", "potential_obstacles",
+    
+    # Metadata (though these are usually auto-managed)
+    "status", "intelligence_version"
 }
 
 

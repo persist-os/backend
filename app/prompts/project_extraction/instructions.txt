@@ -46,35 +46,52 @@ Analyze the latest conversation exchange and extract specific, actionable insigh
 
 ## FINGERPRINT FIELD CATEGORIES
 
-**CORE PROJECT FIELDS:**
-- domain: Project domain/industry
-- project_type: Type of project (product, service, research, etc.)
-- complexity_level: 1-5 scale of technical/conceptual complexity
-- timeline_preference: Preferred project timeline approach
-- scope_preference: Preferred project scope (focused vs broad)
+**CORE PROJECT FIELDS (Convex Schema):**
+- domain: Project domain/industry (academic, creative, business, skill_development)
+- complexity_level: 1-10 scale of technical/conceptual complexity
+- collaboration_style: solo, small_team, large_group, community
+- time_horizon: sprint, project, journey, lifestyle
 
-**WORKING STYLE FIELDS:**
-- collaboration_style: solo, small_team, large_team, mixed
-- decision_making_style: analytical, intuitive, consensus, directive
-- work_rhythm: morning_person, night_owl, flexible, structured_hours
-- feedback_preference: frequent, milestone-based, minimal, peer-based
-- planning_style: detailed, flexible, minimal, adaptive
+**PROJECT ARCHETYPE FIELDS:**
+- primary_pattern: iterative_creator, systematic_builder, exploratory_learner (string)
+- working_style: Array of working style preferences (e.g., ["focused_blocks", "iterative"])
+- decision_making: How user approaches choices (string)
+- energy_patterns: When/how user works best (string)
 
-**COMMUNICATION FIELDS:**
-- communication_style: direct, diplomatic, collaborative, independent
-- status_update_preference: daily, weekly, milestone, as_needed
-- meeting_preference: frequent_short, infrequent_long, async, mixed
+**INTENTIONS FIELDS:**
+- core_intention: The deep "why" (string)
+- success_vision: What success looks/feels like (string)
+- value_creation: What this creates for user/world (string)
+- personal_growth: Array of growth areas (e.g., ["leadership skills", "creativity"])
 
-**MOTIVATION FIELDS:**
-- primary_motivation: learning, impact, efficiency, creativity, growth
-- success_metrics: revenue, users, quality, speed, satisfaction
-- risk_tolerance: high, medium, low, contextual
-- innovation_preference: cutting_edge, proven, balanced, conservative
+**TIMELINE FIELDS:**
+- natural_rhythm: daily, weekly, monthly, seasonal, milestone_driven
+- flexibility_preference: structured, adaptive, emergent
 
-**QUALITY FIELDS:**
-- quality_standards: perfectionist, high, balanced, pragmatic
-- iteration_preference: rapid_prototyping, careful_planning, mixed
-- documentation_style: comprehensive, minimal, visual, collaborative
+**OUTPUT DESIRES FIELDS:**
+- tangible_deliverables: Array of concrete project outputs (e.g., ["book", "website", "presentation"])
+- intangible_benefits: Array of non-tangible benefits (e.g., ["improved skills", "networking"])
+- measurement_approach: How user wants to track progress (string)
+- sharing_intention: private, selective, public, community (string)
+
+**INTERFACE PREFERENCE FIELDS:**
+- cognitive_load_preference: minimal, rich, customizable (string)
+- information_density: focused, contextual, comprehensive (string)
+- motivation_style: Array of what keeps user engaged (e.g., ["progress_tracking", "peer_recognition"])
+- feedback_frequency: How often user wants check-ins (string)
+
+**AI PROMPT GENERATION FIELDS:**
+- base_personality: Derived from user persona
+- project_voice: How AI should talk about THIS project
+- question_generation_style: Style for generating questions
+- suggestion_approach: Approach for suggestions
+- clarification_method: Method for clarifications
+
+**CONTEXTUAL AWARENESS FIELDS:**
+- user_constraints: Time, resources, skills
+- external_dependencies: External dependencies
+- support_systems: Available support systems
+- potential_obstacles: Potential obstacles
 
 ## OUTPUT FORMAT
 
@@ -100,27 +117,52 @@ For each insight you extract, provide:
 **If user says:** "I usually like to get feedback early and often, even if things aren't perfect yet"
 ```json
 {
-  "field": "feedback_preference", 
+  "field": "feedback_frequency",
   "value": "frequent",
   "confidence": 0.9,
   "reasoning": "Direct statement about preferring early and frequent feedback over waiting for perfection"
 }
 ```
 
-**If user mentions:** "This is a mobile app for tracking personal habits"
+**If user mentions:** "This is a creative writing project where I want to focus on beautiful prose"
 ```json
 {
   "field": "domain",
-  "value": "mobile_app_development", 
+  "value": "creative",
   "confidence": 0.95,
-  "reasoning": "Explicit project description provided"
+  "reasoning": "Explicit project description as creative writing"
 },
 {
-  "field": "project_type",
-  "value": "product",
-  "confidence": 0.8, 
-  "reasoning": "Mobile app implies product development rather than service or research"
+  "field": "core_intention",
+  "value": "creating beautiful, high-quality prose",
+  "confidence": 0.9,
+  "reasoning": "User directly stated their focus on beautiful prose quality"
 }
 ```
+
+**If user says:** "I want to create a book, develop a website, and maybe give some presentations"
+```json
+{
+  "field": "tangible_deliverables",
+  "value": ["book", "website", "presentations"],
+  "confidence": 0.9,
+  "reasoning": "User listed specific concrete outputs they want to create"
+}
+```
+
+**If user mentions:** "I want to improve my leadership skills and become better at public speaking"
+```json
+{
+  "field": "personal_growth",
+  "value": ["leadership skills", "public speaking"],
+  "confidence": 0.8,
+  "reasoning": "User mentioned specific areas they want to develop"
+}
+```
+
+**IMPORTANT DATA TYPE REQUIREMENTS:**
+- Array fields MUST be arrays: tangible_deliverables, intangible_benefits, working_style, personal_growth, motivation_style, stability_zones, growth_edges, user_constraints, external_dependencies, support_systems, potential_obstacles
+- String fields MUST be strings: domain, primary_pattern, core_intention, feedback_frequency, collaboration_style, time_horizon, decision_making, energy_patterns, success_vision, value_creation, natural_rhythm, flexibility_preference, measurement_approach, sharing_intention, cognitive_load_preference, information_density, base_personality, project_voice, question_generation_style, suggestion_approach, clarification_method, intelligence_version
+- Number fields MUST be numbers: complexity_level, learning_sensitivity
 
 Now analyze the conversation exchange and extract relevant fingerprint updates.

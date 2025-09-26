@@ -62,9 +62,6 @@ async def run_discovery_conversation(
     try:
         logger.info(f"[run_discovery_conversation] Starting conversation turn for user {user_id}")
         
-        # Create the discovery agent
-        agent = create_discovery_agent(user_id, session_id)
-        
         # Format conversation history for context
         conversation_history_str = "\n".join([
             f"**{msg['role'].title()}:** {msg['content']}" 
@@ -85,14 +82,42 @@ async def run_discovery_conversation(
             "user_message": user_message
         }
         
-        # Run the agent with context
+        # Create the discovery agent
+        agent = create_discovery_agent(user_id, session_id)
+        
+        # Build enriched prompt with context for better responses
+        enriched_prompt = f"""User message: {user_message}
+
+## CONTEXT
+**Project:** {agent_context['project_name']}
+**First message:** {agent_context['is_first_message']}
+
+## CURRENT FINGERPRINT STATE
+{agent_context['current_fingerprint']}
+
+## CONVERSATION HISTORY
+{agent_context['conversation_history']}
+
+---
+
+Respond to the user's message while building understanding of their project and working style."""
+
         response = agent.run(
-            message=user_message,
-            additional_context=agent_context
+            input=enriched_prompt,
+            stream=False,
+            add_to_memory=False
         )
         
+        # Extract response content properly
+        if hasattr(response, 'get_content_as_string'):
+            response_content = response.get_content_as_string()
+        elif hasattr(response, 'content'):
+            response_content = str(response.content)
+        else:
+            response_content = str(response)
+        
         logger.info(f"[run_discovery_conversation] Discovery conversation completed successfully")
-        return response
+        return response_content
         
     except Exception as e:
         logger.error(f"[run_discovery_conversation] Failed to run discovery conversation: {str(e)}")

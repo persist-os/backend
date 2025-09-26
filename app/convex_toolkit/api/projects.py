@@ -8,6 +8,7 @@ Optimized for project management and discovery workflows.
 from typing import Dict, Any, Optional, List
 import logging
 from .base import call_convex_api, format_api_response
+from ..convex_response_handler import unwrap_convex_response, unwrap_convex_list, unwrap_convex_dict
 
 logger = logging.getLogger(__name__)
 
@@ -31,21 +32,47 @@ async def create_project(user_id: str, name: str, description: Optional[str] = N
     try:
         logger.info(f"[create_project] Creating project '{name}' for user {user_id}")
         
+        # Build args, excluding None values to match Convex optional fields
+        args = {
+            "userId": user_id,
+            "name": name,
+        }
+        
+        # Only include description if it's not None (Convex expects optional fields to be omitted, not null)
+        if description is not None:
+            args["description"] = description
+
         result = await call_convex_api(
             path="api/projects/create",
             method="POST",
-            args={
-                "userId": user_id,
-                "name": name,
-                "description": description
-            }
+            args=args
         )
         
-        return format_api_response(
-            success=result.get('success', False),
-            data={'project_id': result.get('projectId')} if result.get('success') else None,
-            error=result.get('error') if not result.get('success') else None
-        )
+        # Use the centralized response handler to unwrap the nested data properly
+        wrapped_response = unwrap_convex_response(result, context="create_project")
+        
+        if wrapped_response.success:
+            # Extract project_id from the properly unwrapped data
+            data = wrapped_response.data
+            project_id = None
+            
+            if isinstance(data, dict):
+                project_id = data.get('projectId') or data.get('_id')
+            elif isinstance(data, str):
+                project_id = data  # Sometimes the ID is returned directly
+                
+            logger.info(f"[create_project] Success: project_id={project_id}")
+            return format_api_response(
+                success=True,
+                data={'project_id': project_id},
+                error=None
+            )
+        else:
+            return format_api_response(
+                success=False,
+                data=None,
+                error=wrapped_response.error
+            )
         
     except Exception as e:
         logger.error(f"[create_project] Exception: {str(e)}")
@@ -71,9 +98,9 @@ async def get_project_by_id(project_id: str) -> Optional[Dict[str, Any]]:
             args={"projectId": project_id}
         )
         
-        if result and result.get("success") and result.get("data"):
-            return result["data"]
-        return None
+        # Use the centralized response handler to unwrap the nested data properly
+        wrapped_response = unwrap_convex_response(result, context="get_project_by_id")
+        return wrapped_response.data if wrapped_response.success else None
         
     except Exception as e:
         logger.error(f"[get_project_by_id] Exception: {str(e)}")
@@ -103,11 +130,10 @@ async def get_projects_by_user(user_id: str, limit: Optional[int] = 50) -> List[
             }
         )
         
-        if result and result.get("success") and result.get("data"):
-            projects = result["data"]
-            logger.info(f"[get_projects_by_user] Found {len(projects)} projects")
-            return projects
-        return []
+        # Use the centralized response handler to unwrap the nested data properly
+        projects = unwrap_convex_list(result, context="get_projects_by_user")
+        logger.info(f"[get_projects_by_user] Found {len(projects)} projects")
+        return projects
         
     except Exception as e:
         logger.error(f"[get_projects_by_user] Exception: {str(e)}")
@@ -373,13 +399,17 @@ async def get_or_create_project_for_discovery(
         
         # First, try to find existing project by name
         user_projects = await get_projects_by_user(user_id, limit=100)
+        logger.info(f"[get_or_create_project_for_discovery] Retrieved {len(user_projects)} projects, type: {type(user_projects)}")
         
         # Look for exact name match
         existing_project = None
-        for project in user_projects:
-            if project.get('name', '').lower() == project_name.lower():
-                existing_project = project
-                break
+        if user_projects and isinstance(user_projects, list):
+            for project in user_projects:
+                if isinstance(project, dict) and project.get('name', '').lower() == project_name.lower():
+                    existing_project = project
+                    break
+        else:
+            logger.warning(f"[get_or_create_project_for_discovery] user_projects is not a list: {type(user_projects)}")
         
         if existing_project:
             logger.info(f"[get_or_create_project_for_discovery] Found existing project: {existing_project['_id']}")

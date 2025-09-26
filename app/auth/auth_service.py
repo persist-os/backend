@@ -18,15 +18,15 @@ class AuthService:
     """
     
     @staticmethod
-    async def authenticate_request(request: Request) -> str:
+    async def authenticate_request(request: Request) -> Dict[str, Any]:
         """
-        Authenticates a request and returns the user ID.
+        Authenticates a request and returns the user data.
         
         Args:
             request: The FastAPI request object
             
         Returns:
-            str: The authenticated user ID
+            Dict[str, Any]: The authenticated user data with user_id
             
         Raises:
             HTTPException: If authentication fails
@@ -39,7 +39,7 @@ class AuthService:
         if token and not token.startswith("heycontent_"):
             is_valid_jwt, firebase_user_id = await validate_firebase_jwt(token)
             if is_valid_jwt and firebase_user_id:
-                return firebase_user_id
+                return {"user_id": firebase_user_id}
             # fall through to API key path if JWT invalid
 
         # 2) Fallback to API key in Bearer header
@@ -64,7 +64,7 @@ class AuthService:
                 detail="Invalid user identification"
             )
 
-        return user_id
+        return {"user_id": user_id}
     
     @staticmethod
     async def authenticate_api_key(api_key: str) -> Tuple[bool, Optional[Dict[str, Any]]]:

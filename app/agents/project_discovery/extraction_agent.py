@@ -34,8 +34,8 @@ def create_extraction_agent(user_id: str) -> Any:
         extraction_agent = create_agent(
             user_id=user_id,
             agent_type="project_extraction",
-            response_model=FieldExtractionResponse,
-            parse_response=True
+            response_model=None,  # Use natural text response to avoid schema issues
+            parse_response=False
         )
         
         logger.info(f"[create_extraction_agent] Extraction agent created successfully")
@@ -63,9 +63,6 @@ async def extract_fingerprint_fields(
     try:
         logger.info(f"[extract_fingerprint_fields] Starting field extraction for user {user_id}")
         
-        # Create the extraction agent
-        agent = create_extraction_agent(user_id)
-        
         # Format conversation history for analysis
         conversation_history_str = "\n".join([
             f"**{msg['role'].title()}:** {msg['content']}" 
@@ -86,21 +83,49 @@ async def extract_fingerprint_fields(
             "assistant_response": context.latest_exchange.get("assistant", "")
         }
         
-        # Run the agent with context
-        extraction_prompt = f"Analyze the latest conversation exchange and extract fingerprint insights."
+        # Create the extraction agent
+        agent = create_extraction_agent(user_id)
+        
+        # Build detailed prompt with all context information
+        extraction_prompt = f"""Analyze the latest conversation exchange and extract fingerprint insights.
+
+## CURRENT CONTEXT
+**User ID:** {agent_context['user_id']}
+**Project ID:** {agent_context['project_id']}
+**Project Name:** {agent_context['project_name']}
+
+## CURRENT FINGERPRINT STATE
+{agent_context['current_fingerprint']}
+
+## FULL CONVERSATION HISTORY
+{agent_context['conversation_history']}
+
+## LATEST EXCHANGE TO ANALYZE
+**User:** {agent_context['user_message']}
+**Assistant:** {agent_context['assistant_response']}
+
+---
+
+Extract specific insights about the user's working style, preferences, and project characteristics from this conversation exchange. Return your analysis in JSON format with field updates."""
+
         response = agent.run(
-            message=extraction_prompt,
-            additional_context=agent_context
+            input=extraction_prompt,
+            stream=False,
+            add_to_memory=False
         )
         
-        # Extract the field updates from the response
-        if response and hasattr(response, 'extractions'):
-            field_updates = response.extractions
-            logger.info(f"[extract_fingerprint_fields] Extracted {len(field_updates)} field updates")
-            return field_updates
+        # Extract response content properly and parse manually
+        if hasattr(response, 'get_content_as_string'):
+            response_content = response.get_content_as_string()
+        elif hasattr(response, 'content'):
+            response_content = str(response.content)
         else:
-            logger.warning(f"[extract_fingerprint_fields] No extractions found in response")
-            return []
+            response_content = str(response)
+        
+        # Parse the natural text response to extract field updates
+        field_updates = _parse_extraction_response(response_content)
+        logger.info(f"[extract_fingerprint_fields] Extracted {len(field_updates)} field updates")
+        return field_updates
         
     except Exception as e:
         logger.error(f"[extract_fingerprint_fields] Failed to extract fields: {str(e)}")
@@ -161,6 +186,68 @@ def validate_field_update(update: FingerprintFieldUpdate) -> bool:
         return False
     
     return True
+
+
+def _parse_extraction_response(response_content: str) -> List[FingerprintFieldUpdate]:
+    """
+    Parse natural text response to extract field updates.
+    
+    Attempts to find and parse JSON field updates from the response.
+    
+    Args:
+        response_content: Natural text response from the agent
+        
+    Returns:
+        List of parsed field updates
+    """
+    try:
+        logger.debug(f"[_parse_extraction_response] Parsing response: {response_content[:200]}...")
+        
+        # Try to find JSON in the response
+        import json
+        import re
+        
+        field_updates = []
+        
+        # Look for JSON blocks in the response
+        json_blocks = re.findall(r'```json\s*(.*?)\s*```', response_content, re.DOTALL)
+        if not json_blocks:
+            # Look for JSON objects without code blocks
+            json_blocks = re.findall(r'\{[^}]*"field"[^}]*\}', response_content)
+        
+        for json_block in json_blocks:
+            try:
+                # Try to parse as a single object
+                parsed = json.loads(json_block)
+                if isinstance(parsed, dict) and 'field' in parsed:
+                    field_update = FingerprintFieldUpdate(
+                        field=parsed.get('field'),
+                        value=parsed.get('value'),
+                        confidence=parsed.get('confidence', 0.5),
+                        reasoning=parsed.get('reasoning', '')
+                    )
+                    field_updates.append(field_update)
+                elif isinstance(parsed, list):
+                    # Handle array of field updates
+                    for item in parsed:
+                        if isinstance(item, dict) and 'field' in item:
+                            field_update = FingerprintFieldUpdate(
+                                field=item.get('field'),
+                                value=item.get('value'),
+                                confidence=item.get('confidence', 0.5),
+                                reasoning=item.get('reasoning', '')
+                            )
+                            field_updates.append(field_update)
+            except json.JSONDecodeError:
+                logger.warning(f"[_parse_extraction_response] Failed to parse JSON block: {json_block[:100]}...")
+                continue
+        
+        logger.info(f"[_parse_extraction_response] Successfully parsed {len(field_updates)} field updates")
+        return field_updates
+        
+    except Exception as e:
+        logger.error(f"[_parse_extraction_response] Failed to parse response: {str(e)}")
+        return []
 
 
 def filter_high_quality_updates(updates: List[FingerprintFieldUpdate]) -> List[FingerprintFieldUpdate]:
