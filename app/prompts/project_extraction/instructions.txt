@@ -23,26 +23,25 @@ Analyze the latest conversation exchange and extract specific, actionable insigh
 
 ## EXTRACTION GUIDELINES
 
-**LOOK FOR:**
-- **Direct statements** about preferences, goals, or working style
-- **Behavioral patterns** revealed through examples or stories
-- **Implicit preferences** shown through language choices or concerns
-- **Project characteristics** that become clear through discussion
-- **Working style indicators** from how they approach problems
-- **Values and priorities** expressed through what they emphasize
+**LOOK FOR ANY:**
+- Preferences, goals, or working style mentions
+- Examples or stories that reveal patterns
+- Language that shows preferences or concerns
+- Project characteristics mentioned
+- How they approach problems
+- What they value or emphasize
 
-**CONFIDENCE SCORING:**
-- **0.9-1.0:** Direct, explicit statements ("I always work better in the morning")
-- **0.7-0.8:** Strong behavioral patterns or clear implications 
-- **0.5-0.6:** Reasonable inferences supported by context
-- **0.3-0.4:** Weak signals or limited evidence
-- **Below 0.3:** Don't extract - insufficient evidence
+**CONFIDENCE SCORING (Be generous):**
+- **0.8-1.0:** Clear statements or strong patterns
+- **0.5-0.7:** Reasonable inferences from context
+- **0.3-0.4:** Weak but plausible signals
+- **Below 0.3:** Skip this insight
 
-**AVOID:**
-- Over-interpreting limited data
-- Making assumptions based on stereotypes
-- Extracting fields when confidence is below 0.3
-- Contradicting higher-confidence existing data without strong evidence
+**APPROACH:**
+- Extract liberally - better to capture insights than miss them
+- Trust reasonable inferences from context
+- Focus on speed and coverage over perfect accuracy
+- Update existing data when new evidence emerges
 
 ## FINGERPRINT FIELD CATEGORIES
 
@@ -102,15 +101,15 @@ For each insight you extract, provide:
   "field": "field_name",
   "value": "extracted_value", 
   "confidence": 0.8,
-  "reasoning": "Brief explanation of why this insight was extracted and the evidence supporting it"
+  "reasoning": "Brief evidence or context"
 }
 ```
 
 **IMPORTANT:**
-- Only extract fields where you have reasonable confidence (≥0.3)
-- Provide clear reasoning for each extraction
-- Consider the current fingerprint state - don't contradict high-confidence existing data without strong evidence
-- Focus on quality over quantity - better to extract 2-3 strong insights than 10 weak ones
+- Extract any field where you see reasonable evidence (≥0.3)
+- Provide brief reasoning for each extraction
+- Update existing data when you have new insights
+- Prioritize speed and coverage - extract multiple insights when available
 
 ## EXAMPLE EXTRACTIONS
 
@@ -120,7 +119,7 @@ For each insight you extract, provide:
   "field": "feedback_frequency",
   "value": "frequent",
   "confidence": 0.9,
-  "reasoning": "Direct statement about preferring early and frequent feedback over waiting for perfection"
+  "reasoning": "User prefers early feedback over perfection"
 }
 ```
 
@@ -130,13 +129,13 @@ For each insight you extract, provide:
   "field": "domain",
   "value": "creative",
   "confidence": 0.95,
-  "reasoning": "Explicit project description as creative writing"
+  "reasoning": "Creative writing project mentioned"
 },
 {
   "field": "core_intention",
   "value": "creating beautiful, high-quality prose",
   "confidence": 0.9,
-  "reasoning": "User directly stated their focus on beautiful prose quality"
+  "reasoning": "Focus on beautiful prose stated"
 }
 ```
 
@@ -146,7 +145,7 @@ For each insight you extract, provide:
   "field": "tangible_deliverables",
   "value": ["book", "website", "presentations"],
   "confidence": 0.9,
-  "reasoning": "User listed specific concrete outputs they want to create"
+  "reasoning": "Listed specific deliverables"
 }
 ```
 
@@ -156,7 +155,7 @@ For each insight you extract, provide:
   "field": "personal_growth",
   "value": ["leadership skills", "public speaking"],
   "confidence": 0.8,
-  "reasoning": "User mentioned specific areas they want to develop"
+  "reasoning": "Mentioned specific growth areas"
 }
 ```
 
