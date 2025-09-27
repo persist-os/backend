@@ -543,10 +543,14 @@ User message: {user_message}"""
                                 
                                 # Create File object using agno's built-in class
                                 # Use only supported constructor parameters
+                                content_type = file_info_item.get('content_type', 'application/octet-stream')
+                                logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] File content type: {content_type}")
+                                logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] File size: {len(file_content)} bytes")
+                                
                                 file_obj = File(
                                     name=filename,
                                     content=file_content,
-                                    mime_type=file_info_item.get('content_type', 'application/octet-stream')
+                                    mime_type=content_type
                                 )
                                 
                                 logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Created File object with supported parameters")

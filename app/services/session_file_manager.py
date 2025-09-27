@@ -319,11 +319,16 @@ class SessionFileManager:
                     original_filename = file_id  # Will be updated from metadata if available
                     logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Parsed (new format) - File ID: {file_id}, Original: {original_filename}")
                 
+                # Debug content type detection
+                detected_content_type = blob.content_type or 'application/octet-stream'
+                logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Blob content type: {blob.content_type}")
+                logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Using content type: {detected_content_type}")
+                
                 file_metadata = {
                     'file_id': file_id,
                     'original_filename': original_filename,
                     'filename': original_filename,  # For AI access
-                    'content_type': blob.content_type or 'application/octet-stream',
+                    'content_type': detected_content_type,
                     'file_size': blob.size,
                     'gcs_url': f"gs://{bucket_name}/{blob.name}",
                     'uploaded_at': blob.time_created.isoformat() if blob.time_created else None,
