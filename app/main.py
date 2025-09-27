@@ -12,6 +12,8 @@ from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, m
 from app.routes import smart_notes_inline, onboarding, project_discovery
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.project_fingerprint import router as project_fingerprint_router
+from app.routes.file_upload import router as file_upload_router
+from app.services.session_file_manager import session_file_manager
 
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
@@ -65,6 +67,14 @@ logging.getLogger().addHandler(handler)
 # --- FastAPI Initialization ---
 async def lifespan(app: FastAPI):
     app.state.async_client = httpx.AsyncClient(timeout=30.0)
+    
+    # Clean up old session files on startup
+    try:
+        session_file_manager.cleanup_old_sessions(max_age_hours=24)
+        logger.info("Cleaned up old session files on startup")
+    except Exception as e:
+        logger.error(f"Error cleaning up session files on startup: {e}")
+    
     yield
     await app.state.async_client.aclose()
 
@@ -230,3 +240,6 @@ app.include_router(fingerprint_evolution_router, prefix="/api/v1", tags=["Finger
 # Project Widgets routes
 from app.routes.project_widgets import router as project_widgets_router
 app.include_router(project_widgets_router, tags=["Project Widgets"])
+
+# File Upload routes
+app.include_router(file_upload_router, prefix="/api/v1/files", tags=["File Upload"])

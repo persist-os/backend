@@ -9,7 +9,11 @@ Side effects:
 """
 import logging
 import time
-from typing import Optional, Dict, Any
+import os
+import uuid
+import re
+from datetime import datetime
+from typing import Optional, Dict, Any, List
 
 from .memory_manager import MemoryManager
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona, format_user_info
@@ -17,6 +21,7 @@ from .agent_factory import create_agent
 from .suggestion_manager import SuggestionManager
 from .conversation_title_agent import ConversationTitleAgent
 from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
+from app.services.session_file_manager import SessionFileManager
 
 logger = logging.getLogger(__name__)
 
@@ -80,13 +85,122 @@ User message: {user_message}"""
         
         return enhanced_message
 
+    async def _process_file_attachments(self, file_attachments: Optional[List[Dict[str, Any]]], session_id: str) -> str:
+        """
+        Process file attachments and download them to session directory.
+        
+        Args:
+            file_attachments: List of file attachment dictionaries
+            session_id: The conversation session ID
+            
+        Returns:
+            Formatted string with file information for AI context
+        """
+        if not file_attachments:
+            return ""
+        
+        file_contexts = []
+        for attachment in file_attachments:
+            try:
+                logger.info(f"[ChatOrchestrator] Processing file attachment: {attachment.get('original_filename', 'Unknown')}")
+                # Add file to session
+                local_path = SessionFileManager().add_file_to_session(session_id, attachment)
+                logger.info(f"[ChatOrchestrator] File downloaded to: {local_path}")
+                
+                filename = attachment.get('original_filename', 'Unknown file')
+                content_type = attachment.get('content_type', '')
+                file_size = attachment.get('file_size', 0)
+                
+                # Provide file information with original filename
+                file_info = f"📎 **File: {filename}** (Original: {attachment.get('original_filename', filename)}, {content_type}, {file_size} bytes)\n**Local Path:** {local_path}\n**Note:** This file has been downloaded and is available for analysis."
+                file_contexts.append(file_info)
+                
+            except Exception as e:
+                logger.error(f"Error processing file attachment: {str(e)}")
+                filename = attachment.get('original_filename', 'Unknown file')
+                file_info = f"📎 **File: {filename}** - Error processing file: {str(e)}"
+                file_contexts.append(file_info)
+        
+        return "\n\n---\n\n".join(file_contexts)
+    
+    def _get_session_files_for_agent(self, session_id: str) -> List[Dict[str, Any]]:
+        """
+        Get session files for the AI agent - simplified utility method.
+        
+        Args:
+            session_id: The conversation session ID
+            
+        Returns:
+            List of file metadata dictionaries with content
+        """
+        try:
+            # Create a temporary SessionFileManager instance just for this operation
+            session_manager = SessionFileManager()
+            return session_manager.get_files_for_agent(session_id)
+        except Exception as e:
+            logger.error(f"[ChatOrchestrator] Error getting session files: {str(e)}")
+            return []
+    
+    async def _load_files_from_gcs_by_conversation(self, user_id: str, session_id: str) -> List[Dict[str, Any]]:
+        """
+        Load files from GCS using conversation ID as folder structure.
+        
+        Args:
+            user_id: The user ID
+            session_id: The session ID
+            
+        Returns:
+            List of file metadata dictionaries
+        """
+        try:
+            # Use SessionFileManager to get files (includes temp folder migration)
+            session_file_manager_instance = SessionFileManager()
+            files = session_file_manager_instance._get_files_from_gcs_by_session(session_id)
+            
+            # Add each file to the session
+            loaded_files = []
+            for file_metadata in files:
+                try:
+                    local_path = session_file_manager_instance.add_file_to_session(session_id, file_metadata)
+                    logger.info(f"[ChatOrchestrator] Added file to session: {file_metadata.get('original_filename', 'unknown')} -> {local_path}")
+                    loaded_files.append(file_metadata)
+                except Exception as e:
+                    logger.error(f"[ChatOrchestrator] Error adding file to session: {str(e)}")
+            
+            logger.info(f"[ChatOrchestrator] Loaded {len(loaded_files)} files from GCS for conversation {session_id}")
+            return loaded_files
+            
+        except Exception as e:
+            logger.error(f"[ChatOrchestrator] Error loading files from GCS: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            return []
+    
+    
+    def _get_public_url(self, gcs_url: str) -> str:
+        """
+        Convert GCS URL to a publicly accessible URL.
+        
+        Args:
+            gcs_url: GCS URL (gs://bucket/path)
+            
+        Returns:
+            Publicly accessible URL
+        """
+        if gcs_url.startswith('gs://'):
+            # Convert gs://bucket/path to https://storage.cloud.google.com/bucket/path
+            path = gcs_url[5:]  # Remove 'gs://'
+            return f"https://storage.cloud.google.com/{path}"
+        return gcs_url
+
     async def process_message(self, input_text: str, user_id: str,
                         user_info: Optional[str] = None,
                         is_first_message: bool = False,
                         session_id: Optional[str] = None,
                         include_suggestions: bool = True,
                         use_vector_search: bool = True,
-                        notepad_context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                        notepad_context: Optional[Dict[str, Any]] = None,
+                        file_attachments: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         """
         Handles the full message-processing pipeline with proper Convex integration.
 
@@ -236,18 +350,155 @@ User message: {user_message}"""
                 # Add user message to existing conversation
                 current_timestamp = int(time.time() * 1000)
                 
+                # Get session files for the agent
+                session_files = self._get_session_files_for_agent(session_id)
+                logger.info(f"[ChatOrchestrator] 🔍 [FILE DEBUG] Session {session_id} has {len(session_files)} files")
+                logger.info(f"[ChatOrchestrator] 🔍 [FILE DEBUG] Session files details:")
+                for i, file_info in enumerate(session_files):
+                    logger.info(f"  {i+1}. Filename: {file_info.get('filename', 'Unknown')}")
+                    logger.info(f"     Original: {file_info.get('original_filename', 'Unknown')}")
+                    logger.info(f"     Content length: {file_info.get('content_length', 0)}")
+                    logger.info(f"     Content type: {file_info.get('content_type', 'Unknown')}")
+                    logger.info(f"     Local path: {file_info.get('local_path', 'Unknown')}")
+                    logger.info(f"     Content preview: {file_info.get('content', '')[:100]}...")
+                    logger.info(f"     ---")
+                
+                # Process file attachments if provided
+                file_context = ""
+                new_file_count = 0
+                existing_file_count = 0
+                
+                if file_attachments:
+                    logger.info(f"[ChatOrchestrator] Processing {len(file_attachments)} file attachments")
+                    logger.info(f"[ChatOrchestrator] File attachments: {file_attachments}")
+                    file_context = await self._process_file_attachments(file_attachments, session_id)
+                    new_file_count = len(file_attachments)
+                    logger.info(f"[ChatOrchestrator] NEW FILES: {new_file_count} files processed")
+                    logger.info(f"[ChatOrchestrator] File context length: {len(file_context)}")
+                    logger.info(f"[ChatOrchestrator] File context content: {file_context}")
+                else:
+                    logger.info(f"[ChatOrchestrator] No new file attachments provided")
+                
+                # Only load from GCS if no session files exist AND this is a new conversation
+                # (indicated by no existing conversation history in memory)
+                if not session_files:
+                    existing_transcript = self.memory.get_transcript(mem_key)
+                    if not existing_transcript:
+                        # Only attempt GCS loading if we've already tried to load conversation history
+                        # This prevents loading files for non-existent conversations
+                        logger.info(f"[ChatOrchestrator] NEW CONVERSATION: No session files and no transcript - loading from GCS for conversation {session_id}...")
+                        loaded_files = await self._load_files_from_gcs_by_conversation(user_id, session_id)
+                        if loaded_files:
+                            logger.info(f"[ChatOrchestrator] Loaded {len(loaded_files)} files from GCS for conversation {session_id}")
+                            # Re-get session files after loading
+                            session_files = self._get_session_files_for_agent(session_id)
+                            logger.info(f"[ChatOrchestrator] SESSION FILES AFTER LOADING: {len(session_files)} files found in session")
+                        else:
+                            logger.info(f"[ChatOrchestrator] No files found in GCS for conversation {session_id}")
+                    else:
+                        logger.info(f"[ChatOrchestrator] EXISTING CONVERSATION: No session files but transcript exists - not loading from GCS")
+                
+                # Always include existing session files in context
+                if session_files:
+                    existing_files_context = f"\n\n**UPLOADED FILES FOR ANALYSIS:**\n"
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Building context for {len(session_files)} existing files")
+                    
+                    for i, file_info in enumerate(session_files):
+                        filename = file_info.get('filename', 'Unknown')
+                        content = file_info.get('content', '')
+                        content_length = file_info.get('content_length', 0)
+                        
+                        logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Processing file {i+1}: {filename}")
+                        logger.info(f"  - Content length: {content_length}")
+                        logger.info(f"  - Has content: {bool(content)}")
+                        logger.info(f"  - Content preview: {content[:100] if content else 'No content'}...")
+                        
+                        if content and content_length > 0:
+                            file_context_entry = f"📎 **UPLOADED FILE: {filename}** (Original filename: {file_info.get('original_filename', filename)})\n"
+                            file_context_entry += f"**FILE CONTENT:**\n{content}\n\n"
+                            file_context_entry += f"**IMPORTANT: The user has uploaded this file and is asking questions about it. Analyze the content above and provide specific answers based on what you can see in the file.**\n\n"
+                            existing_files_context += file_context_entry
+                            logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Added file with content: {len(file_context_entry)} chars")
+                        else:
+                            file_context_entry = f"📎 **UPLOADED FILE: {filename}** (Original filename: {file_info.get('original_filename', filename)}) (Content extraction failed - but the user has uploaded this file)\n"
+                            file_context_entry += f"**IMPORTANT: The user has uploaded this file. Acknowledge that you can see they uploaded it and ask them to describe its contents.**\n\n"
+                            existing_files_context += file_context_entry
+                            logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Added file without content: {len(file_context_entry)} chars")
+                    
+                    existing_file_count = len(session_files)
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] EXISTING FILES: {existing_file_count} files found in session")
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Total existing files context length: {len(existing_files_context)}")
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Existing files context preview: {existing_files_context[:500]}...")
+                    
+                    if file_context:
+                        file_context += existing_files_context
+                        logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] COMBINED: {new_file_count} new + {existing_file_count} existing files")
+                        logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Combined file context length: {len(file_context)}")
+                    else:
+                        file_context = existing_files_context
+                        logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] EXISTING ONLY: {existing_file_count} existing files (no new files)")
+                        logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Existing-only file context length: {len(file_context)}")
+                    
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Added existing session files to context: {len(session_files)} files")
+                else:
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] NO EXISTING FILES: No files found in session after GCS loading attempt")
+                
+                # Final file context summary
+                total_file_elements = new_file_count + existing_file_count
+                logger.info(f"[ChatOrchestrator] FILE CONTEXT SUMMARY:")
+                logger.info(f"  - New files processed: {new_file_count}")
+                logger.info(f"  - Existing files found: {existing_file_count}")
+                logger.info(f"  - Total file elements: {total_file_elements}")
+                logger.info(f"  - Final file context length: {len(file_context)} characters")
+                
+                # Combine user message with file attachments
+                enhanced_user_message = input_text
+                logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] Original user message length: {len(input_text)}")
+                logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] Original user message: {input_text}")
+                
+                if file_context:
+                    enhanced_user_message = f"{input_text}\n\n{file_context}"
+                    logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] Enhanced with file context, new length: {len(enhanced_user_message)}")
+                    logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] File context length: {len(file_context)}")
+                    logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] File context preview: {file_context[:300]}...")
+                else:
+                    logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] No file context to add")
+                
+                # Add explicit file information to the message
+                if session_files:
+                    file_list = "\n".join([f"- {f.get('filename', 'Unknown')} (Original: {f.get('original_filename', f.get('filename', 'Unknown'))})" for f in session_files])
+                    file_list_section = f"\n\n**UPLOADED FILES:**\n{file_list}\n\n**CRITICAL INSTRUCTION:** The user has uploaded files and is asking questions about them. You MUST analyze the file content that has been provided in the context above. Do not say you cannot see the files - the content is available for analysis."
+                    enhanced_user_message += file_list_section
+                    logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] Added file list section, length: {len(file_list_section)}")
+                    logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] File list: {file_list}")
+                else:
+                    logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] No session files to add to message")
+                
+                logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] Final enhanced message length: {len(enhanced_user_message)}")
+                logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] Final enhanced message preview: {enhanced_user_message[:500]}...")
+                
                 # Store raw user message in content, assembled context separately
+                # Format user info first, then append file context
+                formatted_user_info = format_user_info(user_question, user_info)
+                if file_context:
+                    final_context = f"{formatted_user_info}\n\n{file_context}"
+                else:
+                    final_context = formatted_user_info
+                
                 user_message_obj = {
                     "content": user_question,  # Raw user message only
-                    "context": format_user_info(input_text, user_info),  # Assembled context with user info
+                    "context": final_context,  # Assembled context with user info and files
                     "role": "user",
                     "timestamp": current_timestamp
                 }
+                logger.info(f"[ChatOrchestrator] User message content: {user_question}")
+                logger.info(f"[ChatOrchestrator] User message context length: {len(user_message_obj['context'])}")
+                logger.info(f"[ChatOrchestrator] User message context preview: {user_message_obj['context'][:300]}...")
                 
                 add_user_result = await add_message_to_conversation(user_id, session_id, user_message_obj)
                 
-                # Update memory with user message (use context for AI, raw for storage)
-                await self.memory.append(mem_key, "User", input_text, user_id)
+                # Update memory with enhanced user message (includes file content)
+                await self.memory.append(mem_key, "User", final_context, user_id)
                 
                 # Get conversation transcript for context - this now includes loaded history
                 transcript = self.memory.get_transcript(mem_key)
@@ -268,11 +519,71 @@ User message: {user_message}"""
                 
                 # Generate AI response using full conversation context
                 agent = create_agent(user_id, session_id, user_info, "chat", notepad_context)
-                final_output = agent.run(
-                    input=enhanced_transcript,
-                    stream=False,
-                    add_to_memory=False
-                )
+                
+                # Prepare files for agent (no text embedding)
+                agent_files = []
+                if session_files:
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Preparing {len(session_files)} files for agent files parameter")
+                    
+                    for i, file_info_item in enumerate(session_files):
+                        local_path = file_info_item.get('local_path')
+                        filename = file_info_item.get('filename', 'Unknown')
+                        
+                        logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Processing file {i+1}: {filename}")
+                        logger.info(f"  - Local path: {local_path}")
+                        
+                        if local_path and os.path.exists(local_path):
+                            # Create agno File object using built-in File class
+                            try:
+                                from agno.media import File
+                                
+                                # Read file content as bytes
+                                with open(local_path, 'rb') as f:
+                                    file_content = f.read()
+                                
+                                # Create File object using agno's built-in class
+                                # Use only supported constructor parameters
+                                file_obj = File(
+                                    name=filename,
+                                    content=file_content,
+                                    mime_type=file_info_item.get('content_type', 'application/octet-stream')
+                                )
+                                
+                                logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Created File object with supported parameters")
+                                
+                                agent_files.append(file_obj)
+                                logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] ✅ Added agno File object to agent files: {filename} ({len(file_content)} bytes)")
+                                
+                            except Exception as e:
+                                logger.error(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Failed to create File object: {e}")
+                                continue
+                        else:
+                            logger.warning(f"[ChatOrchestrator] 🔍 [FILES DEBUG] ❌ File not found: {local_path}")
+                    
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Total files for agent: {len(agent_files)}")
+                else:
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] No session files available for session {session_id}")
+                
+                # Log the full context being sent to the AI
+                logger.info(f"[ChatOrchestrator] Full transcript length: {len(enhanced_transcript)}")
+                logger.info(f"[ChatOrchestrator] Full transcript preview: {enhanced_transcript[:500]}...")
+                
+                # Call agent with files parameter
+                if agent_files:
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Calling agent with {len(agent_files)} files")
+                    final_output = agent.run(
+                        input=enhanced_transcript,
+                        files=agent_files,
+                        stream=False,
+                        add_to_memory=False
+                    )
+                else:
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Calling agent without files")
+                    final_output = agent.run(
+                        input=enhanced_transcript,
+                        stream=False,
+                        add_to_memory=False
+                    )
                 ai_response = final_output.get_content_as_string() if final_output else "I apologize, but I couldn't generate a response. Please try again."
                 
                 # Add AI response to Convex

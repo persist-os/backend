@@ -77,6 +77,7 @@ class ChatRequest(BaseModel):
     has_context_injection: Optional[bool] = False
     vector_search_metadata: Optional[Dict[str, Any]] = None
     use_vector_search: Optional[bool] = True
+    file_attachments: Optional[List[Dict[str, Any]]] = None
 
     def validate(self):
         if self.is_first_message and self.session_id is not None:
@@ -521,8 +522,13 @@ Please help them understand and work with this content, considering the relation
                         session_id=request.session_id,
                         user_info=user_context,
                         use_vector_search=request.use_vector_search,
-                        notepad_context=request.notepad_context
+                        notepad_context=request.notepad_context,
+                        file_attachments=request.file_attachments
                     )
+                    
+                    # Debug logging for file attachments
+                    logger.info(f"[CHAT ROUTE] File attachments received: {request.file_attachments}")
+                    logger.info(f"[CHAT ROUTE] File attachments count: {len(request.file_attachments) if request.file_attachments else 0}")
                     
                     # Add mentions-specific metadata
                     if 'metadata' not in result:
@@ -595,8 +601,13 @@ Source Details: {', '.join(full_insight.get('sourceDetails', []))}
                     session_id=request.session_id,
                     user_info=user_context,
                     use_vector_search=request.use_vector_search if request.use_vector_search is not None else True,
-                    notepad_context=request.notepad_context
+                    notepad_context=request.notepad_context,
+                    file_attachments=request.file_attachments
                 )
+                
+                # Debug logging for file attachments
+                logger.info(f"[CHAT ROUTE] File attachments received: {request.file_attachments}")
+                logger.info(f"[CHAT ROUTE] File attachments count: {len(request.file_attachments) if request.file_attachments else 0}")
                 
                 print(f"[chat_with_agent] 🔍 [AI INSIGHTS DEBUG] Agent response:")
                 print(f"  - Response length: {len(result.get('response', ''))}")
@@ -618,7 +629,8 @@ Source Details: {', '.join(full_insight.get('sourceDetails', []))}
                     session_id=request.session_id,
                     user_info=user_context,
                     use_vector_search=request.use_vector_search if request.use_vector_search is not None else True,
-                    notepad_context=request.notepad_context
+                    notepad_context=request.notepad_context,
+                    file_attachments=request.file_attachments
                 )
             
             # Ensure metadata exists and is a dictionary

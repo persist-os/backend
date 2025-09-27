@@ -65,8 +65,5 @@ def create_agent(user_id: str, session_id: Optional[str] = None,
         description=prompts['description'],
         instructions=prompts['instructions'],
         session_id=session_id,
-        debug_mode=True,
-        add_dependencies_to_context=True,
-        add_datetime_to_context=True,
-        dependencies=context
+        debug_mode=True
     )
