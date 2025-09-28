@@ -298,18 +298,10 @@ class SessionFileManager:
                 gcs_filename = path_parts[2]  # Full filename from GCS
                 logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Processing filename: {gcs_filename}")
                 
-                # Parse filename format: just {file_id} (new format)
-                # For backward compatibility, also handle {file_id}_{original_filename} format
-                if '_' in gcs_filename and not gcs_filename.startswith('temp_'):
-                    # Old format: {file_id}_{original_filename}
-                    file_id, original_filename = gcs_filename.split('_', 1)
-                    logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Parsed (old format) - File ID: {file_id}, Original: {original_filename}")
-                else:
-                    # New format: just {file_id}
-                    file_id = gcs_filename
-                    # We'll need to get the original filename from metadata or use a default
-                    original_filename = file_id  # Will be updated from metadata if available
-                    logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Parsed (new format) - File ID: {file_id}, Original: {original_filename}")
+                # Use the filename directly as both file_id and original_filename
+                file_id = gcs_filename
+                original_filename = gcs_filename
+                logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Using filename as both ID and original: {gcs_filename}")
                 
                 # Debug content type detection
                 detected_content_type = blob.content_type or 'application/octet-stream'

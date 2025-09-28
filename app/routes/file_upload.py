@@ -113,22 +113,36 @@ async def upload_file(
                 detail="File type not supported. Please upload a document or image."
             )
         
-        # Generate unique file path using session ID as folder name
-        file_id = str(uuid.uuid4())
-        file_extension = os.path.splitext(file.filename)[1] if file.filename else ''
+        # Use original filename instead of UUID
+        original_filename = file.filename or 'unknown_file'
         
         # Use a user-specific temporary folder if no conversation_id provided
         # This allows files to be uploaded before conversation creation
         if conversation_id:
             session_id = conversation_id
-            gcs_path = f"sessions/{session_id}/{file_id}"
+            session_folder = f"sessions/{session_id}"
         else:
             # Store in user-specific temporary folder
             session_id = f"temp_{user_id}"
-            gcs_path = f"sessions/{session_id}/{file_id}"
+            session_folder = f"sessions/{session_id}"
         
-        # Store with original filename for AI access
-        original_filename = file.filename or 'unknown_file'
+        # Check for existing files with the same name and add counter if needed
+        bucket = gcs_client.bucket(BUCKET_NAME)
+        blobs = bucket.list_blobs(prefix=f"{session_folder}/")
+        
+        # Check for existing files with the same name
+        base_name, extension = os.path.splitext(original_filename)
+        counter = 0
+        final_filename = original_filename
+        
+        for blob in blobs:
+            existing_filename = blob.name.split('/')[-1]  # Get just the filename
+            if existing_filename == final_filename:
+                counter += 1
+                final_filename = f"{base_name}_{counter}{extension}"
+        
+        # Set GCS path using the final filename
+        gcs_path = f"{session_folder}/{final_filename}"
         
         # Upload to GCS
         bucket = gcs_client.bucket(BUCKET_NAME)
@@ -140,14 +154,15 @@ async def upload_file(
             content_type=file.content_type
         )
         
+        
         # Generate GCS URL
         gcs_url = f"gs://{BUCKET_NAME}/{gcs_path}"
         
         # Create file metadata
         file_metadata = {
-            "file_id": file_id,
-            "original_filename": file.filename,
-            "filename": file.filename,  # Duplicate for AI access
+            "file_id": final_filename,  # Use final filename as ID
+            "original_filename": final_filename,
+            "filename": final_filename,  # Use final filename
             "content_type": file.content_type,
             "file_size": len(file_content),
             "gcs_url": gcs_url,

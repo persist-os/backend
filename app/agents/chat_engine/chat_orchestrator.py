@@ -525,21 +525,27 @@ User message: {user_message}"""
                     
                     for i, file_info in enumerate(all_files):
                         filename = file_info.get('filename', 'Unknown')
+                        original_filename = file_info.get('original_filename', filename)
                         content = file_info.get('content', '')
                         content_length = file_info.get('content_length', 0)
                         is_new = file_info.get('is_new_file', False)
                         file_type = "NEW" if is_new else "EXISTING"
                         
                         logger.info(f"[ChatOrchestrator] Processing file {i+1} ({file_type}): {filename}")
+                        logger.info(f"[ChatOrchestrator] Original filename: {original_filename}")
+                        logger.info(f"[ChatOrchestrator] 🔍 [FILENAME DEBUG] filename='{filename}', original_filename='{original_filename}', are they different? {filename != original_filename}")
                         logger.info(f"  - Content length: {content_length}")
                         logger.info(f"  - Has content: {bool(content)}")
                         
                         # Include file metadata (binary data is passed via Agno File objects)
-                        file_context_entry = f"📎 **UPLOADED FILE: {filename}** (Original: {file_info.get('original_filename', filename)}) [{file_type}]\n"
+                        # Use original filename for context so AI sees the actual uploaded name
+                        # If original filename is the same as filename (UUID), try to indicate this is a file ID
+                        display_name = original_filename if original_filename != filename else f"{filename} (file ID)"
+                        file_context_entry = f"📎 **FILE {i+1}: {display_name}** [{file_type}]\n"
                         file_context_entry += f"**FILE TYPE:** {file_info.get('content_type', 'Unknown')}\n"
                         file_context_entry += f"**FILE SIZE:** {file_info.get('file_size', 0)} bytes\n"
-                        file_context_entry += f"**LOCAL PATH:** {file_info.get('local_path', 'Unknown')}\n"
-                        file_context_entry += f"**IMPORTANT: The user has uploaded this file. You have access to the file data via the files parameter. Analyze the file content and provide specific answers based on what you can see in the file.**\n\n"
+                        file_context_entry += f"**CONTENT LENGTH:** {content_length} bytes\n"
+                        file_context_entry += f"**IMPORTANT: This file is available for analysis. You can reference it by name '{original_filename}' and analyze its content to answer user questions.**\n\n"
                         
                         file_context += file_context_entry
                     
@@ -563,8 +569,8 @@ User message: {user_message}"""
                 
                 # Add explicit file information to the message using combined array
                 if all_files:
-                    file_list = "\n".join([f"- {f.get('filename', 'Unknown')} (Original: {f.get('original_filename', f.get('filename', 'Unknown'))}) [{'NEW' if f.get('is_new_file', False) else 'EXISTING'}]" for f in all_files])
-                    file_list_section = f"\n\n**UPLOADED FILES:**\n{file_list}\n\n**CRITICAL INSTRUCTION:** The user has uploaded files and is asking questions about them. You MUST analyze the file content that has been provided in the context above. Do not say you cannot see the files - the content is available for analysis."
+                    file_list = "\n".join([f"{i+1}. {f.get('original_filename', f.get('filename', 'Unknown'))} ({f.get('content_type', 'Unknown')}) [{'NEW' if f.get('is_new_file', False) else 'EXISTING'}]" for i, f in enumerate(all_files)])
+                    file_list_section = f"\n\n**AVAILABLE FILES FOR ANALYSIS:**\n{file_list}\n\n**CRITICAL INSTRUCTION:** You have access to {len(all_files)} file(s) with their complete content. When the user asks about files, analyze the actual file content and provide specific answers. Reference files by their names when discussing them."
                     enhanced_user_message += file_list_section
                     logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] Added file list section, length: {len(file_list_section)}")
                     logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] File list: {file_list}")
@@ -625,15 +631,17 @@ User message: {user_message}"""
                     for i, file_info_item in enumerate(all_files):
                         local_path = file_info_item.get('local_path')
                         filename = file_info_item.get('filename', 'Unknown')
+                        original_filename = file_info_item.get('original_filename', filename)
                         is_new = file_info_item.get('is_new_file', False)
                         file_type = "NEW" if is_new else "EXISTING"
                         
                         logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Processing file {i+1} ({file_type}): {filename}")
+                        logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Original filename: {original_filename}")
                         logger.info(f"  - Local path: {local_path}")
                         
                         # Use binary content already extracted (same for new and GCS files)
                         file_content = file_info_item.get('content')
-                        if file_content is not None:
+                        if file_content is not None and len(file_content) > 0:
                             # Create agno File object using built-in File class
                             try:
                                 from agno.media import File
@@ -643,8 +651,12 @@ User message: {user_message}"""
                                 logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] File content type: {content_type}")
                                 logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] File size: {len(file_content)} bytes")
                                 
+                                # Use original filename from metadata for Agno File object
+                                agno_filename = original_filename if original_filename != filename else filename
+                                logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Using filename for Agno: {agno_filename}")
+                                
                                 file_obj = File(
-                                    name=filename,
+                                    name=agno_filename,
                                     content=file_content,
                                     mime_type=content_type
                                 )
@@ -652,7 +664,8 @@ User message: {user_message}"""
                                 logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Created File object with supported parameters")
                                 
                                 agent_files.append(file_obj)
-                                logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] ✅ Added agno File object to agent files: {filename} ({len(file_content)} bytes) [{file_type}]")
+                                logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] ✅ Added agno File object to agent files: {agno_filename} ({len(file_content)} bytes) [{file_type}]")
+                                logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] File object details: name='{agno_filename}', mime_type='{content_type}', content_length={len(file_content)}")
                                 
                             except Exception as e:
                                 logger.error(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Failed to create File object: {e}")
