@@ -251,15 +251,106 @@ User message: {user_message}"""
                 # Prepend notepad content to user message if available
                 enhanced_user_message = self._prepend_notepad_content(user_message_for_agent, notepad_context)
                 
+                # Process file attachments for first message (same as subsequent messages)
+                all_files = []
+                
+                # Step 1: Process new file attachments if provided
+                if file_attachments:
+                    logger.info(f"[ChatOrchestrator] Processing {len(file_attachments)} file attachments in first message")
+                    for attachment in file_attachments:
+                        try:
+                            # Add file to session using temporary session_id for first message
+                            temp_session_id = f"temp_{user_id}"
+                            local_path = SessionFileManager().add_file_to_session(temp_session_id, attachment)
+                            logger.info(f"[ChatOrchestrator] First message file downloaded to: {local_path}")
+                            
+                            # Read raw file bytes for Agno File objects
+                            content = b""
+                            content_length = 0
+                            try:
+                                with open(local_path, 'rb') as f:
+                                    raw_bytes = f.read()
+                                    content = raw_bytes
+                                    content_length = len(raw_bytes)
+                                logger.info(f"[ChatOrchestrator] Read raw file bytes: {content_length} bytes from {attachment.get('original_filename', 'Unknown')}")
+                            except Exception as e:
+                                logger.error(f"Error reading raw file bytes: {str(e)}")
+                                content = b""
+                                content_length = 0
+                            
+                            # Create file info for the combined array
+                            file_info = {
+                                'filename': attachment.get('original_filename', 'Unknown'),
+                                'original_filename': attachment.get('original_filename', 'Unknown'),
+                                'content_type': attachment.get('content_type', ''),
+                                'file_size': attachment.get('file_size', 0),
+                                'local_path': local_path,
+                                'file_id': attachment.get('file_id', ''),
+                                'gcs_url': attachment.get('gcs_url', ''),
+                                'content': content,
+                                'content_length': content_length,
+                                'is_new_file': True
+                            }
+                            all_files.append(file_info)
+                            
+                        except Exception as e:
+                            logger.error(f"Error processing file attachment in first message: {str(e)}")
+                
+                # Step 2: Check for existing files uploaded before conversation creation
+                # This handles cases where files were uploaded to temp folder before first message
+                temp_session_id = f"temp_{user_id}"
+                try:
+                    session_manager = SessionFileManager()
+                    existing_files = session_manager.get_files_for_agent(temp_session_id)
+                    if existing_files:
+                        logger.info(f"[ChatOrchestrator] Found {len(existing_files)} existing files in temp folder for first message")
+                        for file_info in existing_files:
+                            file_info['is_new_file'] = False  # These are existing files
+                            all_files.append(file_info)
+                except Exception as e:
+                    logger.error(f"[ChatOrchestrator] Error checking for existing files in first message: {str(e)}")
+                
                 # Get conversation context for agent
                 conversation_context = f"User: {enhanced_user_message}"
                 
-                # Generate AI response
-                final_output = agent.run(
-                    input=conversation_context,
-                    stream=False,
-                    add_to_memory=False
-                )
+                # Prepare files for agent (same as subsequent messages)
+                agent_files = []
+                if all_files:
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Preparing {len(all_files)} files for first message agent")
+                    for file_info_item in all_files:
+                        file_content = file_info_item.get('content')
+                        if file_content is not None:
+                            try:
+                                from agno.media import File
+                                content_type = file_info_item.get('content_type', 'application/octet-stream')
+                                filename = file_info_item.get('filename', 'Unknown')
+                                
+                                file_obj = File(
+                                    name=filename,
+                                    content=file_content,
+                                    mime_type=content_type
+                                )
+                                agent_files.append(file_obj)
+                                logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] ✅ Added agno File object for first message: {filename}")
+                            except Exception as e:
+                                logger.error(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Failed to create File object for first message: {e}")
+                
+                # Generate AI response with files
+                if agent_files:
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Calling first message agent with {len(agent_files)} files")
+                    final_output = agent.run(
+                        input=conversation_context,
+                        files=agent_files,
+                        stream=False,
+                        add_to_memory=False
+                    )
+                else:
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Calling first message agent without files")
+                    final_output = agent.run(
+                        input=conversation_context,
+                        stream=False,
+                        add_to_memory=False
+                    )
                 ai_response = final_output.get_content_as_string() if final_output else "I apologize, but I couldn't generate a response. Please try again."
                 
                 # Create conversation in Convex with BOTH user and AI messages
@@ -350,106 +441,112 @@ User message: {user_message}"""
                 # Add user message to existing conversation
                 current_timestamp = int(time.time() * 1000)
                 
-                # Get session files for the agent
-                session_files = self._get_session_files_for_agent(session_id)
-                logger.info(f"[ChatOrchestrator] 🔍 [FILE DEBUG] Session {session_id} has {len(session_files)} files")
-                logger.info(f"[ChatOrchestrator] 🔍 [FILE DEBUG] Session files details:")
-                for i, file_info in enumerate(session_files):
-                    logger.info(f"  {i+1}. Filename: {file_info.get('filename', 'Unknown')}")
-                    logger.info(f"     Original: {file_info.get('original_filename', 'Unknown')}")
-                    logger.info(f"     Content length: {file_info.get('content_length', 0)}")
-                    logger.info(f"     Content type: {file_info.get('content_type', 'Unknown')}")
-                    logger.info(f"     Local path: {file_info.get('local_path', 'Unknown')}")
-                    logger.info(f"     Content preview: {file_info.get('content', '')[:100]}...")
-                    logger.info(f"     ---")
+                # NEW LOGIC: Combine new file attachments and existing GCS files into a single array
+                all_files = []
                 
-                # Process file attachments if provided
-                file_context = ""
-                new_file_count = 0
-                existing_file_count = 0
-                
+                # Step 1: Process new file attachments if provided
                 if file_attachments:
-                    logger.info(f"[ChatOrchestrator] Processing {len(file_attachments)} file attachments")
+                    logger.info(f"[ChatOrchestrator] Processing {len(file_attachments)} new file attachments")
                     logger.info(f"[ChatOrchestrator] File attachments: {file_attachments}")
-                    file_context = await self._process_file_attachments(file_attachments, session_id)
-                    new_file_count = len(file_attachments)
-                    logger.info(f"[ChatOrchestrator] NEW FILES: {new_file_count} files processed")
-                    logger.info(f"[ChatOrchestrator] File context length: {len(file_context)}")
-                    logger.info(f"[ChatOrchestrator] File context content: {file_context}")
-                else:
-                    logger.info(f"[ChatOrchestrator] No new file attachments provided")
+                    
+                    # Process and add new files to the combined array
+                    for attachment in file_attachments:
+                        try:
+                            # Add file to session
+                            local_path = SessionFileManager().add_file_to_session(session_id, attachment)
+                            logger.info(f"[ChatOrchestrator] New file downloaded to: {local_path}")
+                            
+                            # Read raw file bytes for Agno File objects
+                            content = ""
+                            content_length = 0
+                            try:
+                                with open(local_path, 'rb') as f:
+                                    raw_bytes = f.read()
+                                    content = raw_bytes  # Keep as binary for Agno File objects
+                                    content_length = len(raw_bytes)
+                                logger.info(f"[ChatOrchestrator] Read raw file bytes: {content_length} bytes from {attachment.get('original_filename', 'Unknown')}")
+                            except Exception as e:
+                                logger.error(f"Error reading raw file bytes: {str(e)}")
+                                content = b""
+                                content_length = 0
+                            
+                            # Create file info for the combined array
+                            file_info = {
+                                'filename': attachment.get('original_filename', 'Unknown'),
+                                'original_filename': attachment.get('original_filename', 'Unknown'),
+                                'content_type': attachment.get('content_type', ''),
+                                'file_size': attachment.get('file_size', 0),
+                                'local_path': local_path,
+                                'file_id': attachment.get('file_id', ''),
+                                'gcs_url': attachment.get('gcs_url', ''),
+                                'content': content,
+                                'content_length': content_length,
+                                'is_new_file': True  # Flag to identify new files
+                            }
+                            all_files.append(file_info)
+                            
+                        except Exception as e:
+                            logger.error(f"Error processing new file attachment: {str(e)}")
                 
-                # Only load from GCS if no session files exist AND this is a new conversation
-                # (indicated by no existing conversation history in memory)
+                # Step 2: Get existing session files (from previous messages)
+                session_files = self._get_session_files_for_agent(session_id)
+                logger.info(f"[ChatOrchestrator] Found {len(session_files)} existing session files")
+                
+                # Step 3: Load from GCS if no session files exist (for new conversations)
                 if not session_files:
                     existing_transcript = self.memory.get_transcript(mem_key)
                     if not existing_transcript:
-                        # Only attempt GCS loading if we've already tried to load conversation history
-                        # This prevents loading files for non-existent conversations
-                        logger.info(f"[ChatOrchestrator] NEW CONVERSATION: No session files and no transcript - loading from GCS for conversation {session_id}...")
+                        logger.info(f"[ChatOrchestrator] Loading files from GCS for conversation {session_id}...")
                         loaded_files = await self._load_files_from_gcs_by_conversation(user_id, session_id)
                         if loaded_files:
-                            logger.info(f"[ChatOrchestrator] Loaded {len(loaded_files)} files from GCS for conversation {session_id}")
+                            logger.info(f"[ChatOrchestrator] Loaded {len(loaded_files)} files from GCS")
                             # Re-get session files after loading
                             session_files = self._get_session_files_for_agent(session_id)
-                            logger.info(f"[ChatOrchestrator] SESSION FILES AFTER LOADING: {len(session_files)} files found in session")
-                        else:
-                            logger.info(f"[ChatOrchestrator] No files found in GCS for conversation {session_id}")
-                    else:
-                        logger.info(f"[ChatOrchestrator] EXISTING CONVERSATION: No session files but transcript exists - not loading from GCS")
+                            logger.info(f"[ChatOrchestrator] Session files after GCS loading: {len(session_files)} files")
                 
-                # Always include existing session files in context
-                if session_files:
-                    existing_files_context = f"\n\n**UPLOADED FILES FOR ANALYSIS:**\n"
-                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Building context for {len(session_files)} existing files")
+                # Step 4: Append existing GCS files to the combined array
+                for file_info in session_files:
+                    file_info['is_new_file'] = False  # Flag to identify existing files
+                    all_files.append(file_info)
+                
+                # Step 5: Pass the combined array to the Agno agent
+                logger.info(f"[ChatOrchestrator] COMBINED FILE ARRAY: {len(all_files)} total files")
+                logger.info(f"[ChatOrchestrator] File breakdown:")
+                new_count = sum(1 for f in all_files if f.get('is_new_file', False))
+                existing_count = sum(1 for f in all_files if not f.get('is_new_file', False))
+                logger.info(f"  - New files: {new_count}")
+                logger.info(f"  - Existing files: {existing_count}")
+                
+                # Step 6: Create file context for the Agno agent using the combined array
+                file_context = ""
+                if all_files:
+                    file_context = f"\n\n**UPLOADED FILES FOR ANALYSIS:**\n"
+                    logger.info(f"[ChatOrchestrator] Building context for {len(all_files)} files (combined array)")
                     
-                    for i, file_info in enumerate(session_files):
+                    for i, file_info in enumerate(all_files):
                         filename = file_info.get('filename', 'Unknown')
                         content = file_info.get('content', '')
                         content_length = file_info.get('content_length', 0)
+                        is_new = file_info.get('is_new_file', False)
+                        file_type = "NEW" if is_new else "EXISTING"
                         
-                        logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Processing file {i+1}: {filename}")
+                        logger.info(f"[ChatOrchestrator] Processing file {i+1} ({file_type}): {filename}")
                         logger.info(f"  - Content length: {content_length}")
                         logger.info(f"  - Has content: {bool(content)}")
-                        logger.info(f"  - Content preview: {content[:100] if content else 'No content'}...")
                         
-                        if content and content_length > 0:
-                            file_context_entry = f"📎 **UPLOADED FILE: {filename}** (Original filename: {file_info.get('original_filename', filename)})\n"
-                            file_context_entry += f"**FILE CONTENT:**\n{content}\n\n"
-                            file_context_entry += f"**IMPORTANT: The user has uploaded this file and is asking questions about it. Analyze the content above and provide specific answers based on what you can see in the file.**\n\n"
-                            existing_files_context += file_context_entry
-                            logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Added file with content: {len(file_context_entry)} chars")
-                        else:
-                            file_context_entry = f"📎 **UPLOADED FILE: {filename}** (Original filename: {file_info.get('original_filename', filename)}) (Content extraction failed - but the user has uploaded this file)\n"
-                            file_context_entry += f"**IMPORTANT: The user has uploaded this file. Acknowledge that you can see they uploaded it and ask them to describe its contents.**\n\n"
-                            existing_files_context += file_context_entry
-                            logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Added file without content: {len(file_context_entry)} chars")
+                        # Include file metadata (binary data is passed via Agno File objects)
+                        file_context_entry = f"📎 **UPLOADED FILE: {filename}** (Original: {file_info.get('original_filename', filename)}) [{file_type}]\n"
+                        file_context_entry += f"**FILE TYPE:** {file_info.get('content_type', 'Unknown')}\n"
+                        file_context_entry += f"**FILE SIZE:** {file_info.get('file_size', 0)} bytes\n"
+                        file_context_entry += f"**LOCAL PATH:** {file_info.get('local_path', 'Unknown')}\n"
+                        file_context_entry += f"**IMPORTANT: The user has uploaded this file. You have access to the file data via the files parameter. Analyze the file content and provide specific answers based on what you can see in the file.**\n\n"
+                        
+                        file_context += file_context_entry
                     
-                    existing_file_count = len(session_files)
-                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] EXISTING FILES: {existing_file_count} files found in session")
-                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Total existing files context length: {len(existing_files_context)}")
-                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Existing files context preview: {existing_files_context[:500]}...")
-                    
-                    if file_context:
-                        file_context += existing_files_context
-                        logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] COMBINED: {new_file_count} new + {existing_file_count} existing files")
-                        logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Combined file context length: {len(file_context)}")
-                    else:
-                        file_context = existing_files_context
-                        logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] EXISTING ONLY: {existing_file_count} existing files (no new files)")
-                        logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Existing-only file context length: {len(file_context)}")
-                    
-                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] Added existing session files to context: {len(session_files)} files")
+                    logger.info(f"[ChatOrchestrator] Final file context length: {len(file_context)}")
+                    logger.info(f"[ChatOrchestrator] File context preview: {file_context[:500]}...")
                 else:
-                    logger.info(f"[ChatOrchestrator] 🔍 [FILE CONTEXT DEBUG] NO EXISTING FILES: No files found in session after GCS loading attempt")
-                
-                # Final file context summary
-                total_file_elements = new_file_count + existing_file_count
-                logger.info(f"[ChatOrchestrator] FILE CONTEXT SUMMARY:")
-                logger.info(f"  - New files processed: {new_file_count}")
-                logger.info(f"  - Existing files found: {existing_file_count}")
-                logger.info(f"  - Total file elements: {total_file_elements}")
-                logger.info(f"  - Final file context length: {len(file_context)} characters")
+                    logger.info(f"[ChatOrchestrator] No files found for this conversation")
                 
                 # Combine user message with file attachments
                 enhanced_user_message = input_text
@@ -464,15 +561,15 @@ User message: {user_message}"""
                 else:
                     logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] No file context to add")
                 
-                # Add explicit file information to the message
-                if session_files:
-                    file_list = "\n".join([f"- {f.get('filename', 'Unknown')} (Original: {f.get('original_filename', f.get('filename', 'Unknown'))})" for f in session_files])
+                # Add explicit file information to the message using combined array
+                if all_files:
+                    file_list = "\n".join([f"- {f.get('filename', 'Unknown')} (Original: {f.get('original_filename', f.get('filename', 'Unknown'))}) [{'NEW' if f.get('is_new_file', False) else 'EXISTING'}]" for f in all_files])
                     file_list_section = f"\n\n**UPLOADED FILES:**\n{file_list}\n\n**CRITICAL INSTRUCTION:** The user has uploaded files and is asking questions about them. You MUST analyze the file content that has been provided in the context above. Do not say you cannot see the files - the content is available for analysis."
                     enhanced_user_message += file_list_section
                     logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] Added file list section, length: {len(file_list_section)}")
                     logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] File list: {file_list}")
                 else:
-                    logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] No session files to add to message")
+                    logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] No files to add to message")
                 
                 logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] Final enhanced message length: {len(enhanced_user_message)}")
                 logger.info(f"[ChatOrchestrator] 🔍 [MESSAGE DEBUG] Final enhanced message preview: {enhanced_user_message[:500]}...")
@@ -520,29 +617,28 @@ User message: {user_message}"""
                 # Generate AI response using full conversation context
                 agent = create_agent(user_id, session_id, user_info, "chat", notepad_context)
                 
-                # Prepare files for agent (no text embedding)
+                # Prepare files for agent using combined array (new + existing files)
                 agent_files = []
-                if session_files:
-                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Preparing {len(session_files)} files for agent files parameter")
+                if all_files:
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Preparing {len(all_files)} files for agent files parameter")
                     
-                    for i, file_info_item in enumerate(session_files):
+                    for i, file_info_item in enumerate(all_files):
                         local_path = file_info_item.get('local_path')
                         filename = file_info_item.get('filename', 'Unknown')
+                        is_new = file_info_item.get('is_new_file', False)
+                        file_type = "NEW" if is_new else "EXISTING"
                         
-                        logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Processing file {i+1}: {filename}")
+                        logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Processing file {i+1} ({file_type}): {filename}")
                         logger.info(f"  - Local path: {local_path}")
                         
-                        if local_path and os.path.exists(local_path):
+                        # Use binary content already extracted (same for new and GCS files)
+                        file_content = file_info_item.get('content')
+                        if file_content is not None:
                             # Create agno File object using built-in File class
                             try:
                                 from agno.media import File
                                 
-                                # Read file content as bytes
-                                with open(local_path, 'rb') as f:
-                                    file_content = f.read()
-                                
-                                # Create File object using agno's built-in class
-                                # Use only supported constructor parameters
+                                # Use binary content already extracted (same process for all files)
                                 content_type = file_info_item.get('content_type', 'application/octet-stream')
                                 logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] File content type: {content_type}")
                                 logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] File size: {len(file_content)} bytes")
@@ -556,7 +652,7 @@ User message: {user_message}"""
                                 logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Created File object with supported parameters")
                                 
                                 agent_files.append(file_obj)
-                                logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] ✅ Added agno File object to agent files: {filename} ({len(file_content)} bytes)")
+                                logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] ✅ Added agno File object to agent files: {filename} ({len(file_content)} bytes) [{file_type}]")
                                 
                             except Exception as e:
                                 logger.error(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Failed to create File object: {e}")
@@ -566,7 +662,7 @@ User message: {user_message}"""
                     
                     logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] Total files for agent: {len(agent_files)}")
                 else:
-                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] No session files available for session {session_id}")
+                    logger.info(f"[ChatOrchestrator] 🔍 [FILES DEBUG] No files available for session {session_id}")
                 
                 # Log the full context being sent to the AI
                 logger.info(f"[ChatOrchestrator] Full transcript length: {len(enhanced_transcript)}")

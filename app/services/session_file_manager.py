@@ -183,28 +183,20 @@ class SessionFileManager:
                     # Pass raw file content directly to AI (no parsing/extraction)
                     logger.info(f"[SessionFileManager] 🔍 [CONTENT DEBUG] Passing raw file content to AI for {file_metadata.get('original_filename', 'Unknown')}")
                     
-                    # Read the raw file content
+                    # Read the raw file content as binary (same as new files)
                     try:
                         with open(local_path, 'rb') as f:
                             raw_content = f.read()
                         
-                        # For PDFs, pass as binary data reference
-                        if file_metadata.get('content_type') == 'application/pdf':
-                            file_content = f"[PDF FILE: {file_metadata.get('original_filename', 'Unknown')}] - Raw PDF content available for AI processing"
-                        else:
-                            # For text files, read as text
-                            try:
-                                with open(local_path, 'r', encoding='utf-8') as f:
-                                    file_content = f.read()
-                            except:
-                                file_content = f"[FILE: {file_metadata.get('original_filename', 'Unknown')}] - Binary file content available"
+                        # Store raw binary content for Agno File objects (same as new files)
+                        file_content = raw_content  # Keep as binary for Agno File objects
                         
                         file_info = {
                             'filename': file_metadata.get('original_filename', 'Unknown'),
                             'original_filename': file_metadata.get('original_filename', 'Unknown'),
                             'content_type': file_metadata.get('content_type', 'application/octet-stream'),
                             'file_size': file_metadata.get('file_size', 0),
-                            'content': file_content,
+                            'content': file_content,  # Raw binary content
                             'content_length': len(raw_content),
                             'local_path': local_path
                         }
