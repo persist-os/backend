@@ -227,12 +227,6 @@ class SessionFileManager:
                     session_files.append(blob)
             
             if not session_files:
-                # Check general folder (legacy)
-                general_blobs = bucket.list_blobs(prefix="sessions/general/")
-                for blob in general_blobs:
-                    if not blob.name.endswith('/'):  # Skip directories
-                        session_files.append(blob)
-                
                 # Check user-specific temp folder (new approach)
                 # We need to get the user_id to search the correct temp folder
                 # For now, we'll check all temp_* folders and match by user
@@ -255,8 +249,8 @@ class SessionFileManager:
                 if len(path_parts) < 3 or path_parts[0] != 'sessions':
                     continue
                 
-                # Accept files from session folder, general folder, or temp folders
-                if path_parts[1] not in [session_id, 'general'] and not path_parts[1].startswith('temp_'):
+                # Accept files from session folder or temp folders
+                if path_parts[1] not in [session_id] and not path_parts[1].startswith('temp_'):
                     continue
                     
                 # Extract file metadata from blob
@@ -278,12 +272,12 @@ class SessionFileManager:
                     'gcs_url': f"gs://{bucket_name}/{blob.name}",
                     'uploaded_at': blob.time_created.isoformat() if blob.time_created else None,
                     'session_id': session_id,
-                    'source_folder': path_parts[1]  # Track whether file came from session or general folder
+                    'source_folder': path_parts[1]  # Track whether file came from session or temp folder
                 }
                 files.append(file_metadata)
                 
-                # If file is from general or temp folder, move it to the session folder
-                if path_parts[1] in ['general'] or path_parts[1].startswith('temp_'):
+                # If file is from temp folder, move it to the session folder
+                if path_parts[1].startswith('temp_'):
                     try:
                         new_blob_name = f"sessions/{session_id}/{gcs_filename}"
                         new_blob = bucket.blob(new_blob_name)
@@ -295,7 +289,7 @@ class SessionFileManager:
                         # Update the metadata with the new URL
                         file_metadata['gcs_url'] = f"gs://{bucket_name}/{new_blob_name}"
                     except Exception as e:
-                        logger.error(f"Failed to move file from {path_parts[1]} folder: {str(e)}")
+                        logger.error(f"Failed to move file from temp folder: {str(e)}")
             
             return files
             

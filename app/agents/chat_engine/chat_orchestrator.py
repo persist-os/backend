@@ -252,7 +252,8 @@ User message: {user_message}"""
                 # Process file attachments for first message (same as subsequent messages)
                 all_files = []
                 
-                # Step 1: Process new file attachments if provided
+                # Process file attachments for first message
+                all_files = []
                 if file_attachments:
                     for attachment in file_attachments:
                         try:
@@ -261,19 +262,9 @@ User message: {user_message}"""
                             local_path = SessionFileManager().add_file_to_session(temp_session_id, attachment)
                             
                             # Read raw file bytes for Agno File objects
-                            content = b""
-                            content_length = 0
-                            try:
-                                with open(local_path, 'rb') as f:
-                                    raw_bytes = f.read()
-                                    content = raw_bytes
-                                    content_length = len(raw_bytes)
-                            except Exception as e:
-                                logger.error(f"Error reading raw file bytes: {str(e)}")
-                                content = b""
-                                content_length = 0
+                            with open(local_path, 'rb') as f:
+                                content = f.read()
                             
-                            # Create file info for the combined array
                             file_info = {
                                 'filename': attachment.get('original_filename', 'Unknown'),
                                 'original_filename': attachment.get('original_filename', 'Unknown'),
@@ -283,7 +274,7 @@ User message: {user_message}"""
                                 'file_id': attachment.get('file_id', ''),
                                 'gcs_url': attachment.get('gcs_url', ''),
                                 'content': content,
-                                'content_length': content_length,
+                                'content_length': len(content),
                                 'is_new_file': True
                             }
                             all_files.append(file_info)
@@ -291,8 +282,7 @@ User message: {user_message}"""
                         except Exception as e:
                             logger.error(f"Error processing file attachment in first message: {str(e)}")
                 
-                # Step 2: Check for existing files uploaded before conversation creation
-                # This handles cases where files were uploaded to temp folder before first message
+                # Check for existing files uploaded before conversation creation
                 temp_session_id = f"temp_{user_id}"
                 try:
                     session_manager = SessionFileManager()
@@ -307,19 +297,19 @@ User message: {user_message}"""
                 # Get conversation context for agent
                 conversation_context = f"User: {enhanced_user_message}"
                 
-                # Prepare files for agent (same as subsequent messages)
+                # Prepare files for agent
                 agent_files = []
                 if all_files:
                     for file_info_item in all_files:
                         file_content = file_info_item.get('content')
-                        if file_content is not None:
+                        if file_content and len(file_content) > 0:
                             try:
                                 from agno.media import File
                                 content_type = file_info_item.get('content_type', 'application/octet-stream')
-                                filename = file_info_item.get('filename', 'Unknown')
+                                original_filename = file_info_item.get('original_filename', 'Unknown')
                                 
                                 file_obj = File(
-                                    name=filename,
+                                    name=original_filename,
                                     content=file_content,
                                     mime_type=content_type
                                 )
@@ -431,31 +421,20 @@ User message: {user_message}"""
                 # Add user message to existing conversation
                 current_timestamp = int(time.time() * 1000)
                 
-                # NEW LOGIC: Combine new file attachments and existing GCS files into a single array
+                # Process file attachments and existing files
                 all_files = []
                 
-                # Step 1: Process new file attachments if provided
+                # Process new file attachments if provided
                 if file_attachments:
-                    # Process and add new files to the combined array
                     for attachment in file_attachments:
                         try:
                             # Add file to session
                             local_path = SessionFileManager().add_file_to_session(session_id, attachment)
                             
                             # Read raw file bytes for Agno File objects
-                            content = ""
-                            content_length = 0
-                            try:
-                                with open(local_path, 'rb') as f:
-                                    raw_bytes = f.read()
-                                    content = raw_bytes  # Keep as binary for Agno File objects
-                                    content_length = len(raw_bytes)
-                            except Exception as e:
-                                logger.error(f"Error reading raw file bytes: {str(e)}")
-                                content = b""
-                                content_length = 0
+                            with open(local_path, 'rb') as f:
+                                content = f.read()
                             
-                            # Create file info for the combined array
                             file_info = {
                                 'filename': attachment.get('original_filename', 'Unknown'),
                                 'original_filename': attachment.get('original_filename', 'Unknown'),
@@ -465,18 +444,18 @@ User message: {user_message}"""
                                 'file_id': attachment.get('file_id', ''),
                                 'gcs_url': attachment.get('gcs_url', ''),
                                 'content': content,
-                                'content_length': content_length,
-                                'is_new_file': True  # Flag to identify new files
+                                'content_length': len(content),
+                                'is_new_file': True
                             }
                             all_files.append(file_info)
                             
                         except Exception as e:
                             logger.error(f"Error processing new file attachment: {str(e)}")
                 
-                # Step 2: Get existing session files (from previous messages)
+                # Get existing session files (from previous messages)
                 session_files = self._get_session_files_for_agent(session_id)
                 
-                # Step 3: Load from GCS if no session files exist (for new conversations)
+                # Load from GCS if no session files exist (for new conversations)
                 if not session_files:
                     existing_transcript = self.memory.get_transcript(mem_key)
                     if not existing_transcript:
@@ -485,36 +464,25 @@ User message: {user_message}"""
                             # Re-get session files after loading
                             session_files = self._get_session_files_for_agent(session_id)
                 
-                # Step 4: Append existing GCS files to the combined array
+                # Append existing GCS files to the combined array
                 for file_info in session_files:
                     file_info['is_new_file'] = False  # Flag to identify existing files
                     all_files.append(file_info)
                 
-                # Step 5: Pass the combined array to the Agno agent
-                # Step 6: Create file context for the Agno agent using the combined array
+                # Create file context for the Agno agent
                 file_context = ""
                 if all_files:
                     file_context = f"\n\n**UPLOADED FILES FOR ANALYSIS:**\n"
                     
                     for i, file_info in enumerate(all_files):
-                        filename = file_info.get('filename', 'Unknown')
-                        original_filename = file_info.get('original_filename', filename)
-                        content = file_info.get('content', '')
-                        content_length = file_info.get('content_length', 0)
+                        original_filename = file_info.get('original_filename', 'Unknown')
                         is_new = file_info.get('is_new_file', False)
                         file_type = "NEW" if is_new else "EXISTING"
                         
-                        # Include file metadata (binary data is passed via Agno File objects)
-                        # Use original filename for context so AI sees the actual uploaded name
-                        # If original filename is the same as filename (UUID), try to indicate this is a file ID
-                        display_name = original_filename if original_filename != filename else f"{filename} (file ID)"
-                        file_context_entry = f"📎 **FILE {i+1}: {display_name}** [{file_type}]\n"
-                        file_context_entry += f"**FILE TYPE:** {file_info.get('content_type', 'Unknown')}\n"
-                        file_context_entry += f"**FILE SIZE:** {file_info.get('file_size', 0)} bytes\n"
-                        file_context_entry += f"**CONTENT LENGTH:** {content_length} bytes\n"
-                        file_context_entry += f"**IMPORTANT: This file is available for analysis. You can reference it by name '{original_filename}' and analyze its content to answer user questions.**\n\n"
-                        
-                        file_context += file_context_entry
+                        file_context += f"📎 **FILE {i+1}: {original_filename}** [{file_type}]\n"
+                        file_context += f"**FILE TYPE:** {file_info.get('content_type', 'Unknown')}\n"
+                        file_context += f"**FILE SIZE:** {file_info.get('file_size', 0)} bytes\n"
+                        file_context += f"**IMPORTANT: This file is available for analysis. You can reference it by name '{original_filename}' and analyze its content to answer user questions.**\n\n"
                 
                 # Combine user message with file attachments
                 enhanced_user_message = input_text
@@ -522,11 +490,10 @@ User message: {user_message}"""
                 if file_context:
                     enhanced_user_message = f"{input_text}\n\n{file_context}"
                 
-                # Add explicit file information to the message using combined array
+                # Add file list to the message
                 if all_files:
-                    file_list = "\n".join([f"{i+1}. {f.get('original_filename', f.get('filename', 'Unknown'))} ({f.get('content_type', 'Unknown')}) [{'NEW' if f.get('is_new_file', False) else 'EXISTING'}]" for i, f in enumerate(all_files)])
-                    file_list_section = f"\n\n**AVAILABLE FILES FOR ANALYSIS:**\n{file_list}\n\n**CRITICAL INSTRUCTION:** You have access to {len(all_files)} file(s) with their complete content. When the user asks about files, analyze the actual file content and provide specific answers. Reference files by their names when discussing them."
-                    enhanced_user_message += file_list_section
+                    file_list = "\n".join([f"{i+1}. {f.get('original_filename', 'Unknown')} ({f.get('content_type', 'Unknown')}) [{'NEW' if f.get('is_new_file', False) else 'EXISTING'}]" for i, f in enumerate(all_files)])
+                    enhanced_user_message += f"\n\n**AVAILABLE FILES FOR ANALYSIS:**\n{file_list}\n\n**CRITICAL INSTRUCTION:** You have access to {len(all_files)} file(s) with their complete content. When the user asks about files, analyze the actual file content and provide specific answers. Reference files by their names when discussing them."
                 
                 # Store raw user message in content, assembled context separately
                 # Format user info first, then append file context
@@ -568,31 +535,20 @@ User message: {user_message}"""
                 # Generate AI response using full conversation context
                 agent = create_agent(user_id, session_id, user_info, "chat", notepad_context)
                 
-                # Prepare files for agent using combined array (new + existing files)
+                # Prepare files for agent
                 agent_files = []
                 if all_files:
-                    for i, file_info_item in enumerate(all_files):
-                        local_path = file_info_item.get('local_path')
-                        filename = file_info_item.get('filename', 'Unknown')
-                        original_filename = file_info_item.get('original_filename', filename)
-                        is_new = file_info_item.get('is_new_file', False)
-                        file_type = "NEW" if is_new else "EXISTING"
-                        
-                        # Use binary content already extracted (same for new and GCS files)
+                    for file_info_item in all_files:
                         file_content = file_info_item.get('content')
-                        if file_content is not None and len(file_content) > 0:
-                            # Create agno File object using built-in File class
+                        if file_content and len(file_content) > 0:
                             try:
                                 from agno.media import File
                                 
-                                # Use binary content already extracted (same process for all files)
                                 content_type = file_info_item.get('content_type', 'application/octet-stream')
-                                
-                                # Use original filename from metadata for Agno File object
-                                agno_filename = original_filename if original_filename != filename else filename
+                                original_filename = file_info_item.get('original_filename', 'Unknown')
                                 
                                 file_obj = File(
-                                    name=agno_filename,
+                                    name=original_filename,
                                     content=file_content,
                                     mime_type=content_type
                                 )
@@ -602,8 +558,6 @@ User message: {user_message}"""
                             except Exception as e:
                                 logger.error(f"Failed to create File object: {e}")
                                 continue
-                        else:
-                            logger.warning(f"File not found: {local_path}")
                 
                 # Call agent with files parameter
                 if agent_files:
