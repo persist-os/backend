@@ -526,9 +526,6 @@ Please help them understand and work with this content, considering the relation
                         file_attachments=request.file_attachments
                     )
                     
-                    # Debug logging for file attachments
-                    logger.info(f"[CHAT ROUTE] File attachments received: {request.file_attachments}")
-                    logger.info(f"[CHAT ROUTE] File attachments count: {len(request.file_attachments) if request.file_attachments else 0}")
                     
                     # Add mentions-specific metadata
                     if 'metadata' not in result:
@@ -605,9 +602,6 @@ Source Details: {', '.join(full_insight.get('sourceDetails', []))}
                     file_attachments=request.file_attachments
                 )
                 
-                # Debug logging for file attachments
-                logger.info(f"[CHAT ROUTE] File attachments received: {request.file_attachments}")
-                logger.info(f"[CHAT ROUTE] File attachments count: {len(request.file_attachments) if request.file_attachments else 0}")
                 
                 print(f"[chat_with_agent] 🔍 [AI INSIGHTS DEBUG] Agent response:")
                 print(f"  - Response length: {len(result.get('response', ''))}")

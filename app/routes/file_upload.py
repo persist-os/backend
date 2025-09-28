@@ -69,11 +69,6 @@ async def upload_file(
         JSON response with file URL and metadata
     """
     try:
-        # Debug logging for CORS and authentication
-        logger.info(f"File upload request received")
-        logger.info(f"Request headers: {dict(request.headers)}")
-        logger.info(f"Request method: {request.method}")
-        logger.info(f"Request URL: {request.url}")
         
         # Get authenticated user ID from request state
         authenticated_user_id = get_user_id(request)
@@ -172,7 +167,6 @@ async def upload_file(
             "session_id": session_id
         }
         
-        logger.info(f"File uploaded successfully: {gcs_url}")
         
         return JSONResponse(
             status_code=200,
@@ -308,7 +302,6 @@ async def delete_file(
                 detail="File not found"
             )
         
-        logger.info(f"File deleted successfully: {file_id}")
         
         return JSONResponse(
             status_code=200,

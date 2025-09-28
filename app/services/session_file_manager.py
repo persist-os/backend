@@ -125,8 +125,6 @@ class SessionFileManager:
             # Save metadata to disk
             self._save_metadata()
             
-            logger.info(f"[SessionFileManager] Added file to session {session_id}: {filename} -> {local_path}")
-            logger.info(f"[SessionFileManager] Session {session_id} now has {len(self.session_files[session_id])} files")
             return local_path
             
         except Exception as e:
@@ -155,34 +153,21 @@ class SessionFileManager:
         Returns:
             List of dictionaries containing file content and metadata
         """
-        logger.info(f"[SessionFileManager] Downloading and extracting content from GCS for session {session_id}")
-        
         try:
             # Get all files from GCS for this session
             files = self._get_files_from_gcs_by_session(session_id)
             
             if not files:
-                logger.info(f"[SessionFileManager] No files found in GCS for session {session_id}")
                 return []
             
             # Download and extract content from each file
             file_contents = []
-            logger.info(f"[SessionFileManager] 🔍 [CONTENT DEBUG] Processing {len(files)} files for content extraction")
             
             for i, file_metadata in enumerate(files):
                 try:
-                    logger.info(f"[SessionFileManager] 🔍 [CONTENT DEBUG] Processing file {i+1}/{len(files)}: {file_metadata.get('original_filename', 'Unknown')}")
-                    logger.info(f"  - File ID: {file_metadata.get('file_id')}")
-                    logger.info(f"  - Content type: {file_metadata.get('content_type')}")
-                    logger.info(f"  - File size: {file_metadata.get('file_size')}")
-                    logger.info(f"  - GCS URL: {file_metadata.get('gcs_url')}")
-                    
                     local_path = self._download_file_to_session(session_id, file_metadata)
-                    logger.info(f"[SessionFileManager] 🔍 [CONTENT DEBUG] Downloaded to: {local_path}")
                     
                     # Pass raw file content directly to AI (no parsing/extraction)
-                    logger.info(f"[SessionFileManager] 🔍 [CONTENT DEBUG] Passing raw file content to AI for {file_metadata.get('original_filename', 'Unknown')}")
-                    
                     # Read the raw file content as binary (same as new files)
                     try:
                         with open(local_path, 'rb') as f:
@@ -201,16 +186,14 @@ class SessionFileManager:
                             'local_path': local_path
                         }
                         file_contents.append(file_info)
-                        logger.info(f"[SessionFileManager] 🔍 [CONTENT DEBUG] ✅ Successfully prepared file for AI: {len(raw_content)} bytes")
                     except Exception as e:
-                        logger.error(f"[SessionFileManager] 🔍 [CONTENT DEBUG] ❌ Failed to read file {file_metadata.get('original_filename', 'Unknown')}: {str(e)}")
+                        logger.error(f"Failed to read file {file_metadata.get('original_filename', 'Unknown')}: {str(e)}")
                         
                 except Exception as e:
-                    logger.error(f"[SessionFileManager] 🔍 [CONTENT DEBUG] Failed to process {file_metadata.get('original_filename', 'Unknown')}: {str(e)}")
+                    logger.error(f"Failed to process {file_metadata.get('original_filename', 'Unknown')}: {str(e)}")
                     import traceback
                     traceback.print_exc()
             
-            logger.info(f"[SessionFileManager] Processed {len(file_contents)} files for session {session_id}")
             return file_contents
             
         except Exception as e:
@@ -232,9 +215,6 @@ class SessionFileManager:
             bucket_name = os.getenv('GCS_BUCKET_NAME', 'content-image-storage')
             bucket = self.gcs_client.bucket(bucket_name)
             
-            logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Searching for files in GCS bucket: {bucket_name}")
-            logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Looking for files with prefix: sessions/{session_id}/")
-            
             # Look for files with session_id in the path (files are stored as sessions/{session_id}/...)
             # Also check for files in the user's general folder that might have been uploaded before conversation creation
             blobs = bucket.list_blobs(prefix=f"sessions/{session_id}/")
@@ -247,14 +227,11 @@ class SessionFileManager:
                     session_files.append(blob)
             
             if not session_files:
-                logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] No files found in session folder, checking other locations...")
-                
                 # Check general folder (legacy)
                 general_blobs = bucket.list_blobs(prefix="sessions/general/")
                 for blob in general_blobs:
                     if not blob.name.endswith('/'):  # Skip directories
                         session_files.append(blob)
-                        logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Found file in general folder: {blob.name}")
                 
                 # Check user-specific temp folder (new approach)
                 # We need to get the user_id to search the correct temp folder
@@ -263,50 +240,34 @@ class SessionFileManager:
                 for blob in temp_blobs:
                     if not blob.name.endswith('/'):  # Skip directories
                         session_files.append(blob)
-                        logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Found file in temp folder: {blob.name}")
             
             blobs = session_files
             
             files = []
-            blob_count = 0
             for blob in blobs:
-                blob_count += 1
-                logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Found blob {blob_count}: {blob.name}")
-                logger.info(f"  - Size: {blob.size}")
-                logger.info(f"  - Content type: {blob.content_type}")
-                logger.info(f"  - Created: {blob.time_created}")
-                
                 if blob.name.endswith('/'):  # Skip directories
-                    logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Skipping directory: {blob.name}")
                     continue
                 
                 # Parse the path: sessions/{session_id}/{file_id}_{original_filename} or sessions/general/{file_id}_{original_filename}
                 path_parts = blob.name.split('/')
-                logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Path parts: {path_parts}")
                 
                 # Check if this is a valid sessions path
                 if len(path_parts) < 3 or path_parts[0] != 'sessions':
-                    logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Skipping blob (not in sessions): {blob.name}")
                     continue
                 
                 # Accept files from session folder, general folder, or temp folders
                 if path_parts[1] not in [session_id, 'general'] and not path_parts[1].startswith('temp_'):
-                    logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Skipping blob (wrong session): {blob.name}")
                     continue
                     
                 # Extract file metadata from blob
                 gcs_filename = path_parts[2]  # Full filename from GCS
-                logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Processing filename: {gcs_filename}")
                 
                 # Use the filename directly as both file_id and original_filename
                 file_id = gcs_filename
                 original_filename = gcs_filename
-                logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Using filename as both ID and original: {gcs_filename}")
                 
                 # Debug content type detection
                 detected_content_type = blob.content_type or 'application/octet-stream'
-                logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Blob content type: {blob.content_type}")
-                logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Using content type: {detected_content_type}")
                 
                 file_metadata = {
                     'file_id': file_id,
@@ -320,7 +281,6 @@ class SessionFileManager:
                     'source_folder': path_parts[1]  # Track whether file came from session or general folder
                 }
                 files.append(file_metadata)
-                logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Added file metadata: {file_metadata}")
                 
                 # If file is from general or temp folder, move it to the session folder
                 if path_parts[1] in ['general'] or path_parts[1].startswith('temp_'):
@@ -332,13 +292,11 @@ class SessionFileManager:
                             content_type=blob.content_type
                         )
                         blob.delete()
-                        logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Moved file from {path_parts[1]} to session folder: {blob.name} -> {new_blob_name}")
                         # Update the metadata with the new URL
                         file_metadata['gcs_url'] = f"gs://{bucket_name}/{new_blob_name}"
                     except Exception as e:
-                        logger.error(f"[SessionFileManager] 🔍 [GCS DEBUG] Failed to move file from {path_parts[1]} folder: {str(e)}")
+                        logger.error(f"Failed to move file from {path_parts[1]} folder: {str(e)}")
             
-            logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Found {len(files)} files in GCS for session {session_id} (checked {blob_count} blobs)")
             return files
             
         except Exception as e:
@@ -383,10 +341,7 @@ class SessionFileManager:
         local_path = os.path.join(session_dir, local_filename)
         
         # Download file
-        logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Downloading file from GCS: {gcs_url}")
-        logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] Local path: {local_path}")
         blob.download_to_filename(local_path)
-        logger.info(f"[SessionFileManager] 🔍 [GCS DEBUG] ✅ Successfully downloaded file to: {local_path}")
         
         return local_path
     
