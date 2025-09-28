@@ -6,16 +6,15 @@ to secure session-specific directories and providing them to the AI agent.
 """
 
 import os
-import io
 import shutil
 import logging
 import json
 from typing import Dict, List, Optional, Any
 from datetime import datetime, timedelta
-from google.cloud import storage
 import tempfile
 import uuid
-# Removed file_content_extractor import - now passing raw file content directly
+
+from app.services.file_service import file_service
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +23,6 @@ class SessionFileManager:
     
     def __init__(self, base_dir: str = None):
         self.base_dir = base_dir or os.path.join(tempfile.gettempdir(), "chat_sessions")
-        self.gcs_client = storage.Client()
         self.session_files: Dict[str, List[Dict[str, Any]]] = {}
         self.session_dirs: Dict[str, str] = {}
         self.metadata_file = os.path.join(self.base_dir, "session_metadata.json")
@@ -79,22 +77,10 @@ class SessionFileManager:
             # Create session directory if it doesn't exist
             session_dir = self._get_session_dir(session_id)
             
-            # Download file from GCS
+            # Download file from GCS using unified service
             gcs_url = file_metadata.get('gcs_url', '')
             if not gcs_url.startswith('gs://'):
                 raise ValueError(f"Invalid GCS URL: {gcs_url}")
-            
-            # Parse GCS URL
-            path_parts = gcs_url[5:].split('/', 1)
-            if len(path_parts) != 2:
-                raise ValueError(f"Invalid GCS URL format: {gcs_url}")
-            
-            bucket_name, blob_path = path_parts
-            bucket = self.gcs_client.bucket(bucket_name)
-            blob = bucket.blob(blob_path)
-            
-            if not blob.exists():
-                raise FileNotFoundError(f"File not found in GCS: {gcs_url}")
             
             # Generate local filename preserving original name
             filename = file_metadata.get('original_filename', 'unknown_file')
@@ -103,8 +89,8 @@ class SessionFileManager:
             local_filename = file_metadata.get('file_id', str(uuid.uuid4()))
             local_path = os.path.join(session_dir, local_filename)
             
-            # Download file
-            blob.download_to_filename(local_path)
+            # Download file using file service
+            file_service.download_file_to_local(gcs_url, local_path)
             
             # Track file in session
             file_info = {
@@ -211,39 +197,20 @@ class SessionFileManager:
             List of file metadata dictionaries
         """
         try:
-            # List all blobs in the bucket with session_id prefix
-            bucket_name = os.getenv('GCS_BUCKET_NAME', 'content-image-storage')
-            bucket = self.gcs_client.bucket(bucket_name)
+            # List all files in the bucket with session_id prefix using file service
+            files = file_service.list_files(f"sessions/{session_id}/")
             
-            # Look for files with session_id in the path (files are stored as sessions/{session_id}/...)
-            # Also check for files in the user's general folder that might have been uploaded before conversation creation
-            blobs = bucket.list_blobs(prefix=f"sessions/{session_id}/")
-            
-            # If no files found in session folder, also check the general folder for this user
-            # This handles cases where files were uploaded before the conversation was created
-            session_files = []
-            for blob in blobs:
-                if not blob.name.endswith('/'):  # Skip directories
-                    session_files.append(blob)
-            
-            if not session_files:
+            # If no files found in session folder, check temp folders
+            if not files:
                 # Check user-specific temp folder (new approach)
                 # We need to get the user_id to search the correct temp folder
                 # For now, we'll check all temp_* folders and match by user
-                temp_blobs = bucket.list_blobs(prefix="sessions/temp_")
-                for blob in temp_blobs:
-                    if not blob.name.endswith('/'):  # Skip directories
-                        session_files.append(blob)
+                files = file_service.list_files("sessions/temp_")
             
-            blobs = session_files
-            
-            files = []
-            for blob in blobs:
-                if blob.name.endswith('/'):  # Skip directories
-                    continue
-                
+            file_metadata_list = []
+            for file_info in files:
                 # Parse the path: sessions/{session_id}/{file_id}_{original_filename} or sessions/general/{file_id}_{original_filename}
-                path_parts = blob.name.split('/')
+                path_parts = file_info['name'].split('/')
                 
                 # Check if this is a valid sessions path
                 if len(path_parts) < 3 or path_parts[0] != 'sessions':
@@ -253,45 +220,40 @@ class SessionFileManager:
                 if path_parts[1] not in [session_id] and not path_parts[1].startswith('temp_'):
                     continue
                     
-                # Extract file metadata from blob
+                # Extract file metadata from file_info
                 gcs_filename = path_parts[2]  # Full filename from GCS
                 
                 # Use the filename directly as both file_id and original_filename
                 file_id = gcs_filename
                 original_filename = gcs_filename
                 
-                # Debug content type detection
-                detected_content_type = blob.content_type or 'application/octet-stream'
+                # Get content type from file info
+                detected_content_type = file_info.get('content_type', 'application/octet-stream')
                 
                 file_metadata = {
                     'file_id': file_id,
                     'original_filename': original_filename,
                     'filename': original_filename,  # For AI access
                     'content_type': detected_content_type,
-                    'file_size': blob.size,
-                    'gcs_url': f"gs://{bucket_name}/{blob.name}",
-                    'uploaded_at': blob.time_created.isoformat() if blob.time_created else None,
+                    'file_size': file_info.get('size', 0),
+                    'gcs_url': f"gs://{file_service.gcp.bucket_name}/{file_info['name']}",
+                    'uploaded_at': file_info.get('time_created'),
                     'session_id': session_id,
                     'source_folder': path_parts[1]  # Track whether file came from session or temp folder
                 }
-                files.append(file_metadata)
+                file_metadata_list.append(file_metadata)
                 
                 # If file is from temp folder, move it to the session folder
                 if path_parts[1].startswith('temp_'):
                     try:
                         new_blob_name = f"sessions/{session_id}/{gcs_filename}"
-                        new_blob = bucket.blob(new_blob_name)
-                        new_blob.upload_from_file(
-                            io.BytesIO(blob.download_as_bytes()),
-                            content_type=blob.content_type
-                        )
-                        blob.delete()
+                        new_gcs_url = file_service.move_file(file_metadata['gcs_url'], new_blob_name)
                         # Update the metadata with the new URL
-                        file_metadata['gcs_url'] = f"gs://{bucket_name}/{new_blob_name}"
+                        file_metadata['gcs_url'] = new_gcs_url
                     except Exception as e:
                         logger.error(f"Failed to move file from temp folder: {str(e)}")
             
-            return files
+            return file_metadata_list
             
         except Exception as e:
             logger.error(f"[SessionFileManager] Error getting files from GCS for session {session_id}: {str(e)}")
@@ -311,21 +273,10 @@ class SessionFileManager:
         # Create session directory if it doesn't exist
         session_dir = self._get_session_dir(session_id)
         
-        # Parse GCS URL
+        # Download file from GCS using unified service
         gcs_url = file_metadata.get('gcs_url', '')
         if not gcs_url.startswith('gs://'):
             raise ValueError(f"Invalid GCS URL: {gcs_url}")
-        
-        path_parts = gcs_url[5:].split('/', 1)
-        if len(path_parts) != 2:
-            raise ValueError(f"Invalid GCS URL format: {gcs_url}")
-        
-        bucket_name, blob_path = path_parts
-        bucket = self.gcs_client.bucket(bucket_name)
-        blob = bucket.blob(blob_path)
-        
-        if not blob.exists():
-            raise FileNotFoundError(f"File not found in GCS: {gcs_url}")
         
         # Generate local filename preserving original name
         filename = file_metadata.get('original_filename', 'unknown_file')
@@ -334,8 +285,8 @@ class SessionFileManager:
         local_filename = file_metadata.get('file_id', str(uuid.uuid4()))
         local_path = os.path.join(session_dir, local_filename)
         
-        # Download file
-        blob.download_to_filename(local_path)
+        # Download file using file service
+        file_service.download_file_to_local(gcs_url, local_path)
         
         return local_path
     

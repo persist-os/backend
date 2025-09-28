@@ -3,16 +3,16 @@ File upload API endpoints for chat file attachments.
 """
 
 import os
-import io
 import logging
 from typing import Optional
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import JSONResponse
-from google.cloud import storage
-import json
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from app.auth.auth_service import auth_service
+from app.services.file_service import file_service
+from app.services.file_validation_service import file_validation_service
+from app.services.path_service import path_service
 
 logger = logging.getLogger(__name__)
 
@@ -43,9 +43,6 @@ def get_user_id(request: Request) -> str:
         )
     return user_id
 
-# Initialize GCS client
-gcs_client = storage.Client()
-BUCKET_NAME = os.getenv('GCS_BUCKET_NAME', 'content-image-storage')
 
 @router.post("/upload")
 async def upload_file(
@@ -77,79 +74,32 @@ async def upload_file(
                 status_code=403,
                 detail="You can only upload files for your own account"
             )
-        # Validate file size (max 10MB)
-        max_size = 10 * 1024 * 1024  # 10MB
+        # Validate file
         file_content = await file.read()
-        if len(file_content) > max_size:
-            raise HTTPException(
-                status_code=413, 
-                detail="File size exceeds 10MB limit"
-            )
+        is_valid, error_message = file_validation_service.validate_file(len(file_content), file.content_type)
+        if not is_valid:
+            status_code = 413 if "size" in error_message.lower() else 400
+            raise HTTPException(status_code=status_code, detail=error_message)
         
-        # Validate file type
-        allowed_types = [
-            'text/plain',
-            'text/csv', 
-            'application/pdf',
-            'application/msword',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            'image/jpeg',
-            'image/png',
-            'image/gif',
-            'image/webp',
-            'text/markdown'
-        ]
-        
-        if file.content_type not in allowed_types:
-            raise HTTPException(
-                status_code=400,
-                detail="File type not supported. Please upload a document or image."
-            )
-        
-        # Use original filename instead of UUID
+        # Generate file path and resolve conflicts
         original_filename = file.filename or 'unknown_file'
         
-        # Use a user-specific temporary folder if no conversation_id provided
-        # This allows files to be uploaded before conversation creation
         if conversation_id:
             session_id = conversation_id
             session_folder = f"sessions/{session_id}"
         else:
-            # Store in user-specific temporary folder
             session_id = f"temp_{user_id}"
             session_folder = f"sessions/{session_id}"
         
-        # Check for existing files with the same name and add counter if needed
-        bucket = gcs_client.bucket(BUCKET_NAME)
-        blobs = bucket.list_blobs(prefix=f"{session_folder}/")
+        # Check for existing files and resolve filename conflicts
+        existing_files = file_service.list_files(f"{session_folder}/")
+        final_filename = path_service.resolve_filename_conflict(existing_files, original_filename)
         
-        # Check for existing files with the same name
-        base_name, extension = os.path.splitext(original_filename)
-        counter = 0
-        final_filename = original_filename
-        
-        for blob in blobs:
-            existing_filename = blob.name.split('/')[-1]  # Get just the filename
-            if existing_filename == final_filename:
-                counter += 1
-                final_filename = f"{base_name}_{counter}{extension}"
-        
-        # Set GCS path using the final filename
+        # Generate final GCS path
         gcs_path = f"{session_folder}/{final_filename}"
         
-        # Upload to GCS
-        bucket = gcs_client.bucket(BUCKET_NAME)
-        blob = bucket.blob(gcs_path)
-        
-        # Upload file content as bytes with content type
-        blob.upload_from_file(
-            io.BytesIO(file_content),
-            content_type=file.content_type
-        )
-        
-        
-        # Generate GCS URL
-        gcs_url = f"gs://{BUCKET_NAME}/{gcs_path}"
+        # Upload to GCS using file service
+        gcs_url = file_service.upload_file(gcs_path, file_content, file.content_type)
         
         # Create file metadata
         file_metadata = {
