@@ -3,14 +3,12 @@ File upload API endpoints for chat file attachments.
 """
 
 import os
-import uuid
 import io
 import logging
 from typing import Optional
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import JSONResponse
 from google.cloud import storage
-from google.cloud.exceptions import NotFound
 import json
 from datetime import datetime, timedelta
 
