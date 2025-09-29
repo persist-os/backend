@@ -119,12 +119,15 @@ class CrystalFormationOrchestrator:
             logger.info(f"📡 [FORMATION ORCHESTRATOR] Quick shard count check...")
             shards_response = await get_shards(user_id, limit=1)
             
-            if not shards_response.get("success"):
-                error_msg = shards_response.get("error", "Unknown error")
-                logger.error(f"❌ [FORMATION ORCHESTRATOR] Failed to check shards: {error_msg}")
-                return {"success": False, "error": f"Failed to check user shards: {error_msg}"}
+            # Use centralized response handler to check shards properly
+            from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+            wrapped_response = unwrap_convex_response(shards_response, context="quick_shard_check")
             
-            if not shards_response.get("data"):
+            if not wrapped_response.success:
+                logger.error(f"❌ [FORMATION ORCHESTRATOR] Failed to check shards: {wrapped_response.error}")
+                return {"success": False, "error": f"Failed to check user shards: {wrapped_response.error}"}
+            
+            if not wrapped_response.data:
                 logger.warning(f"⚠️ [FORMATION ORCHESTRATOR] No shards found for user {user_id}")
                 return {
                     "success": True,
@@ -136,7 +139,7 @@ class CrystalFormationOrchestrator:
             # Start formation with full pipeline execution
             logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION TRIGGER: Starting formation run")
             
-            formation_result = await self.start_formation_run(user_id, len(shards_response.get("data", [])))
+            formation_result = await self.start_formation_run(user_id, len(wrapped_response.data or []))
             
             formation_trigger_duration = time.time() - formation_start_time
             logger.info(f"🚀 [FORMATION ORCHESTRATOR] Formation trigger completed in {formation_trigger_duration:.2f}s")
@@ -281,13 +284,16 @@ class CrystalFormationOrchestrator:
             logger.info(f"📡 [FORMATION ORCHESTRATOR] Raw API response type: {type(shards_response)}")
             logger.info(f"📡 [FORMATION ORCHESTRATOR] Raw API response keys: {list(shards_response.keys()) if isinstance(shards_response, dict) else 'Not a dict'}")
             
-            if not shards_response.get("success"):
-                error_msg = shards_response.get("error", "Unknown error")
-                logger.error(f"❌ [FORMATION ORCHESTRATOR] Failed to fetch shards: {error_msg}")
-                logger.error(f"❌ [FORMATION ORCHESTRATOR] Full response: {shards_response}")
-                raise Exception(f"Failed to fetch shards: {error_msg}")
+            # Use centralized response handler to extract shards data properly
+            from app.convex_toolkit.convex_response_handler import unwrap_convex_list, unwrap_convex_response
+            wrapped_shards = unwrap_convex_response(shards_response, context="unprocessed_shards")
             
-            user_shards_data = shards_response.get("data", [])
+            if not wrapped_shards.success:
+                logger.error(f"❌ [FORMATION ORCHESTRATOR] Failed to fetch shards: {wrapped_shards.error}")
+                logger.error(f"❌ [FORMATION ORCHESTRATOR] Full response: {shards_response}")
+                raise Exception(f"Failed to fetch shards: {wrapped_shards.error}")
+            
+            user_shards_data = unwrap_convex_list(shards_response, context="unprocessed_shards")
             shard_count = len(user_shards_data)
             
             logger.info(f"📊 [FORMATION ORCHESTRATOR] ===== SHARD RETRIEVAL SUCCESS =====")
@@ -471,7 +477,7 @@ class CrystalFormationOrchestrator:
         try:
             failure_data = {
                 "status": "failed",
-                "error_message": error_message[:500],  # Limit error message length to prevent overflow
+                "error_message": str(error_message)[:500],  # Limit error message length to prevent overflow
                 "formation_version": self.formation_version,
                 "completed_at": int(datetime.now().timestamp() * 1000),
                 "duration_ms": int(datetime.now().timestamp() * 1000)  # Will be recalculated in Convex
@@ -490,7 +496,7 @@ class CrystalFormationOrchestrator:
                     reset_response = await mutate_formation_data(
                         operation="force_reset",
                         user_id=user_id,
-                        reason=f"Fallback after fail_formation failed: {error_msg}. Original error: {error_message[:200]}",
+                        reason=f"Fallback after fail_formation failed: {error_msg}. Original error: {str(error_message)[:200]}",
                         maxToDelete=1
                     )
                     if reset_response.get("success"):
@@ -513,7 +519,7 @@ class CrystalFormationOrchestrator:
                 await mutate_formation_data(
                     operation="force_reset",
                     user_id=user_id,
-                    reason=f"Emergency force_reset after fail_formation exception: {str(e)}. Original error: {error_message[:200]}",
+                    reason=f"Emergency force_reset after fail_formation exception: {str(e)}. Original error: {str(error_message)[:200]}",
                     maxToDelete=1
                 )
                 logger.warning(f"🚨 [FORMATION ORCHESTRATOR] Emergency force_reset completed for user {user_id}")

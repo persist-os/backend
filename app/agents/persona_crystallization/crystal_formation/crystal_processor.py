@@ -182,14 +182,19 @@ async def save_crystal_with_embedding(
         # Step 2: Generate embedding for crystal (non-blocking)
         crystal_content = create_crystal_embedding_content(crystal)
         
-        # Generate embedding using Convex API
-        embedding_result = await generate_embedding(crystal_content)
+        # Generate embedding using Convex API with required parameters
+        embedding_result = await generate_embedding(
+            text=crystal_content,
+            content_id=crystal.convex_id or f"crystal_{crystal.name.lower().replace(' ', '_')}",
+            content_type="crystal",
+            user_id=user_id
+        )
         
-        if embedding_result and embedding_result.get("success"):
+        if embedding_result and embedding_result.success:
             embedding_generated = True
             logger.info(f"✅ [CRYSTAL PROCESSOR] Embedding generated for crystal '{crystal.name}'")
         else:
-            logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Failed to generate embedding for crystal '{crystal.name}': {embedding_result}")
+            logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Failed to generate embedding for crystal '{crystal.name}': {embedding_result.error if embedding_result else 'No result'}")
             
     except Exception as e:
         logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Exception generating embedding for crystal '{crystal.name}': {str(e)}")

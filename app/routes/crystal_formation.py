@@ -48,7 +48,8 @@ async def trigger_manual_formation(
     """
     try:
         # Authenticate the request
-        user_id = await auth_service.authenticate_request(http_request)
+        auth_result = await auth_service.authenticate_request(http_request)
+        user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
         logger.info(f"Manual crystal formation requested by user {user_id}")
 
         # Check and trigger formation
@@ -147,7 +148,8 @@ async def get_formation_status(
     """
     try:
         # Authenticate the request
-        user_id = await auth_service.authenticate_request(http_request)
+        auth_result = await auth_service.authenticate_request(http_request)
+        user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
         logger.info(f"Formation status requested by user {user_id}")
 
         # Import the eligibility check function
