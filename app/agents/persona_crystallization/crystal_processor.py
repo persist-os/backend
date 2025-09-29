@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 class CrystalProcessor:
     """Handles core crystal processing logic."""
     
-    def __init__(self, max_crystals_per_user: int = 15, similarity_threshold: float = 0.60):
+    def __init__(self, max_crystals_per_user: int = 15, similarity_threshold: float = 0.45):
         self.max_crystals_per_user = max_crystals_per_user
         self.similarity_threshold = similarity_threshold
     

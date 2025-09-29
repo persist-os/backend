@@ -319,6 +319,9 @@ class Crystal(ConvexBaseModel):
         extra="allow"  # Allow additional fields not defined in the model
     )
     
+    # === CONVEX ID FIELD (for tracking, not saved) ===
+    convex_id: Optional[str] = Field(None, exclude=True, description="Convex database ID - not included in payload")
+    
     # === CORE IDENTIFICATION ===
     user_id: str = Field(default="", alias="userId", description="User ID - REQUIRED")
     crystal_id: str = Field(default="", description="Unique identifier")

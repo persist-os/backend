@@ -295,18 +295,41 @@ class CrystalEvolutionTracker:
     ):
         """Track crystal evolution in the formation system."""
         try:
+            # Use the same pattern as crystal_formation_tracker for successful API calls
+            # Map evolution tracking to valid formation fields only
+            allowed_fields = {
+                "clusters_formed", "completed_at", "crystals_created", "crystals_failed", 
+                "duration_ms", "error_message", "formation_version", "input_shard_count", 
+                "started_at", "status", "trigger_type", "userId",
+                # Additional tracking fields now supported by schema
+                "crystal_count", "crystals_updated", "crystals_merged", "crystals_archived",
+                "evolution_events", "vector_matches_found", "agent_recommendations_used"
+            }
+            
+            # Build formation data with only allowed fields
+            formation_data = {
+                "formation_version": "v2.0",
+                "userId": user_id,
+                "evolution_events": 1,  # Increment evolution events counter
+                "timestamp": evolution_entry["timestamp"]  # Will be filtered out if not allowed
+            }
+            
+            # Map evolution type to crystals_updated counter
+            change_type = evolution_entry.get("change_type", "strengthened")
+            if change_type in ["strengthened", "refined", "updated"]:
+                formation_data["crystals_updated"] = 1
+            
+            # Filter to only include allowed fields
+            filtered_data = {k: v for k, v in formation_data.items() if k in allowed_fields}
+            
+            logger.debug(f"Tracking evolution event for crystal {crystal_id}: {change_type}")
             await mutate_formation_data(
-                operation="track_evolution",
+                operation="track_event",
                 user_id=user_id,
                 runId=formation_run_id,
-                data={
-                    "crystal_id": crystal_id,
-                    "evolution_type": evolution_entry["change_type"],
-                    "timestamp": evolution_entry["timestamp"],
-                    "triggering_shard_id": evolution_entry["triggering_shard_id"],
-                    "metadata": evolution_entry.get("metadata", {})
-                }
+                data=filtered_data
             )
+            
         except Exception as e:
             logger.warning(f"Failed to track evolution in formation system: {str(e)}")
             # Don't fail the whole operation if tracking fails

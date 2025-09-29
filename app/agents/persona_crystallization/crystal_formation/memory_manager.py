@@ -31,6 +31,7 @@ Usage Example:
         manager = get_embedding_manager()
         embeddings = await manager.generate_embeddings_with_management(
             contents=["text1", "text2", "text3"],
+            user_id="user123",
             operation_id="my_operation"
         )
         return embeddings
@@ -358,18 +359,19 @@ class EmbeddingMemoryManager:
     def __init__(self, resource_manager: ResourceManager):
         self.resource_manager = resource_manager
     
-    async def generate_embeddings_with_management(self, contents: list[str], operation_id: str = None) -> list:
+    async def generate_embeddings_with_management(self, contents: list[str], user_id: str = "unknown", operation_id: str = None) -> list:
         """
         Generate embeddings with comprehensive memory management.
         
         Args:
             contents: List of content strings to embed
+            user_id: User identifier for embeddings
             operation_id: Optional operation identifier
             
         Returns:
             List of embedding vectors
         """
-        from app.convex_toolkit.api.vector_search_convex import generate_embedding
+        from app.agents.shared_services.embedding_service import EmbeddingRequest, embedding_service
         
         if operation_id is None:
             operation_id = f"embedding_batch_{int(time.time())}"
@@ -407,11 +409,17 @@ class EmbeddingMemoryManager:
             """The actual embedding operation."""
             nonlocal embedding_tasks, embedding_results, embeddings
             
-            # Generate embedding tasks
-            embedding_tasks = [
-                generate_embedding(content)
-                for content in contents
-            ]
+            # Generate embedding tasks using new service
+            embedding_tasks = []
+            for i, content in enumerate(contents):
+                request = EmbeddingRequest(
+                    text=content,
+                    content_id=f"{operation_id}_item_{i}",
+                    content_type="generic",
+                    user_id=user_id,
+                    title=f"Content {i}"
+                )
+                embedding_tasks.append(embedding_service.generate_embedding(request))
             
             try:
                 # Execute embeddings in parallel
@@ -420,12 +428,16 @@ class EmbeddingMemoryManager:
                 # Clear tasks immediately after results
                 embedding_tasks = None
                 
-                # Filter successful embeddings
-                embeddings = [result for result in embedding_results if result is not None]
+                # Filter successful embeddings from EmbeddingResult objects
+                embeddings = []
+                for result in embedding_results:
+                    if result is not None and result.success and result.embedding:
+                        embeddings.append(result.embedding)
                 
                 # Validate all embeddings succeeded
                 if len(embeddings) != len(contents):
-                    raise ValueError(f"Embedding generation failed: {len(embeddings)}/{len(contents)} successful")
+                    failed_count = len(contents) - len(embeddings)
+                    raise ValueError(f"Embedding generation failed: {len(embeddings)}/{len(contents)} successful, {failed_count} failed")
                 
                 return embeddings
                 

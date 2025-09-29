@@ -12,7 +12,7 @@ from .shard_embedding import semantic_split_cluster, refine_cluster_with_constra
 logger = logging.getLogger(__name__)
 
 # Integration point for crystal formation pipeline
-async def cluster_shards_for_crystal_formation(user_shards):
+async def cluster_shards_for_crystal_formation(user_shards, user_id: str):
     """
     Main entry point for shard clustering in the crystal formation process.
     
@@ -21,6 +21,7 @@ async def cluster_shards_for_crystal_formation(user_shards):
     
     Args:
         user_shards: List of CrystalShard objects for a user
+        user_id: User identifier for embedding generation
         
     Returns:
         Dict of shard clusters ready for crystal formation
@@ -327,7 +328,7 @@ async def hybrid_clustering_pipeline(shards):
         if len(cluster_shards) > 6:  # Large clusters get semantic splitting
             try:
                 logger.debug(f"Attempting semantic splitting for cluster {cluster_name} with {len(cluster_shards)} shards")
-                semantic_subclusters = await semantic_split_cluster(cluster_shards)
+                semantic_subclusters = await semantic_split_cluster(cluster_shards, user_id)
                 
                 # Validate that semantic splitting preserved all shards
                 input_count = len(cluster_shards)

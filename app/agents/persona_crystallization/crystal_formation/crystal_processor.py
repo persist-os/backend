@@ -156,7 +156,7 @@ async def save_crystal_with_embedding(
         Tuple of (crystal_saved_success, embedding_generated_success)
     """
     from app.convex_toolkit.api.crystal_convex import save_crystal_response
-    from app.convex_toolkit.api.vector_search_convex import generate_embedding
+    from app.agents.shared_services.embedding_service import EmbeddingRequest, embedding_service
     from app.convex_toolkit.convex_response_handler import check_response_success, get_response_error
     
     crystal_saved = False
@@ -182,13 +182,15 @@ async def save_crystal_with_embedding(
         # Step 2: Generate embedding for crystal (non-blocking)
         crystal_content = create_crystal_embedding_content(crystal)
         
-        # Generate embedding using Convex API with required parameters
-        embedding_result = await generate_embedding(
+        # Generate embedding using new embedding service
+        request = EmbeddingRequest(
             text=crystal_content,
             content_id=crystal.convex_id or f"crystal_{crystal.name.lower().replace(' ', '_')}",
             content_type="crystal",
-            user_id=user_id
+            user_id=user_id,
+            title=crystal.name
         )
+        embedding_result = await embedding_service.generate_embedding(request)
         
         if embedding_result and embedding_result.success:
             embedding_generated = True

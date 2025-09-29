@@ -12,7 +12,7 @@ from collections import defaultdict
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.metrics.pairwise import cosine_similarity
-from app.convex_toolkit.api.vector_search_convex import generate_embedding
+from app.agents.shared_services.embedding_service import EmbeddingRequest, embedding_service
 from .memory_manager import get_embedding_manager, get_resource_manager, setup_memory_callbacks
 
 
@@ -61,7 +61,7 @@ def _validate_shard_preservation(input_shards, output_clusters) -> bool:
     return True
 
 
-async def semantic_split_cluster(shards) -> Dict[str, List]:
+async def semantic_split_cluster(shards, user_id: str = "unknown") -> Dict[str, List]:
     """
     Split a large cluster using semantic embeddings with simplified approach and timeout protection.
     
@@ -103,9 +103,6 @@ async def semantic_split_cluster(shards) -> Dict[str, List]:
     
     # Step 2: Generate embeddings with timeout protection
     try:
-        # Import the embedding function directly to avoid complex memory management
-        from app.convex_toolkit.api.vector_search_convex import generate_embedding
-        
         # Set a reasonable timeout for the entire embedding operation
         timeout_seconds = 45  # Reduced from default to prevent hanging
         
@@ -117,17 +114,31 @@ async def semantic_split_cluster(shards) -> Dict[str, List]:
                     if i > 0:
                         await asyncio.sleep(0.1)
                     
-                    embedding_result = await generate_embedding(content)
-                    if embedding_result and 'data' in embedding_result:
-                        embeddings.append(embedding_result['data'])
+                    # Generate embedding with required parameters using the new service
+                    shard = shards[i] if i < len(shards) else None
+                    content_id = getattr(shard, 'convex_id', None) or f"shard_{i}"
+                    
+                    # Create embedding request
+                    request = EmbeddingRequest(
+                        text=content,
+                        content_id=content_id,
+                        content_type="crystal",  # Use crystal type for shard content
+                        user_id=user_id,
+                        title=f"Shard {i}"
+                    )
+                    
+                    embedding_result = await embedding_service.generate_embedding(request)
+                    if embedding_result and embedding_result.success and embedding_result.embedding:
+                        embeddings.append(embedding_result.embedding)
                     else:
-                        print(f"Warning: Invalid embedding response for shard {i}")
+                        error_msg = embedding_result.error if embedding_result else "No result returned"
+                        print(f"Warning: Invalid embedding response for shard {i}: {error_msg}")
                         # Use a zero vector as fallback
-                        embeddings.append([0.0] * 1536)  # Standard OpenAI embedding size
+                        embeddings.append([0.0] * 768)  # Google embedding dimension
                 except Exception as e:
                     print(f"Warning: Embedding failed for shard {i}: {e}")
                     # Use a zero vector as fallback
-                    embeddings.append([0.0] * 1536)
+                    embeddings.append([0.0] * 768)  # Google embedding dimension
             return embeddings
         
         # Apply timeout to the entire embedding generation process
@@ -363,12 +374,13 @@ def calculate_cluster_coherence(shards, embeddings) -> float:
         return 0.0
 
 
-async def refine_cluster_with_constraints(shards, must_link_pairs=None, cannot_link_pairs=None):
+async def refine_cluster_with_constraints(shards, user_id: str = "unknown", must_link_pairs=None, cannot_link_pairs=None):
     """
     Refine semantic clustering using explicit relationship constraints.
     
     Args:
         shards: List of shards to cluster
+        user_id: User identifier for embeddings
         must_link_pairs: List of (shard_id1, shard_id2) that must be in same cluster
         cannot_link_pairs: List of (shard_id1, shard_id2) that cannot be in same cluster
         
@@ -377,7 +389,7 @@ async def refine_cluster_with_constraints(shards, must_link_pairs=None, cannot_l
     """
     # This is where constrained clustering would go
     # For now, fall back to standard semantic clustering
-    return await semantic_split_cluster(shards)
+    return await semantic_split_cluster(shards, user_id)
 
 
 def setup_embedding_memory_management(enable_leak_alerts: bool = True, enable_pressure_alerts: bool = True):

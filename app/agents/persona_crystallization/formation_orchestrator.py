@@ -459,7 +459,12 @@ class CrystalFormationOrchestrator:
             
             complete_response = await complete_formation(user_id, run_id, completion_data)
             if not complete_response.success:
-                logger.error(f"Failed to mark formation run {run_id} as completed: {complete_response.error}")
+                error_msg = complete_response.error or "Unknown error"
+                # Check if it's a status conflict (already completed)
+                if "current status is 'completed'" in error_msg:
+                    logger.warning(f"⚠️ [FORMATION ORCHESTRATOR] Formation run {run_id} already completed - skipping")
+                else:
+                    logger.error(f"Failed to mark formation run {run_id} as completed: {error_msg}")
             else:
                 logger.info(f"📊 [FORMATION ORCHESTRATOR] Formation run {run_id} marked as completed")
                 

@@ -6,7 +6,7 @@ SHARDS TO ANALYZE:
 For each crystal you identify, provide:
 
 **CORE DEFINITION:**
-- name: Clear, memorable name for this pattern (e.g., "Morning Momentum Builder", "Perfectionist Paralysis Pattern")
+- name: Use STANDARDIZED, SIMPLE names that follow common patterns. Prefer generic descriptive names over unique creative ones. Examples: "Communication Anxiety", "Creative Expression", "Work Perfectionism", "Social Confidence", "Decision Making Style", "Stress Response", "Learning Approach", "Relationship Patterns". Keep names SHORT (2-4 words max) and GENERIC so similar patterns can be easily matched across different content.
 - crystal_type: What kind of pattern is this?
   * stable_trait: Enduring personality characteristic
   * behavioral_pattern: Consistent way of acting
@@ -76,12 +76,24 @@ Always explain your reasoning in the contradiction_analysis field.
 4. **Utility**: Will this insight help AI interact better with this person?
 5. **Generality**: Is this pattern BROAD and CONSOLIDATED enough to encompass multiple related behaviors?
 
-**PRIORITIZE CONSOLIDATION**: Create only 1-2 broad crystals per cluster. Instead of multiple narrow crystals, create fewer, broader crystals that encompass related patterns. For example, instead of separate crystals for "perfectionist tendencies" and "analysis paralysis", create one broader "High Standards Leading to Decision Challenges" crystal.
+**PRIORITIZE CONSOLIDATION**: Create only 1-2 broad crystals per cluster. Instead of multiple narrow crystals, create fewer, broader crystals that encompass related patterns. For example, instead of separate crystals for "perfectionist tendencies" and "analysis paralysis", create one broader "Work Perfectionism" crystal.
+
+**NAMING STANDARDS FOR CRYSTAL MATCHING**: 
+Use these standardized naming patterns to ensure similar crystals can be matched and updated:
+- For anxiety/worry: "Communication Anxiety", "Social Anxiety", "Performance Anxiety", "Decision Anxiety"
+- For creativity: "Creative Expression", "Artistic Vision", "Creative Process", "Creative Confidence"  
+- For work: "Work Perfectionism", "Work Style", "Work Motivation", "Work Boundaries"
+- For relationships: "Relationship Patterns", "Social Confidence", "Communication Style", "Conflict Resolution"
+- For decision-making: "Decision Making Style", "Risk Assessment", "Planning Approach", "Problem Solving"
+- For emotions: "Stress Response", "Emotional Processing", "Mood Patterns", "Emotional Expression"
+- For learning: "Learning Approach", "Knowledge Seeking", "Skill Development", "Growth Mindset"
+
+AVOID unique, creative, or overly specific names like "Harmony-Seeking Assertiveness Apprehension" or "Ambiguity-Anxiety Cycle with Active Coping". Use simple, standard terms that are likely to match across different content.
 
 **EXAMPLE GOOD CRYSTAL:**
 ```json
 {
-  "name": "Perfectionist Paralysis Under Pressure",
+  "name": "Work Perfectionism",
   "crystal_type": "behavioral_pattern",
   "dimension": "decision_making",
   "secondary_dimensions": ["stress_response", "work_style"],
@@ -124,7 +136,7 @@ Return as JSON object with a crystals array.
 {
   "crystals": [
     {
-      "name": "Pattern Name",
+      "name": "Communication Anxiety",
       "crystal_type": "behavioral_pattern",
       "dimension": "primary_dimension",
       "secondary_dimensions": ["secondary1", "secondary2"],

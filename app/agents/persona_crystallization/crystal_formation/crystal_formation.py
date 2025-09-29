@@ -26,7 +26,6 @@ from datetime import datetime
 from .shard_clustering import cluster_shards_for_crystal_formation
 from app.models.crystal_models import Crystal, CrystalShard
 from app.convex_toolkit.api.crystal_convex import save_crystal_response, get_crystals
-from app.convex_toolkit.api.vector_search_convex import generate_embedding
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list, check_response_success, get_response_error
 from app.convex_toolkit.api.formation_convex import (
     check_formation_eligibility,
@@ -93,7 +92,7 @@ async def complete_crystal_formation_pipeline(
     
     try:
         # Step 1: Cluster shards using sophisticated ML + embedding pipeline
-        shard_clusters = await cluster_shards_for_crystal_formation(working_shards)
+        shard_clusters = await cluster_shards_for_crystal_formation(working_shards, user_id)
         formation_stats["clusters_formed"] = len(shard_clusters)
         
         if not shard_clusters:

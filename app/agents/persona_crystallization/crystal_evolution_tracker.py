@@ -105,10 +105,10 @@ class CrystalEvolutionTracker:
     """Manages crystal evolution with programmatic decision-making."""
     
     def __init__(self):
-        # Evolution thresholds
-        self.similarity_threshold = 0.80
-        self.dimension_overlap_threshold = 0.70
-        self.evidence_accumulation_threshold = 5
+        # Evolution thresholds - LOWERED to prevent duplicate crystal creation
+        self.similarity_threshold = 0.50  # Was 0.80 - too high, causing duplicates
+        self.dimension_overlap_threshold = 0.60  # Was 0.70 - more lenient matching
+        self.evidence_accumulation_threshold = 3  # Was 5 - trigger updates sooner
         self.confidence_boost_threshold = 1  # 1 level increase
         self.strength_boost_threshold = 1    # 1 level increase
     

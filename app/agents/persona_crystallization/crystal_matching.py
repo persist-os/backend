@@ -19,8 +19,8 @@ class CrystalMatcher:
     """Handles crystal matching using vector search and semantic analysis."""
     
     def __init__(self):
-        self.similarity_threshold = 0.60  # Reduced for more consolidation  
-        self.context_similarity_threshold = 0.25  # Reduced for broader context gathering
+        self.similarity_threshold = 0.45  # FURTHER REDUCED to catch more similar crystals
+        self.context_similarity_threshold = 0.20  # Even broader context gathering
         
     async def find_best_crystal_matches(
         self, 
@@ -226,11 +226,18 @@ class CrystalMatcher:
             if new_crystal.crystal_type == existing_crystal.crystal_type:
                 reasons.append("same crystal type")
             
-            # 4. Name similarity (10% weight)
+            # 4. Name similarity (10% weight) - EXACT MATCH GETS MASSIVE BOOST
             name_similarity = self._text_similarity(new_crystal.name, existing_crystal.name)
-            scores['name'] = name_similarity * 0.1
-            if name_similarity > 0.6:
-                reasons.append(f"similar names ({name_similarity:.3f})")
+            
+            # EXACT MATCH DETECTION - prevent obvious duplicates
+            if new_crystal.name.strip().lower() == existing_crystal.name.strip().lower():
+                name_similarity = 1.0
+                scores['name'] = 0.4  # 40% weight for exact name match - HUGE boost
+                reasons.append("EXACT NAME MATCH - likely duplicate")
+            else:
+                scores['name'] = name_similarity * 0.1
+                if name_similarity > 0.6:
+                    reasons.append(f"similar names ({name_similarity:.3f})")
             
             # 5. Core insight similarity (10% weight)
             insight_similarity = self._text_similarity(new_crystal.core_insight, existing_crystal.core_insight)
