@@ -13,6 +13,29 @@ logger = logging.getLogger(__name__)
 class CrystalService:
     """Service for fetching and formatting user shards and crystals."""
     
+    # ---- Minimal Convex wrappers (userId only) ----
+    @staticmethod
+    def _ensure_user_id(user_id: Any) -> str:
+        """Validate user_id shape strictly to avoid accidental dict payloads."""
+        if isinstance(user_id, dict):
+            raise ValueError("user_id must be a string, not a dict. Pass only the userId string.")
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("user_id must be a non-empty string.")
+        return user_id
+
+    @staticmethod
+    async def fetch_shards_for_user(user_id: str) -> Dict[str, Any]:
+        """Parallel-safe wrapper requiring only userId; routes to Convex query."""
+        uid = CrystalService._ensure_user_id(user_id)
+        # Limit and ordering policy are internal; callers supply only userId
+        return await get_shards(uid, limit=10)
+
+    @staticmethod
+    async def fetch_crystals_for_user(user_id: str) -> Dict[str, Any]:
+        """Parallel-safe wrapper requiring only userId; routes to Convex query."""
+        uid = CrystalService._ensure_user_id(user_id)
+        return await get_crystals(uid, limit=5)
+    
     @staticmethod
     async def get_user_crystals_and_shards(
         user_id: str, 
@@ -36,10 +59,11 @@ class CrystalService:
         shards_data = None
         crystals_data = None
         
-        # Fetch shards with consistent logging
+        # Fetch shards with consistent logging via wrapper
         try:
-            logger.info(f"📡 [CRYSTAL SERVICE] Calling get_shards API for user {user_id} (limit: {shard_limit})")
-            shards_response = await get_shards(user_id, limit=shard_limit)
+            logger.info(f"📡 [CRYSTAL SERVICE] Fetching shards for user {user_id}")
+            # Use wrapper that enforces userId-only contract
+            shards_response = await CrystalService.fetch_shards_for_user(user_id)
             
             if shards_response and shards_response.get("success"):
                 shards_data = shards_response.get("data", [])
@@ -56,9 +80,9 @@ class CrystalService:
             logger.error(f"❌ [CRYSTAL SERVICE] Full traceback: {traceback.format_exc()}")
             shards_data = []
         
-        # Fetch crystals
+        # Fetch crystals via wrapper
         try:
-            crystals_response = await get_crystals(user_id, limit=crystal_limit)
+            crystals_response = await CrystalService.fetch_crystals_for_user(user_id)
             logger.debug(f"Crystals API response: {crystals_response}")
             
             if crystals_response and crystals_response.get("success"):

@@ -30,84 +30,49 @@ async def get_user_info_and_crystals(user_id: str, max_retries: int = 3, timeout
     user_info = None
     crystal_data = None
     
-    # Fetch user info with retry logic
-    for attempt in range(max_retries):
-        try:
-            logger.debug(f"Attempting to fetch user info (attempt {attempt + 1}/{max_retries})")
-            
-            # Wrap user fetch in timeout management
-            user_resp = await TimeoutManager.with_timeout(
-                convex_toolkit.get_user_by_id(user_id),
-                timeout,
-                f"user_fetch_attempt_{attempt + 1}",
-                cleanup_callback=None
-            )
-            
-            logger.debug(f"User API response: {user_resp!r}")
-            user_info = parse_convex_response(user_resp, label="user")
-            logger.debug(f"Parsed user info: {user_info!r}")
-            logger.info(f"Successfully fetched user info on attempt {attempt + 1}")
-            break
-            
-        except asyncio.CancelledError:
-            logger.warning(f"User info fetch cancelled for user {user_id} on attempt {attempt + 1}")
-            if attempt == max_retries - 1:
-                logger.error(f"User info fetch finally cancelled after {max_retries} attempts for user {user_id}")
-            raise  # Re-raise cancellation to allow proper cleanup
-            
-        except asyncio.TimeoutError:
-            logger.warning(f"User info fetch timed out for user {user_id} on attempt {attempt + 1}/{max_retries}")
-            if attempt == max_retries - 1:
-                logger.error(f"User info fetch finally timed out after {max_retries} attempts for user {user_id}")
-            else:
-                await asyncio.sleep(2 ** attempt)  # Exponential backoff
-                
-        except Exception as e:
-            logger.warning(f"Error fetching user info for user {user_id} on attempt {attempt + 1}/{max_retries}: {e}")
-            if attempt == max_retries - 1:
-                logger.error(f"User info fetch finally failed after {max_retries} attempts for user {user_id}: {e}")
-            else:
-                await asyncio.sleep(2 ** attempt)  # Exponential backoff
+    # Fetch user info using centralized retry policy; no local retry loop
+    try:
+        user_resp = await TimeoutManager.with_timeout(
+            convex_toolkit.get_user_by_id(user_id),
+            timeout,
+            "user_fetch",
+            cleanup_callback=None
+        )
+        logger.debug(f"User API response: {user_resp!r}")
+        user_info = parse_convex_response(user_resp, label="user")
+        logger.debug(f"Parsed user info: {user_info!r}")
+        if user_info:
+            logger.info("Successfully fetched user info")
+    except asyncio.CancelledError:
+        logger.warning(f"User info fetch cancelled for user {user_id}")
+        raise
+    except asyncio.TimeoutError:
+        logger.warning(f"User info fetch timed out for user {user_id}")
+    except Exception as e:
+        logger.warning(f"Error fetching user info for user {user_id}: {e}")
     
-    # Fetch crystal data with retry logic
-    for attempt in range(max_retries):
-        try:
-            logger.debug(f"Attempting to fetch crystal data (attempt {attempt + 1}/{max_retries})")
-            
-            # Wrap crystal fetch in timeout management
-            crystal_data = await TimeoutManager.with_timeout(
-                CrystalService.get_user_crystals_and_shards(user_id, shard_limit=10, crystal_limit=5),
-                timeout,
-                f"crystal_fetch_attempt_{attempt + 1}",
-                cleanup_callback=None
+    # Fetch crystal data using centralized retry policy; no local retry loop
+    try:
+        crystal_data = await TimeoutManager.with_timeout(
+            CrystalService.get_user_crystals_and_shards(user_id, shard_limit=10, crystal_limit=5),
+            timeout,
+            "crystal_fetch",
+            cleanup_callback=None
+        )
+        if crystal_data:
+            logger.info(
+                f"Successfully fetched crystal data with {len(crystal_data.get('shards', []))} shards and {len(crystal_data.get('crystals', []))} crystals"
             )
-            if crystal_data:
-                logger.info(f"Successfully fetched crystal data with {len(crystal_data.get('shards', []))} shards and {len(crystal_data.get('crystals', []))} crystals on attempt {attempt + 1}")
-                logger.debug(f"Fetched crystal details: {crystal_data!r}")
-            else:
-                logger.warning(f"Crystal data fetch returned None on attempt {attempt + 1}")
-            break
-            
-        except asyncio.CancelledError:
-            logger.warning(f"Crystal data fetch cancelled for user {user_id} on attempt {attempt + 1}")
-            if attempt == max_retries - 1:
-                logger.error(f"Crystal data fetch finally cancelled after {max_retries} attempts for user {user_id}")
-            # Don't re-raise cancellation for crystal data - it's optional
-            break
-            
-        except asyncio.TimeoutError:
-            logger.warning(f"Crystal data fetch timed out for user {user_id} on attempt {attempt + 1}/{max_retries}")
-            if attempt == max_retries - 1:
-                logger.error(f"Crystal data fetch finally timed out after {max_retries} attempts for user {user_id}")
-            else:
-                await asyncio.sleep(2 ** attempt)  # Exponential backoff
-                
-        except Exception as e:
-            logger.warning(f"Error fetching crystal data for user {user_id} on attempt {attempt + 1}/{max_retries}: {e}")
-            if attempt == max_retries - 1:
-                logger.error(f"Crystal data fetch finally failed after {max_retries} attempts for user {user_id}: {e}")
-            else:
-                await asyncio.sleep(2 ** attempt)  # Exponential backoff
+            logger.debug(f"Fetched crystal details: {crystal_data!r}")
+        else:
+            logger.warning("Crystal data fetch returned None")
+    except asyncio.CancelledError:
+        logger.warning(f"Crystal data fetch cancelled for user {user_id}")
+        # Don't re-raise cancellation for crystal data - it's optional
+    except asyncio.TimeoutError:
+        logger.warning(f"Crystal data fetch timed out for user {user_id}")
+    except Exception as e:
+        logger.warning(f"Error fetching crystal data for user {user_id}: {e}")
     
     # Return result if we have at least some data
     if user_info or crystal_data:
@@ -142,24 +107,50 @@ def parse_convex_response(response, label: str = "object") -> Optional[Dict[str,
     Returns:
         The parsed data, or None if parsing fails.
     """
+    # Normalize obvious error strings early (avoid false positives like "Error: Successfully retrieved data")
+    if isinstance(response, str) and response.strip().startswith("Error:"):
+        logger.error(f"Received error-like string for {label}: {response}")
+        return None
+
+    # If dict envelope contains an error-like message, treat as failure unless success with valid data
+    if isinstance(response, dict) and isinstance(response.get("message"), str) and response.get("message", "").startswith("Error:"):
+        if not (response.get("success") and response.get("data") is not None):
+            logger.error(f"Envelope indicates error for {label}: {response}")
+            return None
+
     # Handle user data format
     if label == "user":
         if isinstance(response, dict):
+            if response.get("success") is False:
+                logger.error(f"User response indicated failure: {response}")
+                return None
             if "email" in response:
                 logger.info("Received direct user object")
                 return response
-            if response.get("success") and response.get("data"):
-                logger.info("Found user data in dict response")
-                return response["data"]
+            if response.get("success") and isinstance(response.get("data"), dict):
+                data = response["data"]
+                # Enforce minimal expected structure
+                if "email" in data and ("userId" in data or "id" in data):
+                    logger.info("Found user data in dict response")
+                    return data
+                logger.error(f"User data missing required fields: {data!r}")
+                return None
         elif isinstance(response, str):
             try:
                 parsed = json.loads(response)
+                if isinstance(parsed, dict) and parsed.get("success") is False:
+                    logger.error(f"Parsed user response indicates failure: {parsed}")
+                    return None
                 if isinstance(parsed, dict) and "email" in parsed:
                     logger.info("Parsed user object from JSON")
                     return parsed
-                if isinstance(parsed, dict) and parsed.get("success") and parsed.get("data"):
-                    logger.info("Found user data in wrapped response")
-                    return parsed["data"]
+                if isinstance(parsed, dict) and parsed.get("success") and isinstance(parsed.get("data"), dict):
+                    data = parsed["data"]
+                    if "email" in data and ("userId" in data or "id" in data):
+                        logger.info("Found user data in wrapped response")
+                        return data
+                    logger.error(f"Wrapped user data missing required fields: {data!r}")
+                    return None
             except json.JSONDecodeError:
                 logger.error(f"Failed to parse user response: {response}")
     
@@ -218,12 +209,18 @@ def parse_convex_response(response, label: str = "object") -> Optional[Dict[str,
             if response.get("success") and response.get("data"):
                 logger.info(f"Found {label} data in dict response")
                 return response["data"]
+            if response.get("success") is False:
+                logger.error(f"{label} response indicated failure: {response}")
+                return None
         elif isinstance(response, str):
             try:
                 parsed = json.loads(response)
                 if isinstance(parsed, dict) and parsed.get("success") and parsed.get("data"):
                     logger.info(f"Found {label} data in wrapped response")
                     return parsed["data"]
+                if isinstance(parsed, dict) and parsed.get("success") is False:
+                    logger.error(f"Wrapped {label} response indicated failure: {parsed}")
+                    return None
             except json.JSONDecodeError:
                 logger.error(f"Failed to parse {label} response: {response}")
     

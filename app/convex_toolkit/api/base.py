@@ -1,6 +1,7 @@
 import os
 import time
 import asyncio
+import random
 from typing import Dict, Any
 import httpx
 from agno.utils.log import logger
@@ -38,7 +39,7 @@ async def call_convex_api(
     args: Dict[str, Any] = None,
     timeout: int = 30,
     max_retries: int = 3,
-    retry_delay: int = 2
+    retry_delay: int = 1
 ) -> Dict[str, Any]:
     """
     Generic function to call any Convex API endpoint with retry logic.
@@ -114,6 +115,16 @@ async def call_convex_api(
             # For 5xx server errors and 429 rate limiting, retry
             last_error = f"Request failed with status code {response.status_code}: {response.text}"
 
+            # If 429, honor Retry-After header when present
+            retry_after = None
+            if response.status_code == 429:
+                try:
+                    header_val = response.headers.get("Retry-After")
+                    if header_val:
+                        retry_after = float(header_val)
+                except Exception:
+                    retry_after = None
+
         except asyncio.CancelledError:
             last_error = "Request was cancelled (likely due to client disconnect or resource cleanup)"
             logger.warning(f"Convex API request cancelled: {method} {path}")
@@ -130,8 +141,18 @@ async def call_convex_api(
 
         # Log the retry attempt
         if attempts < max_retries:
-            logger.warning(f"Attempt {attempts} failed: {last_error}. Retrying in {retry_delay} seconds...")
-            await asyncio.sleep(retry_delay)  # Use async sleep instead of blocking sleep
+            # Exponential backoff with jitter; cap to a reasonable ceiling
+            backoff_base = retry_delay * (2 ** (attempts - 1))
+            backoff_cap = 10
+            backoff = min(backoff_base, backoff_cap)
+            # Full jitter (0 to backoff)
+            jitter = random.uniform(0, backoff)
+
+            # If 429 Retry-After provided, prefer it over computed backoff
+            sleep_seconds = retry_after if 'retry_after' in locals() and retry_after is not None else backoff + jitter
+
+            logger.warning(f"Attempt {attempts} failed: {last_error}. Retrying in {sleep_seconds:.2f} seconds...")
+            await asyncio.sleep(sleep_seconds)
         else:
             logger.error(f"All {max_retries} attempts failed. Last error: {last_error}")
 

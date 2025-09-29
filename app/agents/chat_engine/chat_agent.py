@@ -55,25 +55,35 @@ class ChatAgent:
             Dictionary containing response and metadata
         """
         try:
-            logger.info(f"[ChatAgent] Processing message for user {user_id}, session {session_id}")
+            # Guard identity and session types early
+            if not isinstance(user_id, str) or not user_id.strip():
+                raise ValueError("user_id must be a non-empty string")
+            safe_user_id = user_id.strip()
+            safe_session_id = None
+            if session_id is not None:
+                if not isinstance(session_id, str) or not session_id.strip():
+                    raise ValueError("session_id must be a non-empty string when provided")
+                safe_session_id = session_id.strip()
+            
+            logger.info(f"[ChatAgent] Processing message for user {safe_user_id}, session {safe_session_id}")
             
             # Get memory key for this conversation
-            memory_key = self.memory.get_key(user_id, session_id)
+            memory_key = self.memory.get_key(safe_user_id, safe_session_id)
             
             # Load conversation history if session_id provided and this isn't the first message
-            if session_id and not is_first_message:
+            if safe_session_id and not is_first_message:
                 # Get the actual Convex conversation ID from the mapping
                 convex_conversation_id = self.memory.convex_conversation_ids.get(memory_key)
                 
                 if convex_conversation_id:
-                    await self.memory.load_conversation_history(user_id, convex_conversation_id)
+                    await self.memory.load_conversation_history(safe_user_id, convex_conversation_id)
                 else:
-                    logger.warning(f"[ChatAgent] No Convex conversation ID found for session {session_id}, skipping history load")
+                    logger.warning(f"[ChatAgent] No Convex conversation ID found for session {safe_session_id}, skipping history load")
             
             # Get or enhance user info if not provided
             if not user_info and use_vector_search:
                 try:
-                    user_data = await get_user_info_and_crystals(user_id)
+                    user_data = await get_user_info_and_crystals(safe_user_id)
                     if user_data:
                         # Format the user info for the agent context
                         user_info = format_user_info("", user_data)
@@ -85,15 +95,15 @@ class ChatAgent:
             
             # Create agent with context
             agent = create_agent(
-                user_id=user_id,
-                session_id=session_id,
+                user_id=safe_user_id,
+                session_id=safe_session_id,
                 user_info=user_info,
                 agent_type="chat",
                 notepad_context=notepad_context
             )
             
             # Add user message to memory
-            await self.memory.append(memory_key, "User", input_text, user_id)
+            await self.memory.append(memory_key, "User", input_text, safe_user_id)
             
             # Get conversation history for context
             conversation_history = self.memory.get_transcript(memory_key)
@@ -117,7 +127,7 @@ class ChatAgent:
             )
             
             # Add AI response to memory
-            await self.memory.append(memory_key, "Assistant", response_content, user_id)
+            await self.memory.append(memory_key, "Assistant", response_content, safe_user_id)
             
             # Generate conversation title if this is the first message
             conversation_title = None
@@ -128,7 +138,7 @@ class ChatAgent:
             
             # Handle conversation persistence
             final_session_id = await self._handle_conversation_persistence(
-                user_id, session_id, is_first_message, input_text, 
+                safe_user_id, safe_session_id, is_first_message, input_text, 
                 response_content, conversation_title
             )
             
@@ -153,7 +163,7 @@ class ChatAgent:
             if suggestions:
                 result["suggestions"] = suggestions
             
-            logger.info(f"[ChatAgent] Successfully processed message for user {user_id}")
+            logger.info(f"[ChatAgent] Successfully processed message for user {safe_user_id}")
             return result
             
         except Exception as e:
@@ -163,7 +173,7 @@ class ChatAgent:
             return {
                 "response": "I apologize, but I encountered an error processing your message. Please try again.",
                 "status": "error",
-                "session_id": session_id,
+                "session_id": safe_session_id if 'safe_session_id' in locals() else session_id,
                 "metadata": {"error": str(e)}
             }
     

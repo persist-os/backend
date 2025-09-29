@@ -15,14 +15,14 @@ All operations are thread-safe and user-specific, with automatic cleanup and err
 import asyncio
 import logging
 from typing import Dict, List, Optional, Union
-from app.agents.persona_crystallization.crystal_dam.crystal_dam_service import crystal_dam
+from app.agents.persona_crystallization.crystal_dam.crystal_dam_service import crystal_dam, normalize_user_id
 from app.models.crystal_dam_models import ContentSource
 
 logger = logging.getLogger(__name__)
 
 
 async def add_content(
-    user_id: str,
+    user_id: Union[str, Dict],
     content: str,
     source: Union[ContentSource, str],
     source_id: Optional[str] = None,
@@ -70,8 +70,11 @@ async def add_content(
             except ValueError:
                 raise ValueError(f"Invalid source '{source}'. Must be one of: {[s.value for s in ContentSource]}")
         
+        # Normalize user_id to ensure it's a string
+        normalized_user_id = normalize_user_id(user_id)
+        
         return await crystal_dam.add_content(
-            user_id=user_id,
+            user_id=normalized_user_id,
             content=content,
             source=source,
             source_id=source_id,
@@ -82,7 +85,7 @@ async def add_content(
         raise
 
 
-async def force_process_user(user_id: str) -> bool:
+async def force_process_user(user_id: Union[str, Dict]) -> bool:
     """
     Manually trigger processing for a user's crystal dam.
     
@@ -107,13 +110,15 @@ async def force_process_user(user_id: str) -> bool:
         ...     print("User's dam was empty")
     """
     try:
-        return await crystal_dam.force_process_user(user_id)
+        # Normalize user_id to ensure it's a string
+        normalized_user_id = normalize_user_id(user_id)
+        return await crystal_dam.force_process_user(normalized_user_id)
     except Exception as e:
         logger.error(f"Error force processing user {user_id}: {str(e)}")
         raise
 
 
-def get_dam_status(user_id: str) -> Dict:
+def get_dam_status(user_id: Union[str, Dict]) -> Dict:
     """
     Get the current status of a user's crystal dam.
     
@@ -141,7 +146,9 @@ def get_dam_status(user_id: str) -> Dict:
         ...     print("Dam is being processed")
     """
     try:
-        return crystal_dam.get_dam_status(user_id)
+        # Normalize user_id to ensure it's a string
+        normalized_user_id = normalize_user_id(user_id)
+        return crystal_dam.get_dam_status(normalized_user_id)
     except Exception as e:
         logger.error(f"Error getting dam status for user {user_id}: {str(e)}")
         raise
@@ -178,7 +185,7 @@ def get_system_stats() -> Dict:
         raise
 
 
-def clear_user_dam(user_id: str) -> Dict:
+def clear_user_dam(user_id: Union[str, Dict]) -> Dict:
     """
     Clear all content from a user's crystal dam.
     
@@ -199,7 +206,9 @@ def clear_user_dam(user_id: str) -> Dict:
         >>> print(f"Cleared {result['items_cleared']} items, {result['tokens_cleared']} tokens")
     """
     try:
-        return crystal_dam.clear_user_dam(user_id)
+        # Normalize user_id to ensure it's a string
+        normalized_user_id = normalize_user_id(user_id)
+        return crystal_dam.clear_user_dam(normalized_user_id)
     except Exception as e:
         logger.error(f"Error clearing dam for user {user_id}: {str(e)}")
         raise
@@ -236,7 +245,7 @@ def get_dam_config() -> Dict:
 # Convenience functions for common operations
 
 async def add_chat_content(
-    user_id: str,
+    user_id: Union[str, Dict],
     content: str,
     conversation_id: Optional[str] = None,
     metadata: Optional[Dict] = None
@@ -261,13 +270,16 @@ async def add_chat_content(
         ... )
     """
     
-    print(f"[CrystalDam] Adding chat content for user {user_id}")
+    # Normalize user_id to ensure it's a string
+    normalized_user_id = normalize_user_id(user_id)
+    
+    print(f"[CrystalDam] Adding chat content for user {normalized_user_id}")
     print(f"[CrystalDam] Content: {content}")
     print(f"[CrystalDam] Conversation ID: {conversation_id}")
     print(f"[CrystalDam] Metadata: {metadata}")
     
     return await add_content(
-        user_id=user_id,
+        user_id=normalized_user_id,
         content=content,
         source=ContentSource.CHAT,
         source_id=conversation_id,
@@ -276,7 +288,7 @@ async def add_chat_content(
 
 
 async def add_note_content(
-    user_id: str,
+    user_id: Union[str, Dict],
     content: str,
     note_id: Optional[str] = None,
     metadata: Optional[Dict] = None
@@ -301,13 +313,16 @@ async def add_note_content(
         ... )
     """
     
-    print(f"[CrystalDam] Adding note content for user {user_id}")
+    # Normalize user_id to ensure it's a string
+    normalized_user_id = normalize_user_id(user_id)
+    
+    print(f"[CrystalDam] Adding note content for user {normalized_user_id}")
     print(f"[CrystalDam] Content: {content}")
     print(f"[CrystalDam] Note ID: {note_id}")
     print(f"[CrystalDam] Metadata: {metadata}")
     
     return await add_content(
-        user_id=user_id,
+        user_id=normalized_user_id,
         content=content,
         source=ContentSource.NOTE,
         source_id=note_id,
@@ -315,7 +330,7 @@ async def add_note_content(
     )
 
 
-def debug_dam_status(user_id: str = None) -> Dict:
+def debug_dam_status(user_id: Union[str, Dict] = None) -> Dict:
     """
     Debug function to get detailed dam status for troubleshooting.
     
@@ -327,8 +342,10 @@ def debug_dam_status(user_id: str = None) -> Dict:
     """
     try:
         if user_id:
-            status = crystal_dam.get_dam_status(user_id)
-            print(f"\n=== CRYSTAL DAM DEBUG STATUS FOR USER {user_id} ===")
+            # Normalize user_id to ensure it's a string
+            normalized_user_id = normalize_user_id(user_id)
+            status = crystal_dam.get_dam_status(normalized_user_id)
+            print(f"\n=== CRYSTAL DAM DEBUG STATUS FOR USER {normalized_user_id} ===")
             print(f"Dam size: {status['dam_size']}")
             print(f"Processing: {status['processing']}")
             if status['oldest_content_age']:
@@ -356,7 +373,7 @@ def debug_dam_status(user_id: str = None) -> Dict:
         return {"error": str(e)}
 
 
-def log_dam_status(user_id: str, context: str = "MANUAL_CHECK") -> None:
+def log_dam_status(user_id: Union[str, Dict], context: str = "MANUAL_CHECK") -> None:
     """
     Log detailed dam fullness status for a specific user.
     
@@ -372,7 +389,9 @@ def log_dam_status(user_id: str, context: str = "MANUAL_CHECK") -> None:
         # This will log detailed dam fullness information to the logger
     """
     try:
-        crystal_dam.log_dam_status(user_id, context)
+        # Normalize user_id to ensure it's a string
+        normalized_user_id = normalize_user_id(user_id)
+        crystal_dam.log_dam_status(normalized_user_id, context)
     except Exception as e:
         logger.error(f"Error logging dam status for user {user_id}: {str(e)}")
         raise

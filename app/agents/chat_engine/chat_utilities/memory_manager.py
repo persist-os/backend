@@ -25,8 +25,12 @@ class MemoryManager:
     def get_key(self, user_id: str, session_id: str = None) -> str:
         """
         Returns a unique key for a conversation based on session or user ID.
+        Validates that the resolved key is a non-empty string.
         """
-        return session_id or user_id
+        key_candidate = session_id or user_id
+        if not isinstance(key_candidate, str) or not key_candidate.strip():
+            raise TypeError("memory key must be a non-empty string; check user_id/session_id inputs")
+        return key_candidate.strip()
 
     async def load_conversation_history(self, user_id: str, conversation_id: str) -> bool:
         """
@@ -109,6 +113,8 @@ class MemoryManager:
         Args:
             key (str): The conversation key to clear
         """
+        if not isinstance(key, str) or not key.strip():
+            raise TypeError("memory key must be a non-empty string")
         logger.info(f"Clearing conversation history for key: {key}")
         if key in self.memory:
             del self.memory[key]
@@ -129,6 +135,8 @@ class MemoryManager:
         Returns:
             Optional[str]: Always returns None since Convex is handled elsewhere
         """
+        if not isinstance(key, str) or not key.strip():
+            raise TypeError("memory key must be a non-empty string")
         # Update in-memory transcript
         transcript = self.memory.get(key, "")
         new_entry = f"{speaker}: {message}\n"

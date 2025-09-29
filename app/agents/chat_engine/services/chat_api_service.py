@@ -30,6 +30,43 @@ class ChatAPIService:
         self.request_builder = ChatRequestBuilder()
         self.chat_orchestrator = ChatOrchestrator()
     
+    # Identity normalization helper - single source of truth
+    def get_user_id_str(self, input_obj: Any) -> str:
+        """
+        Extract a string user_id from various input types.
+        Accepts a raw string, pydantic model (with attribute), or dict-like.
+        Raises HTTP 400 if a valid string cannot be derived.
+        """
+        # Direct string
+        if isinstance(input_obj, str) and input_obj.strip():
+            return input_obj.strip()
+        
+        # Pydantic/BaseModel or any object with attribute access
+        try:
+            attr_user_id = getattr(input_obj, "user_id", None)
+            if isinstance(attr_user_id, str) and attr_user_id.strip():
+                return attr_user_id.strip()
+        except Exception:
+            pass
+        
+        # Dict-like payloads
+        try:
+            candidate = None
+            if isinstance(input_obj, dict):
+                for key in ("user_id", "userId", "id"):
+                    if key in input_obj:
+                        candidate = input_obj[key]
+                        break
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+        except Exception:
+            pass
+        
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid user identity: expected non-empty string user_id"
+        )
+    
     async def authenticate_and_authorize(self, http_request: Request, user_id: str) -> str:
         """
         Authenticate the request and verify user authorization.
@@ -70,7 +107,8 @@ class ChatAPIService:
         Returns:
             IntentAnalysisResponse
         """
-        # Authenticate and authorize
+        # Normalize identity once and authenticate
+        request.user_id = self.get_user_id_str(request)
         await self.authenticate_and_authorize(http_request, request.user_id)
         
         # Delegate to business logic service
@@ -87,7 +125,8 @@ class ChatAPIService:
         Returns:
             GradeContextResponse
         """
-        # Authenticate and authorize
+        # Normalize identity once and authenticate
+        request.user_id = self.get_user_id_str(request)
         await self.authenticate_and_authorize(http_request, request.user_id)
         
         # Delegate to business logic service
@@ -105,7 +144,17 @@ class ChatAPIService:
             Chat response dictionary
         """
         try:
-            print(f"[ChatAPIService] Processing chat request from user_id={request.user_id}")
+            # Normalize identity once and authenticate
+            request.user_id = self.get_user_id_str(request)
+            await self.authenticate_and_authorize(http_request, request.user_id)
+            
+            # Single structured identity log
+            print({
+                "component": "ChatAPIService",
+                "event": "chat_request",
+                "user_id": request.user_id,
+                "has_session_id": bool(getattr(request, 'session_id', None))
+            })
             
             # Build and validate the request using the modular approach
             built_request = await self.request_builder.build_chat_request(request, http_request)
@@ -128,9 +177,8 @@ Assistant: {result.get('response')}"""
             # Add the complete conversation to the crystal dam (fire-and-forget to avoid blocking response)
             asyncio.create_task(add_chat_content(request.user_id, conversation_text, request.session_id))
             
-            print(f"[ChatAPIService] Chat content queued for crystal dam (non-blocking)")
-            
-            print(f"[ChatAPIService] Chat processing completed successfully")
+            # Reduced logging noise; one success marker
+            print({"component": "ChatAPIService", "event": "chat_processed", "user_id": request.user_id})
             return result
 
         except Exception as e:

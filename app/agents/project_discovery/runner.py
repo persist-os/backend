@@ -28,7 +28,9 @@ import uuid
 
 async def run_project_discovery(
     request: ProjectDiscoveryRequest,
-    project_id: str
+    project_id: str,
+    *,
+    suggest_only: bool = False
 ) -> ProjectDiscoveryResponse:
     """
     Main runner for project discovery with live fingerprint updates.
@@ -105,9 +107,44 @@ async def run_project_discovery(
             context=extraction_context
         )
         
-        # Step 5: Filter and apply high-quality updates
+        # Step 5: Filter high-quality updates
         high_quality_updates = filter_high_quality_updates(field_updates)
-        
+
+        # Suggest-only branch: skip any Convex mutations/links and return suggestions
+        # This branch exists to support a read-only preview of extracted updates,
+        # allowing the frontend to show suggested changes without persisting them.
+        if suggest_only:
+            logger.info("[run_project_discovery] Suggest-only mode: executing extraction and skipping Convex updates")
+            suggestions = _generate_follow_up_suggestions(fingerprint_data, field_updates)
+
+            response = ProjectDiscoveryResponse(
+                response=ai_response,
+                status="success",
+                session_id=session_id,
+                user_message=request.query,
+                suggestions=suggestions,
+                metadata={
+                    "suggest_only": True,
+                    "project_id": project_id,
+                    "total_extractions": len(field_updates),
+                    "field_updates_suggested": len(high_quality_updates),
+                    # Return the suggested updates so the route can package them
+                    "field_updates": [
+                        {
+                            "field": fu.field,
+                            "value": fu.value,
+                            "confidence": fu.confidence,
+                            "reasoning": fu.reasoning,
+                        }
+                        for fu in high_quality_updates
+                    ],
+                }
+            )
+
+            logger.info("[run_project_discovery] Suggest-only mode completed (no Convex writes)")
+            return response
+
+        # Normal mode: apply updates and link fingerprint as before
         fingerprint_id = None
         if high_quality_updates:
             fingerprint_id = await _apply_fingerprint_updates(
@@ -117,7 +154,7 @@ async def run_project_discovery(
             )
             logger.info(f"[run_project_discovery] Applied {len(high_quality_updates)} fingerprint updates")
         
-        # Step 6: Link fingerprint to project (if updates were made and not already linked)
+        # Link fingerprint to project (if updates were made and not already linked)
         if fingerprint_id and high_quality_updates:
             await _ensure_fingerprint_linked_to_project(
                 project_id=project_id,
@@ -125,10 +162,10 @@ async def run_project_discovery(
                 fingerprint_id=fingerprint_id
             )
         
-        # Step 7: Generate follow-up suggestions
+        # Generate follow-up suggestions
         suggestions = _generate_follow_up_suggestions(fingerprint_data, field_updates)
         
-        # Step 8: Return complete response
+        # Return complete response
         response = ProjectDiscoveryResponse(
             response=ai_response,
             status="success",
