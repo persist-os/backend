@@ -64,7 +64,7 @@ async def cluster_shards_for_crystal_formation(user_shards, user_id: str):
             logger.info(f"🧩 [SHARD CLUSTERING] Running hybrid clustering pipeline for dimension '{dimension}'")
             pipeline_start_time = time.time()
             
-            dimension_clusters = await hybrid_clustering_pipeline(dimension_shards)
+            dimension_clusters = await hybrid_clustering_pipeline(dimension_shards, user_id)
             
             pipeline_duration = time.time() - pipeline_start_time
             logger.info(f"🧩 [SHARD CLUSTERING] Hybrid pipeline completed for '{dimension}' in {pipeline_duration:.2f}s")
@@ -144,9 +144,12 @@ def cluster_shards_with_ml(shards):
             # Find the largest cluster and add noise shards to it
             largest_cluster_name = max(clusters.keys(), key=lambda k: len(clusters[k]))
             clusters[largest_cluster_name].extend(noise_shards)
+            logger.info(f"Added {len(noise_shards)} noise shards to largest cluster '{largest_cluster_name}'")
         else:
             # If no clusters were created, create one with all noise shards
-            clusters["ml_cluster_noise"] = noise_shards
+            # Use a more descriptive name that will be cleaned up later
+            clusters["ml_cluster_uncategorized"] = noise_shards
+            logger.info(f"Created uncategorized cluster with {len(noise_shards)} shards")
     
     return clusters
 
@@ -264,7 +267,7 @@ def apply_constraint_refinement(ml_clusters, shards):
     
     return dict(refined_clusters)
 
-async def hybrid_clustering_pipeline(shards):
+async def hybrid_clustering_pipeline(shards, user_id: str = "unknown"):
     """
     Sophisticated multi-stage clustering pipeline that combines ML features, 
     relationship constraints, and semantic embeddings with robust fallback mechanisms.
@@ -325,7 +328,11 @@ async def hybrid_clustering_pipeline(shards):
     semantic_failures = []
     
     for cluster_name, cluster_shards in worthy_clusters.items():
-        if len(cluster_shards) > 6:  # Large clusters get semantic splitting
+        # Always run semantic analysis on "noise" or "uncategorized" clusters regardless of size
+        # Large clusters (>6) or poorly categorized clusters get semantic splitting
+        should_run_semantic = len(cluster_shards) > 6 or any(term in cluster_name.lower() for term in ["noise", "uncategorized"])
+        
+        if should_run_semantic:
             try:
                 logger.debug(f"Attempting semantic splitting for cluster {cluster_name} with {len(cluster_shards)} shards")
                 semantic_subclusters = await semantic_split_cluster(cluster_shards, user_id)
@@ -335,21 +342,42 @@ async def hybrid_clustering_pipeline(shards):
                 output_count = sum(len(subcluster) for subcluster in semantic_subclusters.values())
                 
                 if output_count == input_count:
-                    final_clusters.update(semantic_subclusters)
-                    logger.info(f"Semantic splitting successful for {cluster_name}: {len(semantic_subclusters)} subclusters")
+                    # Rename clusters to remove confusing terminology
+                    renamed_subclusters = {}
+                    for subcluster_name, subcluster_shards in semantic_subclusters.items():
+                        if any(term in cluster_name.lower() for term in ["noise", "uncategorized"]):
+                            # Replace confusing terminology with more descriptive names
+                            clean_name = subcluster_name.replace("semantic_cluster_", "pattern_")
+                            renamed_subclusters[clean_name] = subcluster_shards
+                        else:
+                            renamed_subclusters[subcluster_name] = subcluster_shards
+                    
+                    final_clusters.update(renamed_subclusters)
+                    logger.info(f"Semantic splitting successful for {cluster_name}: {len(renamed_subclusters)} subclusters")
                 else:
                     logger.warning(f"Semantic splitting lost shards ({input_count} -> {output_count}), keeping original cluster")
-                    final_clusters[cluster_name] = cluster_shards
+                    # Rename confusing clusters even when keeping them intact
+                    clean_cluster_name = cluster_name
+                    for term, replacement in [("_noise", "_pattern"), ("_uncategorized", "_pattern")]:
+                        clean_cluster_name = clean_cluster_name.replace(term, replacement)
+                    final_clusters[clean_cluster_name] = cluster_shards
                     semantic_failures.append(cluster_name)
                     
             except Exception as e:
                 logger.warning(f"Semantic splitting failed for cluster {cluster_name}: {e}")
                 logger.info(f"Falling back to keeping original cluster {cluster_name} intact")
-                final_clusters[cluster_name] = cluster_shards
+                # Rename confusing clusters even when falling back
+                clean_cluster_name = cluster_name
+                for term, replacement in [("_noise", "_pattern"), ("_uncategorized", "_pattern")]:
+                    clean_cluster_name = clean_cluster_name.replace(term, replacement)
+                final_clusters[clean_cluster_name] = cluster_shards
                 semantic_failures.append(cluster_name)
         else:
-            # Small clusters don't need semantic splitting
-            final_clusters[cluster_name] = cluster_shards
+            # Small clusters don't need semantic splitting, but rename if needed
+            clean_cluster_name = cluster_name
+            for term, replacement in [("_noise", "_pattern"), ("_uncategorized", "_pattern")]:
+                clean_cluster_name = clean_cluster_name.replace(term, replacement)
+            final_clusters[clean_cluster_name] = cluster_shards
     
     # Add unworthy shards to the largest cluster or create a fallback
     if unworthy_shards:
