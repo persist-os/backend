@@ -71,17 +71,15 @@ async def trigger_welcome_email_for_new_user(user_id: str, user_name: str, user_
 
 async def trigger_persona_welcome_email(user_id: str, persona_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Trigger a persona welcome email after persona creation.
+    ⚠️ DEPRECATED: Persona welcome email system - SCHEDULED FOR REMOVAL
     
-    This function is called when a user completes their persona creation to automatically
-    send them a personalized welcome email.
+    This function is part of the old persona system and should be replaced with 
+    crystal-based welcome emails or removed entirely.
     
-    Args:
-        user_id: The user's ID
-        persona_data: The persona data to include in the email
-        
-    Returns:
-        Dict containing the result of the email task enqueuing
+    TODO: Remove this function after confirming no active usage
+    TODO: Replace with crystal-based welcome email system if needed
+    
+    @deprecated Use crystal system for user onboarding emails
     """
     try:
         logger.info(f"Triggering persona welcome email for user {user_id}")
@@ -200,16 +198,15 @@ def trigger_welcome_email_for_new_user_sync(user_id: str, user_name: str, user_e
 
 def trigger_persona_welcome_email_sync(user_id: str, persona_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Synchronous wrapper for triggering persona welcome email.
+    ⚠️ DEPRECATED: Synchronous persona welcome email - SCHEDULED FOR REMOVAL
     
-    This function can be called from synchronous contexts and will handle the async execution.
+    This function is part of the old persona system and should be replaced with 
+    crystal-based welcome emails or removed entirely.
     
-    Args:
-        user_id: The user's ID
-        persona_data: The persona data to include in the email
-        
-    Returns:
-        Dict containing the result of the email task enqueuing
+    TODO: Remove this function after confirming no active usage
+    TODO: Replace with crystal-based welcome email system if needed
+    
+    @deprecated Use crystal system for user onboarding emails
     """
     try:
         # Get or create event loop

@@ -2,6 +2,19 @@
 Pydantic models for Persona generation and management.
 """
 from typing import List, Literal
+"""
+⚠️ DEPRECATED: PERSONA MODELS - SCHEDULED FOR REMOVAL
+
+This entire persona model system has been deprecated and replaced by the crystal system.
+These models are kept for backwards compatibility only and will be removed in a future version.
+
+TODO: Remove this entire file after confirming no active usage
+TODO: Migrate any remaining persona data to crystal models
+TODO: Update all imports to use crystal models instead
+
+@deprecated Use crystal system models instead
+"""
+
 from pydantic import BaseModel, Field
 
 

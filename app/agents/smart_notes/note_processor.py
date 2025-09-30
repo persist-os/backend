@@ -36,6 +36,17 @@ class SmartNoteProcessor:
         Raises:
             HTTPException: If there's an error during processing
         """
+        # VALIDATION: Check for deprecated persona IDs
+        if request_data.note_id:
+            is_likely_persona_id = len(request_data.note_id) > 20 and request_data.note_id.startswith('jh7b')
+            if is_likely_persona_id:
+                error_msg = f"Deprecated persona ID detected as note_id: {request_data.note_id}"
+                logger.error(error_msg)
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid ID format - persona IDs are deprecated and cannot be used as note IDs"
+                )
+        
         logger.info(f"Generating metadata for note {request_data.note_id} for user {user_id}")
         
         try:

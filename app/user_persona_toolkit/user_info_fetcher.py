@@ -257,26 +257,26 @@ def format_user_info(input_text: str, user_info: Optional[Union[Dict[str, Any], 
         else:
             user_section = "User Info: Not provided\n\n"
 
-        # Crystal data section - use the new crystal formatting
+        # Crystal data section - use the enhanced crystal formatting
         crystal_data = user_info.get("crystals") if isinstance(user_info, dict) else None
         if crystal_data:
-            # Use the CrystalService formatter with a sensible max length
-            # Subtract user section length to account for total context size
-            available_length = 4000 - len(user_section) - len(f"\n\n{input_text}")
+            # Use the CrystalService formatter with increased max length to accommodate richer data
+            # The new formatting includes much more valuable metadata, so allow more space
+            available_length = 6000 - len(user_section) - len(f"\n\n{input_text}")
             crystal_formatted = CrystalService.format_crystal_context("", crystal_data, max_length=available_length)
             # Remove the empty input_text and user message header from crystal formatter
             crystal_formatted = crystal_formatted.replace("\n\n=== USER MESSAGE ===\n", "")
             return f"{user_section}{crystal_formatted}\n\n{input_text}"
         else:
             # No crystal data available
-            return f"{user_section}[No crystal data available]\n\n{input_text}"
+            return f"{user_section}[No crystal data available - user may be new or have limited interaction history]\n\n{input_text}"
 
     except Exception as e:
         logger.error(f"Error formatting user info: {str(e)}")
         return f"[User Info: Error processing user data]\n\n{input_text}"
 
 
-def format_crystal_context(input_text: str, crystal_data: Optional[Dict[str, Any]] = None, max_length: int = 4000) -> str:
+def format_crystal_context(input_text: str, crystal_data: Optional[Dict[str, Any]] = None, max_length: int = 6000) -> str:
     """
     Direct wrapper for CrystalService.format_crystal_context for backward compatibility.
     

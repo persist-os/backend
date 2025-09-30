@@ -1,6 +1,7 @@
 from .base import call_convex_api
 from typing import Union, List, Optional
 from app.convex_toolkit.models.base import ConvexResponse
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response
 
 async def query_formation_data(user_id: str, operation: str, **kwargs):
     """
@@ -43,10 +44,13 @@ async def get_formation_status(user_id: str, include_history: bool = False, limi
             limit=limit
         )
         
-        if response.get("success", False):
-            return ConvexResponse.success_response(response.get("data"), "Formation status retrieved successfully")
+        # Use the centralized response handler to properly unwrap the response
+        unwrapped = unwrap_convex_response(response, context="get_formation_status")
+        
+        if unwrapped.success:
+            return ConvexResponse.success_response(unwrapped.data, "Formation status retrieved successfully")
         else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            return ConvexResponse.error_response(unwrapped.error or "Unknown error occurred")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to get formation status: {str(e)}")
@@ -62,10 +66,13 @@ async def get_formation_history(user_id: str, limit: int = 10) -> ConvexResponse
             limit=limit
         )
         
-        if response.get("success", False):
-            return ConvexResponse.success_response(response.get("data"), "Formation history retrieved successfully")
+        # Use the centralized response handler to properly unwrap the response
+        unwrapped = unwrap_convex_response(response, context="get_formation_history")
+        
+        if unwrapped.success:
+            return ConvexResponse.success_response(unwrapped.data, "Formation history retrieved successfully")
         else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            return ConvexResponse.error_response(unwrapped.error or "Unknown error occurred")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to get formation history: {str(e)}")
@@ -81,10 +88,13 @@ async def get_formation_stats(user_id: str, time_range_hours: int = 24) -> Conve
             timeRangeHours=time_range_hours
         )
         
-        if response.get("success", False):
-            return ConvexResponse.success_response(response.get("data"), "Formation stats retrieved successfully")
+        # Use the centralized response handler to properly unwrap the response
+        unwrapped = unwrap_convex_response(response, context="get_formation_stats")
+        
+        if unwrapped.success:
+            return ConvexResponse.success_response(unwrapped.data, "Formation stats retrieved successfully")
         else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            return ConvexResponse.error_response(unwrapped.error or "Unknown error occurred")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to get formation stats: {str(e)}")
@@ -101,10 +111,13 @@ async def check_formation_eligibility(user_id: str, min_shards: int = 20, min_da
             minDaysSinceLastRun=min_days_since_last_run
         )
         
-        if response.get("success", False):
-            return ConvexResponse.success_response(response.get("data"), "Formation eligibility checked successfully")
+        # Use the centralized response handler to properly unwrap the response
+        unwrapped = unwrap_convex_response(response, context="check_formation_eligibility")
+        
+        if unwrapped.success:
+            return ConvexResponse.success_response(unwrapped.data, "Formation eligibility checked successfully")
         else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            return ConvexResponse.error_response(unwrapped.error or "Unknown error occurred")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to check formation eligibility: {str(e)}")
@@ -120,10 +133,13 @@ async def start_formation(user_id: str, data: dict) -> ConvexResponse:
             data=data
         )
         
-        if response.get("success", False):
-            return ConvexResponse.success_response(response.get("data"), "Formation started successfully")
+        # Use the centralized response handler to properly unwrap the response
+        unwrapped = unwrap_convex_response(response, context="start_formation")
+        
+        if unwrapped.success:
+            return ConvexResponse.success_response(unwrapped.data, "Formation started successfully")
         else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            return ConvexResponse.error_response(unwrapped.error or "Unknown error occurred")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to start formation: {str(e)}")
@@ -140,10 +156,13 @@ async def complete_formation(user_id: str, run_id: str, data: dict) -> ConvexRes
             data=data
         )
         
-        if response.get("success", False):
-            return ConvexResponse.success_response(response.get("data"), "Formation completed successfully")
+        # Use the centralized response handler to properly unwrap the response
+        unwrapped = unwrap_convex_response(response, context="complete_formation")
+        
+        if unwrapped.success:
+            return ConvexResponse.success_response(unwrapped.data, "Formation completed successfully")
         else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            return ConvexResponse.error_response(unwrapped.error or "Unknown error occurred")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to complete formation: {str(e)}")
@@ -160,10 +179,13 @@ async def fail_formation(user_id: str, run_id: str, data: dict) -> ConvexRespons
             data=data
         )
         
-        if response.get("success", False):
-            return ConvexResponse.success_response(response.get("data"), "Formation marked as failed")
+        # Use the centralized response handler to properly unwrap the response
+        unwrapped = unwrap_convex_response(response, context="fail_formation")
+        
+        if unwrapped.success:
+            return ConvexResponse.success_response(unwrapped.data, "Formation marked as failed")
         else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            return ConvexResponse.error_response(unwrapped.error or "Unknown error occurred")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to mark formation as failed: {str(e)}")
@@ -179,10 +201,13 @@ async def cancel_formation(user_id: str, reason: str = "Manual cancellation") ->
             reason=reason
         )
         
-        if response.get("success", False):
-            return ConvexResponse.success_response(response.get("data"), "Formation cancelled successfully")
+        # Use the centralized response handler to properly unwrap the response
+        unwrapped = unwrap_convex_response(response, context="cancel_formation")
+        
+        if unwrapped.success:
+            return ConvexResponse.success_response(unwrapped.data, "Formation cancelled successfully")
         else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            return ConvexResponse.error_response(unwrapped.error or "Unknown error occurred")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to cancel formation: {str(e)}")
@@ -199,10 +224,13 @@ async def cleanup_old_formations(user_id: str, older_than_days: int = 30, max_to
             maxToDelete=max_to_delete
         )
         
-        if response.get("success", False):
-            return ConvexResponse.success_response(response.get("data"), "Old formations cleaned up successfully")
+        # Use the centralized response handler to properly unwrap the response
+        unwrapped = unwrap_convex_response(response, context="cleanup_formations")
+        
+        if unwrapped.success:
+            return ConvexResponse.success_response(unwrapped.data, "Old formations cleaned up successfully")
         else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred"))
+            return ConvexResponse.error_response(unwrapped.error or "Unknown error occurred")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to cleanup old formations: {str(e)}")
@@ -239,13 +267,17 @@ async def vector_search_crystals(user_id: str, query: str, limit: Optional[int] 
         
         response = await call_convex_api(path, method="POST", args=request_data)
         
-        if response.get("success", False):
+        # Use the centralized response handler to properly unwrap the response
+        unwrapped = unwrap_convex_response(response, context="vector_search_crystals")
+        
+        if unwrapped.success:
+            data_length = len(unwrapped.data) if isinstance(unwrapped.data, list) else 0
             return ConvexResponse.success_response(
-                response.get("data"), 
-                f"Vector search completed successfully. Found {len(response.get('data', []))} matching crystal shards."
+                unwrapped.data, 
+                f"Vector search completed successfully. Found {data_length} matching crystal shards."
             )
         else:
-            return ConvexResponse.error_response(response.get("error", "Unknown error occurred during vector search"))
+            return ConvexResponse.error_response(unwrapped.error or "Unknown error occurred during vector search")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to perform vector search on crystals: {str(e)}")

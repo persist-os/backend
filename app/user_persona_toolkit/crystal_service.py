@@ -113,7 +113,7 @@ class CrystalService:
     def format_crystal_context(
         input_text: str, 
         crystal_data: Optional[Dict[str, Any]] = None,
-        max_length: int = 4000
+        max_length: int = 6000
     ) -> str:
         """
         Format crystal and shard data into structured context for AI agents.
@@ -134,19 +134,30 @@ class CrystalService:
             shards = crystal_data.get("shards", [])
             crystals = crystal_data.get("crystals", [])
             
-            # Build context sections
+            # Build context sections with summary
             context_parts = [f"[Crystal Context for User: {user_id}]"]
             
-            # Add crystals section (higher priority)
+            # Add summary of available data
+            summary_parts = []
             if crystals:
-                context_parts.append("\n=== BEHAVIORAL CRYSTALS (Established Patterns) ===")
+                summary_parts.append(f"{len(crystals)} established patterns")
+            if shards:
+                summary_parts.append(f"{len(shards)} recent insights")
+            if summary_parts:
+                context_parts.append(f"\n📋 Available: {' | '.join(summary_parts)}")
+            
+            # Add crystals section (higher priority - established behavioral patterns)
+            if crystals:
+                context_parts.append("\n\n=== 💎 BEHAVIORAL CRYSTALS (Established Patterns) ===")
+                context_parts.append("These are well-established behavioral patterns with strong evidence:")
                 for i, crystal in enumerate(crystals, 1):
                     crystal_text = CrystalService._format_single_crystal(crystal, i)
                     context_parts.append(crystal_text)
             
-            # Add shards section
+            # Add shards section (recent raw insights)
             if shards:
-                context_parts.append("\n=== RECENT SHARDS (Fresh Insights) ===")
+                context_parts.append("\n\n=== ✨ RECENT SHARDS (Fresh Insights) ===")
+                context_parts.append("These are recent observations with raw user quotes and context:")
                 for i, shard in enumerate(shards, 1):
                     shard_text = CrystalService._format_single_shard(shard, i)
                     context_parts.append(shard_text)
@@ -178,23 +189,52 @@ class CrystalService:
     
     @staticmethod
     def _format_single_crystal(crystal: Dict[str, Any], index: int) -> str:
-        """Format a single crystal for display."""
+        """Format a single crystal for display with comprehensive metadata."""
         try:
             name = crystal.get("name", f"Crystal {index}")
             crystal_type = crystal.get("crystal_type", "pattern")
-            description = crystal.get("description", "")
-            core_insight = crystal.get("core_insight", "")
             confidence = crystal.get("confidence_score", "medium")
+            evidence_strength = crystal.get("evidence_strength", "unknown")
+            observation_count = crystal.get("observation_count", 0)
+            time_span_days = crystal.get("time_span_days", 0)
             
-            # Keep it concise but informative
-            parts = [f"\n{index}. {name} ({crystal_type}, confidence: {confidence})"]
+            # Header with key metadata
+            parts = [f"\n{index}. {name} ({crystal_type})"]
+            parts.append(f"\n   📊 Confidence: {confidence} | Evidence: {evidence_strength} | Observations: {observation_count}")
+            if time_span_days > 0:
+                time_span_readable = f"{time_span_days} days" if time_span_days < 365 else f"{time_span_days//365} years"
+                parts.append(f" | Span: {time_span_readable}")
             
+            # Core insight (prioritized)
+            core_insight = crystal.get("core_insight", "")
+            description = crystal.get("description", "")
             if core_insight:
-                parts.append(f"\n   Core Insight: {core_insight}")
+                parts.append(f"\n   💡 Core Insight: {core_insight}")
             elif description:
-                # Use description if core_insight not available, but truncate
-                desc_short = description[:200] + "..." if len(description) > 200 else description
-                parts.append(f"\n   Description: {desc_short}")
+                desc_short = description[:250] + "..." if len(description) > 250 else description
+                parts.append(f"\n   📝 Description: {desc_short}")
+            
+            # Supporting quotes (raw user language - very valuable!)
+            supporting_quotes = crystal.get("supporting_quotes", [])
+            if supporting_quotes:
+                parts.append(f"\n   💬 Key Quotes:")
+                for quote in supporting_quotes[:3]:  # Limit to top 3 quotes
+                    quote_short = quote[:150] + "..." if len(quote) > 150 else quote
+                    parts.append(f"\n      • \"{quote_short}\"")
+            
+            # Behavioral implications (actionable insights)
+            behavioral_implications = crystal.get("behavioral_implications", [])
+            if behavioral_implications:
+                parts.append(f"\n   🎯 Behavioral Implications:")
+                for implication in behavioral_implications[:2]:  # Top 2 implications
+                    parts.append(f"\n      • {implication}")
+            
+            # Interaction guidance (how to work with this person)
+            interaction_guidance = crystal.get("interaction_guidance", [])
+            if interaction_guidance:
+                parts.append(f"\n   🤝 Interaction Guidance:")
+                for guidance in interaction_guidance[:2]:  # Top 2 guidance points
+                    parts.append(f"\n      • {guidance}")
             
             return "".join(parts)
             
@@ -204,25 +244,66 @@ class CrystalService:
     
     @staticmethod  
     def _format_single_shard(shard: Dict[str, Any], index: int) -> str:
-        """Format a single shard for display."""
+        """Format a single shard for display with comprehensive metadata."""
         try:
             exact_quote = shard.get("exact_quote", "")
             what_it_reveals = shard.get("what_it_reveals", "")
+            why_significant = shard.get("why_significant", "")
             confidence = shard.get("confidence_level", "medium")
             dimension = shard.get("dimension", "general")
+            emotional_weight = shard.get("emotional_weight", "neutral")
+            linguistic_intensity = shard.get("linguistic_intensity", "moderate")
+            specificity = shard.get("specificity", "general")
+            situation_context = shard.get("situation_context", "")
+            temporal_context = shard.get("temporal_context", "")
+            source_type = shard.get("source_type", "unknown")
+            extraction_method = shard.get("extraction_method", "unknown")
             
-            # Keep it concise but informative
-            parts = [f"\n{index}. [{dimension}, confidence: {confidence}]"]
+            # Header with key metadata
+            parts = [f"\n{index}. [{dimension}] 📊 {confidence} confidence"]
             
+            # Add emotional and linguistic indicators
+            if emotional_weight != "neutral":
+                parts.append(f" | 💭 {emotional_weight} emotion")
+            if linguistic_intensity != "moderate":
+                parts.append(f" | 🗣️ {linguistic_intensity} intensity")
+            if specificity != "general":
+                parts.append(f" | 🎯 {specificity}")
+            
+            # Raw quote (most important - user's actual words)
             if exact_quote:
-                # Truncate long quotes
-                quote_short = exact_quote[:150] + "..." if len(exact_quote) > 150 else exact_quote
-                parts.append(f"\n   Quote: \"{quote_short}\"")
+                quote_short = exact_quote[:200] + "..." if len(exact_quote) > 200 else exact_quote
+                parts.append(f"\n   💬 Quote: \"{quote_short}\"")
             
+            # Context information (when/where this applies)
+            context_parts = []
+            if situation_context:
+                context_short = situation_context[:100] + "..." if len(situation_context) > 100 else situation_context
+                context_parts.append(f"Situation: {context_short}")
+            if temporal_context:
+                context_parts.append(f"When: {temporal_context}")
+            if context_parts:
+                parts.append(f"\n   🔍 Context: {' | '.join(context_parts)}")
+            
+            # What this reveals about the user
             if what_it_reveals:
-                # Truncate long revelations
-                reveal_short = what_it_reveals[:200] + "..." if len(what_it_reveals) > 200 else what_it_reveals
-                parts.append(f"\n   Reveals: {reveal_short}")
+                reveal_short = what_it_reveals[:180] + "..." if len(what_it_reveals) > 180 else what_it_reveals
+                parts.append(f"\n   🔎 Reveals: {reveal_short}")
+            
+            # Why this is significant (often more actionable than what_it_reveals)
+            if why_significant:
+                sig_short = why_significant[:150] + "..." if len(why_significant) > 150 else why_significant
+                parts.append(f"\n   ⭐ Significance: {sig_short}")
+            
+            # Source metadata (how this was captured)
+            if source_type != "unknown" or extraction_method != "unknown":
+                source_info = []
+                if source_type != "unknown":
+                    source_info.append(f"from {source_type}")
+                if extraction_method != "unknown":
+                    source_info.append(f"via {extraction_method}")
+                if source_info:
+                    parts.append(f"\n   📋 Source: {' '.join(source_info)}")
             
             return "".join(parts)
             
