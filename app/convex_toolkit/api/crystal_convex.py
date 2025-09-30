@@ -151,6 +151,29 @@ async def mark_shards_as_consumed(shard_ids: list, crystal_id: str) -> dict:
     
     return response
 
+async def reserve_shards_for_formation(shard_ids: List[str], formation_run_id: str) -> dict:
+    """
+    Reserve shards for a formation run to prevent concurrent use.
+    
+    CRITICAL: This must be called immediately after getting unprocessed shards
+    to create an atomic reservation that prevents race conditions.
+    
+    Args:
+        shard_ids: List of shard IDs to reserve
+        formation_run_id: Formation run ID that's reserving these shards
+        
+    Returns:
+        ConvexResponse with reservation results
+    """
+    path = "api/shard-lifecycle/reserve-shards"
+    
+    response = await call_convex_api(path, method="POST", args={
+        "shardIds": shard_ids,
+        "formationRunId": formation_run_id
+    })
+    
+    return response
+
 async def get_shard_consumption_stats(user_id: str) -> dict:
     """
     Get shard consumption statistics for a user.

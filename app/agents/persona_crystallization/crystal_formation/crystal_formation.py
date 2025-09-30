@@ -73,9 +73,9 @@ async def complete_crystal_formation_pipeline(
         finalize_formation_stats, log_formation_summary, mark_all_shards_consumed
     )
     
-    # PHASE 1: Get only unprocessed shards (critical for preventing reuse)
-    from .. import shard_utils
-    unprocessed_shards = await shard_utils.get_unprocessed_shards(user_id, limit=1000)
+    # PHASE 1: Use the shards passed in (already reserved by orchestrator)
+    # DO NOT re-query - the shards are already reserved and won't appear in unprocessed queries
+    unprocessed_shards = user_shards
     
     # Validate shard requirements
     is_valid, error_message = validate_shard_requirements(unprocessed_shards)
@@ -88,7 +88,7 @@ async def complete_crystal_formation_pipeline(
     formation_stats = create_formation_stats(len(user_shards), len(unprocessed_shards), formation_run_id)
     working_shards = unprocessed_shards
     
-    logger.info(f"🔮 [CRYSTAL FORMATION] Starting pipeline: {len(unprocessed_shards)} unprocessed shards")
+    logger.info(f"🔮 [CRYSTAL FORMATION] Starting pipeline: {len(unprocessed_shards)} unprocessed shards (already reserved)")
     
     try:
         # Step 1: Cluster shards using sophisticated ML + embedding pipeline with fallback

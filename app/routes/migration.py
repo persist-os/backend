@@ -178,27 +178,16 @@ async def run_simple_migration(
             logger.info(f"🔮 [SIMPLE MIGRATION] Waiting for crystal dam to process {added_count} items...")
             await asyncio.sleep(2)  # Give crystal dam time to process items into shards
             
-            # Verify shards exist before triggering formation
+            # Verify shards exist (crystal dam will handle formation automatically)
             shards_response = await get_unprocessed_shards(user_id, limit=100)
             shard_count = len(unwrap_convex_list(shards_response, context="verification_shards"))
             
             logger.info(f"🔮 [SIMPLE MIGRATION] Found {shard_count} shards after processing")
+            logger.info(f"🔮 [SIMPLE MIGRATION] Crystal dam will automatically trigger formation when ready")
             
-            # Force crystal formation only if shards exist
-            if shard_count > 0:
-                try:
-                    logger.info(f"🔮 [SIMPLE MIGRATION] Triggering crystal formation for user {user_id} with {shard_count} shards")
-                    formation_result = await formation_orchestrator.trigger_formation_directly(user_id)
-                    
-                    if isinstance(formation_result, dict) and formation_result.get("triggered", False):
-                        crystals_created = formation_result.get("crystals_created", 1)
-                        logger.info(f"🔮 [SIMPLE MIGRATION] Crystal formation successful: {crystals_created} crystals created")
-                    else:
-                        logger.info(f"🔮 [SIMPLE MIGRATION] Crystal formation not triggered: {formation_result}")
-                except Exception as e:
-                    logger.warning(f"🔮 [SIMPLE MIGRATION] Crystal formation failed: {str(e)}")
-            else:
-                logger.info(f"🔮 [SIMPLE MIGRATION] No shards available for crystal formation")
+            # Let crystal dam handle formation automatically (prevents duplicate triggers)
+            # The dam's batch processor will detect the new shards and trigger formation
+            crystals_created = 0  # Will be created by crystal dam
         
         logger.info(f"✅ [SIMPLE MIGRATION] Completed for user {user_id}: {added_count} items processed, {shard_count} shards, {crystals_created} crystals")
         

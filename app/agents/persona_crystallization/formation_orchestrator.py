@@ -334,6 +334,35 @@ class CrystalFormationOrchestrator:
                 logger.error(f"❌ [FORMATION ORCHESTRATOR] No shards found for formation")
                 raise Exception("No shards found for formation")
             
+            # CRITICAL: Reserve shards IMMEDIATELY to prevent race conditions
+            logger.info(f"🔒 [FORMATION ORCHESTRATOR] Reserving {shard_count} shards for formation {run_id}")
+            shard_ids = [shard.get('_id') for shard in user_shards_data if shard.get('_id')]
+            
+            reservation_response = await crystal_convex.reserve_shards_for_formation(shard_ids, run_id)
+            
+            from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+            reservation_result = unwrap_convex_response(reservation_response, context="reserve_shards")
+            
+            if not reservation_result.success:
+                reserved_count = reservation_result.data.get('reservedCount', 0) if reservation_result.data else 0
+                already_reserved = reservation_result.data.get('alreadyReservedCount', 0) if reservation_result.data else 0
+                
+                logger.error(f"❌ [FORMATION ORCHESTRATOR] Failed to reserve shards!")
+                logger.error(f"  • Total shards: {shard_count}")
+                logger.error(f"  • Reserved successfully: {reserved_count}")
+                logger.error(f"  • Already reserved: {already_reserved}")
+                logger.error(f"  • Errors: {reservation_result.error}")
+                
+                # If NONE were reserved, another formation has them - abort
+                if reserved_count == 0:
+                    raise Exception(f"All {shard_count} shards are already reserved by another formation - aborting")
+                
+                # If SOME were reserved, continue with those
+                logger.warning(f"⚠️ [FORMATION ORCHESTRATOR] Continuing with {reserved_count} reserved shards")
+            else:
+                reserved_count = reservation_result.data.get('reservedCount', 0) if reservation_result.data else shard_count
+                logger.info(f"✅ [FORMATION ORCHESTRATOR] Successfully reserved {reserved_count} shards")
+            
             # Enhanced shard analysis for debugging and quality assessment
             # This helps understand the composition of data being processed
             if shard_count > 0:
