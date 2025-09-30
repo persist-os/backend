@@ -26,6 +26,7 @@ class BackgroundFormationService:
         self.max_users_per_batch = 50
         self.processing_delay_seconds = 0.5  # Delay between user processing to avoid overwhelming
         self.check_interval_hours = 5  # Run every 5 hours to complement 6-hour manual cooldown
+        self.enabled = True  # ENABLED for automatic crystal formations
         
     async def run_formation_check_cycle(self) -> Dict[str, any]:
         """
@@ -33,6 +34,16 @@ class BackgroundFormationService:
         
         This is the main entry point for background formation processing.
         """
+        if not self.enabled:
+            logger.info("🔄 [BACKGROUND FORMATION] Service disabled - skipping formation check cycle")
+            return {
+                "success": True,
+                "users_processed": 0,
+                "formations_triggered": 0,
+                "duration_seconds": 0,
+                "message": "Background formation service is disabled"
+            }
+        
         start_time = datetime.now()
         logger.info(f"🔄 [BACKGROUND FORMATION] Starting formation check cycle at {start_time}")
         
@@ -172,6 +183,15 @@ class BackgroundFormationService:
         
         This is useful for more targeted formation triggering based on recent activity.
         """
+        if not self.enabled:
+            logger.info("🔄 [BACKGROUND FORMATION] Service disabled - skipping active user formation check")
+            return {
+                "success": True,
+                "users_processed": 0,
+                "formations_triggered": 0,
+                "message": "Background formation service is disabled"
+            }
+        
         try:
             logger.info(f"🎯 [BACKGROUND FORMATION] Checking formations for users active in last {hours_lookback} hours")
             

@@ -105,6 +105,30 @@ async def cluster_shards_for_crystal_formation(user_shards, user_id: str):
     global_shard_map = {}
     global_duplicates = 0
     
+    # ENHANCED: Check for clusters with identical shard sets (duplicate clusters)
+    cluster_shard_sets = {}
+    duplicate_cluster_count = 0
+    
+    for cluster_name, cluster_shards in list(all_clusters.items()):
+        # Create a frozen set of shard IDs for comparison
+        shard_ids = frozenset(getattr(s, 'convex_id', None) or getattr(s, '_id', None) or id(s) for s in cluster_shards)
+        
+        if shard_ids in cluster_shard_sets:
+            existing_cluster = cluster_shard_sets[shard_ids]
+            logger.error(f"🚨 [DUPLICATE CLUSTER] CRITICAL: Cluster '{cluster_name}' has IDENTICAL shards to '{existing_cluster}'!")
+            logger.error(f"  • '{existing_cluster}': {len(all_clusters[existing_cluster])} shards")
+            logger.error(f"  • '{cluster_name}': {len(cluster_shards)} shards")
+            logger.error(f"  • Shared shard IDs: {list(shard_ids)[:5]}...")
+            duplicate_cluster_count += 1
+            # Remove the duplicate cluster
+            del all_clusters[cluster_name]
+        else:
+            cluster_shard_sets[shard_ids] = cluster_name
+    
+    if duplicate_cluster_count > 0:
+        logger.error(f"🚨 [DUPLICATE CLUSTER] Removed {duplicate_cluster_count} duplicate clusters!")
+    
+    # Original deduplication logic (individual shard level)
     for cluster_name, cluster_shards in all_clusters.items():
         shards_to_remove = []
         for shard in cluster_shards:

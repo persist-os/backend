@@ -1,21 +1,23 @@
 """
 Crystal Migration System - Backend Routes
 
-Simplified migration that fetches content directly from Convex and processes it.
-No more complex Convex action chains - just direct backend to Convex calls.
+Ultra-simplified migration: just add content to the crystal dam and let it handle everything.
+The dam will automatically:
+1. Process content into shards when thresholds are met
+2. Trigger crystal formation when enough shards exist
+3. Create crystals from detected patterns
+
+No manual formation triggers - prevents race conditions and duplicate crystals.
 """
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
 import logging
-import asyncio
 from datetime import datetime, timedelta
 
 from app.auth.auth_service import auth_service
 from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_chat_content, add_note_content
-from app.agents.persona_crystallization.formation_orchestrator import formation_orchestrator
-from app.convex_toolkit.api.crystal_convex import get_unprocessed_shards
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -53,8 +55,14 @@ async def run_simple_migration(
     http_request: Request
 ):
     """
-    Simple migration: get user content from Convex and process it directly.
-    No complex Convex action chains - just backend calling Convex directly.
+    Ultra-simple migration: fetch recent user content and add it to the crystal dam.
+    
+    The crystal dam will automatically handle:
+    - Shard generation (when content thresholds are met)
+    - Crystal formation triggering (when enough shards exist)
+    - All background processing
+    
+    Returns immediately after adding content - formation happens asynchronously.
     """
     try:
         # Authenticate and get user ID
@@ -166,40 +174,19 @@ async def run_simple_migration(
             except Exception as e:
                 logger.warning(f"Failed to add note {i}: {str(e)}")
 
-        # Initialize tracking variables
-        crystals_created = 0
-        shard_count = 0
-        
-        # Check if content was actually added before attempting crystal formation
-        if added_count == 0:
-            logger.info(f"🔮 [SIMPLE MIGRATION] No content was successfully added, skipping crystal formation")
-        else:
-            # Wait a moment for shards to be processed by the crystal dam
-            logger.info(f"🔮 [SIMPLE MIGRATION] Waiting for crystal dam to process {added_count} items...")
-            await asyncio.sleep(2)  # Give crystal dam time to process items into shards
-            
-            # Verify shards exist (crystal dam will handle formation automatically)
-            shards_response = await get_unprocessed_shards(user_id, limit=100)
-            shard_count = len(unwrap_convex_list(shards_response, context="verification_shards"))
-            
-            logger.info(f"🔮 [SIMPLE MIGRATION] Found {shard_count} shards after processing")
-            logger.info(f"🔮 [SIMPLE MIGRATION] Crystal dam will automatically trigger formation when ready")
-            
-            # Let crystal dam handle formation automatically (prevents duplicate triggers)
-            # The dam's batch processor will detect the new shards and trigger formation
-            crystals_created = 0  # Will be created by crystal dam
-        
-        logger.info(f"✅ [SIMPLE MIGRATION] Completed for user {user_id}: {added_count} items processed, {shard_count} shards, {crystals_created} crystals")
-        
-        # Calculate actual shards created
-        actual_shards = shard_count
+        # Migration complete - crystal dam will handle everything asynchronously
+        logger.info(f"✅ [SIMPLE MIGRATION] Completed for user {user_id}: {added_count} items added to crystal dam")
+        logger.info(f"🔮 [SIMPLE MIGRATION] Crystal dam will automatically:")
+        logger.info(f"  1. Process content into shards (when thresholds are met)")
+        logger.info(f"  2. Trigger crystal formation (when enough shards exist)")
+        logger.info(f"  3. Create crystals from patterns detected in shards")
         
         return MigrationResponse(
             success=True,
             items_added=added_count,
-            shards_created=actual_shards,
-            crystals_created=crystals_created,
-            message=f"Migrated {added_count} items successfully, created {actual_shards} shards and {crystals_created} crystals"
+            shards_created=0,  # Will be created asynchronously by crystal dam
+            crystals_created=0,  # Will be created asynchronously by formation pipeline
+            message=f"Successfully added {added_count} items to crystal dam. Shard generation and crystal formation will happen automatically in the background."
         )
         
     except Exception as e:
@@ -220,16 +207,17 @@ async def bulk_add_content_for_migration(
     http_request: Request
 ):
     """
-    Leverage existing crystal dam system for migration content processing.
+    Add bulk content to crystal dam for migration.
     
     This endpoint:
-    1. Takes recent user content (conversations, notes)
+    1. Takes user content items (conversations, notes)
     2. Adds them to the crystal dam using existing functions
-    3. The dam automatically triggers shard generation when thresholds are met
-    4. Optionally forces crystal formation to bypass normal thresholds
+    3. Returns immediately - dam handles all processing asynchronously
     
-    This approach is production-ready because it uses the battle-tested crystal dam
-    infrastructure with its sophisticated error handling, retry logic, and formation triggers.
+    Note: force_formation parameter is ignored - the dam automatically triggers
+    formation when appropriate thresholds are met.
+    
+    This approach prevents race conditions and duplicate crystal creation.
     """
     try:
         # Authenticate the request
@@ -299,36 +287,21 @@ async def bulk_add_content_for_migration(
         
         logger.info(f"📊 [MIGRATION] Added {added_count}/{len(content_items)} items to crystal dam for user {user_id}")
         
-        # Force crystal formation if requested (bypass normal dam thresholds)
-        crystals_created = 0
-        if force_formation and added_count > 0:
-            try:
-                logger.info(f"🔮 [MIGRATION] Forcing crystal formation for user {user_id}")
-                formation_result = await formation_orchestrator.trigger_formation_directly(user_id)
-                
-                if formation_result.get("triggered", False):
-                    crystals_created = 1  # At least one formation was triggered
-                    logger.info(f"✅ [MIGRATION] Crystal formation triggered for user {user_id}")
-                else:
-                    logger.info(f"ℹ️ [MIGRATION] Crystal formation not triggered for user {user_id}: {formation_result.get('reason', 'unknown')}")
-                    
-            except Exception as formation_error:
-                logger.error(f"❌ [MIGRATION] Crystal formation failed for user {user_id}: {str(formation_error)}")
-                # Don't fail the entire migration if crystal formation fails
-                processing_errors.append(f"Crystal formation failed: {str(formation_error)}")
+        # Note: force_formation parameter is ignored - crystal dam handles everything automatically
+        if force_formation:
+            logger.info(f"ℹ️ [MIGRATION] force_formation=True ignored - crystal dam will auto-trigger formation when ready")
         
         # Prepare response
         message_parts = [f"Added {added_count}/{len(content_items)} items to crystal dam"]
-        if crystals_created > 0:
-            message_parts.append(f"{crystals_created} crystal formation(s) triggered")
+        message_parts.append("crystal dam will process automatically")
         if processing_errors:
             message_parts.append(f"{len(processing_errors)} errors")
             
         response = MigrationResponse(
             success=True,
             items_added=added_count,
-            shards_created=added_count,  # Estimated - dam will create these automatically
-            crystals_created=crystals_created,
+            shards_created=0,  # Will be created asynchronously by crystal dam
+            crystals_created=0,  # Will be created asynchronously by formation pipeline
             message=", ".join(message_parts)
         )
         
