@@ -61,7 +61,7 @@ class CrystalFormationOrchestrator:
         )
     
         
-    async def check_and_trigger_formation(self, user_id: str) -> Dict[str, any]:
+    async def check_and_trigger_formation(self, user_id: str) -> Dict[str, Any]:
         """
         Check formation eligibility with shard count threshold before triggering.
         
@@ -98,7 +98,7 @@ class CrystalFormationOrchestrator:
             logger.error(f"❌ [FORMATION ORCHESTRATOR] Eligibility check failed: {str(e)}")
             return {"success": False, "error": str(e)}
     
-    async def trigger_formation_directly(self, user_id: str) -> Dict[str, any]:
+    async def trigger_formation_directly(self, user_id: str) -> Dict[str, Any]:
         """
         Trigger crystal formation directly without eligibility checks.
         
@@ -158,7 +158,7 @@ class CrystalFormationOrchestrator:
             logger.error(f"  • Duration before error: {total_duration:.2f}s")
             return {"success": False, "error": str(e), "duration_before_error": total_duration}
 
-    async def start_formation_run(self, user_id: str, shard_count: int) -> Dict[str, any]:
+    async def start_formation_run(self, user_id: str, shard_count: int) -> Dict[str, Any]:
         """
         Start a new formation run with full Convex tracking.
         
@@ -258,7 +258,7 @@ class CrystalFormationOrchestrator:
                 "shard_count": shard_count
             }
 
-    async def execute_formation_pipeline(self, user_id: str, run_id: str) -> Dict[str, any]:
+    async def execute_formation_pipeline(self, user_id: str, run_id: str) -> Dict[str, Any]:
         """
         Execute the crystal formation pipeline and update Convex with results.
         
@@ -533,7 +533,7 @@ class CrystalFormationOrchestrator:
                 logger.error(f"💀 [FORMATION ORCHESTRATOR] Formation {run_id} may remain in 'running' state and require manual intervention")
 
 
-    async def cleanup_stuck_formations(self, max_runtime_hours: int = 2) -> Dict[str, any]:
+    async def cleanup_stuck_formations(self, max_runtime_hours: int = 2) -> Dict[str, Any]:
         """
         Cancel formations that have been running too long (recovery mechanism).
         
@@ -602,7 +602,7 @@ formation_orchestrator = CrystalFormationOrchestrator()
 
 
 # Convenience functions for external use - provide clean API for other modules
-async def trigger_formation_for_user(user_id: str) -> Dict[str, any]:
+async def trigger_formation_for_user(user_id: str) -> Dict[str, Any]:
     """
     Convenience function to trigger formation for a single user.
     
@@ -612,7 +612,7 @@ async def trigger_formation_for_user(user_id: str) -> Dict[str, any]:
     return await formation_orchestrator.trigger_formation_directly(user_id)
 
 
-async def trigger_formation_for_users(user_ids: List[str]) -> Dict[str, any]:
+async def trigger_formation_for_users(user_ids: List[str]) -> Dict[str, Any]:
     """
     Convenience function to trigger formation for multiple users.
     

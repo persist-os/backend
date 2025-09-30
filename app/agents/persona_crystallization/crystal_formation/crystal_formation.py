@@ -20,7 +20,7 @@ import time
 import logging
 import uuid
 import asyncio
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional, Tuple, Any
 from datetime import datetime
 
 from .shard_clustering import cluster_shards_for_crystal_formation
@@ -49,7 +49,7 @@ async def complete_crystal_formation_pipeline(
     user_id: str, 
     user_shards: List[CrystalShard],
     formation_run_id: Optional[FlexibleId] = None
-) -> Tuple[List[Crystal], Dict[str, any]]:
+) -> Tuple[List[Crystal], Dict[str, Any]]:
     """
     Complete end-to-end crystal formation pipeline with strict shard lifecycle management.
     
@@ -363,7 +363,7 @@ def calculate_time_span_days(shards: List[CrystalShard]) -> int:
 async def process_user_shards_to_crystals(
     user_id: str, 
     max_shards: Optional[int] = None
-) -> Tuple[List[Crystal], Dict[str, any]]:
+) -> Tuple[List[Crystal], Dict[str, Any]]:
     """
     Convenience function to process all user shards into crystals.
     

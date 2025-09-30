@@ -99,9 +99,9 @@ async def trigger_manual_formation(
             
             if reason == "not_eligible":
                 shard_count = eligibility.get("shardCount", 0)
-                min_shards = eligibility.get("minimumShards", 25)
+                min_shards = eligibility.get("minimumShards", crystal_orchestrator.default_min_shards)
                 days_since_last = eligibility.get("daysSinceLastRun", 0)
-                min_days = eligibility.get("minimumDaysSinceLastRun", 7)
+                min_days = eligibility.get("minimumDaysSinceLastRun", crystal_orchestrator.default_cooldown_days)
                 
                 reasons = []
                 if shard_count < min_shards:
@@ -177,11 +177,11 @@ async def get_formation_status(
             "user_id": user_id,
             "eligible": is_eligible,
             "shard_count": eligibility_data.get("shardCount", 0),
-            "minimum_shards": eligibility_data.get("minimumShards", 25),
+            "minimum_shards": eligibility_data.get("minimumShards", crystal_orchestrator.default_min_shards),
             "days_since_last_run": eligibility_data.get("daysSinceLastRun", 0),
-            "minimum_days_since_last_run": eligibility_data.get("minimumDaysSinceLastRun", 7),
+            "minimum_days_since_last_run": eligibility_data.get("minimumDaysSinceLastRun", crystal_orchestrator.default_cooldown_days),
             "last_formation_date": eligibility_data.get("lastFormationDate"),
-            "circuit_breaker_state": crystal_orchestrator.eligibility_circuit_breaker.state.value,
+            "circuit_breaker_state": crystal_orchestrator.formation_circuit_breaker.state.value,
             "formation_version": crystal_orchestrator.formation_version
         }
 
