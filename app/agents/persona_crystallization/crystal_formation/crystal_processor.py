@@ -143,6 +143,9 @@ async def save_crystal_with_embedding(
     """
     Save crystal to database and generate embedding.
     
+    **DEPRECATED**: This function is no longer used in the main formation flow.
+    Use save_crystal_with_embedding_only() after saving via crystal_db_ops instead.
+    
     Implements the crystals-only embedding strategy:
     - Save crystal to Convex database
     - Generate single embedding for crystal content
@@ -215,6 +218,65 @@ async def save_crystal_with_embedding(
         # Non-blocking failure - crystal is still saved
     
     return crystal_saved, embedding_generated
+
+
+async def save_crystal_with_embedding_only(
+    user_id: str, 
+    crystal: Crystal
+) -> bool:
+    """
+    Generate embedding for an already-saved crystal.
+    
+    Used after a crystal has been saved via crystal_db_ops to generate its vector embedding
+    for similarity search. This is the preferred approach in the formation flow to avoid
+    duplicate crystal creation.
+    
+    Args:
+        user_id: User identifier
+        crystal: Crystal object that's already saved (must have convex_id)
+        
+    Returns:
+        bool: True if embedding was generated successfully
+    """
+    from app.agents.shared_services.embedding_service import EmbeddingRequest, embedding_service
+    
+    try:
+        if not crystal.convex_id:
+            logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Cannot generate embedding - crystal '{crystal.name}' has no Convex ID")
+            return False
+        
+        # Generate embedding for crystal content
+        crystal_content = create_crystal_embedding_content(crystal)
+        
+        # Create embedding request
+        request = EmbeddingRequest(
+            text=crystal_content,
+            content_id=crystal.convex_id,
+            content_type="crystal",
+            user_id=user_id,
+            title=crystal.name
+        )
+        
+        # Generate embedding with timeout protection
+        import asyncio
+        embedding_result = await asyncio.wait_for(
+            embedding_service.generate_embedding(request),
+            timeout=30.0
+        )
+        
+        if embedding_result and embedding_result.success:
+            logger.info(f"✅ [CRYSTAL PROCESSOR] Embedding generated for crystal '{crystal.name}'")
+            return True
+        else:
+            logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Failed to generate embedding for crystal '{crystal.name}': {embedding_result.error if embedding_result else 'No result'}")
+            return False
+            
+    except asyncio.TimeoutError:
+        logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Embedding generation timed out for crystal '{crystal.name}'")
+        return False
+    except Exception as e:
+        logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Exception generating embedding for crystal '{crystal.name}': {str(e)}")
+        return False
 
 
 def create_crystal_embedding_content(crystal: Crystal) -> str:
@@ -418,10 +480,8 @@ async def form_crystals_from_clusters(
     
     crystals = []
     stats = {
-        "crystals_created": 0,
+        "raw_crystals_generated": 0,  # Changed from crystals_created - these are raw, unsaved
         "crystals_failed": 0,
-        "embeddings_generated": 0,
-        "embeddings_failed": 0,
         "errors": []
     }
     
@@ -431,15 +491,24 @@ async def form_crystals_from_clusters(
     batch_manager = BatchOperationsManager(user_id)
     cluster_contexts = await batch_manager.optimize_crystal_formation_context(shard_clusters)
     
+    # Track crystals created in THIS formation run to show to LLM
+    formation_run_crystals = []
+    
     # Process each cluster
     for cluster_name, cluster_shards in shard_clusters.items():
         try:
-            # Get context for this specific cluster
-            existing_crystals = cluster_contexts.get(cluster_name, [])
+            # Get context for this specific cluster (existing crystals from DB)
+            existing_crystals_from_db = cluster_contexts.get(cluster_name, [])
+            
+            # CRITICAL: Combine DB crystals + crystals created in THIS run
+            # This prevents LLM from creating duplicates of crystals it just made
+            all_context_crystals = existing_crystals_from_db + formation_run_crystals
+            
+            logger.info(f"🔮 [CRYSTAL PROCESSOR] Cluster '{cluster_name}': {len(existing_crystals_from_db)} DB crystals + {len(formation_run_crystals)} formation run crystals")
             
             # Create crystal from cluster
             crystal_agent = create_crystal_agent(user_id)
-            cluster_context = prepare_cluster_for_llm_with_context(cluster_shards, cluster_name, existing_crystals)
+            cluster_context = prepare_cluster_for_llm_with_context(cluster_shards, cluster_name, all_context_crystals)
             
             # Get LLM response (RunOutput object)
             agent_response = crystal_agent.run(cluster_context)
@@ -455,23 +524,18 @@ async def form_crystals_from_clusters(
                     stats["errors"].append(f"Failed to extract crystal data for cluster '{cluster_name}': {str(e)}")
                     continue
                 
-                # Create complete crystal object
+                # Create complete crystal object (RAW - not saved yet)
+                # The management system will handle deduplication and saving
                 crystal = create_crystal_from_response(user_id, cluster_name, cluster_shards, extracted_crystal)
                 
-                # Save crystal with embedding
-                crystal_saved, embedding_generated = await save_crystal_with_embedding(user_id, crystal)
+                # Add to crystals list for management system processing
+                crystals.append(crystal)
+                stats["raw_crystals_generated"] += 1
                 
-                if crystal_saved:
-                    crystals.append(crystal)
-                    stats["crystals_created"] += 1
-                    
-                    if embedding_generated:
-                        stats["embeddings_generated"] += 1
-                    else:
-                        stats["embeddings_failed"] += 1
-                else:
-                    stats["crystals_failed"] += 1
-                    stats["errors"].append(f"Failed to save crystal for cluster '{cluster_name}'")
+                # CRITICAL: Add to formation run crystals so next LLM call sees it
+                formation_run_crystals.append(crystal)
+                
+                logger.info(f"✅ [CRYSTAL PROCESSOR] Created RAW crystal '{crystal.name}' (will be shown to subsequent LLM calls)")
             else:
                 stats["crystals_failed"] += 1
                 stats["errors"].append(f"LLM failed to generate crystal for cluster '{cluster_name}'")
@@ -526,17 +590,36 @@ Shard {i}:
     # Add existing crystals context if available
     existing_context = ""
     if existing_crystals:
-        existing_context = f"""
+        # Separate crystals: DB crystals vs crystals created in THIS formation run
+        db_crystals = [c for c in existing_crystals if hasattr(c, 'convex_id') and c.convex_id]
+        formation_crystals = [c for c in existing_crystals if not (hasattr(c, 'convex_id') and c.convex_id)]
+        
+        existing_context = "\n\n⚠️ CRITICAL: AVOID CREATING DUPLICATES\n"
+        
+        if formation_crystals:
+            existing_context += f"""
+🚨 CRYSTALS JUST CREATED IN THIS SESSION ({len(formation_crystals)}):
+You JUST created these crystals moments ago. DO NOT create similar ones!
 
-EXISTING CRYSTALS FOR CONTEXT (to avoid duplication):
-{len(existing_crystals)} crystals already exist for this user. Consider whether this cluster represents:
-1. A genuinely NEW pattern that should be a separate crystal
-2. Additional EVIDENCE for an existing crystal that should be updated
-3. A REFINEMENT of an existing crystal
+"""
+            for crystal in formation_crystals[:5]:
+                existing_context += f"""- "{crystal.name}" ({crystal.dimension}): {crystal.core_insight[:100] if crystal.core_insight else 'N/A'}
+"""
+            
+            existing_context += "\n⚠️ If your new cluster is similar to ANY of the above, SKIP IT or recommend UPDATE.\n"
+        
+        if db_crystals:
+            existing_context += f"""
+📊 EXISTING CRYSTALS FROM DATABASE ({len(db_crystals)}):
+These already exist in the database. Consider:
+1. Is this cluster truly DIFFERENT from the above crystals?
+2. Or is it just more EVIDENCE for an existing pattern?
 
-Existing crystal names: {[c.name for c in existing_crystals[:5]]}
-
-IMPORTANT: You are still creating new Crystal objects, but include a note in the 'contradiction_analysis' field about whether this should update an existing crystal (include the crystal_id) or is genuinely new.
+Existing: {', '.join([c.name for c in db_crystals[:5]])}
+"""
+        
+        existing_context += """
+IMPORTANT: You are creating new Crystal objects, but use 'contradiction_analysis' field to note if this should UPDATE an existing crystal or is genuinely NEW.
 """
     
     return base_context + existing_context

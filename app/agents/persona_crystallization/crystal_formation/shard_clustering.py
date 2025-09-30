@@ -70,6 +70,25 @@ async def cluster_shards_for_crystal_formation(user_shards, user_id: str):
             logger.info(f"🧩 [SHARD CLUSTERING] Hybrid pipeline completed for '{dimension}' in {pipeline_duration:.2f}s")
             logger.info(f"🧩 [SHARD CLUSTERING] Generated {len(dimension_clusters)} clusters for dimension '{dimension}'")
             
+            # CRITICAL: Validate no shard appears in multiple clusters (deduplication)
+            shard_to_cluster_map = {}
+            duplicate_shard_count = 0
+            
+            for cluster_name, cluster_shards in dimension_clusters.items():
+                for shard in cluster_shards:
+                    shard_id = getattr(shard, 'convex_id', None) or getattr(shard, '_id', None) or id(shard)
+                    
+                    if shard_id in shard_to_cluster_map:
+                        logger.warning(f"⚠️ [SHARD DEDUP] DUPLICATE SHARD DETECTED: Shard {shard_id} appears in both '{shard_to_cluster_map[shard_id]}' and '{cluster_name}'")
+                        duplicate_shard_count += 1
+                        # Remove from current cluster (keep in first cluster found)
+                        cluster_shards.remove(shard)
+                    else:
+                        shard_to_cluster_map[shard_id] = cluster_name
+            
+            if duplicate_shard_count > 0:
+                logger.warning(f"⚠️ [SHARD DEDUP] Removed {duplicate_shard_count} duplicate shard assignments within dimension '{dimension}'")
+            
             # Prefix cluster names with dimension for uniqueness
             for cluster_name, cluster_shards in dimension_clusters.items():
                 unique_name = f"{dimension}_{cluster_name}"
@@ -80,6 +99,32 @@ async def cluster_shards_for_crystal_formation(user_shards, user_id: str):
             cluster_name = f"{dimension}_broad_pattern"
             all_clusters[cluster_name] = dimension_shards
             logger.info(f"🧩 [SHARD CLUSTERING] Small dimension '{dimension}': Created broad cluster with {len(dimension_shards)} shards")
+    
+    # CRITICAL: Final cross-cluster validation to ensure NO shard appears in multiple clusters
+    logger.info(f"🧩 [SHARD CLUSTERING] Step 3: Final cross-cluster shard deduplication")
+    global_shard_map = {}
+    global_duplicates = 0
+    
+    for cluster_name, cluster_shards in all_clusters.items():
+        shards_to_remove = []
+        for shard in cluster_shards:
+            shard_id = getattr(shard, 'convex_id', None) or getattr(shard, '_id', None) or id(shard)
+            
+            if shard_id in global_shard_map:
+                logger.error(f"🚨 [GLOBAL DEDUP] CRITICAL: Shard {shard_id} appears in BOTH '{global_shard_map[shard_id]}' AND '{cluster_name}'")
+                global_duplicates += 1
+                shards_to_remove.append(shard)
+            else:
+                global_shard_map[shard_id] = cluster_name
+        
+        # Remove duplicates
+        for shard in shards_to_remove:
+            cluster_shards.remove(shard)
+    
+    if global_duplicates > 0:
+        logger.error(f"🚨 [GLOBAL DEDUP] CRITICAL: Found and removed {global_duplicates} duplicate shard assignments across clusters!")
+    else:
+        logger.info(f"✅ [GLOBAL DEDUP] Validation passed: No duplicate shards across {len(all_clusters)} clusters")
     
     clustering_duration = time.time() - clustering_start_time
     logger.info(f"🧩 [SHARD CLUSTERING] CLUSTERING COMPLETE:")

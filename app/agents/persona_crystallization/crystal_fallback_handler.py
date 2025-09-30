@@ -140,7 +140,9 @@ class CrystalFallbackHandler:
             )
             await crystal_db_ops.update_crystal_in_database(user_id, evolved_crystal)
             
-            logger.info(f"✅ [FALLBACK] Successfully updated crystal via {match_type}: '{evolved_crystal.name}'")
+            # NOTE: Embedding regeneration happens in batch AFTER all crystals are processed
+            logger.info(f"✅ [FALLBACK] Successfully updated crystal via {match_type}: '{evolved_crystal.name}' (embedding will be regenerated in batch)")
+            
             return {
                 "crystal": evolved_crystal,
                 "action": "updated",

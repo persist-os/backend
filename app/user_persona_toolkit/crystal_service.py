@@ -7,6 +7,7 @@ import logging
 from typing import Optional, Dict, Any, List, Tuple
 from app.convex_toolkit.api.crystal_convex import get_shards, get_crystals
 from app.models.crystal_models import CrystalShard, Crystal
+from app.agents.persona_crystallization.intelligence import observe_crystals
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,7 @@ class CrystalService:
         return await get_crystals(uid, limit=5)
     
     @staticmethod
+    @observe_crystals(context="api")
     async def get_user_crystals_and_shards(
         user_id: str, 
         shard_limit: int = 10, 

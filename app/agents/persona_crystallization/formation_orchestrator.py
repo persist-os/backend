@@ -22,7 +22,8 @@ from app.convex_toolkit.api.formation_convex import (
     start_formation,
     complete_formation,
     fail_formation,
-    cancel_formation
+    cancel_formation,
+    get_formation_status
 )
 from app.convex_toolkit.api import crystal_convex
 from app.convex_toolkit.api.crystal_convex import get_shards
@@ -165,6 +166,8 @@ class CrystalFormationOrchestrator:
         GUARANTEES that formations are properly tracked even on failures.
         Implements two-phase approach: first creates tracking record in Convex,
         then executes the formation pipeline with comprehensive error handling.
+        
+        CRITICAL: Prevents concurrent formation runs via status check locking.
         """
         run_id = None
         formation_run_start_time = time.time()
@@ -174,6 +177,34 @@ class CrystalFormationOrchestrator:
             logger.info(f"  • User ID: {user_id}")
             logger.info(f"  • Shard count: {shard_count}")
             logger.info(f"  • Formation version: {self.formation_version}")
+            
+            # CRITICAL: Check for concurrent runs BEFORE starting new formation
+            # This prevents duplicate crystal creation from the same shards
+            logger.info(f"🔒 [FORMATION ORCHESTRATOR] LOCK CHECK: Checking for concurrent formations")
+            lock_check_start = time.time()
+            
+            status_response = await get_formation_status(user_id, include_history=False)
+            lock_check_duration = time.time() - lock_check_start
+            
+            if status_response.success and status_response.data:
+                status_data = status_response.data
+                is_currently_running = status_data.get("is_running", False)
+                
+                if is_currently_running:
+                    running_run_id = status_data.get("current_run_id", "unknown")
+                    logger.warning(f"🔒 [FORMATION ORCHESTRATOR] LOCK DENIED: Formation already running (run_id: {running_run_id})")
+                    return {
+                        "success": False,
+                        "error": "formation_already_running",
+                        "message": f"Formation already in progress for user {user_id}",
+                        "current_run_id": running_run_id,
+                        "lock_check_duration": lock_check_duration
+                    }
+                else:
+                    logger.info(f"🔒 [FORMATION ORCHESTRATOR] LOCK ACQUIRED: No concurrent formations (checked in {lock_check_duration:.2f}s)")
+            else:
+                logger.warning(f"🔒 [FORMATION ORCHESTRATOR] LOCK CHECK WARNING: Could not verify concurrent runs: {status_response.error}")
+                # Continue anyway - status check failure shouldn't block formation completely
             
             # Step 1: Create formation run in Convex for tracking and audit trail
             # This ensures we have a record even if the pipeline fails

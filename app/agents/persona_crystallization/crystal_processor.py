@@ -96,7 +96,11 @@ class CrystalProcessor:
                 try:
                     created_crystal = await self.create_new_crystal_with_management(user_id, new_crystal, source_shards, formation_run_id)
                     await crystal_db_ops.save_crystal_to_database(user_id, created_crystal)
-                    logger.info(f"✅ [PROCESSOR] Created new crystal: '{created_crystal.name}'")
+                    
+                    # NOTE: Embedding generation happens in batch AFTER all crystals are processed
+                    # This prevents race conditions where embeddings aren't ready for vector search
+                    logger.info(f"✅ [PROCESSOR] Created new crystal: '{created_crystal.name}' (embedding will be generated in batch)")
+                    
                     return {
                         "crystal": created_crystal,
                         "action": "created",

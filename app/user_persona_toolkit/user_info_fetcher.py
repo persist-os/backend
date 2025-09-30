@@ -3,11 +3,13 @@ from typing import Optional, Dict, Any, List, Union
 from app.convex_toolkit import ConvexToolkit
 import logging
 from app.user_persona_toolkit.crystal_service import CrystalService
+from app.agents.persona_crystallization.intelligence import observe_crystals
 
 logger = logging.getLogger(__name__)
 convex_toolkit = ConvexToolkit()
 
 
+@observe_crystals(context="chat")
 async def get_user_info_and_crystals(user_id: str, max_retries: int = 3, timeout: int = 30) -> Optional[Dict[str, Any]]:
     """
     Fetches user information and crystal data (shards + crystals) from Convex API with robust error handling.

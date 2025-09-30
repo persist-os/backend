@@ -33,11 +33,26 @@ class CrystalManagementSystem:
         self.max_crystals_per_dimension = 4  # Reduced for broader crystals
         self.similarity_threshold = 0.45  # FURTHER REDUCED to prevent duplicates
         self.evolution_confidence_threshold = 0.1  # When to trigger evolution
+        self.semantic_similarity_threshold = 0.85  # Semantic similarity for deduplication
         
         # Configure modular components
         crystal_processor.max_crystals_per_user = self.max_crystals_per_user
         crystal_processor.similarity_threshold = self.similarity_threshold
         lifecycle_manager.max_crystals_per_user = self.max_crystals_per_user
+    
+    def _cosine_similarity(self, vec1: List[float], vec2: List[float]) -> float:
+        """Calculate cosine similarity between two vectors."""
+        if not vec1 or not vec2 or len(vec1) != len(vec2):
+            return 0.0
+        
+        dot_product = sum(a * b for a, b in zip(vec1, vec2))
+        magnitude1 = sum(a * a for a in vec1) ** 0.5
+        magnitude2 = sum(b * b for b in vec2) ** 0.5
+        
+        if magnitude1 == 0 or magnitude2 == 0:
+            return 0.0
+        
+        return dot_product / (magnitude1 * magnitude2)
         
     async def process_crystal_formation_with_management(
         self, 
@@ -54,21 +69,203 @@ class CrystalManagementSystem:
         4. Enforce caps and maintain quality
         """
         try:
-            # Step 0: Deduplicate input crystals based on content, not empty IDs
-            unique_crystals = []
-            seen_crystal_signatures = set()
-            for crystal in new_crystals:
-                # Create a content-based signature since crystal_id is empty
-                crystal_signature = f"{crystal.name}|{crystal.dimension}|{crystal.core_insight or ''}"
-                if crystal_signature not in seen_crystal_signatures:
-                    unique_crystals.append(crystal)
-                    seen_crystal_signatures.add(crystal_signature)
-                else:
-                    logger.warning(f"🔄 [CRYSTAL MGMT] Duplicate crystal detected and filtered: '{crystal.name}' (content-based)")
+            # Step 0: Aggressive deduplication using BOTH text similarity AND semantic embeddings
+            # This prevents duplicates within the same formation batch
+            logger.info(f"🔄 [CRYSTAL MGMT] Starting hybrid deduplication (text + embeddings) for {len(new_crystals)} crystals")
             
-            if len(unique_crystals) < len(new_crystals):
-                logger.warning(f"🔄 [CRYSTAL MGMT] Filtered {len(new_crystals) - len(unique_crystals)} duplicate crystals from input")
-                new_crystals = unique_crystals
+            # Phase 1: Text-based deduplication (fast, catches exact/near duplicates)
+            unique_crystals = []
+            text_merged_count = 0
+            
+            for crystal in new_crystals:
+                name_normalized = crystal.name.lower().strip()
+                dimension_normalized = crystal.dimension.lower().strip()
+                name_words = set(name_normalized.split())
+                
+                is_duplicate = False
+                for existing in unique_crystals:
+                    existing_name = existing.name.lower().strip()
+                    existing_dim = existing.dimension.lower().strip()
+                    
+                    # Exact name + dimension match
+                    if name_normalized == existing_name and dimension_normalized == existing_dim:
+                        logger.warning(f"🔄 [TEXT DEDUP] EXACT match: '{crystal.name}' = '{existing.name}'")
+                        existing_shards = set(existing.shardIds or [])
+                        new_shards = set(crystal.shardIds or [])
+                        existing.shardIds = list(existing_shards.union(new_shards))
+                        existing.observation_count = (existing.observation_count or 0) + (crystal.observation_count or 0)
+                        is_duplicate = True
+                        text_merged_count += 1
+                        break
+                    
+                    # High name similarity + same dimension
+                    existing_words = set(existing_name.split())
+                    if existing_dim == dimension_normalized and name_words and existing_words:
+                        overlap = len(name_words.intersection(existing_words))
+                        total = len(name_words.union(existing_words))
+                        similarity = overlap / total if total > 0 else 0
+                        
+                        if similarity > 0.75:
+                            logger.warning(f"🔄 [TEXT DEDUP] SIMILAR match: '{crystal.name}' ~{similarity:.0%} similar to '{existing.name}'")
+                            existing_shards = set(existing.shardIds or [])
+                            new_shards = set(crystal.shardIds or [])
+                            existing.shardIds = list(existing_shards.union(new_shards))
+                            existing.observation_count = (existing.observation_count or 0) + (crystal.observation_count or 0)
+                            is_duplicate = True
+                            text_merged_count += 1
+                            break
+                
+                if not is_duplicate:
+                    unique_crystals.append(crystal)
+            
+            if text_merged_count > 0:
+                logger.warning(f"🔄 [TEXT DEDUP] Merged {text_merged_count} text-based duplicates → {len(unique_crystals)} crystals")
+            
+            # Phase 2: Semantic deduplication using embeddings (catches conceptually similar crystals)
+            semantic_merged_count = 0
+            
+            if len(unique_crystals) > 1:
+                try:
+                    logger.info(f"🧠 [SEMANTIC DEDUP] Generating embeddings for {len(unique_crystals)} crystals")
+                    
+                    # Generate embeddings for all crystals
+                    from app.agents.shared_services.embedding_service import embedding_service, EmbeddingRequest
+                    
+                    embedding_requests = []
+                    for crystal in unique_crystals:
+                        # Create rich content for embedding
+                        crystal_content = f"{crystal.name}. {crystal.core_insight or ''}. {crystal.description or ''}"
+                        embedding_requests.append(EmbeddingRequest(
+                            text=crystal_content,
+                            content_id=crystal.name,
+                            content_type="crystal_dedup",
+                            user_id=user_id,
+                            title=crystal.name
+                        ))
+                    
+                    # Batch generate embeddings
+                    embedding_results = await embedding_service.batch_generate_embeddings(embedding_requests, max_concurrent=3)
+                    
+                    # Calculate semantic similarities
+                    dedup_crystals = []
+                    for i, crystal in enumerate(unique_crystals):
+                        if not embedding_results[i].success:
+                            logger.warning(f"⚠️ [SEMANTIC DEDUP] Embedding failed for '{crystal.name}', keeping crystal")
+                            dedup_crystals.append(crystal)
+                            continue
+                        
+                        crystal_embedding = embedding_results[i].embedding
+                        is_semantic_duplicate = False
+                        
+                        # Compare with already deduplicated crystals
+                        for j, existing in enumerate(dedup_crystals):
+                            if j >= len(embedding_results) or not embedding_results[j].success:
+                                continue
+                            
+                            existing_embedding = embedding_results[j].embedding
+                            
+                            # Calculate cosine similarity
+                            similarity = self._cosine_similarity(crystal_embedding, existing_embedding)
+                            
+                            # Same dimension + high semantic similarity = conceptual duplicate
+                            if crystal.dimension == existing.dimension and similarity > 0.85:
+                                logger.warning(f"🧠 [SEMANTIC DEDUP] CONCEPTUAL match: '{crystal.name}' ~{similarity:.0%} similar to '{existing.name}' (same dimension)")
+                                # Merge into existing
+                                existing_shards = set(existing.shardIds or [])
+                                new_shards = set(crystal.shardIds or [])
+                                existing.shardIds = list(existing_shards.union(new_shards))
+                                existing.observation_count = (existing.observation_count or 0) + (crystal.observation_count or 0)
+                                is_semantic_duplicate = True
+                                semantic_merged_count += 1
+                                break
+                        
+                        if not is_semantic_duplicate:
+                            dedup_crystals.append(crystal)
+                    
+                    unique_crystals = dedup_crystals
+                    
+                    if semantic_merged_count > 0:
+                        logger.warning(f"🧠 [SEMANTIC DEDUP] Merged {semantic_merged_count} semantic duplicates → {len(unique_crystals)} crystals")
+                    
+                except Exception as semantic_error:
+                    logger.error(f"❌ [SEMANTIC DEDUP] Semantic deduplication failed: {str(semantic_error)}")
+                    logger.warning(f"🔄 [SEMANTIC DEDUP] Falling back to text-only deduplication")
+            
+            total_merged = text_merged_count + semantic_merged_count
+            if total_merged > 0:
+                logger.warning(f"✅ [HYBRID DEDUP] Total merged: {total_merged} duplicates ({text_merged_count} text + {semantic_merged_count} semantic)")
+                logger.warning(f"✅ [HYBRID DEDUP] Reduced from {len(new_crystals)} to {len(unique_crystals)} unique crystals")
+            
+            new_crystals = unique_crystals
+            
+            # CRITICAL: Phase 3 - Ruthless merging with EXISTING database crystals based on shard overlap
+            # This prevents the EXACT SAME SHARDS from forming multiple separate crystals
+            logger.info(f"🔄 [SHARD DEDUP] Checking for shard overlap with existing crystals")
+            
+            try:
+                # Get ALL existing crystals for this user
+                from app.convex_toolkit.api.crystal_convex import get_all_crystals
+                existing_crystals_response = await get_all_crystals(user_id)
+                
+                if existing_crystals_response.success and existing_crystals_response.data:
+                    existing_crystals = existing_crystals_response.data
+                    logger.info(f"🔄 [SHARD DEDUP] Found {len(existing_crystals)} existing crystals to check against")
+                    
+                    crystals_to_keep = []
+                    crystals_to_merge = []
+                    shard_merge_count = 0
+                    
+                    for new_crystal in new_crystals:
+                        new_shard_ids = set(new_crystal.shardIds or [])
+                        if not new_shard_ids:
+                            crystals_to_keep.append(new_crystal)
+                            continue
+                        
+                        merged_into_existing = False
+                        
+                        for existing_crystal in existing_crystals:
+                            existing_shard_ids = set(existing_crystal.get('shardIds', []))
+                            if not existing_shard_ids:
+                                continue
+                            
+                            # Calculate shard overlap
+                            overlap = new_shard_ids.intersection(existing_shard_ids)
+                            total = new_shard_ids.union(existing_shard_ids)
+                            overlap_percent = len(overlap) / len(new_shard_ids) if new_shard_ids else 0
+                            
+                            # If >80% of new crystal's shards are already in an existing crystal = MERGE
+                            if overlap_percent > 0.80:
+                                logger.warning(f"🔄 [SHARD DEDUP] MERGE: '{new_crystal.name}' has {overlap_percent:.0%} shard overlap with existing '{existing_crystal.get('name', 'unknown')}'")
+                                logger.warning(f"  • New shards: {len(new_shard_ids)}, Existing shards: {len(existing_shard_ids)}, Overlap: {len(overlap)}")
+                                
+                                # Mark for merging (this will trigger evolution, not create new crystal)
+                                crystals_to_merge.append({
+                                    'new': new_crystal,
+                                    'existing_id': existing_crystal.get('_id') or existing_crystal.get('convex_id'),
+                                    'overlap_percent': overlap_percent
+                                })
+                                merged_into_existing = True
+                                shard_merge_count += 1
+                                break
+                        
+                        if not merged_into_existing:
+                            crystals_to_keep.append(new_crystal)
+                    
+                    if shard_merge_count > 0:
+                        logger.warning(f"✅ [SHARD DEDUP] Found {shard_merge_count} crystals with >80% shard overlap with existing crystals")
+                        logger.warning(f"  • Keeping as new: {len(crystals_to_keep)}")
+                        logger.warning(f"  • Merging into existing: {len(crystals_to_merge)}")
+                        
+                        # For now, we'll keep only truly new crystals and let the evolution system handle merges
+                        # In the future, we could implement direct crystal merging here
+                        new_crystals = crystals_to_keep
+                    
+                else:
+                    logger.info(f"🔄 [SHARD DEDUP] No existing crystals found or failed to fetch, skipping overlap check")
+                    
+            except Exception as shard_dedup_error:
+                logger.error(f"❌ [SHARD DEDUP] Shard overlap check failed: {str(shard_dedup_error)}")
+                logger.warning(f"🔄 [SHARD DEDUP] Continuing with crystals as-is")
             
             logger.info(f"🔮 [CRYSTAL MGMT] MANAGEMENT STARTING: Processing {len(new_crystals)} crystals for user {user_id} (formation: {formation_run_id})")
             logger.info(f"🔮 [CRYSTAL MGMT] Management trigger details:")
@@ -198,14 +395,40 @@ class CrystalManagementSystem:
             caps_duration = time.time() - caps_start_time
             logger.info(f"🔮 [CRYSTAL MGMT] Crystal caps enforced in {caps_duration:.2f}s")
             
-            # Step 5: Track formation completion
-            logger.info(f"🔮 [CRYSTAL MGMT] Step 5: Tracking formation completion")
+            # Step 5: Generate embeddings for ALL crystals (batch operation)
+            logger.info(f"🔮 [CRYSTAL MGMT] Step 5: Generating embeddings for {len(processed_crystals)} crystals")
+            embedding_start_time = time.time()
+            
+            embeddings_generated = 0
+            embeddings_failed = 0
+            
+            for crystal in processed_crystals:
+                try:
+                    from app.agents.persona_crystallization.crystal_formation.crystal_processor import save_crystal_with_embedding_only
+                    success = await save_crystal_with_embedding_only(user_id, crystal)
+                    if success:
+                        embeddings_generated += 1
+                    else:
+                        embeddings_failed += 1
+                except Exception as embed_error:
+                    logger.warning(f"⚠️ [CRYSTAL MGMT] Embedding generation failed for '{crystal.name}': {str(embed_error)}")
+                    embeddings_failed += 1
+            
+            embedding_duration = time.time() - embedding_start_time
+            logger.info(f"🔮 [CRYSTAL MGMT] Embedding generation completed in {embedding_duration:.2f}s")
+            logger.info(f"  • Embeddings generated: {embeddings_generated}/{len(processed_crystals)}")
+            logger.info(f"  • Embeddings failed: {embeddings_failed}/{len(processed_crystals)}")
+            
+            # Step 6: Track formation completion
+            logger.info(f"🔮 [CRYSTAL MGMT] Step 6: Tracking formation completion")
             tracking_start_time = time.time()
             
             # Calculate final stats
             processing_duration = time.time() - processing_start_time
             stats["processing_duration"] = processing_duration
             stats["average_time_per_crystal"] = processing_duration / max(1, len(new_crystals))
+            stats["embeddings_generated"] = embeddings_generated
+            stats["embeddings_failed"] = embeddings_failed
             
             await formation_tracker.track_formation_event(user_id, actual_run_id, "crystal_processing_completed", stats)
             
