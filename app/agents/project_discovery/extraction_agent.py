@@ -165,8 +165,8 @@ def validate_field_update(update: FingerprintFieldUpdate) -> bool:
     Returns:
         True if the update meets quality standards
     """
-    # Minimum confidence threshold
-    if update.confidence is not None and update.confidence < 0.3:
+    # More generous minimum confidence threshold - we want to capture insights
+    if update.confidence is not None and update.confidence < 0.2:
         logger.debug(f"[validate_field_update] Rejecting update for {update.field}: confidence too low ({update.confidence})")
         return False
     
@@ -175,15 +175,25 @@ def validate_field_update(update: FingerprintFieldUpdate) -> bool:
         logger.debug(f"[validate_field_update] Rejecting update: invalid field name")
         return False
     
-    # Validate field name against schema
+    # More lenient field name validation - allow reasonable inferences
     if not validate_field_name(update.field):
-        logger.debug(f"[validate_field_update] Rejecting update for {update.field}: field not in schema")
+        # Log but don't reject - let's be more generous about field names
+        logger.debug(f"[validate_field_update] Field {update.field} not in strict schema, but allowing for conversation flow")
+        # Only reject if it's clearly invalid
+        if not update.field.replace('_', '').replace('-', '').isalnum():
+            logger.debug(f"[validate_field_update] Rejecting update for {update.field}: invalid field format")
+            return False
+    
+    # More lenient value validation - allow short but meaningful values
+    if update.value is None:
+        logger.debug(f"[validate_field_update] Rejecting update for {update.field}: null value")
         return False
     
-    # Value validation (not empty/null)
-    if update.value is None or (isinstance(update.value, str) and not update.value.strip()):
-        logger.debug(f"[validate_field_update] Rejecting update for {update.field}: empty value")
-        return False
+    if isinstance(update.value, str):
+        # Allow shorter strings but reject truly empty ones
+        if len(update.value.strip()) < 2:
+            logger.debug(f"[validate_field_update] Rejecting update for {update.field}: value too short")
+            return False
     
     return True
 

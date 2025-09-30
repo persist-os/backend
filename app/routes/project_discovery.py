@@ -146,7 +146,13 @@ async def project_discovery_conversation(
                 context=extraction_context,
             )
             high_quality_updates = filter_high_quality_updates(field_updates)
-            suggestions = _generate_follow_up_suggestions(None, field_updates)
+            suggestions = await _generate_follow_up_suggestions(
+                None, 
+                field_updates, 
+                discovery_request.user_id, 
+                session_id, 
+                conversation_history
+            )
 
             response = ProjectDiscoveryResponse(
                 response=ai_response,

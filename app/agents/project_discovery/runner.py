@@ -7,6 +7,8 @@ Handles the complete flow: conversation → extraction → fingerprint update �
 
 from app.agents.project_discovery.discovery_agent import run_discovery_conversation
 from app.agents.project_discovery.extraction_agent import extract_fingerprint_fields, filter_high_quality_updates
+from app.agents.project_discovery.suggestion_manager import DiscoverySuggestionManager
+from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.convex_toolkit.api.project_fingerprint import (
     get_fingerprint_by_project,
     create_fingerprint,
@@ -115,7 +117,13 @@ async def run_project_discovery(
         # allowing the frontend to show suggested changes without persisting them.
         if suggest_only:
             logger.info("[run_project_discovery] Suggest-only mode: executing extraction and skipping Convex updates")
-            suggestions = _generate_follow_up_suggestions(fingerprint_data, field_updates)
+            suggestions = await _generate_follow_up_suggestions(
+                fingerprint_data, 
+                field_updates, 
+                request.user_id, 
+                session_id, 
+                conversation_history
+            )
 
             response = ProjectDiscoveryResponse(
                 response=ai_response,
@@ -163,7 +171,13 @@ async def run_project_discovery(
             )
         
         # Generate follow-up suggestions
-        suggestions = _generate_follow_up_suggestions(fingerprint_data, field_updates)
+        suggestions = await _generate_follow_up_suggestions(
+            fingerprint_data, 
+            field_updates, 
+            request.user_id, 
+            session_id, 
+            conversation_history
+        )
         
         # Return complete response
         response = ProjectDiscoveryResponse(
@@ -348,28 +362,78 @@ async def _ensure_fingerprint_linked_to_project(
         logger.error(f"[_ensure_fingerprint_linked_to_project] Exception: {str(e)}")
 
 
-def _generate_follow_up_suggestions(
+async def _generate_follow_up_suggestions(
     fingerprint_data: Optional[ProjectFingerprint],
-    recent_updates: List[Any]
+    recent_updates: List[Any],
+    user_id: str,
+    session_id: str,
+    conversation_history: List[Dict[str, str]] = None
 ) -> List[str]:
     """
-    Generate intelligent follow-up suggestions based on fingerprint state.
+    Generate intelligent follow-up suggestions based on fingerprint state and conversation.
     
     Args:
         fingerprint_data: Current fingerprint data
         recent_updates: Recently extracted field updates
+        user_id: User ID for suggestion generation
+        session_id: Session ID for suggestion generation
+        conversation_history: Recent conversation history
         
     Returns:
         List of follow-up question suggestions
     """
-    suggestions = []
-    
     # Default suggestions if no specific context
     default_suggestions = [
         "How do you typically like to organize your work?",
         "What does success look like for this project?",
         "How do you prefer to collaborate with others?"
     ]
+    
+    try:
+        # Use discovery-specific suggestion system with tailored prompts
+        memory_manager = MemoryManager()
+        suggestion_manager = DiscoverySuggestionManager(memory_manager)
+        
+        # Create a memory key for this discovery session
+        memory_key = f"discovery_{session_id}"
+        
+        # Generate suggestions using the discovery-specific prompts
+        # Try answer suggestions first (more natural for discovery conversations)
+        suggestions = await suggestion_manager.get_discovery_answer_suggestions(
+            key=memory_key,
+            user_id=user_id,
+            session_id=session_id,
+            n=4,
+            conversation_history=conversation_history[-6:] if conversation_history else None  # Use last 6 messages for context
+        )
+        
+        # If we got good suggestions, return them
+        if suggestions and len(suggestions) >= 2:
+            return suggestions[:3]  # Return top 3
+        
+        # Fallback to question suggestions if answers didn't work well
+        question_suggestions = await suggestion_manager.get_discovery_question_suggestions(
+            key=memory_key,
+            user_id=user_id,
+            session_id=session_id,
+            n=3,
+            conversation_history=conversation_history[-6:] if conversation_history else None
+        )
+        
+        if question_suggestions:
+            return question_suggestions[:3]
+        
+        # Final fallback to contextual defaults based on fingerprint gaps
+        return _generate_contextual_defaults(fingerprint_data)
+        
+    except Exception as e:
+        logger.warning(f"[_generate_follow_up_suggestions] Exception: {str(e)}")
+        return default_suggestions
+
+
+def _generate_contextual_defaults(fingerprint_data: Optional[ProjectFingerprint]) -> List[str]:
+    """Generate contextual default suggestions based on fingerprint gaps."""
+    suggestions = []
     
     try:
         # Analyze gaps in fingerprint to suggest relevant questions
@@ -394,11 +458,19 @@ def _generate_follow_up_suggestions(
             suggestions.append("How will you know when this project is successful?")
         
         # Return suggestions or defaults
-        return suggestions[:3] if suggestions else default_suggestions
+        return suggestions[:3] if suggestions else [
+            "How do you typically like to organize your work?",
+            "What does success look like for this project?",
+            "How do you prefer to collaborate with others?"
+        ]
         
     except Exception as e:
-        logger.warning(f"[_generate_follow_up_suggestions] Exception: {str(e)}")
-        return default_suggestions
+        logger.warning(f"[_generate_contextual_defaults] Exception: {str(e)}")
+        return [
+            "How do you typically like to organize your work?",
+            "What does success look like for this project?",
+            "How do you prefer to collaborate with others?"
+        ]
 
 
 def _has_field_data(fingerprint_data: Optional[ProjectFingerprint], fields: List[str]) -> bool:
