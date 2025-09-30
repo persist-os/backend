@@ -91,9 +91,17 @@ async def complete_crystal_formation_pipeline(
     logger.info(f"🔮 [CRYSTAL FORMATION] Starting pipeline: {len(unprocessed_shards)} unprocessed shards")
     
     try:
-        # Step 1: Cluster shards using sophisticated ML + embedding pipeline
-        shard_clusters = await cluster_shards_for_crystal_formation(working_shards, user_id)
-        formation_stats["clusters_formed"] = len(shard_clusters)
+        # Step 1: Cluster shards using sophisticated ML + embedding pipeline with fallback
+        try:
+            shard_clusters = await cluster_shards_for_crystal_formation(working_shards, user_id)
+            formation_stats["clusters_formed"] = len(shard_clusters)
+        except Exception as clustering_error:
+            logger.warning(f"🔄 [CRYSTAL FORMATION] Clustering failed: {str(clustering_error)} - using fallback single cluster")
+            # Fallback: create a single cluster with all shards
+            shard_clusters = {"fallback_cluster_0": working_shards}
+            formation_stats["clusters_formed"] = 1
+            formation_stats["clustering_fallback_used"] = True
+            formation_stats["clustering_error"] = str(clustering_error)
         
         if not shard_clusters:
             logger.warning(f"🔮 [CRYSTAL FORMATION] No clusters formed from {len(working_shards)} shards")

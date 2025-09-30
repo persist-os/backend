@@ -182,21 +182,33 @@ async def save_crystal_with_embedding(
         # Step 2: Generate embedding for crystal (non-blocking)
         crystal_content = create_crystal_embedding_content(crystal)
         
-        # Generate embedding using new embedding service
-        request = EmbeddingRequest(
-            text=crystal_content,
-            content_id=crystal.convex_id or f"crystal_{crystal.name.lower().replace(' ', '_')}",
-            content_type="crystal",
-            user_id=user_id,
-            title=crystal.name
-        )
-        embedding_result = await embedding_service.generate_embedding(request)
-        
-        if embedding_result and embedding_result.success:
-            embedding_generated = True
-            logger.info(f"✅ [CRYSTAL PROCESSOR] Embedding generated for crystal '{crystal.name}'")
-        else:
-            logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Failed to generate embedding for crystal '{crystal.name}': {embedding_result.error if embedding_result else 'No result'}")
+        # Generate embedding using new embedding service with timeout protection
+        try:
+            request = EmbeddingRequest(
+                text=crystal_content,
+                content_id=crystal.convex_id or f"crystal_{crystal.name.lower().replace(' ', '_')}",
+                content_type="crystal",
+                user_id=user_id,
+                title=crystal.name
+            )
+            
+            # Add timeout protection for embedding generation
+            import asyncio
+            embedding_result = await asyncio.wait_for(
+                embedding_service.generate_embedding(request),
+                timeout=30.0  # 30 second timeout for embedding generation
+            )
+            
+            if embedding_result and embedding_result.success:
+                embedding_generated = True
+                logger.info(f"✅ [CRYSTAL PROCESSOR] Embedding generated for crystal '{crystal.name}'")
+            else:
+                logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Failed to generate embedding for crystal '{crystal.name}': {embedding_result.error if embedding_result else 'No result'}")
+                
+        except asyncio.TimeoutError:
+            logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Embedding generation timed out for crystal '{crystal.name}' - continuing without embedding")
+        except Exception as embedding_error:
+            logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Embedding service error for crystal '{crystal.name}': {str(embedding_error)} - continuing without embedding")
             
     except Exception as e:
         logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Exception generating embedding for crystal '{crystal.name}': {str(e)}")

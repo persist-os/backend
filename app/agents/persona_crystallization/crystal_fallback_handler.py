@@ -45,7 +45,13 @@ class CrystalFallbackHandler:
             return matches
         except Exception as e:
             logger.warning(f"⚠️ [FALLBACK] Vector matching failed, trying simple text matching: {str(e)}")
-            return await self.simple_text_matching_fallback(user_id, new_crystal)
+            # Always try text matching fallback - crystal formation should never fail due to embedding issues
+            try:
+                return await self.simple_text_matching_fallback(user_id, new_crystal)
+            except Exception as text_fallback_error:
+                logger.warning(f"⚠️ [FALLBACK] Text matching also failed: {str(text_fallback_error)} - returning empty matches")
+                # Return empty matches rather than failing - crystal formation can continue without matches
+                return []
 
     async def simple_text_matching_fallback(self, user_id: str, new_crystal: Crystal) -> List:
         """Simple text-based matching as fallback when vector search fails."""

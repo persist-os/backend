@@ -149,9 +149,17 @@ async def semantic_split_cluster(shards, user_id: str = "unknown") -> Dict[str, 
         
     except asyncio.TimeoutError:
         print(f"Embedding generation timed out after {timeout_seconds}s, falling back to single cluster")
+        # Log the fallback for monitoring
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.warning(f"🔄 [SHARD EMBEDDING] Embedding timeout fallback: returning single cluster with {len(shards)} shards")
         return {"semantic_cluster_0": shards}
     except Exception as e:
         print(f"Embedding generation failed: {e}")
+        # Log the fallback for monitoring
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.warning(f"🔄 [SHARD EMBEDDING] Embedding failure fallback: {str(e)} - returning single cluster with {len(shards)} shards")
         return {"semantic_cluster_0": shards}
     
     # Step 3: Semantic clustering using embeddings (simplified)
@@ -163,6 +171,10 @@ async def semantic_split_cluster(shards, user_id: str = "unknown") -> Dict[str, 
         
     except Exception as e:
         print(f"Clustering operation failed: {e}")
+        # Log the fallback for monitoring
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.warning(f"🔄 [SHARD EMBEDDING] Clustering failure fallback: {str(e)} - returning single cluster with {len(shards)} shards")
         return {"semantic_cluster_0": shards}
     
     # Step 4: Validate shard preservation
