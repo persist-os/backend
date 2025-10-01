@@ -1,5 +1,5 @@
 from .base import call_convex_api
-from typing import Union, List, Optional
+from typing import Union, List, Optional, Dict, Any
 from app.models.crystal_models import CrystalShard, Crystal
 from app.convex_toolkit.models.base import ConvexResponse
 from app.convex_toolkit.convex_response_handler import unwrap_convex_id
@@ -130,49 +130,133 @@ async def get_unprocessed_shards(user_id: str, limit: int = None) -> dict:
     response = await call_convex_api(path, method="POST", args=args)
     return response
 
-async def mark_shards_as_consumed(shard_ids: list, crystal_id: str) -> dict:
+
+# === CONSOLIDATED SHARD STATUS MANAGEMENT ===
+
+async def update_shard_status(
+    shard_ids: List[str],
+    target_status: str,
+    context: Optional[Dict[str, Any]] = None,
+    allowed_from: Optional[List[str]] = None,
+    skip_if_already_in_state: bool = False
+) -> dict:
     """
-    Mark shards as consumed by a specific crystal.
+    Update shard status with validation and context-specific metadata.
+    
+    Unified function for all shard status transitions with proper validation
+    rules and context-specific field updates.
     
     Args:
-        shard_ids: List of shard IDs to mark as consumed
-        crystal_id: Crystal ID that consumed these shards
+        shard_ids: List of shard IDs to update
+        target_status: Desired status ('unprocessed', 'reserved', 'used_for_crystal', 'archived')
+        context: Status-specific metadata (formationRunId, crystalId, etc.)
+        allowed_from: Optional list of valid source states for this transition
+        skip_if_already_in_state: If True, skip shards already in target state
         
     Returns:
-        ConvexResponse with operation results
+        ConvexResponse with update results
     """
-    path = "api/shard-lifecycle/mark-consumed"
+    path = "api/shard-status/update"
     
-    response = await call_convex_api(path, method="POST", args={
+    args = {
         "shardIds": shard_ids,
-        "crystalId": crystal_id,
-        "consumptionType": "crystal_creation"
-    })
+        "targetStatus": target_status,
+    }
     
+    if context:
+        args["context"] = context
+    if allowed_from:
+        args["allowedFrom"] = allowed_from
+    if skip_if_already_in_state:
+        args["skipIfAlreadyInState"] = skip_if_already_in_state
+    
+    response = await call_convex_api(path, method="POST", args=args)
     return response
 
-async def reserve_shards_for_formation(shard_ids: List[str], formation_run_id: str) -> dict:
+async def reserve_shards(shard_ids: List[str], formation_run_id: str) -> dict:
     """
-    Reserve shards for a formation run to prevent concurrent use.
+    Atomically reserve shards for crystal formation.
     
-    CRITICAL: This must be called immediately after getting unprocessed shards
-    to create an atomic reservation that prevents race conditions.
+    Marks shards as reserved to prevent concurrent formation runs from using
+    the same shards. Only transitions shards from unprocessed state.
     
     Args:
         shard_ids: List of shard IDs to reserve
-        formation_run_id: Formation run ID that's reserving these shards
+        formation_run_id: Formation run ID claiming these shards
         
     Returns:
         ConvexResponse with reservation results
     """
-    path = "api/shard-lifecycle/reserve-shards"
-    
+    path = "api/shard-status/reserve"
     response = await call_convex_api(path, method="POST", args={
         "shardIds": shard_ids,
         "formationRunId": formation_run_id
     })
-    
     return response
+
+async def consume_shards(shard_ids: List[str], crystal_id: str) -> dict:
+    """
+    Mark shards as consumed by a crystal.
+    
+    Permanently associates shards with a crystal, preventing reuse. Accepts
+    shards from both reserved and unprocessed states.
+    
+    Args:
+        shard_ids: List of shard IDs to consume
+        crystal_id: Crystal ID that will use these shards
+        
+    Returns:
+        ConvexResponse with consumption results
+    """
+    path = "api/shard-status/consume"
+    response = await call_convex_api(path, method="POST", args={
+        "shardIds": shard_ids,
+        "crystalId": crystal_id
+    })
+    return response
+
+async def release_reserved_shards(shard_ids: List[str], formation_run_id: str) -> dict:
+    """
+    Release reserved shards back to unprocessed state.
+    
+    Safely returns reserved shards to the available pool when formation fails
+    or is cancelled. Only releases shards still reserved by the specified
+    formation run.
+    
+    Args:
+        shard_ids: List of shard IDs to release
+        formation_run_id: Formation run that reserved these shards
+        
+    Returns:
+        ConvexResponse with release results
+    """
+    path = "api/shard-status/release"
+    response = await call_convex_api(path, method="POST", args={
+        "shardIds": shard_ids,
+        "formationRunId": formation_run_id
+    })
+    return response
+
+async def archive_shards(shard_ids: List[str]) -> dict:
+    """
+    Archive shards to remove from active use.
+    
+    Moves shards to archived state, removing them from queries and formation
+    processing while preserving their data for audit purposes.
+    
+    Args:
+        shard_ids: List of shard IDs to archive
+        
+    Returns:
+        ConvexResponse with archive results
+    """
+    path = "api/shard-status/archive"
+    response = await call_convex_api(path, method="POST", args={
+        "shardIds": shard_ids
+    })
+    return response
+
+# === SHARD QUERIES ===
 
 async def get_shard_consumption_stats(user_id: str) -> dict:
     """

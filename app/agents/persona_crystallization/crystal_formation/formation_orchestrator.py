@@ -32,6 +32,7 @@ from app.agents.persona_crystallization.crystal_formation.crystal_formation impo
 from app.models.crystal_models import CrystalShard
 from app.agents.persona_crystallization.shard_formation import shard_utils
 from app.agents.shared_services.circuit_breaker import CircuitBreaker
+from app.agents.shared_services.distributed_lock_manager import distributed_lock_manager
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,9 @@ class CrystalFormationOrchestrator:
         self.default_min_shards = 10 
         # Reduced cooldown for testing - prevents formation spam while allowing frequent iteration
         self.default_cooldown_days = 0.25  # 6 hours instead of 3 days for frequent testing
+        
+        # Distributed lock manager for preventing concurrent formations
+        self._lock_manager = distributed_lock_manager
         
         # Circuit breaker protects against formation pipeline failures that could
         # cascade and overwhelm the system during high load or resource constraints
@@ -166,89 +170,73 @@ class CrystalFormationOrchestrator:
         Implements two-phase approach: first creates tracking record in Convex,
         then executes the formation pipeline with comprehensive error handling.
         
-        CRITICAL: Prevents concurrent formation runs via status check locking.
+        CRITICAL: Prevents concurrent formation runs via distributed locking.
         """
         run_id = None
         formation_run_start_time = time.time()
         
+        # CRITICAL: Use distributed lock to prevent concurrent formations
+        # This ensures ONLY ONE formation runs at a time per user
+        lock_resource_key = f"formation:{user_id}"
+        lock_timeout = 600  # 10 minutes max
+        
         try:
-            logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION RUN START: Starting formation run for user {user_id}")
-            logger.info(f"  • User ID: {user_id}")
-            logger.info(f"  • Shard count: {shard_count}")
-            logger.info(f"  • Formation version: {self.formation_version}")
-            
-            # CRITICAL: Check for concurrent runs BEFORE starting new formation
-            # This prevents duplicate crystal creation from the same shards
-            logger.info(f"🔒 [FORMATION ORCHESTRATOR] LOCK CHECK: Checking for concurrent formations")
-            lock_check_start = time.time()
-            
-            status_response = await get_formation_status(user_id, include_history=False)
-            lock_check_duration = time.time() - lock_check_start
-            
-            if status_response.success and status_response.data:
-                status_data = status_response.data
-                is_currently_running = status_data.get("is_running", False)
+            async with self._lock_manager.timed_lock(
+                resource_key=lock_resource_key,
+                timeout_seconds=lock_timeout,
+                owner_id=f"formation_orchestrator_{user_id}",
+                operation_name="CRYSTAL_FORMATION"
+            ):
+                logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION RUN START: Starting formation run for user {user_id}")
+                logger.info(f"  • User ID: {user_id}")
+                logger.info(f"  • Shard count: {shard_count}")
+                logger.info(f"  • Formation version: {self.formation_version}")
+                logger.info(f"🔒 [FORMATION ORCHESTRATOR] DISTRIBUTED LOCK ACQUIRED: {lock_resource_key}")
                 
-                if is_currently_running:
-                    running_run_id = status_data.get("current_run_id", "unknown")
-                    logger.warning(f"🔒 [FORMATION ORCHESTRATOR] LOCK DENIED: Formation already running (run_id: {running_run_id})")
-                    return {
-                        "success": False,
-                        "error": "formation_already_running",
-                        "message": f"Formation already in progress for user {user_id}",
-                        "current_run_id": running_run_id,
-                        "lock_check_duration": lock_check_duration
-                    }
-                else:
-                    logger.info(f"🔒 [FORMATION ORCHESTRATOR] LOCK ACQUIRED: No concurrent formations (checked in {lock_check_duration:.2f}s)")
-            else:
-                logger.warning(f"🔒 [FORMATION ORCHESTRATOR] LOCK CHECK WARNING: Could not verify concurrent runs: {status_response.error}")
-                # Continue anyway - status check failure shouldn't block formation completely
-            
-            # Step 1: Create formation run in Convex for tracking and audit trail
-            # This ensures we have a record even if the pipeline fails
-            logger.info(f"📝 [FORMATION ORCHESTRATOR] Step 1: Creating formation run in Convex")
-            convex_start_time = time.time()
-            
-            run_data = {
-                "userId": user_id,
-                "status": "running",
-                "input_shard_count": shard_count,
-                "trigger_type": "threshold_reached",  # Could be "periodic_refresh" for background jobs
-                "started_at": int(datetime.now().timestamp() * 1000),  # Convex expects milliseconds
-                "formation_version": self.formation_version
-            }
-            
-            start_response = await start_formation(user_id, run_data)
-            
-            convex_duration = time.time() - convex_start_time
-            
-            if not start_response.success:
-                error_msg = start_response.error or "Unknown error"
-                logger.error(f"📝 [FORMATION ORCHESTRATOR] CONVEX FAILED: Failed to start formation run: {error_msg}")
-                raise Exception(f"Failed to start formation run: {error_msg}")
-            
-            run_id = start_response.data
-            logger.info(f"📝 [FORMATION ORCHESTRATOR] CONVEX SUCCESS: Formation run {run_id} started in {convex_duration:.2f}s")
-            
-            # Step 2: Execute the actual crystal formation pipeline
-            # This is where the heavy computational work happens
-            logger.info(f"🔮 [FORMATION ORCHESTRATOR] Step 2: Executing formation pipeline for run {run_id}")
-            pipeline_start_time = time.time()
-            
-            formation_result = await self.execute_formation_pipeline(user_id, run_id)
-            
-            pipeline_duration = time.time() - pipeline_start_time
-            total_duration = time.time() - formation_run_start_time
-            
-            logger.info(f"🔮 [FORMATION ORCHESTRATOR] PIPELINE SUCCESS: Formation pipeline completed in {pipeline_duration:.2f}s")
-            logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION RUN COMPLETE: Total duration {total_duration:.2f}s")
-            
-            formation_result["convex_setup_duration"] = convex_duration
-            formation_result["pipeline_duration"] = pipeline_duration
-            formation_result["total_duration"] = total_duration
-            
-            return formation_result
+                # Step 1: Create formation run in Convex for tracking and audit trail
+                # This ensures we have a record even if the pipeline fails
+                logger.info(f"📝 [FORMATION ORCHESTRATOR] Step 1: Creating formation run in Convex")
+                convex_start_time = time.time()
+                
+                run_data = {
+                    "userId": user_id,
+                    "status": "running",
+                    "input_shard_count": shard_count,
+                    "trigger_type": "threshold_reached",  # Could be "periodic_refresh" for background jobs
+                    "started_at": int(datetime.now().timestamp() * 1000),  # Convex expects milliseconds
+                    "formation_version": self.formation_version
+                }
+                
+                start_response = await start_formation(user_id, run_data)
+                
+                convex_duration = time.time() - convex_start_time
+                
+                if not start_response.success:
+                    error_msg = start_response.error or "Unknown error"
+                    logger.error(f"📝 [FORMATION ORCHESTRATOR] CONVEX FAILED: Failed to start formation run: {error_msg}")
+                    raise Exception(f"Failed to start formation run: {error_msg}")
+                
+                run_id = start_response.data
+                logger.info(f"📝 [FORMATION ORCHESTRATOR] CONVEX SUCCESS: Formation run {run_id} started in {convex_duration:.2f}s")
+                
+                # Step 2: Execute the actual crystal formation pipeline
+                # This is where the heavy computational work happens
+                logger.info(f"🔮 [FORMATION ORCHESTRATOR] Step 2: Executing formation pipeline for run {run_id}")
+                pipeline_start_time = time.time()
+                
+                formation_result = await self.execute_formation_pipeline(user_id, run_id)
+                
+                pipeline_duration = time.time() - pipeline_start_time
+                total_duration = time.time() - formation_run_start_time
+                
+                logger.info(f"🔮 [FORMATION ORCHESTRATOR] PIPELINE SUCCESS: Formation pipeline completed in {pipeline_duration:.2f}s")
+                logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION RUN COMPLETE: Total duration {total_duration:.2f}s")
+                
+                formation_result["convex_setup_duration"] = convex_duration
+                formation_result["pipeline_duration"] = pipeline_duration
+                formation_result["total_duration"] = total_duration
+                
+                return formation_result
             
         except Exception as e:
             failure_duration = time.time() - formation_run_start_time
@@ -300,6 +288,7 @@ class CrystalFormationOrchestrator:
         crystals = []
         formation_stats = {}
         pipeline_error = None
+        shard_ids = []  # Track reserved shards for cleanup on failure
         
         try:
             logger.info(f"🔮 [FORMATION ORCHESTRATOR] Executing formation pipeline for run {run_id}")
@@ -337,7 +326,7 @@ class CrystalFormationOrchestrator:
             logger.info(f"🔒 [FORMATION ORCHESTRATOR] Reserving {shard_count} shards for formation {run_id}")
             shard_ids = [shard.get('_id') for shard in user_shards_data if shard.get('_id')]
             
-            reservation_response = await crystal_convex.reserve_shards_for_formation(shard_ids, run_id)
+            reservation_response = await crystal_convex.reserve_shards(shard_ids, run_id)
             
             from app.convex_toolkit.convex_response_handler import unwrap_convex_response
             reservation_result = unwrap_convex_response(reservation_response, context="reserve_shards")
@@ -470,6 +459,22 @@ class CrystalFormationOrchestrator:
                 if pipeline_error:
                     # Mark as failed with error details
                     logger.info(f"🔄 [FORMATION ORCHESTRATOR] FINALLY: Marking run {run_id} as FAILED due to: {str(pipeline_error)}")
+                    
+                    # CRITICAL: Release reserved shards back to unprocessed pool
+                    # This prevents shard leaks when formation fails
+                    if shard_ids:
+                        logger.info(f"🔓 [FORMATION ORCHESTRATOR] CLEANUP: Releasing {len(shard_ids)} reserved shards for failed formation {run_id}")
+                        try:
+                            release_response = await crystal_convex.release_reserved_shards(shard_ids, run_id)
+                            if release_response.get('success'):
+                                released_count = release_response.get('data', {}).get('releasedCount', 0)
+                                consumed_count = release_response.get('data', {}).get('alreadyConsumedCount', 0)
+                                logger.info(f"✅ [FORMATION ORCHESTRATOR] CLEANUP SUCCESS: Released {released_count} shards, {consumed_count} already consumed")
+                            else:
+                                logger.warning(f"⚠️ [FORMATION ORCHESTRATOR] CLEANUP WARNING: Shard release had errors: {release_response.get('error')}")
+                        except Exception as release_error:
+                            logger.error(f"❌ [FORMATION ORCHESTRATOR] CLEANUP FAILED: Could not release shards: {str(release_error)}")
+                    
                     await self.fail_formation_run(user_id, run_id, str(pipeline_error))
                 else:
                     # Mark as completed with results
