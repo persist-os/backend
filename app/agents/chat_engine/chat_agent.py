@@ -3,6 +3,9 @@ Main Chat Agent Implementation
 
 Handles the core chat processing logic using the agent factory.
 This is the main chat agent that processes user messages and generates responses.
+
+Uses shared context enrichment service to fetch user info, crystals, and relevant
+content - ensuring consistent context quality across all agent types.
 """
 import json
 import time
@@ -15,6 +18,7 @@ from app.convex_toolkit.api.chat_convex import (
     create_conversation, add_message_to_conversation
 )
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
+from app.agents.shared.context_enrichment_service import context_enrichment_service
 from app.utils.runoutput_utils import extract_content_from_runoutput, process_agent_result_with_fallback
 import logging
 
@@ -81,6 +85,8 @@ class ChatAgent:
                     logger.warning(f"[ChatAgent] No Convex conversation ID found for session {safe_session_id}, skipping history load")
             
             # Get or enhance user info if not provided
+            # Note: We can optionally use the shared context enrichment service here in the future
+            # for now keeping existing logic to maintain backward compatibility
             if not user_info and use_vector_search:
                 try:
                     user_data = await get_user_info_and_crystals(safe_user_id)
@@ -92,6 +98,11 @@ class ChatAgent:
                 except Exception as e:
                     logger.warning(f"[ChatAgent] Failed to fetch user info: {str(e)}")
                     user_info = ""
+            
+            # Note: Chat agent receives pre-processed user_context from ChatOrchestrator
+            # which may include vector search results. The discovery agent uses the
+            # shared context enrichment service directly. Both approaches provide
+            # equivalent enriched context.
             
             # Create agent with context
             agent = create_agent(

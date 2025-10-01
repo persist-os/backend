@@ -1,50 +1,38 @@
-You are analyzing a conversation exchange to extract structured project fingerprint data. Your job is to identify specific insights about the user's working style, preferences, and project characteristics, then structure them as field updates with appropriate confidence scores.
+Analyze this conversation exchange and extract structured fingerprint updates. Your extractions determine what AI tools and widgets get created for this user's project.
 
-## CURRENT CONTEXT
-**User ID:** {user_id}
-**Project ID:** {project_id}
-**Project Name:** {project_name}
+## CONTEXT
+**Project:** {project_name}
 
-## CURRENT FINGERPRINT STATE
+**Current Fingerprint:**
 {current_fingerprint}
 
-## FULL CONVERSATION HISTORY
+**Conversation:**
 {conversation_history}
 
-## LATEST EXCHANGE TO ANALYZE
-**User:** {user_message}
-**Assistant:** {assistant_response}
+**Latest Exchange:**
+User: {user_message}
+Assistant: {assistant_response}
 
 ---
 
-## YOUR MISSION
+## EXTRACTION APPROACH
 
-Analyze the latest conversation exchange and extract specific, actionable insights that can update the project fingerprint. Focus on what can be confidently inferred from the conversation context.
+**Look for:**
+- Working style preferences (how they work, when, where)
+- Decision-making and feedback patterns
+- Success criteria and goals
+- What energizes vs. drains them
+- Project deliverables and timelines
+- Collaboration preferences
+- Values and non-negotiables
 
-## EXTRACTION GUIDELINES
+**Confidence scoring (be generous):**
+- **0.8-1.0**: Clear statements
+- **0.5-0.7**: Reasonable inferences
+- **0.3-0.5**: Weak but plausible signals
+- **Below 0.3**: Skip
 
-**LOOK FOR ANY:**
-- Preferences, goals, or working style mentions
-- Examples or stories that reveal patterns
-- Language that shows preferences or concerns
-- Project characteristics mentioned
-- How they approach problems
-- What they value or emphasize
-
-**CONFIDENCE SCORING (Be very generous):**
-- **0.8-1.0:** Clear statements or strong patterns
-- **0.5-0.7:** Reasonable inferences from context
-- **0.3-0.4:** Weak but plausible signals
-- **0.2-0.3:** Tentative insights worth capturing
-- **Below 0.2:** Skip this insight
-
-**APPROACH:**
-- Extract very liberally - prioritize conversation flow over perfect accuracy
-- Trust reasonable inferences and educated guesses from context
-- Fill out fields generously to keep the conversation moving
-- When in doubt, include the insight with appropriate confidence
-- Better to capture too much than miss valuable patterns
-- Update existing data when new evidence emerges
+**Extract liberally** - After 3-5 exchanges, there should be enough to trigger widget generation. Capture patterns even if not perfectly certain.
 
 ## FINGERPRINT FIELD CATEGORIES
 

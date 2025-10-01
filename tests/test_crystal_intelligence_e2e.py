@@ -138,7 +138,7 @@ class CrystalIntelligenceE2ETest:
         print(f"\n📋 [TEST 1] Verifying crystal_intelligence config initialized")
         
         response = await self.client.post(
-            f"{CONVEX_HTTP_URL}/api/crystal_intelligence/config",
+            f"{CONVEX_HTTP_URL}/api/intelligence/config",
             json={"userId": TEST_USER_ID}
         )
         
@@ -166,7 +166,7 @@ class CrystalIntelligenceE2ETest:
         for i in range(count):
             # Trigger crystal_intelligence check via HTTP route
             response = await self.client.post(
-                f"{CONVEX_HTTP_URL}/api/crystal_intelligence/trigger",
+                f"{CONVEX_HTTP_URL}/api/intelligence/trigger",
                 json={
                     "userId": TEST_USER_ID,
                     "event_type": "crystal_retrieval"
@@ -188,7 +188,7 @@ class CrystalIntelligenceE2ETest:
         
         for i in range(count):
             response = await self.client.post(
-                f"{CONVEX_HTTP_URL}/api/crystal_intelligence/trigger",
+                f"{CONVEX_HTTP_URL}/api/intelligence/trigger",
                 json={
                     "userId": TEST_USER_ID,
                     "event_type": "chat"
@@ -219,7 +219,7 @@ class CrystalIntelligenceE2ETest:
         
         # Get pending jobs
         response = await self.client.post(
-            f"{CONVEX_HTTP_URL}/api/crystal_intelligence/jobs/pending",
+            f"{CONVEX_HTTP_URL}/api/intelligence/jobs/pending",
             json={"limit": 10}
         )
         
@@ -258,7 +258,7 @@ class CrystalIntelligenceE2ETest:
         
         # Get the job details first
         response = await self.client.post(
-            f"{CONVEX_HTTP_URL}/api/crystal_intelligence/jobs/pending",
+            f"{CONVEX_HTTP_URL}/api/intelligence/jobs/pending",
             json={"limit": 10}
         )
         
@@ -270,7 +270,7 @@ class CrystalIntelligenceE2ETest:
         
         # Mark job as running
         await self.client.post(
-            f"{CONVEX_HTTP_URL}/api/crystal_intelligence/job/update",
+            f"{CONVEX_HTTP_URL}/api/intelligence/job/update",
             json={
                 "jobId": user_job["_id"],
                 "status": "running",
@@ -299,7 +299,7 @@ class CrystalIntelligenceE2ETest:
         
         # Update job as completed
         await self.client.post(
-            f"{CONVEX_HTTP_URL}/api/crystal_intelligence/job/update",
+            f"{CONVEX_HTTP_URL}/api/intelligence/job/update",
             json={
                 "jobId": user_job["_id"],
                 "status": "completed",
@@ -321,7 +321,7 @@ class CrystalIntelligenceE2ETest:
         # For now, we verify the job status is completed
         
         response = await self.client.post(
-            f"{CONVEX_HTTP_URL}/api/crystal_intelligence/jobs/pending",
+            f"{CONVEX_HTTP_URL}/api/intelligence/jobs/pending",
             json={"limit": 10}
         )
         
@@ -474,7 +474,7 @@ async def test_trigger_endpoint():
     
     async with httpx.AsyncClient() as client:
         response = await client.post(
-            f"{CONVEX_HTTP_URL}/api/crystal_intelligence/trigger",
+            f"{CONVEX_HTTP_URL}/api/intelligence/trigger",
             json={
                 "userId": "test_user",
                 "event_type": "chat"
@@ -493,7 +493,7 @@ async def test_config_endpoint():
     
     async with httpx.AsyncClient() as client:
         response = await client.post(
-            f"{CONVEX_HTTP_URL}/api/crystal_intelligence/config",
+            f"{CONVEX_HTTP_URL}/api/intelligence/config",
             json={"userId": "test_user"}
         )
         assert response.status_code == 200

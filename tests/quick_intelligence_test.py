@@ -84,7 +84,7 @@ async def test_trigger_endpoint():
     
     async with httpx.AsyncClient(timeout=10.0) as client:
         response = await client.post(
-            f"{CONVEX_URL}/api/crystal_intelligence/trigger",
+            f"{CONVEX_URL}/api/intelligence/trigger",
             json={
                 "userId": "quick_test_user",
                 "event_type": "chat"
@@ -110,7 +110,7 @@ async def test_config_endpoint():
     
     async with httpx.AsyncClient(timeout=10.0) as client:
         response = await client.post(
-            f"{CONVEX_URL}/api/crystal_intelligence/config",
+            f"{CONVEX_URL}/api/intelligence/config",
             json={"userId": "quick_test_user"}
         )
         
@@ -190,7 +190,7 @@ async def test_full_flow():
         print_info("  Triggering 5 activities...")
         for i in range(5):
             await client.post(
-                f"{CONVEX_URL}/api/crystal_intelligence/trigger",
+                f"{CONVEX_URL}/api/intelligence/trigger",
                 json={"userId": test_user, "event_type": "chat"}
             )
             await asyncio.sleep(0.1)
@@ -200,7 +200,7 @@ async def test_full_flow():
         # Check config exists
         print_info("  Verifying config...")
         response = await client.post(
-            f"{CONVEX_URL}/api/crystal_intelligence/config",
+            f"{CONVEX_URL}/api/intelligence/config",
             json={"userId": test_user}
         )
         
