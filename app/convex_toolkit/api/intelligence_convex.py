@@ -1,10 +1,10 @@
 """
-Convex Intelligence API - Python interface to Convex intelligence system.
+Convex Intelligence API - Python interface to Convex crystal_intelligence system.
 
-Provides functions to interact with the crystal intelligence system from Python:
-- Trigger intelligence analysis
-- Query intelligence state
-- Update intelligence data
+Provides functions to interact with the crystal crystal_intelligence system from Python:
+- Trigger crystal_intelligence analysis
+- Query crystal_intelligence state
+- Update crystal_intelligence data
 
 Follows the established pattern from crystal_convex.py using call_convex_api.
 """
@@ -21,7 +21,7 @@ async def check_intelligence_triggers(
     event_type: str
 ) -> Dict[str, Any]:
     """
-    Check if intelligence analysis should be triggered.
+    Check if crystal_intelligence analysis should be triggered.
     
     This is called automatically after tracked activities (chat, smart notes, etc.)
     and is completely non-blocking.
@@ -35,7 +35,7 @@ async def check_intelligence_triggers(
     """
     try:
         # Call HTTP route that triggers internal action
-        path = "api/intelligence/trigger"
+        path = "api/crystal_intelligence/trigger"
         response = await call_convex_api(
             path,
             method="POST",
@@ -67,7 +67,7 @@ async def get_user_intelligence_config(
     user_id: str
 ) -> Dict[str, Any]:
     """
-    Get user's intelligence configuration.
+    Get user's crystal_intelligence configuration.
     
     Returns default config if user hasn't customized settings.
     
@@ -77,7 +77,7 @@ async def get_user_intelligence_config(
     Returns:
         Formatted API response with config data
     """
-    path = "api/intelligence/config"
+    path = "api/crystal_intelligence/config"
     response = await call_convex_api(
         path,
         method="POST",
@@ -91,7 +91,7 @@ async def get_pending_intelligence_jobs(
     limit: int = 10
 ) -> Dict[str, Any]:
     """
-    Get pending intelligence jobs for processing.
+    Get pending crystal_intelligence jobs for processing.
     
     Used by background job processor (called from Convex scheduled action).
     
@@ -101,7 +101,7 @@ async def get_pending_intelligence_jobs(
     Returns:
         Formatted API response with list of pending jobs
     """
-    path = "api/intelligence/jobs/pending"
+    path = "api/crystal_intelligence/jobs/pending"
     response = await call_convex_api(
         path,
         method="POST",
@@ -117,7 +117,7 @@ async def update_job_status(
     results: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """
-    Update intelligence job status.
+    Update crystal_intelligence job status.
     
     Args:
         job_id: Job ID to update
@@ -142,7 +142,7 @@ async def update_job_status(
     if results:
         args["results"] = results
     
-    path = "api/intelligence/job/update"
+    path = "api/crystal_intelligence/job/update"
     response = await call_convex_api(
         path,
         method="POST",
@@ -159,9 +159,9 @@ async def update_crystal_intelligence(
     analysis_depth: str = "standard"
 ) -> Dict[str, Any]:
     """
-    Update intelligence state for a crystal.
+    Update crystal_intelligence state for a crystal.
     
-    Called by the analyzer after computing intelligence.
+    Called by the analyzer after computing crystal_intelligence.
     
     Args:
         user_id: User ID
@@ -172,14 +172,14 @@ async def update_crystal_intelligence(
     Returns:
         Formatted API response
     """
-    path = "api/intelligence/update"
+    path = "api/crystal_intelligence/update"
     response = await call_convex_api(
         path,
         method="POST",
         args={
             "userId": user_id,
             "crystalId": crystal_id,
-            "intelligence": intelligence_data,
+            "crystal_intelligence": intelligence_data,
             "analysis_depth": analysis_depth
         },
         timeout=15
@@ -187,7 +187,7 @@ async def update_crystal_intelligence(
     
     if response.get("success"):
         logger.debug(
-            f"[INTELLIGENCE API] Updated intelligence for crystal {crystal_id}"
+            f"[INTELLIGENCE API] Updated crystal_intelligence for crystal {crystal_id}"
         )
     
     return response

@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from app.auth.auth_service import auth_service
-from app.agents.persona_crystallization.formation_orchestrator import CrystalFormationOrchestrator
+from app.agents.persona_crystallization.crystal_formation.formation_orchestrator import CrystalFormationOrchestrator
 
 logger = logging.getLogger(__name__)
 

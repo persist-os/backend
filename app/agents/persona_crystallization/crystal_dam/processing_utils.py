@@ -10,8 +10,7 @@ Features:
 """
 import asyncio
 import logging
-from typing import Dict, Any, Optional, List, Tuple
-from app.models.crystal_dam_models import DamContent
+from typing import Dict, Any, List, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +50,7 @@ class FormationCheckUtility:
         """
         try:
             # Import here to avoid circular imports
-            from app.agents.persona_crystallization.formation_orchestrator import formation_orchestrator
+            from app.agents.persona_crystallization.crystal_formation.formation_orchestrator import formation_orchestrator
             
             logger.info(f"🔍 [FORMATION CHECK] Checking formation eligibility for user {user_id}")
             

@@ -15,9 +15,9 @@ from typing import List, Dict
 from datetime import datetime
 
 from app.models.crystal_models import Crystal
-from .crystal_database_operations import crystal_db_ops
-from .crystal_calculator import crystal_calculator
-from .crystal_formation_tracker import formation_tracker
+from app.agents.persona_crystallization.crystal_intelligence.crystal_database_operations import crystal_db_ops
+from app.agents.persona_crystallization.crystal_intelligence.crystal_calculator import crystal_calculator
+from app.agents.persona_crystallization.crystal_formation.crystal_formation_tracker import formation_tracker
 
 logger = logging.getLogger(__name__)
 

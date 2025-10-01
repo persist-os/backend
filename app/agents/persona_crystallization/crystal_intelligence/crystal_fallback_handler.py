@@ -11,12 +11,12 @@ Separated from main management system for cleaner architecture.
 """
 
 import logging
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional
 from datetime import datetime
 
 from app.models.crystal_models import Crystal, CrystalShard
-from .crystal_database_operations import crystal_db_ops
-from .crystal_calculator import crystal_calculator
+from app.agents.persona_crystallization.crystal_intelligence.crystal_database_operations import crystal_db_ops
+from app.agents.persona_crystallization.crystal_intelligence.crystal_calculator import crystal_calculator
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ class CrystalFallbackHandler:
                 logger.info(f"🔍 [FALLBACK] Lowering similarity threshold to {self.similarity_threshold:.2f} for aggressive matching")
             
             # Import here to avoid circular imports
-            from app.agents.persona_crystallization.crystal_matching import find_crystal_matches
+            from app.agents.persona_crystallization.crystal_formation.crystal_matching import find_crystal_matches
             matches = await find_crystal_matches(user_id, new_crystal, context_query)
             
             # Restore threshold
@@ -133,7 +133,7 @@ class CrystalFallbackHandler:
         """Safely update a crystal with comprehensive error handling."""
         try:
             # Import here to avoid circular imports
-            from app.agents.persona_crystallization.crystal_evolution import evolve_existing_crystal
+            from app.agents.persona_crystallization.crystal_intelligence.crystal_evolution import evolve_existing_crystal
             
             evolved_crystal = await evolve_existing_crystal(
                 user_id, target_crystal, new_crystal, source_shards, formation_run_id, "strengthened"

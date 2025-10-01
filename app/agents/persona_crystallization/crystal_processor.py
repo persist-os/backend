@@ -15,10 +15,10 @@ from typing import List, Dict, Optional
 from datetime import datetime, timedelta
 
 from app.models.crystal_models import Crystal, CrystalShard
-from .crystal_database_operations import crystal_db_ops
-from .crystal_calculator import crystal_calculator
-from .crystal_fallback_handler import fallback_handler
-from app.agents.persona_crystallization.crystal_matching import parse_agent_crystal_recommendation
+from app.agents.persona_crystallization.crystal_intelligence.crystal_database_operations import crystal_db_ops
+from app.agents.persona_crystallization.crystal_intelligence.crystal_calculator import crystal_calculator
+from app.agents.persona_crystallization.crystal_intelligence.crystal_fallback_handler import fallback_handler
+from app.agents.persona_crystallization.crystal_formation.crystal_matching import parse_agent_crystal_recommendation
 
 logger = logging.getLogger(__name__)
 

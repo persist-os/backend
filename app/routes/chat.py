@@ -8,7 +8,7 @@ Routes that delegate to the comprehensive ChatAPIService which handles:
 - Authentication and validation
 - Response generation and conversation persistence
 
-This provides the full chat system with all context intelligence.
+This provides the full chat system with all context crystal_intelligence.
 """
 
 from fastapi import APIRouter, HTTPException, Request

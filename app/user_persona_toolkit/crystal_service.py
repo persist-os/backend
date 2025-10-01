@@ -7,7 +7,7 @@ import logging
 from typing import Optional, Dict, Any, List, Tuple
 from app.convex_toolkit.api.crystal_convex import get_shards, get_crystals
 from app.models.crystal_models import CrystalShard, Crystal
-from app.agents.persona_crystallization.intelligence import observe_crystals
+from app.agents.persona_crystallization.crystal_intelligence import observe_crystals
 
 logger = logging.getLogger(__name__)
 

@@ -51,7 +51,7 @@ class EventTrigger(BaseModel):
 
 
 class DynamicDimension(BaseModel):
-    """Dynamic intelligence dimension."""
+    """Dynamic crystal_intelligence dimension."""
     dimension_name: str = Field(..., description="Name of dimension")
     dimension_type: str = Field(..., description="Type: progress_tracker, quality_metric, decision_point, resource_monitor")
     measurement_approach: str = Field(..., description="How to measure this dimension")
@@ -67,7 +67,7 @@ class ProjectFingerprint(BaseModel):
     """
     Complete project fingerprint model matching Convex schema.
     
-    Universal AI project intelligence with all fields from the Convex table.
+    Universal AI project crystal_intelligence with all fields from the Convex table.
     Each field is Optional to allow gradual discovery during conversations.
     """
     
@@ -131,7 +131,7 @@ class ProjectFingerprint(BaseModel):
     clarification_method: Optional[str] = Field(None, description="Method for clarifications")
     
     # Dynamic Intelligence Fields (AI-generated based on project)
-    dynamic_dimensions: Optional[List[DynamicDimension]] = Field(None, description="Dynamic intelligence dimensions")
+    dynamic_dimensions: Optional[List[DynamicDimension]] = Field(None, description="Dynamic crystal_intelligence dimensions")
     
     # Contextual Awareness
     user_constraints: Optional[List[str]] = Field(None, description="Time, resources, skills")

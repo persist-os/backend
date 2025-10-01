@@ -7,8 +7,7 @@ and improve maintainability.
 
 import logging
 import time
-from typing import List, Dict, Tuple, Any, Optional
-from datetime import datetime
+from typing import List, Dict, Tuple, Any
 
 from app.models.crystal_models import Crystal, CrystalShard
 from app.utility.id_validation import safe_id_extract, filter_valid_ids
@@ -98,7 +97,7 @@ async def update_shard_usage_tracking(
         Dictionary with tracking results
     """
     try:
-        from ..shard_management_system import update_shard_usage_tracking
+        from app.agents.persona_crystallization.crystal_formation.shard_management_system import update_shard_usage_tracking
         
         # Extract valid shard IDs
         shard_ids = [safe_id_extract(shard) for shard in working_shards]
@@ -182,8 +181,8 @@ async def mark_all_shards_consumed(
     formation_stats: Dict[str, Any]
 ) -> None:
     """Mark all crystal shards as consumed and update stats."""
-    from .. import shard_utils
-    
+    from app.agents.persona_crystallization.shard_formation import shard_utils
+
     total_consumed = 0
     
     for crystal in crystals:

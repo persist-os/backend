@@ -6,11 +6,11 @@ These can be called by external schedulers (Google Cloud Scheduler, cron jobs, e
 """
 
 import logging
-from fastapi import APIRouter, HTTPException, status, Request
+from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
 from typing import Dict, Any, Optional
 
-from app.agents.persona_crystallization.background_formation_service import (
+from app.agents.persona_crystallization.crystal_formation.background_formation_service import (
     run_background_formation_cycle,
     run_formation_maintenance,
     check_active_user_formations
@@ -192,7 +192,7 @@ async def get_background_tasks_status() -> Dict[str, Any]:
     and recent execution statistics.
     """
     try:
-        from app.agents.persona_crystallization.background_formation_service import background_formation_service
+        from app.agents.persona_crystallization.crystal_formation.background_formation_service import background_formation_service
         
         return {
             "success": True,

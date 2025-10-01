@@ -255,6 +255,6 @@ app.include_router(background_tasks_router, tags=["Background Tasks"])
 # Migration routes
 app.include_router(migration.router, tags=["Migration"])
 
-# Chat routes (with context intelligence)
+# Chat routes (with context crystal_intelligence)
 from app.routes.chat import router as chat_router
 app.include_router(chat_router, tags=["Chat"])

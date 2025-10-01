@@ -7,9 +7,8 @@ This module determines whether new crystals should update existing ones or be cr
 
 import logging
 from typing import List, Dict, Optional, Tuple
-from datetime import datetime
 
-from app.models.crystal_models import Crystal, CrystalShard
+from app.models.crystal_models import Crystal
 from app.convex_toolkit.api.formation_convex import vector_search_crystals
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
 
@@ -164,7 +163,7 @@ class CrystalMatcher:
             logger.info(f"🔄 [CRYSTAL MATCHER] Using fallback search for crystal '{new_crystal.name}'")
             
             # Import here to avoid circular imports
-            from .crystal_database_operations import crystal_db_ops
+            from app.agents.persona_crystallization.crystal_intelligence.crystal_database_operations import crystal_db_ops
             
             # Get all existing crystals for the user (simple database query)
             existing_crystals = await crystal_db_ops.get_existing_crystals_with_fallback(user_id)

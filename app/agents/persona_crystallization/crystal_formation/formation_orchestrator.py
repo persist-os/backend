@@ -15,14 +15,13 @@ Key Features:
 import asyncio
 import logging
 import time
-from typing import Dict, List, Optional, Tuple, Callable, Any
-from datetime import datetime, timedelta
+from typing import Dict, List, Any
+from datetime import datetime
 
 from app.convex_toolkit.api.formation_convex import (
     start_formation,
     complete_formation,
     fail_formation,
-    cancel_formation,
     get_formation_status
 )
 from app.convex_toolkit.api import crystal_convex
@@ -31,8 +30,8 @@ from app.agents.persona_crystallization.crystal_formation.crystal_formation impo
     complete_crystal_formation_pipeline
 )
 from app.models.crystal_models import CrystalShard
-from . import shard_utils
-from .circuit_breaker import CircuitBreaker
+from app.agents.persona_crystallization.shard_formation import shard_utils
+from app.agents.shared_services.circuit_breaker import CircuitBreaker
 
 logger = logging.getLogger(__name__)
 

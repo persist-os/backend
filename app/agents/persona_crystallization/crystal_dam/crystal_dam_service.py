@@ -2,7 +2,6 @@
 Crystal Dam: Clean, modular content accumulation and batch processing service.
 Provides functions to add content, check triggers, process user dam, and various utility functions to check dam status, clear the dam, and more. 
 """
-import asyncio
 import os
 import logging
 import time
@@ -13,10 +12,9 @@ from threading import Lock
 from app.models.crystal_dam_models import DamContent, ContentSource
 from .token_utils import get_content_stats, validate_content_length
 from .dam_triggers import determine_trigger_reason, get_trigger_status, get_dam_fullness_metrics, log_dam_fullness
-from .dam_storage import get_oldest_timestamp, calculate_content_age
 from .dam_state_manager import DamStateManager
 from .batch_processor import process_batch_to_shards_unified, update_stats_after_processing
-from .distributed_lock_manager import distributed_lock_manager
+from app.agents.shared_services.distributed_lock_manager import distributed_lock_manager
 from .processing_utils import ProcessingStatusHelper, MetricsBuilder
 
 logger = logging.getLogger(__name__)

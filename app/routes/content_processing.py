@@ -27,7 +27,7 @@ router = APIRouter(prefix="/api/v1/chat", tags=["Chat"])
 
 
 class ChatRequest(BaseModel):
-    """Chat message request with context intelligence."""
+    """Chat message request with context crystal_intelligence."""
     user_id: str = Field(..., min_length=1)
     query: str = Field(..., min_length=1, max_length=10000)
     

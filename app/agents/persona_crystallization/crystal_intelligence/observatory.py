@@ -8,7 +8,7 @@ event emission to the existing usageEvents infrastructure.
 Key Design Principles:
 - Zero blocking: Observations are fire-and-forget async tasks
 - Minimal overhead: Simple event emission, no complex processing
-- Backwards compatible: Gracefully handles cases where intelligence system isn't initialized
+- Backwards compatible: Gracefully handles cases where crystal_intelligence system isn't initialized
 """
 
 import asyncio
@@ -24,7 +24,7 @@ class CrystalObservatory:
     """
     Lightweight observation layer for crystal usage tracking.
     
-    Emits events for crystal retrievals and checks if intelligence
+    Emits events for crystal retrievals and checks if crystal_intelligence
     analysis should be triggered, all without blocking the main flow.
     """
     
@@ -43,7 +43,7 @@ class CrystalObservatory:
             context: Usage context ("chat", "api", etc.)
             
         Note: This function never raises exceptions to prevent breaking crystal retrieval.
-        It triggers intelligence checks which handle counter increments and threshold detection.
+        It triggers crystal_intelligence checks which handle counter increments and threshold detection.
         """
         try:
             if not crystal_ids:
@@ -75,7 +75,7 @@ class CrystalObservatory:
     @staticmethod
     async def _check_triggers(user_id: str, event_type: str) -> None:
         """
-        Check if intelligence analysis should be triggered.
+        Check if crystal_intelligence analysis should be triggered.
         
         This calls the Convex HTTP route which:
         1. Increments activity counters (via internal action)
@@ -103,7 +103,7 @@ class CrystalObservatory:
             # Trigger checks are non-critical
             logger.debug(
                 f"[OBSERVATORY] Trigger check skipped for user {user_id}: {e}. "
-                "This is normal if intelligence system isn't initialized yet."
+                "This is normal if crystal_intelligence system isn't initialized yet."
             )
 
 

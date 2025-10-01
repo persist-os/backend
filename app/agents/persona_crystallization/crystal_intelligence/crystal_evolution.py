@@ -2,7 +2,7 @@
 Master Crystal Evolution System
 
 Handles intelligent crystal evolution with sophisticated decision-making, content merging, and lifecycle management.
-Combines programmatic triggers with AI-driven content intelligence for optimal crystal evolution.
+Combines programmatic triggers with AI-driven content crystal_intelligence for optimal crystal evolution.
 
 Key Features:
 - Intelligent evolution triggers (similarity, dimension overlap, evidence accumulation)

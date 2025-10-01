@@ -18,28 +18,16 @@ Architecture:
 
 import time
 import logging
-import uuid
-import asyncio
 from typing import List, Dict, Optional, Tuple, Any
-from datetime import datetime
 
 from .shard_clustering import cluster_shards_for_crystal_formation
 from app.models.crystal_models import Crystal, CrystalShard
-from app.convex_toolkit.api.crystal_convex import save_crystal_response, get_crystals
-from app.convex_toolkit.convex_response_handler import unwrap_convex_list, check_response_success, get_response_error
-from app.convex_toolkit.api.formation_convex import (
-    check_formation_eligibility,
-    start_formation,
-    complete_formation,
-    fail_formation
-)
-from ..crystal_management_system import process_crystals_with_management
-from ..shard_management_system import update_shard_usage_tracking
+from app.convex_toolkit.api.crystal_convex import get_crystals
+from app.convex_toolkit.convex_response_handler import unwrap_convex_list
+from app.agents.persona_crystallization.crystal_intelligence.crystal_management_system import process_crystals_with_management
 # ShardLifecycleManager replaced with pure functions in shard_utils
-from app.utility.async_resource_manager import TimeoutManager, AsyncBatchProcessor
 from app.utility.id_validation import (
-    safe_id_extract, filter_valid_ids, shard_id_validator, 
-    ValidationPatterns, FlexibleId
+    FlexibleId
 )
 
 logger = logging.getLogger(__name__)
@@ -68,9 +56,8 @@ async def complete_crystal_formation_pipeline(
         Tuple of (created_crystals, formation_stats)
     """
     from .formation_helpers import (
-        create_formation_stats, validate_shard_requirements, 
-        create_insufficient_shards_response, handle_formation_error,
-        finalize_formation_stats, log_formation_summary, mark_all_shards_consumed
+        create_formation_stats, validate_shard_requirements,
+        create_insufficient_shards_response, finalize_formation_stats, log_formation_summary, mark_all_shards_consumed
     )
     
     # PHASE 1: Use the shards passed in (already reserved by orchestrator)

@@ -17,11 +17,10 @@ import time
 from typing import List, Dict, Optional, Tuple
 
 from app.models.crystal_models import Crystal, CrystalShard
-from .crystal_database_operations import crystal_db_ops
-from .crystal_formation_tracker import formation_tracker
-from .crystal_calculator import crystal_calculator
-from .crystal_processor import crystal_processor
-from .crystal_lifecycle_manager import lifecycle_manager
+from app.agents.persona_crystallization.crystal_formation.crystal_formation_tracker import formation_tracker
+from app.agents.persona_crystallization.crystal_intelligence.crystal_calculator import crystal_calculator
+from app.agents.persona_crystallization.crystal_processor import crystal_processor
+from app.agents.persona_crystallization.crystal_intelligence.crystal_lifecycle_manager import lifecycle_manager
 
 logger = logging.getLogger(__name__)
 
@@ -371,7 +370,7 @@ class CrystalManagementSystem:
                     
                     # Emergency fallback - try to save the crystal in some form
                     try:
-                        from .crystal_fallback_handler import fallback_handler
+                        from app.agents.persona_crystallization.crystal_intelligence.crystal_fallback_handler import fallback_handler
                         emergency_result = await fallback_handler.emergency_crystal_save(
                             user_id, new_crystal, source_shards, actual_run_id, [], f"critical_processing_error: {str(e)}"
                         )

@@ -10,12 +10,11 @@ who are eligible for crystal formation and trigger the process automatically.
 
 import asyncio
 import logging
-from typing import List, Dict, Optional
-from datetime import datetime, timedelta
+from typing import List, Dict
+from datetime import datetime
 
-from app.convex_toolkit.api.crystal_convex import query_crystal_data
 from app.convex_toolkit.api.formation_convex import query_formation_data
-from .formation_orchestrator import formation_orchestrator
+from app.agents.persona_crystallization.crystal_formation.formation_orchestrator import formation_orchestrator
 
 logger = logging.getLogger(__name__)
 

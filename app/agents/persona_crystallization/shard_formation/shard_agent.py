@@ -24,7 +24,7 @@ from .shard_agent_factory import create_shard_agent
 from .field_utils import insert_programmatic_fields
 from .parser_utils import extract_ai_shards_from_response
 from .storage_utils import save_shards_and_collect_results
-from ..shard_management_system import process_shard_with_management
+from app.agents.persona_crystallization.crystal_formation.shard_management_system import process_shard_with_management
 
 
 async def process_content_to_shards(

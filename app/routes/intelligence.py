@@ -1,7 +1,7 @@
 """
 Intelligence Analysis Routes
 
-Provides HTTP endpoints for the crystal intelligence system.
+Provides HTTP endpoints for the crystal crystal_intelligence system.
 Called by Convex scheduled actions to perform background analysis.
 """
 
@@ -10,11 +10,11 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from typing import Optional, Dict, Any, List
 
-from app.agents.persona_crystallization.intelligence.analyzer import crystal_analyzer
+from app.agents.persona_crystallization.crystal_intelligence.analyzer import crystal_analyzer
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/intelligence", tags=["intelligence"])
+router = APIRouter(prefix="/api/v1/crystal_intelligence", tags=["crystal_intelligence"])
 
 
 class AnalyzeRequest(BaseModel):
@@ -37,9 +37,9 @@ class AnalyzeResponse(BaseModel):
 @router.post("/analyze", response_model=AnalyzeResponse)
 async def analyze_crystals(request: AnalyzeRequest):
     """
-    Analyze user crystals for intelligence insights.
+    Analyze user crystals for crystal_intelligence insights.
     
-    Called by Convex scheduled action to process intelligence jobs.
+    Called by Convex scheduled action to process crystal_intelligence jobs.
     
     Args:
         request: Analysis request with job details

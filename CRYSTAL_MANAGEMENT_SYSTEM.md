@@ -216,12 +216,14 @@ await mutate_crystal_data(
 ## 🚀 **Usage Examples**
 
 ### **Triggering Crystal Formation (Automated):**
+
 ```python
 # Crystal Dam automatically triggers formation when thresholds hit
 # Now uses the enhanced management system automatically
 
 # Manual trigger for testing:
-from app.agents.persona_crystallization.formation_orchestrator import formation_orchestrator
+from app.agents.persona_crystallization.crystal_formation.formation_orchestrator import formation_orchestrator
+
 result = await formation_orchestrator.trigger_formation_if_eligible(user_id)
 ```
 

@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class IntelligenceAnalysisResult:
-    """Result of crystal intelligence analysis."""
+    """Result of crystal crystal_intelligence analysis."""
     crystals_analyzed: int
     relationships_found: int
     contradictions_found: int
@@ -38,7 +38,7 @@ class IntelligenceAnalysisResult:
 
 class CrystalIntelligenceAnalyzer:
     """
-    Core intelligence analyzer for crystals.
+    Core crystal_intelligence analyzer for crystals.
     
     Performs smart incremental analysis using vector similarity and
     pattern detection to maintain crystal health and relationships.
@@ -146,7 +146,7 @@ class CrystalIntelligenceAnalyzer:
                 # Simple health score based on existing data
                 health_score = await self._compute_basic_health_score(crystal)
                 
-                # Update intelligence state
+                # Update crystal_intelligence state
                 await update_crystal_intelligence(
                     user_id=user_id,
                     crystal_id=crystal_id,
@@ -222,7 +222,7 @@ class CrystalIntelligenceAnalyzer:
                     crystal, health_score, related
                 )
                 
-                # Update intelligence
+                # Update crystal_intelligence
                 await update_crystal_intelligence(
                     user_id=user_id,
                     crystal_id=crystal_id,

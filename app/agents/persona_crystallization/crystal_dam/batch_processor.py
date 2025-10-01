@@ -18,7 +18,7 @@ from enum import Enum
 from app.models.crystal_dam_models import DamContent
 from app.agents.persona_crystallization.shard_formation.shard_agent import process_batch_to_shards
 from .dam_storage import combine_content_text, create_batch_metadata
-from .timer_manager import TimerManager
+from app.agents.shared_services.timer_manager import TimerManager
 from .processing_utils import FormationCheckUtility, ShardDictConverter
 
 logger = logging.getLogger(__name__)

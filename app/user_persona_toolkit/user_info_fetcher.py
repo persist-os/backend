@@ -3,7 +3,7 @@ from typing import Optional, Dict, Any, List, Union
 from app.convex_toolkit import ConvexToolkit
 import logging
 from app.user_persona_toolkit.crystal_service import CrystalService
-from app.agents.persona_crystallization.intelligence import observe_crystals
+from app.agents.persona_crystallization.crystal_intelligence import observe_crystals
 
 logger = logging.getLogger(__name__)
 convex_toolkit = ConvexToolkit()

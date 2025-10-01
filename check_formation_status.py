@@ -15,7 +15,7 @@ from datetime import datetime
 sys.path.append(os.path.join(os.path.dirname(__file__), 'app'))
 
 from app.convex_toolkit.api.formation_convex import query_formation_data
-from app.agents.persona_crystallization.formation_orchestrator import formation_orchestrator
+
 
 async def check_formation_status(user_id: str):
     """Check the current formation status for a user."""
