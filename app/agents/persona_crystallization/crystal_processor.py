@@ -130,6 +130,10 @@ class CrystalProcessor:
     ) -> Crystal:
         """
         Create a new crystal with all programmatic fields properly set.
+        
+        CRITICAL: source_shards may contain ALL formation shards (not cluster-specific).
+        The crystal's existing shardIds (set during cluster formation) take precedence.
+        Only use source_shards as fallback if shardIds is empty/missing.
         """
         try:
             logger.info(f"🆕 [PROCESSOR] Creating new crystal '{new_crystal.name}'")
@@ -141,7 +145,13 @@ class CrystalProcessor:
             new_crystal.crystal_id = ""
             
             # Shard linkage (CRITICAL)
-            new_crystal.shardIds = [s.convex_id for s in source_shards if s.convex_id]
+            # PRESERVE existing shardIds if already set (from cluster formation)
+            # Only use source_shards as fallback if shardIds is empty
+            if not new_crystal.shardIds or len(new_crystal.shardIds) == 0:
+                new_crystal.shardIds = [s.convex_id for s in source_shards if s.convex_id]
+                logger.info(f"🔗 [PROCESSOR] Set shardIds from source_shards: {len(new_crystal.shardIds)} shards")
+            else:
+                logger.info(f"🔗 [PROCESSOR] Preserved existing shardIds: {len(new_crystal.shardIds)} shards (NOT overwriting with source_shards)")
             
             # Evolution tracking - use 'created' for initial creation and include required triggering_shard_id
             triggering_shard_id = next((s.convex_id for s in source_shards if s.convex_id), None)

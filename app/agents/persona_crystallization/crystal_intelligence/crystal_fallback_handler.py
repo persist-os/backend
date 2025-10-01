@@ -202,10 +202,23 @@ class CrystalFallbackHandler:
 
     async def emergency_crystal_save(self, user_id: str, new_crystal: Crystal, source_shards: List[CrystalShard],
                                     formation_run_id: str, existing_crystals: List[Crystal], failure_reason: str) -> Dict:
-        """Emergency crystal save - always succeeds, tracks the data somehow."""
+        """
+        Emergency crystal save - always succeeds, tracks the data somehow.
+        
+        CRITICAL: Preserves crystal's existing shardIds if set. Only uses source_shards as fallback.
+        """
         logger.warning(f"🚨 [FALLBACK] EMERGENCY SAVE triggered due to: {failure_reason}")
         
         try:
+            # PRESERVE existing shardIds from the crystal if already set
+            # Only use source_shards as fallback
+            preserved_shard_ids = new_crystal.shardIds if new_crystal.shardIds else []
+            if not preserved_shard_ids:
+                preserved_shard_ids = [s.convex_id for s in source_shards if s.convex_id]
+                logger.warning(f"🔗 [FALLBACK] Using source_shards for shardIds: {len(preserved_shard_ids)} shards")
+            else:
+                logger.info(f"🔗 [FALLBACK] Preserved crystal's existing shardIds: {len(preserved_shard_ids)} shards")
+            
             # Try to create minimal crystal with just essential data
             emergency_crystal = Crystal(
                 user_id=user_id,
@@ -213,16 +226,16 @@ class CrystalFallbackHandler:
                 name=new_crystal.name or "Emergency Crystal Pattern",
                 dimension=new_crystal.dimension or "general",
                 core_insight=new_crystal.core_insight or "Pattern detected but processing failed",
-                description=f"Emergency save due to: {failure_reason}. Original data preserved.",
+                description=new_crystal.description or f"Pattern analysis (emergency save: {failure_reason})",
                 confidence_score="developing",
                 evidence_strength="weak",
                 consistency_rating="inconsistent",
                 createdAt=int(datetime.now().timestamp() * 1000),
                 updatedAt=int(datetime.now().timestamp() * 1000),
-                observation_count=len(source_shards),
+                observation_count=len(preserved_shard_ids),
                 usage_count=0,
                 usage_frequency=0.0,
-                shardIds=[s.convex_id for s in source_shards if s.convex_id] or []
+                shardIds=preserved_shard_ids
             )
             
             # If at crystal limit, try to replace the weakest crystal

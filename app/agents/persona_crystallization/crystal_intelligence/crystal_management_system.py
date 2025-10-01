@@ -66,6 +66,10 @@ class CrystalManagementSystem:
         2. Evolve existing crystals vs create new ones
         3. Track everything in formation system
         4. Enforce caps and maintain quality
+        
+        CRITICAL: source_shards parameter contains ALL formation shards for legacy/fallback purposes.
+        Crystals arriving here ALREADY have correct cluster-specific shardIds set.
+        DO NOT use source_shards to override crystal.shardIds - only use as fallback if missing.
         """
         try:
             # Step 0: Aggressive deduplication using BOTH text similarity AND semantic embeddings
@@ -132,8 +136,10 @@ class CrystalManagementSystem:
                     
                     embedding_requests = []
                     for crystal in unique_crystals:
-                        # Create rich content for embedding
-                        crystal_content = f"{crystal.name}. {crystal.core_insight or ''}. {crystal.description or ''}"
+                        # Create rich content for embedding - include MORE context to catch thematic similarity
+                        implications = ' | '.join(crystal.behavioral_implications or []) if crystal.behavioral_implications else ''
+                        tags = ' '.join(crystal.tags or []) if crystal.tags else ''
+                        crystal_content = f"{crystal.name}. {crystal.core_insight or ''}. {crystal.description or ''}. {implications}. {tags}"
                         embedding_requests.append(EmbeddingRequest(
                             text=crystal_content,
                             content_id=crystal.name,
@@ -166,14 +172,40 @@ class CrystalManagementSystem:
                             # Calculate cosine similarity
                             similarity = self._cosine_similarity(crystal_embedding, existing_embedding)
                             
-                            # Same dimension + high semantic similarity = conceptual duplicate
-                            if crystal.dimension == existing.dimension and similarity > 0.85:
-                                logger.warning(f"🧠 [SEMANTIC DEDUP] CONCEPTUAL match: '{crystal.name}' ~{similarity:.0%} similar to '{existing.name}' (same dimension)")
-                                # Merge into existing
+                            # ENHANCED: Multi-tier thematic deduplication
+                            # Tier 1: Same dimension + very high similarity (strict)
+                            # Tier 2: Same dimension + high similarity (moderate)  
+                            # Tier 3: Cross-dimension + extremely high similarity (relaxed, catches themes spanning dimensions)
+                            
+                            same_dimension = crystal.dimension == existing.dimension
+                            
+                            is_duplicate = False
+                            duplicate_reason = ""
+                            
+                            if same_dimension and similarity > 0.82:
+                                # Tier 1 & 2: Same dimension with strong thematic overlap
+                                is_duplicate = True
+                                duplicate_reason = f"same dimension, {similarity:.0%} semantic similarity"
+                            elif not same_dimension and similarity > 0.90:
+                                # Tier 3: Cross-dimension themes (e.g., "efficiency" appears in work + learning)
+                                is_duplicate = True
+                                duplicate_reason = f"cross-dimension theme, {similarity:.0%} semantic similarity"
+                            
+                            if is_duplicate:
+                                logger.warning(f"🧠 [SEMANTIC DEDUP] THEMATIC match: '{crystal.name}' ({crystal.dimension}) ↔ '{existing.name}' ({existing.dimension})")
+                                logger.warning(f"  └─ Reason: {duplicate_reason}")
+                                # Merge into existing - combine shards and evidence
                                 existing_shards = set(existing.shardIds or [])
                                 new_shards = set(crystal.shardIds or [])
                                 existing.shardIds = list(existing_shards.union(new_shards))
                                 existing.observation_count = (existing.observation_count or 0) + (crystal.observation_count or 0)
+                                
+                                # Enrich existing crystal with new insights
+                                if crystal.behavioral_implications:
+                                    existing_implications = set(existing.behavioral_implications or [])
+                                    new_implications = set(crystal.behavioral_implications)
+                                    existing.behavioral_implications = list(existing_implications.union(new_implications))
+                                
                                 is_semantic_duplicate = True
                                 semantic_merged_count += 1
                                 break
