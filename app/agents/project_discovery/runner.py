@@ -382,12 +382,20 @@ async def _generate_follow_up_suggestions(
     Returns:
         List of follow-up question suggestions
     """
+    logger.info(f"[_generate_follow_up_suggestions] Generating suggestions for session {session_id}")
+    logger.info(f"[_generate_follow_up_suggestions] Conversation history length: {len(conversation_history) if conversation_history else 0}")
+    
     # Default suggestions if no specific context
     default_suggestions = [
         "How do you typically like to organize your work?",
         "What does success look like for this project?",
         "How do you prefer to collaborate with others?"
     ]
+    
+    # If no conversation history, return smart defaults
+    if not conversation_history or len(conversation_history) < 2:
+        logger.info("[_generate_follow_up_suggestions] No conversation history, using smart defaults")
+        return _generate_contextual_defaults(fingerprint_data)
     
     try:
         # Use discovery-specific suggestion system with tailored prompts
@@ -399,17 +407,21 @@ async def _generate_follow_up_suggestions(
         
         # Generate suggestions using the discovery-specific prompts
         # Try answer suggestions first (more natural for discovery conversations)
+        logger.info("[_generate_follow_up_suggestions] Attempting answer suggestions...")
         suggestions = await suggestion_manager.get_discovery_answer_suggestions(
             key=memory_key,
             user_id=user_id,
             session_id=session_id,
             n=4,
-            conversation_history=conversation_history[-6:] if conversation_history else None  # Use last 6 messages for context
+            conversation_history=conversation_history[-6:] if conversation_history else None
         )
         
         # If we got good suggestions, return them
         if suggestions and len(suggestions) >= 2:
-            return suggestions[:3]  # Return top 3
+            logger.info(f"[_generate_follow_up_suggestions] Got {len(suggestions)} answer suggestions")
+            return suggestions[:3]
+        
+        logger.warning(f"[_generate_follow_up_suggestions] Answer suggestions insufficient ({len(suggestions) if suggestions else 0}), trying questions...")
         
         # Fallback to question suggestions if answers didn't work well
         question_suggestions = await suggestion_manager.get_discovery_question_suggestions(
@@ -420,14 +432,16 @@ async def _generate_follow_up_suggestions(
             conversation_history=conversation_history[-6:] if conversation_history else None
         )
         
-        if question_suggestions:
+        if question_suggestions and len(question_suggestions) > 0:
+            logger.info(f"[_generate_follow_up_suggestions] Got {len(question_suggestions)} question suggestions")
             return question_suggestions[:3]
         
+        logger.warning("[_generate_follow_up_suggestions] All AI suggestions failed, using contextual defaults")
         # Final fallback to contextual defaults based on fingerprint gaps
         return _generate_contextual_defaults(fingerprint_data)
         
     except Exception as e:
-        logger.warning(f"[_generate_follow_up_suggestions] Exception: {str(e)}")
+        logger.error(f"[_generate_follow_up_suggestions] Exception generating suggestions: {str(e)}", exc_info=True)
         return default_suggestions
 
 
