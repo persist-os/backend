@@ -314,9 +314,9 @@ class ChatAgent:
         user_id: str, 
         session_id: Optional[str]
     ) -> Optional[list]:
-        """Generate conversation suggestions."""
+        """Generate conversation suggestions as answer-style suggestions."""
         try:
-            suggestions = await self.suggestion_manager.get_conversation_suggestions(
+            suggestions = await self.suggestion_manager.get_conversation_suggestions_answers(
                 memory_key, user_id, session_id, n=3
             )
             return suggestions if suggestions else None

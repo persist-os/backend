@@ -8,6 +8,7 @@ Handles the complete flow: conversation → extraction → fingerprint update �
 from app.agents.project_discovery.discovery_agent import run_discovery_conversation
 from app.agents.project_discovery.extraction_agent import extract_fingerprint_fields, filter_high_quality_updates
 from app.agents.project_discovery.suggestion_manager import DiscoverySuggestionManager
+from app.agents.project_discovery.data_sanitizer import sanitize_fingerprint_data
 from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.convex_toolkit.api.project_fingerprint import (
     get_fingerprint_by_project,
@@ -222,7 +223,10 @@ async def _ensure_project_fingerprint(
     project_description: str = None
 ) -> Optional[ProjectFingerprint]:
     """
-    Get existing fingerprint or create new one.
+    Get existing fingerprint or create new one with robust error handling.
+    
+    Sanitizes data from Convex to handle malformed AI responses gracefully.
+    Never fails due to data formatting issues - always attempts to recover.
     
     Args:
         project_id: The project ID
@@ -239,8 +243,21 @@ async def _ensure_project_fingerprint(
             fingerprint = await get_fingerprint_by_project(project_id)
             if fingerprint:
                 logger.info(f"[_ensure_project_fingerprint] Using existing fingerprint for project {project_id}")
-                # Convert dict to Pydantic model
-                return ProjectFingerprint(**fingerprint) if isinstance(fingerprint, dict) else fingerprint
+                
+                # Sanitize fingerprint data before validation
+                if isinstance(fingerprint, dict):
+                    try:
+                        sanitized = sanitize_fingerprint_data(fingerprint)
+                        return ProjectFingerprint(**sanitized)
+                    except Exception as validation_error:
+                        logger.warning(
+                            f"[_ensure_project_fingerprint] Validation failed even after sanitization: "
+                            f"{str(validation_error)}. Creating minimal fingerprint from available data."
+                        )
+                        # Create minimal valid fingerprint with core fields only
+                        return _create_minimal_fingerprint(fingerprint, user_id)
+                else:
+                    return fingerprint
         
         # Create new fingerprint
         logger.info(f"[_ensure_project_fingerprint] Creating new fingerprint for project {project_id}")
@@ -255,15 +272,123 @@ async def _ensure_project_fingerprint(
             # Fetch the newly created fingerprint
             fingerprint = await get_fingerprint_by_project(project_id)
             if fingerprint:
-                return ProjectFingerprint(**fingerprint) if isinstance(fingerprint, dict) else fingerprint
+                # Sanitize and validate new fingerprint
+                if isinstance(fingerprint, dict):
+                    try:
+                        sanitized = sanitize_fingerprint_data(fingerprint)
+                        return ProjectFingerprint(**sanitized)
+                    except Exception as validation_error:
+                        logger.warning(
+                            f"[_ensure_project_fingerprint] New fingerprint validation failed: "
+                            f"{str(validation_error)}. Using minimal fingerprint."
+                        )
+                        return _create_minimal_fingerprint(fingerprint, user_id)
+                else:
+                    return fingerprint
             return None
         else:
             logger.warning(f"[_ensure_project_fingerprint] Failed to create fingerprint: {result.get('error')}")
             return None
             
     except Exception as e:
-        logger.error(f"[_ensure_project_fingerprint] Exception: {str(e)}")
-        return None
+        logger.error(
+            f"[_ensure_project_fingerprint] Unexpected exception: {str(e)}. "
+            f"Attempting to continue with minimal fingerprint."
+        )
+        # Last resort: create an empty minimal fingerprint
+        return _create_minimal_fingerprint({"projectId": project_id}, user_id)
+
+
+def _create_minimal_fingerprint(data: Dict[str, Any], user_id: str) -> ProjectFingerprint:
+    """
+    Create a minimal valid fingerprint from corrupted or incomplete data.
+    
+    This is a fallback when sanitization fails. Extracts only the core
+    required fields and fills in minimal defaults for everything else.
+    
+    Args:
+        data: Raw data dict (may be corrupted)
+        user_id: The user ID
+        
+    Returns:
+        Minimal but valid ProjectFingerprint
+    """
+    try:
+        # Extract only the most essential fields
+        minimal_data = {
+            "userId": user_id,
+            "name": data.get("name", "Project Fingerprint"),
+            "description": data.get("description"),
+            "projectId": data.get("projectId"),
+        }
+        
+        # Add simple string/numeric fields if they exist and are valid
+        safe_string_fields = [
+            "domain", "collaboration_style", "time_horizon", "primary_pattern",
+            "decision_making", "energy_patterns", "success_vision", "value_creation",
+            "natural_rhythm", "flexibility_preference", "measurement_approach",
+            "sharing_intention", "cognitive_load_preference", "information_density",
+            "feedback_frequency", "base_personality", "project_voice",
+            "question_generation_style", "suggestion_approach", "clarification_method",
+            "status", "intelligence_version"
+        ]
+        
+        for field in safe_string_fields:
+            if field in data and isinstance(data[field], str):
+                minimal_data[field] = data[field]
+        
+        # Add simple numeric fields if they exist and are valid
+        if "complexity_level" in data:
+            try:
+                minimal_data["complexity_level"] = float(data["complexity_level"])
+            except (ValueError, TypeError):
+                pass
+        
+        if "learning_sensitivity" in data:
+            try:
+                minimal_data["learning_sensitivity"] = float(data["learning_sensitivity"])
+            except (ValueError, TypeError):
+                pass
+        
+        # Add simple array fields if they exist and are lists
+        safe_array_fields = [
+            "working_style", "personal_growth", "tangible_deliverables",
+            "intangible_benefits", "motivation_style", "stability_zones",
+            "growth_edges", "user_constraints", "external_dependencies",
+            "support_systems", "potential_obstacles"
+        ]
+        
+        for field in safe_array_fields:
+            if field in data and isinstance(data[field], list):
+                # Ensure all items are strings
+                minimal_data[field] = [
+                    str(item) for item in data[field] 
+                    if item is not None
+                ]
+        
+        # Add timestamps if present
+        if "created_at" in data:
+            minimal_data["created_at"] = data["created_at"]
+        if "last_evolution" in data:
+            minimal_data["last_evolution"] = data["last_evolution"]
+        
+        logger.info(
+            f"[_create_minimal_fingerprint] Created minimal fingerprint with "
+            f"{len(minimal_data)} fields from corrupted data"
+        )
+        
+        return ProjectFingerprint(**minimal_data)
+        
+    except Exception as e:
+        logger.error(
+            f"[_create_minimal_fingerprint] Failed to create minimal fingerprint: {str(e)}. "
+            f"Returning absolute minimum."
+        )
+        # Absolute minimum - just the required fields
+        return ProjectFingerprint(
+            userId=user_id,
+            name="Project Fingerprint"
+        )
 
 
 def _extract_conversation_history(request: ProjectDiscoveryRequest) -> List[Dict[str, str]]:
@@ -287,7 +412,10 @@ async def _apply_fingerprint_updates(
     conversation_message_id: str
 ) -> Optional[str]:
     """
-    Apply field updates to the project fingerprint.
+    Apply field updates to the project fingerprint with sanitization.
+    
+    Sanitizes all updates before sending to Convex to prevent malformed
+    data from being stored in the first place.
     
     Args:
         project_id: The project ID
@@ -307,10 +435,24 @@ async def _apply_fingerprint_updates(
             if update.confidence is not None:
                 confidence_scores[update.field] = update.confidence
         
-        # Apply the updates
+        # Sanitize the fields before applying to prevent malformed data
+        sanitized_fields = sanitize_fingerprint_data(fields_dict)
+        
+        # Log any fields that were transformed during sanitization
+        for field_name in fields_dict:
+            if field_name in sanitized_fields:
+                original_value = fields_dict[field_name]
+                sanitized_value = sanitized_fields[field_name]
+                if original_value != sanitized_value:
+                    logger.info(
+                        f"[_apply_fingerprint_updates] Sanitized field '{field_name}': "
+                        f"transformed {type(original_value).__name__} to {type(sanitized_value).__name__}"
+                    )
+        
+        # Apply the sanitized updates
         result = await update_discovery_progress(
             project_id=project_id,
-            fields_update=fields_dict,
+            fields_update=sanitized_fields,
             trigger="conversation",
             confidence_scores=confidence_scores,
             conversation_message_id=conversation_message_id

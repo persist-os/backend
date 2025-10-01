@@ -169,42 +169,94 @@ Use the context provided (user info, crystals, relevant content) to personalize 
 
 def _format_fingerprint_for_context(fingerprint: Optional[ProjectFingerprint]) -> str:
     """
-    Format current fingerprint state for agent context.
+    Format current fingerprint state showing FILLED vs EMPTY fields clearly.
+    
+    This helps the discovery agent see what gaps remain and ask strategic questions.
     
     Args:
         fingerprint: Current fingerprint data
         
     Returns:
-        Formatted string representation of fingerprint state
+        Formatted string showing filled and empty fields by category
     """
     if not fingerprint:
-        return "No fingerprint data yet - this is a fresh start!"
+        return """📋 FINGERPRINT STATUS: Fresh start - all fields empty!
+
+**Your mission**: Ask questions to discover:
+- Project basics (domain, type, timeline)
+- How they work (style, rhythm, decision-making)
+- What success looks like (goals, vision, impact)
+- What they need (deliverables, support, feedback)"""
     
-    # Group fields by category for better context - using actual Pydantic model fields
+    # Group fields by strategic category - using actual Pydantic model fields
     categories = {
-        "Project Nature": ["domain", "complexity_level", "collaboration_style", "time_horizon", "primary_pattern"],
+        "Project Basics": ["domain", "complexity_level", "collaboration_style", "time_horizon", "primary_pattern"],
         "Working Style": ["working_style", "decision_making", "energy_patterns", "natural_rhythm"],
-        "Intentions": ["core_intention", "success_vision", "value_creation", "personal_growth"],
-        "Interface Preferences": ["cognitive_load_preference", "information_density", "motivation_style", "feedback_frequency"],
-        "AI Coordination": ["base_personality", "project_voice", "question_generation_style"]
+        "Goals & Impact": ["core_intention", "success_vision", "value_creation", "personal_growth"],
+        "Deliverables & Timeline": ["tangible_deliverables", "intangible_benefits", "measurement_approach", "flexibility_preference"],
+        "Support Needs": ["cognitive_load_preference", "information_density", "motivation_style", "feedback_frequency"]
     }
     
+    filled_count = 0
+    empty_count = 0
     formatted_parts = []
     
     for category, fields in categories.items():
-        category_data = []
+        filled_fields = []
+        empty_fields = []
+        
         for field in fields:
             value = getattr(fingerprint, field, None)
+            
+            # Check if field has meaningful data
+            has_data = False
             if value is not None:
+                if isinstance(value, str) and value.strip():
+                    has_data = True
+                elif isinstance(value, list) and len(value) > 0:
+                    has_data = True
+                elif isinstance(value, (int, float)) and value != 0:
+                    has_data = True
+                elif isinstance(value, dict) and len(value) > 0:
+                    has_data = True
+            
+            if has_data:
+                filled_count += 1
+                # Show filled fields with their values (truncated for readability)
                 if isinstance(value, list):
-                    category_data.append(f"  - {field}: {', '.join(map(str, value))}")
+                    display_value = ', '.join(str(v) for v in value[:3])
+                    if len(value) > 3:
+                        display_value += "..."
+                elif isinstance(value, str) and len(value) > 60:
+                    display_value = value[:60] + "..."
                 else:
-                    category_data.append(f"  - {field}: {value}")
+                    display_value = str(value)
+                filled_fields.append(f"  ✅ {field}: {display_value}")
+            else:
+                empty_count += 1
+                empty_fields.append(f"  ⬜ {field}")
         
-        if category_data:
-            formatted_parts.append(f"**{category}:**\n" + "\n".join(category_data))
+        # Format category with filled first, then empty
+        if filled_fields or empty_fields:
+            category_lines = [f"**{category}:**"]
+            if filled_fields:
+                category_lines.extend(filled_fields)
+            if empty_fields:
+                category_lines.extend(empty_fields)
+            formatted_parts.append("\n".join(category_lines))
+    
+    # Add completion summary at top
+    total_fields = filled_count + empty_count
+    completion_pct = int((filled_count / total_fields * 100)) if total_fields > 0 else 0
+    
+    header = f"""📋 FINGERPRINT STATUS: {filled_count}/{total_fields} fields filled ({completion_pct}%)
+
+🎯 **Target**: 75%+ completion (need {max(0, int(total_fields * 0.75) - filled_count)} more fields)
+🎬 **Strategy**: Focus questions on EMPTY fields (⬜) below
+
+"""
     
     if formatted_parts:
-        return "\n\n".join(formatted_parts)
+        return header + "\n\n".join(formatted_parts)
     else:
-        return "Fingerprint exists but no structured data yet."
+        return header + "No data captured yet - start asking questions!"
