@@ -18,7 +18,9 @@ async def query_vector_search_data(
     **kwargs
 ) -> Dict[str, Any]:
     """
-    Generic vector search query following optimized patterns.
+    Generic vector search action following optimized patterns.
+    
+    NOTE: Changed from query to action to support ctx.runAction() calls
     
     Args:
         user_id: User ID for data isolation
@@ -26,7 +28,8 @@ async def query_vector_search_data(
         table: Target table for vector operations
         **kwargs: Operation-specific parameters
     """
-    path = f"api/vectorSearch/query"
+    # Changed from query to action endpoint since it calls ctx.runAction
+    path = f"api/vectorSearch/action"
     response = await call_convex_api(
         path, 
         method="POST",
@@ -83,6 +86,9 @@ async def search_similar_content(
     
     Uses proper indexing and pagination for performance.
     """
+    import logging
+    logger = logging.getLogger(__name__)
+    
     try:
         response = await query_vector_search_data(
             user_id=user_id,
@@ -95,8 +101,48 @@ async def search_similar_content(
             includeMetadata=include_metadata
         )
         
+        # DEBUG: Log the raw Convex response
+        logger.info(
+            f"[VectorSearchConvex] RAW CONVEX RESPONSE - user: {user_id} | "
+            f"Type: {type(response).__name__} | "
+            f"Is dict: {isinstance(response, dict)} | "
+            f"Keys: {list(response.keys()) if isinstance(response, dict) else 'N/A'} | "
+            f"Success: {response.get('success') if isinstance(response, dict) else 'N/A'} | "
+            f"Data type: {type(response.get('data')).__name__ if isinstance(response, dict) else 'N/A'} | "
+            f"Full response: {str(response)[:300]}"
+        )
+        
+        # Handle case where response might be a string or unexpected type
+        if not isinstance(response, dict):
+            return ConvexResponse.error_response(f"Unexpected response type: {type(response).__name__} - {str(response)}")
+        
         if response.get("success"):
-            return ConvexResponse.success_response(response.get("data", []))
+            data = response.get("data", [])
+            
+            # Check if data is actually a nested response with its own success/error
+            if isinstance(data, dict) and "success" in data:
+                # Nested response structure - unwrap it
+                if data.get("success"):
+                    actual_data = data.get("data", [])
+                    logger.info(
+                        f"[VectorSearchConvex] UNWRAPPED SUCCESS - user: {user_id} | "
+                        f"Data type: {type(actual_data).__name__} | Count: {len(actual_data) if isinstance(actual_data, list) else 'N/A'}"
+                    )
+                    return ConvexResponse.success_response(actual_data)
+                else:
+                    # Nested response has an error
+                    error_msg = data.get("error", "Unknown error from Convex")
+                    logger.error(
+                        f"[VectorSearchConvex] NESTED ERROR - user: {user_id} | Error: {error_msg}"
+                    )
+                    return ConvexResponse.error_response(error_msg)
+            
+            # Normal response structure
+            logger.info(
+                f"[VectorSearchConvex] SUCCESS PATH - user: {user_id} | "
+                f"Data type: {type(data).__name__} | Data: {str(data)[:300]}"
+            )
+            return ConvexResponse.success_response(data)
         else:
             return ConvexResponse.error_response(response.get("error", "Search failed"))
             

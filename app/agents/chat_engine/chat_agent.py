@@ -20,7 +20,7 @@ from app.convex_toolkit.api.chat_convex import (
     create_conversation, add_message_to_conversation
 )
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
-from app.agents.shared.context_enrichment_service import context_enrichment_service
+from app.agents.shared.context_enrichment_service import context_enrichment_service, ContextEnrichmentService
 from app.utils.runoutput_utils import extract_content_from_runoutput, process_agent_result_with_fallback
 from app.services.file_service import file_service
 import logging
@@ -75,7 +75,11 @@ class ChatAgent:
                     raise ValueError("session_id must be a non-empty string when provided")
                 safe_session_id = session_id.strip()
             
-            logger.info(f"[ChatAgent] Processing message for user {safe_user_id}, session {safe_session_id}")
+            logger.info(
+                f"[ChatAgent] PROCESSING START - user: {safe_user_id} | "
+                f"session: {safe_session_id} | use_vector_search: {use_vector_search} | "
+                f"has_user_info: {bool(user_info)}"
+            )
             
             # Get memory key for this conversation
             memory_key = self.memory.get_key(safe_user_id, safe_session_id)
@@ -91,19 +95,58 @@ class ChatAgent:
                     logger.warning(f"[ChatAgent] No Convex conversation ID found for session {safe_session_id}, skipping history load")
             
             # Get or enhance user info if not provided
-            # Note: We can optionally use the shared context enrichment service here in the future
-            # for now keeping existing logic to maintain backward compatibility
+            # Use shared context enrichment service for consistent vector search across agents
             if not user_info and use_vector_search:
                 try:
-                    user_data = await get_user_info_and_crystals(safe_user_id)
-                    if user_data:
-                        # Format the user info for the agent context
-                        user_info = format_user_info("", user_data)
+                    logger.info(f"[ChatAgent] ENRICHING CONTEXT - user: {safe_user_id} | Fetching user info + vector search...")
+                    
+                    # Use context enrichment service which performs actual vector search on query
+                    enrichment_result = await context_enrichment_service.enrich_context(
+                        user_id=safe_user_id,
+                        user_message=input_text,
+                        use_vector_search=True,
+                        vector_search_limit=5,
+                        include_user_info=True
+                    )
+                    
+                    logger.info(
+                        f"[ChatAgent] ENRICHMENT RESULT - user: {safe_user_id} | "
+                        f"Type: {type(enrichment_result).__name__} | "
+                        f"Keys: {list(enrichment_result.keys()) if isinstance(enrichment_result, dict) else 'not a dict'}"
+                    )
+                    
+                    # Build complete context with user info and vector search results
+                    if isinstance(enrichment_result, dict) and enrichment_result.get("user_info_formatted"):
+                        user_info = enrichment_result["user_info_formatted"]
+                        
+                        # Add vector search context if found
+                        if enrichment_result.get("vector_search_results"):
+                            vector_context = ContextEnrichmentService.format_vector_search_context(
+                                enrichment_result["vector_search_results"]
+                            )
+                            if vector_context:
+                                user_info = f"{user_info}\n\n{vector_context}"
+                        
+                        metadata = enrichment_result["enrichment_metadata"]
+                        logger.info(
+                            f"[ChatAgent] CONTEXT ENRICHED - user: {safe_user_id} | "
+                            f"Context length: {len(user_info)} chars | "
+                            f"Crystals: {metadata['crystal_count']}, Shards: {metadata['shard_count']}, "
+                            f"Vector results: {metadata['relevant_content_count']}"
+                        )
                     else:
                         user_info = ""
+                        logger.warning(f"[ChatAgent] NO CONTEXT - user: {safe_user_id} | No user data available")
                 except Exception as e:
-                    logger.warning(f"[ChatAgent] Failed to fetch user info: {str(e)}")
+                    logger.warning(f"[ChatAgent] CONTEXT FAILED - user: {safe_user_id} | Error: {str(e)}")
                     user_info = ""
+            elif user_info:
+                logger.info(
+                    f"[ChatAgent] CONTEXT PROVIDED - user: {safe_user_id} | "
+                    f"Context length: {len(user_info)} chars | Source: pre-fetched"
+                )
+            else:
+                logger.info(f"[ChatAgent] NO CONTEXT - user: {safe_user_id} | Vector search disabled or no context")
             
             # Note: Chat agent receives pre-processed user_context from ChatOrchestrator
             # which may include vector search results. The discovery agent uses the
@@ -193,7 +236,11 @@ class ChatAgent:
             if suggestions:
                 result["suggestions"] = suggestions
             
-            logger.info(f"[ChatAgent] Successfully processed message for user {safe_user_id}")
+            logger.info(
+                f"[ChatAgent] PROCESSING COMPLETE - user: {safe_user_id} | "
+                f"session: {final_session_id} | used_vector_search: {use_vector_search} | "
+                f"had_context: {bool(user_info)} | response_length: {len(response_content)} chars"
+            )
             return result
             
         except Exception as e:

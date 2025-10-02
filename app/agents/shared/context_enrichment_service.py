@@ -86,26 +86,70 @@ class ContextEnrichmentService:
             # Optionally perform vector search for relevant content
             if use_vector_search and user_message:
                 try:
+                    logger.info(
+                        f"[ContextEnrichment] VECTOR SEARCH START - user: {user_id} | "
+                        f"query_length: {len(user_message)} chars, limit: {vector_search_limit}"
+                    )
+                    
                     search_response = await search_similar_content(
                         user_id=user_id,
                         query=user_message,
-                        content_types=["note", "crystal", "conversation", "project"],
+                        content_types=["note", "crystal", "conversation"],  # Removed "project" - not supported by Convex validator
                         limit=vector_search_limit,
-                        threshold=0.7,
+                        threshold=0.35,  # Lowered from 0.7 - was filtering out all results
                         include_metadata=True
                     )
                     
-                    if search_response.success and search_response.data:
-                        result["vector_search_results"] = search_response.data
-                        result["enrichment_metadata"]["vector_search_performed"] = True
-                        result["enrichment_metadata"]["relevant_content_count"] = len(search_response.data)
-                        logger.info(f"[ContextEnrichment] Found {len(search_response.data)} relevant items via vector search")
+                    # DEBUG: Log the complete response structure
+                    logger.info(
+                        f"[ContextEnrichment] VECTOR SEARCH RAW RESPONSE - user: {user_id} | "
+                        f"Type: {type(search_response).__name__} | "
+                        f"Success: {getattr(search_response, 'success', 'NO_ATTR')} | "
+                        f"Data type: {type(getattr(search_response, 'data', None)).__name__} | "
+                        f"Data content: {str(getattr(search_response, 'data', None))[:200]} | "
+                        f"Error: {getattr(search_response, 'error', 'NO_ERROR')}"
+                    )
+                    
+                    # Check if vector search succeeded
+                    if hasattr(search_response, 'success') and search_response.success and hasattr(search_response, 'data') and search_response.data:
+                        # Ensure data is a list before processing
+                        if isinstance(search_response.data, list):
+                            result["vector_search_results"] = search_response.data
+                            result["enrichment_metadata"]["vector_search_performed"] = True
+                            result["enrichment_metadata"]["relevant_content_count"] = len(search_response.data)
+                            
+                            # Log types of content found
+                            content_types_found = {}
+                            for item in search_response.data:
+                                if isinstance(item, dict):
+                                    ctype = item.get("content_type", "unknown")
+                                    content_types_found[ctype] = content_types_found.get(ctype, 0) + 1
+                            
+                            logger.info(
+                                f"[ContextEnrichment] VECTOR SEARCH SUCCESS - user: {user_id} | "
+                                f"Found {len(search_response.data)} items | Types: {dict(content_types_found)}"
+                            )
+                        else:
+                            logger.warning(
+                                f"[ContextEnrichment] VECTOR SEARCH DATA TYPE ERROR - user: {user_id} | "
+                                f"Expected list, got {type(search_response.data).__name__}: {str(search_response.data)[:100]}"
+                            )
                     else:
-                        logger.info(f"[ContextEnrichment] Vector search returned no results")
+                        # Either failed, or no data returned
+                        error_msg = getattr(search_response, 'error', 'No relevant content found')
+                        logger.info(
+                            f"[ContextEnrichment] VECTOR SEARCH EMPTY/FAILED - user: {user_id} | "
+                            f"Reason: {error_msg}"
+                        )
                         
                 except Exception as e:
-                    logger.warning(f"[ContextEnrichment] Vector search failed: {str(e)}")
+                    logger.warning(
+                        f"[ContextEnrichment] VECTOR SEARCH FAILED - user: {user_id} | "
+                        f"Error: {str(e)}"
+                    )
                     # Don't fail the whole enrichment if vector search fails
+            elif not use_vector_search:
+                logger.info(f"[ContextEnrichment] VECTOR SEARCH DISABLED - user: {user_id}")
             
             return result
             
