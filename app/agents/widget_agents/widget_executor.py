@@ -8,6 +8,7 @@ import uuid
 from typing import Dict, Any, List, Tuple
 
 from app.agents.agent_factory import create_agent
+from app.agents.shared.context_enrichment_service import context_enrichment_service
 from app.convex_toolkit.api.smart_note_convex import update_note
 from app.convex_toolkit.api.widget_outputs_convex import create_widget_output
 
@@ -39,17 +40,34 @@ async def execute_widget(
     try:
         logger.info(f"[WIDGET_EXEC] Starting - widget: {widget_id}, user: {user_id}")
         
-        # 1. Create agent using existing factory
+        # 1. Enrich context with user info and relevant content
+        widget_description = widget_config.get("description", widget_config.get("title", ""))
+        enrichment_result = await context_enrichment_service.enrich_context(
+            user_id=user_id,
+            user_message=widget_description,
+            use_vector_search=True,
+            vector_search_limit=3,  # Smaller limit for widget context
+            include_user_info=True
+        )
+        
+        logger.info(
+            f"[WIDGET_EXEC] Context enriched - "
+            f"user_info: {enrichment_result['enrichment_metadata']['user_info_fetched']}, "
+            f"crystals: {enrichment_result['enrichment_metadata']['crystal_count']}, "
+            f"relevant_content: {enrichment_result['enrichment_metadata']['relevant_content_count']}"
+        )
+        
+        # 2. Create agent using existing factory
         # Stage 1: Use default widget agent for all widget types
         agent = create_agent(
             user_id=user_id,
             agent_type="widget_default",
         )
         
-        # 2. Build execution prompt
-        prompt = _build_execution_prompt(widget_config)
+        # 3. Build execution prompt with enriched context
+        prompt = _build_execution_prompt(widget_config, enrichment_result)
         
-        # 3. Execute agent
+        # 4. Execute agent
         logger.info(f"[WIDGET_EXEC] Executing agent for widget: {widget_id}")
         result = agent.run(prompt)
         content = result.content if hasattr(result, 'content') else str(result)
@@ -109,33 +127,63 @@ async def execute_widget(
         raise
 
 
-def _build_execution_prompt(widget_config: Dict[str, Any]) -> str:
+def _build_execution_prompt(
+    widget_config: Dict[str, Any],
+    enrichment_result: Dict[str, Any]
+) -> str:
     """
-    Build execution prompt for widget agent.
+    Build execution prompt for widget agent with enriched user context.
     
     Args:
         widget_config: Widget configuration
+        enrichment_result: Result from context enrichment service
     
     Returns:
-        Formatted prompt string
+        Formatted prompt string with user context
     """
     title = widget_config.get("title", "Untitled Widget")
     description = widget_config.get("description", "No description provided")
     widget_type = widget_config.get("widget_type", "default")
     
-    prompt = f"""Generate content for this widget:
+    # Build context sections
+    context_sections = []
+    
+    # Add user info and crystals
+    if enrichment_result.get("user_info_formatted"):
+        context_sections.append(enrichment_result["user_info_formatted"])
+    
+    # Add relevant content from vector search
+    if enrichment_result.get("vector_search_results"):
+        vector_context = context_enrichment_service.format_vector_search_context(
+            enrichment_result["vector_search_results"],
+            max_items=3,
+            max_length_per_item=200
+        )
+        if vector_context:
+            context_sections.append(vector_context)
+    
+    # Build the full prompt
+    context_block = "\n\n".join(context_sections) if context_sections else ""
+    
+    prompt = f"""Generate content for this widget with awareness of the user's context:
 
+{context_block}
+
+=== WIDGET SPECIFICATIONS ===
 Title: {title}
 Description: {description}
 Type: {widget_type}
 
+=== YOUR TASK ===
 Create:
 1. A comprehensive note with useful content related to the widget's purpose
 2. 3-5 conversation prompts to help the user explore this topic further
 
+IMPORTANT: Use the user's context, interests, and existing knowledge to make the content personalized and relevant. Reference their crystals, past content, or specific interests when appropriate.
+
 Format your response as:
 # Note Content
-[Your detailed content here - be specific and actionable]
+[Your detailed content here - be specific and actionable, tailored to this user]
 
 # Conversation Prompts
 1. [Prompt 1 - specific question about the content]
@@ -147,8 +195,9 @@ Format your response as:
 Guidelines:
 - Make the note content practical and immediately useful
 - Ensure conversation prompts are engaging and thought-provoking
-- Tailor content to the widget type and description
+- Tailor content to the widget type, description, AND user's context
 - Be specific rather than generic
+- Reference the user's interests, crystals, or past content when relevant
 """
     
     return prompt
