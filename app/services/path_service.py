@@ -59,7 +59,7 @@ class PathService:
     
     def resolve_filename_conflict(self, existing_files: list, original_filename: str) -> str:
         """
-        Resolve filename conflicts by adding counter.
+        Resolve filename conflicts by finding next available counter.
         
         Args:
             existing_files: List of existing file info dictionaries
@@ -68,17 +68,21 @@ class PathService:
         Returns:
             Resolved filename with counter if needed
         """
+        # Extract all existing filenames
+        existing_names = {file_info['name'].split('/')[-1] for file_info in existing_files}
+        
+        # If no conflict, return original
+        if original_filename not in existing_names:
+            return original_filename
+        
+        # Find next available number
         base_name, extension = os.path.splitext(original_filename)
-        counter = 0
-        final_filename = original_filename
+        counter = 1
         
-        for file_info in existing_files:
-            existing_filename = file_info['name'].split('/')[-1]  # Get just the filename
-            if existing_filename == final_filename:
-                counter += 1
-                final_filename = f"{base_name}_{counter}{extension}"
+        while f"{base_name}_{counter}{extension}" in existing_names:
+            counter += 1
         
-        return final_filename
+        return f"{base_name}_{counter}{extension}"
     
     def extract_filename_from_path(self, file_path: str) -> str:
         """

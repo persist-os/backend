@@ -4,6 +4,7 @@ File upload API endpoints for chat file attachments.
 
 import os
 import logging
+import mimetypes
 from typing import Optional
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request, Query
 from fastapi.responses import JSONResponse, Response
@@ -92,7 +93,12 @@ async def upload_file(
             session_folder = f"sessions/{session_id}"
         
         # Check for existing files and resolve filename conflicts
-        existing_files = file_service.list_files(f"{session_folder}/")
+        try:
+            existing_files = file_service.list_files(f"{session_folder}/")
+        except Exception as e:
+            logger.warning(f"Could not list existing files: {str(e)}, proceeding with upload")
+            existing_files = []
+        
         final_filename = path_service.resolve_filename_conflict(existing_files, original_filename)
         
         # Generate final GCS path
@@ -127,11 +133,17 @@ async def upload_file(
         
     except HTTPException:
         raise
+    except FileNotFoundError as e:
+        logger.error(f"File not found during upload: {str(e)}")
+        raise HTTPException(
+            status_code=404,
+            detail="Upload destination not accessible"
+        )
     except Exception as e:
-        logger.error(f"Error uploading file: {str(e)}")
+        logger.error(f"Error uploading file: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=500,
-            detail="Failed to upload file"
+            detail="An error occurred while uploading your file. Please try again."
         )
 
 
@@ -154,22 +166,10 @@ async def serve_file(
         # Download file content from GCS
         file_content = file_service.download_file(gcs_url)
         
-        # Determine content type from file extension
-        content_type = "application/octet-stream"  # Default
-        if file_path.lower().endswith(('.jpg', '.jpeg')):
-            content_type = "image/jpeg"
-        elif file_path.lower().endswith('.png'):
-            content_type = "image/png"
-        elif file_path.lower().endswith('.gif'):
-            content_type = "image/gif"
-        elif file_path.lower().endswith('.webp'):
-            content_type = "image/webp"
-        elif file_path.lower().endswith('.mp4'):
-            content_type = "video/mp4"
-        elif file_path.lower().endswith('.pdf'):
-            content_type = "application/pdf"
-        elif file_path.lower().endswith('.txt'):
-            content_type = "text/plain"
+        # Determine content type using mimetypes library
+        content_type, _ = mimetypes.guess_type(file_path)
+        if not content_type:
+            content_type = "application/octet-stream"
         
         # Return file content with appropriate headers
         return Response(
