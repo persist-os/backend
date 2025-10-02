@@ -254,6 +254,10 @@ app.include_router(project_discovery.router, tags=["Project Discovery"])
 from app.routes.project_widgets import router as project_widgets_router
 app.include_router(project_widgets_router, tags=["Project Widgets"])
 
+# Widget Runner routes (widget execution and outputs)
+from app.routes.widget_runner import router as widget_runner_router
+app.include_router(widget_runner_router, tags=["Widget Runner"])
+
 # System Health routes
 from app.routes.system_health import router as system_health_router
 app.include_router(system_health_router, prefix="/api/v1", tags=["System Health"])

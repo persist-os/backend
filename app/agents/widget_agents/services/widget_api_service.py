@@ -1,0 +1,169 @@
+"""
+Widget API Service
+Handles authentication and delegates to widget executor
+"""
+
+import logging
+from typing import Dict, Any
+from fastapi import HTTPException, Request
+
+from app.auth.auth_service import auth_service
+from app.agents.widget_agents.widget_executor import execute_widget
+from app.convex_toolkit.api.project_widgets_convex import get_widget_by_id
+
+logger = logging.getLogger(__name__)
+
+
+class WidgetAPIService:
+    """Service layer for widget execution API."""
+    
+    async def authenticate_and_authorize(self, http_request: Request, user_id: str) -> str:
+        """
+        Authenticate request and verify user.
+        
+        Args:
+            http_request: FastAPI request object
+            user_id: User ID to verify
+        
+        Returns:
+            Authenticated user ID
+        
+        Raises:
+            HTTPException: If authentication fails
+        """
+        # Check if already authenticated by middleware
+        if hasattr(http_request.state, "user_id") and http_request.state.user_id:
+            authenticated_user_id = http_request.state.user_id
+        else:
+            authenticated_user_id = await auth_service.authenticate_request(http_request)
+        
+        # Verify user matches
+        if authenticated_user_id != user_id:
+            logger.warning(f"Authorization failed: {authenticated_user_id} != {user_id}")
+            raise HTTPException(status_code=403, detail="User not authorized")
+        
+        return authenticated_user_id
+    
+    async def run_widget(
+        self,
+        request: Dict[str, Any],
+        http_request: Request
+    ) -> Dict[str, Any]:
+        """
+        Execute widget and generate outputs.
+        
+        Args:
+            request: Widget execution request with user_id, widget_id, project_id
+            http_request: FastAPI request for authentication
+        
+        Returns:
+            {
+                "success": bool,
+                "output_id": str,
+                "note_id": str,
+                "prompts": [{"text": str, "priority": int}],
+                "user_id": str
+            }
+        
+        Raises:
+            HTTPException: If validation or execution fails
+        """
+        # Validate required fields
+        user_id = request.get("user_id")
+        widget_id = request.get("widget_id")
+        project_id = request.get("project_id")
+        
+        if not user_id:
+            raise HTTPException(status_code=400, detail="Missing user_id")
+        if not widget_id:
+            raise HTTPException(status_code=400, detail="Missing widget_id")
+        if not project_id:
+            raise HTTPException(status_code=400, detail="Missing project_id")
+        
+        # Authenticate
+        authenticated_user_id = await self.authenticate_and_authorize(http_request, user_id)
+        
+        try:
+            # Get widget configuration from Convex using optimized single-widget query
+            logger.info(f"Fetching widget config: {widget_id} from project: {project_id}")
+            widget_data = await get_widget_by_id(project_id, widget_id, authenticated_user_id)
+            
+            if not widget_data:
+                logger.error(f"Widget {widget_id} not found in project {project_id}")
+                raise HTTPException(status_code=404, detail="Widget not found")
+            
+            # Execute widget
+            logger.info(f"Executing widget: {widget_id} for user: {authenticated_user_id}")
+            result = await execute_widget(
+                widget_id=widget_id,
+                widget_config=widget_data,
+                user_id=authenticated_user_id,
+                project_id=project_id
+            )
+            
+            logger.info(f"Widget execution successful: {result.get('output_id')}")
+            
+            return {
+                "success": True,
+                "output_id": result["output_id"],
+                "note_id": result["note_id"],
+                "prompts": result["prompts"],
+                "user_id": authenticated_user_id
+            }
+            
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(f"Widget execution failed: {str(e)}", exc_info=True)
+            raise HTTPException(
+                status_code=500,
+                detail=f"Widget execution failed: {str(e)}"
+            )
+    
+    async def get_widget_status(
+        self,
+        user_id: str,
+        widget_id: str,
+        http_request: Request
+    ) -> Dict[str, Any]:
+        """
+        Get widget execution status and recent outputs.
+        
+        Args:
+            user_id: User ID
+            widget_id: Widget ID
+            http_request: FastAPI request for authentication
+        
+        Returns:
+            Widget status information
+        """
+        # Authenticate
+        authenticated_user_id = await self.authenticate_and_authorize(http_request, user_id)
+        
+        try:
+            from app.convex_toolkit.api.widget_outputs_convex import get_latest_widget_output
+            
+            # Get latest output
+            latest_output = await get_latest_widget_output(
+                user_id=authenticated_user_id,
+                widget_id=widget_id
+            )
+            
+            return {
+                "success": True,
+                "widget_id": widget_id,
+                "latest_output": latest_output.data if latest_output.success else None,
+                "user_id": authenticated_user_id
+            }
+            
+        except Exception as e:
+            logger.error(f"Failed to get widget status: {str(e)}", exc_info=True)
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to get widget status: {str(e)}"
+            )
+
+
+# Global instance
+widget_api_service = WidgetAPIService()
+
