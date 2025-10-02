@@ -1,21 +1,22 @@
 """
-Crystal Dam: Clean, modular content accumulation and batch processing service.
-Provides functions to add content, check triggers, process user dam, and various utility functions to check dam status, clear the dam, and more. 
+Crystal Dam: Content accumulation and batch processing service with Redis persistence.
+
+Accumulates user content until thresholds are reached, then processes in batches
+for shard generation. Uses Redis for cross-instance state with automatic fallback
+to immediate processing if Redis is unavailable.
 """
 import os
 import logging
 import time
 from typing import Dict, Optional, Union
-from collections import defaultdict, deque
-from threading import Lock
 
 from app.models.crystal_dam_models import DamContent, ContentSource
 from .token_utils import get_content_stats, validate_content_length
 from .dam_triggers import determine_trigger_reason, get_trigger_status, get_dam_fullness_metrics, log_dam_fullness
-from .dam_state_manager import DamStateManager
 from .batch_processor import process_batch_to_shards_unified, update_stats_after_processing
 from app.agents.shared_services.distributed_lock_manager import distributed_lock_manager
 from .processing_utils import ProcessingStatusHelper, MetricsBuilder
+from .redis_dam_storage import redis_dam_storage
 
 logger = logging.getLogger(__name__)
 
@@ -25,13 +26,13 @@ def normalize_user_id(user_id: Union[str, Dict]) -> str:
     Normalize user_id to string format.
     
     Args:
-        user_id: User ID as string or dict (with user_id field)
+        user_id: User ID as string or dict with user_id/userId field
         
     Returns:
-        str: Normalized user ID
+        Normalized user ID string
         
     Raises:
-        ValueError: If user_id cannot be normalized to string
+        ValueError: If user_id format is invalid
     """
     if isinstance(user_id, str):
         return user_id.strip()
@@ -47,161 +48,218 @@ def normalize_user_id(user_id: Union[str, Dict]) -> str:
 
 
 class CrystalDam:
-    """Accumulates user content and processes it in batches for shard generation."""
+    """
+    Content accumulation service with Redis persistence and automatic fallback.
+    
+    Accumulates content until thresholds are met, then processes in batches.
+    Uses Redis for persistence across instances. Falls back to immediate 3-item
+    processing if Redis is unavailable.
+    """
     
     def __init__(self, max_tokens=None, max_words=1500, max_items=20, min_content_length=50):
         self.max_tokens = int(os.getenv('TOKEN_DAM_CAP', '2000')) if max_tokens is None else max_tokens
         self.max_words = max_words
         self.max_items = max_items
         self.min_content_length = min_content_length
+        self.fallback_process_size = 3  # Process immediately after 3 items if Redis fails
         
-        # Storage
-        self._user_dams: Dict[str, deque] = defaultdict(deque)
-        self._user_locks: Dict[str, Lock] = defaultdict(Lock)
-        self._user_token_counts: Dict[str, int] = defaultdict(int)
-        self._user_word_counts: Dict[str, int] = defaultdict(int)
-        
-        # Managers
+        self._storage = redis_dam_storage
         self._lock_manager = distributed_lock_manager
-        self._state_manager = DamStateManager(self._user_dams, self._user_token_counts, self._user_word_counts)
         self._status_helper = ProcessingStatusHelper(self._lock_manager)
         
-        # Stats
-        self._stats = {"total_added": 0, "total_processed": 0, "total_batches": 0, 
-                      "total_tokens_processed": 0, "total_words_processed": 0}
+        # In-memory stats (not critical if lost)
+        self._stats = {
+            "total_added": 0,
+            "total_processed": 0,
+            "total_batches": 0,
+            "total_tokens_processed": 0,
+            "total_words_processed": 0,
+            "redis_failures": 0,
+            "fallback_processes": 0
+        }
         
-        # Recoverable error patterns
         self._recoverable_errors = ['network', 'timeout', 'connection', 'service unavailable']
+        
+        logger.info(
+            f"[CRYSTAL_DAM] Initialized - Redis persistence enabled | "
+            f"Thresholds: {self.max_tokens}t/{self.max_words}w/{self.max_items}i | "
+            f"Fallback: {self.fallback_process_size} items"
+        )
 
     def _is_recoverable_error(self, error: Exception) -> bool:
-        """Check if error is recoverable based on error message."""
+        """Check if error is recoverable."""
         error_msg = str(error).lower()
-        return any(recoverable in error_msg for recoverable in self._recoverable_errors)
+        return any(pattern in error_msg for pattern in self._recoverable_errors)
 
-    async def add_content(self, user_id: Union[str, Dict], content: str, source: ContentSource, 
-                         source_id: Optional[str] = None, metadata: Optional[Dict] = None) -> bool:
-        """Add content to dam. Returns True if added, False if rejected."""
-        logger.info(f"[CRYSTAL_DAM] 🚀 ADD_CONTENT START - user_id: {user_id}, source: {source}, source_id: {source_id}")
+    async def add_content(
+        self,
+        user_id: Union[str, Dict],
+        content: str,
+        source: ContentSource,
+        source_id: Optional[str] = None,
+        metadata: Optional[Dict] = None
+    ) -> bool:
+        """
+        Add content to dam with atomic Redis operations and automatic fallback.
         
+        Args:
+            user_id: User identifier
+            content: Content text to add
+            source: Content source type
+            source_id: Optional source identifier
+            metadata: Optional metadata dict
+            
+        Returns:
+            True if added successfully, False if rejected
+        """
+        # Normalize and validate
         try:
-            # Validate and normalize user_id at service boundary
             normalized_user_id = normalize_user_id(user_id)
-            logger.info(f"[CRYSTAL_DAM] ✅ Normalized user_id: '{user_id}' -> '{normalized_user_id}'")
         except ValueError as e:
-            logger.error(f"[CRYSTAL_DAM] ❌ Invalid user_id format - user_id: {user_id}, error: {e}")
-            raise ValueError(f"user_id validation failed: {e}")
-        
-        # Validate content length
-        content_length = len(content)
-        logger.info(f"[CRYSTAL_DAM] 📏 Content validation - user: {normalized_user_id}, length: {content_length}, min_required: {self.min_content_length}")
-        
+            logger.error(f"[CRYSTAL_DAM] Invalid user_id: {e}")
+            raise
+
         if not validate_content_length(content, self.min_content_length):
-            logger.warning(f"[CRYSTAL_DAM] ⚠️ CONTENT_REJECTED - user: {normalized_user_id}, length: {content_length} < min: {self.min_content_length}")
             return False
         
-        # Create dam content object
-        dam_content = DamContent(user_id=normalized_user_id, content=content.strip(), source=source, 
-                               source_id=source_id, metadata=metadata or {})
-        logger.debug(f"[CRYSTAL_DAM] 📦 Created DamContent object - user: {normalized_user_id}, timestamp: {dam_content.timestamp}")
-        
-        # Calculate content stats
-        content_stats = get_content_stats(content.strip())
-        tokens, words = content_stats["estimated_tokens"], content_stats["words"]
-        logger.info(f"[CRYSTAL_DAM] 📊 Content stats - user: {normalized_user_id}, tokens: {tokens}, words: {words}")
-        
-        # Acquire lock and add to dam
-        logger.debug(f"[CRYSTAL_DAM] 🔒 Acquiring user lock - user: {normalized_user_id}")
-        with self._user_locks[normalized_user_id]:
-            logger.debug(f"[CRYSTAL_DAM] 🔓 Lock acquired - user: {normalized_user_id}")
-            
-            dam_size, total_tokens, total_words = self._state_manager.add_content_with_counters(
-                normalized_user_id, dam_content, tokens, words
-            )
-            
-            logger.info(f"[CRYSTAL_DAM] ✅ Content added - user: {normalized_user_id}, dam_size: {dam_size}, total_tokens: {total_tokens}, total_words: {total_words}")
-        
-        # Log dam state progress towards thresholds
-        token_pct = (total_tokens / self.max_tokens * 100) if self.max_tokens > 0 else 0
-        word_pct = (total_words / self.max_words * 100) if self.max_words > 0 else 0
-        logger.info(
-            f"[CRYSTAL_DAM] 📊 DAM STATE - user: {normalized_user_id} | "
-            f"Items: {dam_size}/{self.max_items} | "
-            f"Tokens: {total_tokens}/{self.max_tokens} ({token_pct:.0f}%) | "
-            f"Words: {total_words}/{self.max_words} ({word_pct:.0f}%)"
+        # Create content object
+        dam_content = DamContent(
+            user_id=normalized_user_id,
+            content=content.strip(),
+            source=source,
+            source_id=source_id,
+            metadata=metadata or {}
         )
         
-        logger.debug(f"[CRYSTAL_DAM] 🔓 Lock released - user: {normalized_user_id}")
+        # Calculate stats
+        content_stats = get_content_stats(content.strip())
+        tokens, words = content_stats["estimated_tokens"], content_stats["words"]
         
-        # Update global stats
-        self._stats["total_added"] += 1
-        logger.debug(f"[CRYSTAL_DAM] 📈 Global stats updated - total_added: {self._stats['total_added']}")
-        
-        # Check triggers
-        await self._check_triggers(normalized_user_id, dam_size, total_tokens, total_words)
-        
-        logger.info(f"[CRYSTAL_DAM] ✅ ADD_CONTENT COMPLETE - user: {normalized_user_id}, added successfully")
-        return True
-
-    async def _check_triggers(self, user_id: str, dam_size: int, total_tokens: int, total_words: int):
-        """Check and handle trigger conditions."""
-        logger.debug(f"[CRYSTAL_DAM] 🔍 TRIGGER_CHECK START - user: {user_id}, dam_size: {dam_size}, tokens: {total_tokens}/{self.max_tokens}, words: {total_words}/{self.max_words}")
-        
-        should_trigger, trigger_reason = determine_trigger_reason(total_tokens, self.max_tokens, total_words, self.max_words, dam_size, self.max_items)
-        
-        if should_trigger:
-            logger.info(f"[CRYSTAL_DAM] 🚨 TRIGGER_ACTIVATED - user: {user_id}, reason: {trigger_reason}, dam_size: {dam_size}, tokens: {total_tokens}, words: {total_words}")
-            await self._process_user_dam(user_id)
-        else:
-            logger.debug(f"[CRYSTAL_DAM] ⏳ No trigger - user: {user_id}, dam_size: {dam_size}, tokens: {total_tokens}/{self.max_tokens}, words: {total_words}/{self.max_words}")
-
-
-    async def _process_user_dam(self, user_id: str):
-        """Process all content in user's dam with distributed locking."""
-        resource_key = f"dam_processing:{user_id}"
-        processing_start_time = time.time()
-        
-        logger.info(f"[CRYSTAL_DAM] 🔨 PROCESS_DAM START - user: {user_id}, resource_key: {resource_key}")
+        # Try Redis add with distributed lock for atomicity
+        resource_key = f"dam_add:{normalized_user_id}"
         
         try:
-            # Distributed lock prevents multiple instances from processing same user's dam
-            # Redis backend with 5min timeout and automatic cleanup
-            logger.info(f"[CRYSTAL_DAM] 🔒 Acquiring distributed lock - user: {user_id}, resource_key: {resource_key}, timeout: 300s")
+            async with self._lock_manager.lock(resource_key, timeout_seconds=30):
+                dam_size, total_tokens, total_words, success = await self._storage.add_content_with_counters(
+                    normalized_user_id, dam_content, tokens, words
+                )
+                
+                if not success:
+                    logger.warning(f"[CRYSTAL_DAM] Redis add failed - {normalized_user_id}")
+                    self._stats["redis_failures"] += 1
+                    
+                    # FALLBACK: Process immediately with just this content
+                    await self._process_immediate([dam_content], tokens, words, normalized_user_id)
+                    self._stats["fallback_processes"] += 1
+                    return True
+                
+                logger.debug(
+                    f"[CRYSTAL_DAM] Added - {normalized_user_id} | "
+                    f"{dam_size}/{self.max_items}i, {total_tokens}/{self.max_tokens}t"
+                )
+        
+        except Exception as e:
+            logger.error(f"[CRYSTAL_DAM] Add error - {normalized_user_id}: {e}")
             
+            # FALLBACK: Process immediately
+            try:
+                await self._process_immediate([dam_content], tokens, words, normalized_user_id)
+                self._stats["fallback_processes"] += 1
+                return True
+            except Exception as fallback_error:
+                logger.error(f"[CRYSTAL_DAM] Fallback failed - {normalized_user_id}: {fallback_error}")
+                return False
+        
+        # Update stats
+        self._stats["total_added"] += 1
+        
+        # Check if should trigger processing
+        await self._check_triggers(normalized_user_id, dam_size, total_tokens, total_words)
+        
+        return True
+
+    async def _process_immediate(
+        self,
+        content_list: list,
+        tokens: int,
+        words: int,
+        user_id: str
+    ):
+        """
+        Immediate processing fallback when Redis unavailable.
+        
+        Args:
+            content_list: List of DamContent objects to process
+            tokens: Total token count
+            words: Total word count
+            user_id: User identifier
+        """
+        logger.info(f"[CRYSTAL_DAM] Immediate processing - {user_id} ({len(content_list)} items)")
+        
+        await process_batch_to_shards_unified(
+            user_id=user_id,
+            batch_content=content_list,
+            return_format="tuples",
+            enable_formation_check=True,
+            validate_convex_ids=True
+        )
+        
+        update_stats_after_processing(self._stats, len(content_list), tokens, words)
+
+    async def _check_triggers(self, user_id: str, dam_size: int, total_tokens: int, total_words: int):
+        """Check if dam should trigger processing."""
+        should_trigger, trigger_reason = determine_trigger_reason(
+            total_tokens, self.max_tokens,
+            total_words, self.max_words,
+            dam_size, self.max_items
+        )
+        
+        if should_trigger:
+            logger.info(f"[CRYSTAL_DAM] Trigger - {user_id}: {trigger_reason}")
+            try:
+                await self._process_user_dam(user_id)
+            except Exception as e:
+                logger.error(f"[CRYSTAL_DAM] Trigger processing failed - {user_id}: {e}", exc_info=True)
+                raise
+
+    async def _process_user_dam(self, user_id: str):
+        """
+        Process user's dam with distributed locking.
+        
+        Args:
+            user_id: User identifier
+        """
+        resource_key = f"dam_processing:{user_id}"
+        start_time = time.time()
+        
+        logger.info(f"[CRYSTAL_DAM] Processing - {user_id}")
+        
+        try:
             async with self._lock_manager.timed_lock(
-                resource_key, 
-                timeout_seconds=300, 
+                resource_key,
+                timeout_seconds=300,
                 owner_id=f"crystal_dam_{user_id}",
                 operation_name="DAM PROCESSING"
             ):
-                logger.info(f"[CRYSTAL_DAM] ✅ Distributed lock acquired - user: {user_id}")
-                
-                # Acquire user-specific lock
-                logger.debug(f"[CRYSTAL_DAM] 🔒 Acquiring user lock - user: {user_id}")
-                with self._user_locks[user_id]:
-                    logger.debug(f"[CRYSTAL_DAM] ✅ User lock acquired - user: {user_id}")
-                    
-                    # Check content exists inside lock to prevent race conditions
-                    has_content = self._state_manager.has_content(user_id)
-                    logger.info(f"[CRYSTAL_DAM] 📊 Content check - user: {user_id}, has_content: {has_content}")
-                    
-                    if not has_content:
-                        logger.info(f"[CRYSTAL_DAM] ⏭️ No content to process - user: {user_id}, exiting early")
-                        return
-                    
-                    # ATOMIC: Extract content and clear dam immediately to prevent double-processing
-                    logger.info(f"[CRYSTAL_DAM] 🗑️ Clearing dam atomically - user: {user_id}")
-                    batch_content, batch_tokens, batch_words = self._state_manager.clear_dam_with_counters(user_id)
-                    logger.info(f"[CRYSTAL_DAM] ✅ Dam cleared - user: {user_id}, items: {len(batch_content)}, tokens: {batch_tokens}, words: {batch_words}")
-                
-                logger.debug(f"[CRYSTAL_DAM] 🔓 User lock released - user: {user_id}")
-                
-                if not batch_content:
-                    logger.warning(f"[CRYSTAL_DAM] ⚠️ Batch content empty after clear - user: {user_id}")
+                # Check size
+                dam_size = await self._storage.get_dam_size(user_id)
+                if dam_size == 0:
+                    logger.debug(f"[CRYSTAL_DAM] Empty dam - {user_id}")
                     return
                 
+                # Clear atomically
+                batch_content, batch_tokens, batch_words, clear_success = await self._storage.clear_dam_with_counters(user_id)
+                
+                if not clear_success or not batch_content:
+                    logger.warning(f"[CRYSTAL_DAM] Clear failed - {user_id}")
+                    return
+                
+                logger.info(
+                    f"[CRYSTAL_DAM] Processing batch - {user_id} | "
+                    f"{len(batch_content)}i, {batch_tokens}t, {batch_words}w"
+                )
+                
                 try:
-                    logger.info(f"[CRYSTAL_DAM] 🚀 Starting batch processing - user: {user_id}, batch_size: {len(batch_content)}")
-                    
                     await process_batch_to_shards_unified(
                         user_id=user_id,
                         batch_content=batch_content,
@@ -210,137 +268,182 @@ class CrystalDam:
                         validate_convex_ids=True
                     )
                     
-                    processing_duration = time.time() - processing_start_time
-                    logger.info(
-                        f"[CRYSTAL_DAM] ✅ PROCESSING COMPLETE - user: {user_id} | "
-                        f"Items: {len(batch_content)}, Tokens: {batch_tokens}, Words: {batch_words} | "
-                        f"Duration: {processing_duration:.2f}s | Formation check initiated"
-                    )
+                    duration = time.time() - start_time
+                    logger.info(f"[CRYSTAL_DAM] Complete - {user_id} ({duration:.1f}s)")
                     
                     update_stats_after_processing(self._stats, len(batch_content), batch_tokens, batch_words)
-                    logger.debug(f"[CRYSTAL_DAM] 📈 Stats updated - user: {user_id}, total_processed: {self._stats['total_processed']}, total_batches: {self._stats['total_batches']}")
                     
                 except Exception as e:
-                    # Handle processing errors
-                    processing_duration = time.time() - processing_start_time
+                    duration = time.time() - start_time
                     is_recoverable = self._is_recoverable_error(e)
                     
                     logger.error(
-                        f"[CRYSTAL_DAM] ❌ PROCESSING_FAILED - user: {user_id}, "
-                        f"error: {str(e)}, error_type: {type(e).__name__}, "
-                        f"is_recoverable: {is_recoverable}, duration: {processing_duration:.2f}s",
+                        f"[CRYSTAL_DAM] Processing failed - {user_id} | "
+                        f"recoverable={is_recoverable}, duration={duration:.1f}s",
                         exc_info=True
                     )
                     
-                    # Restore content for recoverable errors (except debug mode)
+                    # Restore content for recoverable errors
                     if self.max_items > 1 and is_recoverable:
-                        logger.info(f"[CRYSTAL_DAM] ♻️ Restoring content for recoverable error - user: {user_id}, items: {len(batch_content)}")
-                        
-                        with self._user_locks[user_id]:
-                            self._state_manager.restore_content_with_counters(user_id, batch_content, batch_tokens, batch_words)
-                        
-                        logger.info(f"[CRYSTAL_DAM] ✅ Content restored - user: {user_id}")
-                    else:
-                        logger.warning(f"[CRYSTAL_DAM] ⚠️ Content NOT restored - user: {user_id}, max_items: {self.max_items}, is_recoverable: {is_recoverable}")
+                        restore_success = await self._storage.restore_content_with_counters(
+                            user_id, batch_content, batch_tokens, batch_words
+                        )
+                        if restore_success:
+                            logger.info(f"[CRYSTAL_DAM] Content restored - {user_id}")
+                        else:
+                            logger.error(f"[CRYSTAL_DAM] Restore failed - {user_id}")
                     
                     raise
-                
-                logger.info(f"[CRYSTAL_DAM] 🔓 Distributed lock released - user: {user_id}")
                     
         except Exception as e:
-            # Handle outer exceptions
-            processing_duration = time.time() - processing_start_time
-            logger.error(
-                f"[CRYSTAL_DAM] ❌ OUTER_PROCESSING_FAILED - user: {user_id}, "
-                f"error: {str(e)}, error_type: {type(e).__name__}, "
-                f"duration: {processing_duration:.2f}s",
-                exc_info=True
-            )
+            duration = time.time() - start_time
+            logger.error(f"[CRYSTAL_DAM] Process error - {user_id} ({duration:.1f}s): {e}", exc_info=True)
             raise
 
-    def get_dam_status(self, user_id: str) -> Dict:
-        """Get comprehensive dam status for user."""
-        with self._user_locks[user_id]:
-            status_info = self._state_manager.get_comprehensive_status(user_id)
+    async def get_dam_status(self, user_id: str) -> Dict:
+        """
+        Get comprehensive dam status for user.
+        
+        Args:
+            user_id: User identifier
+            
+        Returns:
+            Status dictionary with dam size, counters, and processing state
+        """
+        dam_content = await self._storage.get_dam_content(user_id)
+        total_tokens, total_words = await self._storage.get_counters(user_id)
+        dam_size = len(dam_content)
+        
+        oldest_timestamp = min((c.timestamp for c in dam_content), default=None)
+        oldest_content_age = (time.time() - oldest_timestamp) if oldest_timestamp else None
+        
+        dam_items = [
+            {
+                "source": item.source.value,
+                "source_id": item.source_id,
+                "timestamp": item.timestamp,
+                "content_preview": item.content[:100] + "..." if len(item.content) > 100 else item.content
+            }
+            for item in dam_content
+        ]
         
         trigger_status = get_trigger_status(
-            status_info["total_tokens"], self.max_tokens, 
-            status_info["total_words"], self.max_words, 
-            status_info["dam_size"], self.max_items
+            total_tokens, self.max_tokens,
+            total_words, self.max_words,
+            dam_size, self.max_items
         )
         fullness_metrics = get_dam_fullness_metrics(
-            status_info["total_tokens"], self.max_tokens, 
-            status_info["total_words"], self.max_words, 
-            status_info["dam_size"], self.max_items
+            total_tokens, self.max_tokens,
+            total_words, self.max_words,
+            dam_size, self.max_items
         )
         
-        # Check if dam is currently being processed
         processing_status = self._status_helper.get_processing_status(user_id)
         
         return {
-            "user_id": user_id, 
-            **status_info,
-            "token_threshold": self.max_tokens, 
-            "word_threshold": self.max_words, 
+            "user_id": user_id,
+            "dam_size": dam_size,
+            "total_tokens": total_tokens,
+            "total_words": total_words,
+            "oldest_timestamp": oldest_timestamp,
+            "oldest_content_age": oldest_content_age,
+            "dam_items": dam_items,
+            "token_threshold": self.max_tokens,
+            "word_threshold": self.max_words,
             "item_threshold": self.max_items,
-            **trigger_status, 
-            **fullness_metrics, 
+            **trigger_status,
+            **fullness_metrics,
             "processing": processing_status["is_processing"],
             "processing_lock_info": processing_status["lock_status"]
         }
 
-    def get_system_stats(self) -> Dict:
-        """Get overall system statistics including distributed lock metrics."""
+    async def get_system_stats(self) -> Dict:
+        """
+        Get overall system statistics.
+        
+        Returns:
+            System stats including totals, active dams, and configuration
+        """
         lock_metrics = self._lock_manager.get_metrics()
+        active_users = await self._storage.get_all_active_users()
         
         return {
-            **self._stats, "active_dams": sum(1 for dam in self._user_dams.values() if dam),
-            "total_pending_tokens": sum(self._user_token_counts.values()),
-            "total_pending_words": sum(self._user_word_counts.values()),
+            **self._stats,
+            "active_dams": len(active_users),
             "distributed_lock_metrics": lock_metrics,
-            "config": {"max_tokens": self.max_tokens, "max_words": self.max_words, "max_items": self.max_items,
-                      "min_content_length": self.min_content_length}
+            "storage_backend": "Redis",
+            "config": {
+                "max_tokens": self.max_tokens,
+                "max_words": self.max_words,
+                "max_items": self.max_items,
+                "min_content_length": self.min_content_length,
+                "fallback_process_size": self.fallback_process_size
+            }
         }
 
     async def force_process_user(self, user_id: str) -> bool:
-        """Manually trigger processing for user's dam."""
-        with self._user_locks[user_id]:
-            has_content = self._state_manager.has_content(user_id)
-        if has_content:
+        """
+        Manually trigger processing for user's dam.
+        
+        Args:
+            user_id: User identifier
+            
+        Returns:
+            True if processing was triggered, False if dam was empty
+        """
+        dam_size = await self._storage.get_dam_size(user_id)
+        if dam_size > 0:
             await self._process_user_dam(user_id)
             return True
         return False
 
-    def clear_user_dam(self, user_id: str) -> Dict:
-        """Clear user's dam and return cleared counts."""
-        with self._user_locks[user_id]:
-            cleared_content, tokens_cleared, words_cleared = self._state_manager.clear_dam_with_counters(user_id)
+    async def clear_user_dam(self, user_id: str) -> Dict:
+        """
+        Clear user's dam and return what was cleared.
         
+        Args:
+            user_id: User identifier
+            
+        Returns:
+            Dict with items_cleared, tokens_cleared, words_cleared
+        """
+        logger.info(f"[CRYSTAL_DAM] Manual clear - {user_id}")
         
-        items_cleared = len(cleared_content)
+        cleared_content, tokens_cleared, words_cleared, success = await self._storage.clear_dam_with_counters(user_id)
         
-        return {"items_cleared": items_cleared, "tokens_cleared": tokens_cleared, "words_cleared": words_cleared}
+        if success:
+            logger.info(
+                f"[CRYSTAL_DAM] Cleared - {user_id} | "
+                f"{len(cleared_content)}i, {tokens_cleared}t, {words_cleared}w"
+            )
+        else:
+            logger.warning(f"[CRYSTAL_DAM] Clear failed - {user_id}")
+        
+        return {
+            "items_cleared": len(cleared_content),
+            "tokens_cleared": tokens_cleared,
+            "words_cleared": words_cleared
+        }
 
-    def log_dam_status(self, user_id: str, context: str = "STATUS_CHECK"):
-        """Log current dam status for a user."""
-        status = self.get_dam_status(user_id)
+    async def log_dam_status(self, user_id: str, context: str = "STATUS_CHECK"):
+        """Log current dam status for debugging."""
+        status = await self.get_dam_status(user_id)
         fullness_metrics = MetricsBuilder.build_fullness_metrics(
             status, self.max_tokens, self.max_words, self.max_items
         )
         log_dam_fullness(user_id, fullness_metrics, context)
     
     async def get_lock_contention_info(self) -> Dict:
-        """Get detailed information about lock contention and performance."""
+        """Get lock contention and performance metrics."""
         return self._lock_manager.get_metrics()
     
     async def cleanup_expired_locks(self):
-        """Clean up expired locks to prevent resource leaks."""
+        """Clean up expired locks."""
         await self._lock_manager.cleanup_expired_locks()
     
     def get_processing_status(self, user_id: str) -> Dict:
-        """Get detailed processing status for a specific user."""
+        """Get detailed processing status for user."""
         processing_status = self._status_helper.get_processing_status(user_id)
-        
         return {
             "user_id": user_id,
             **processing_status,

@@ -337,7 +337,7 @@ async def get_migration_system_status(
         # Check if crystal dam is available
         from app.agents.persona_crystallization.crystal_dam.crystal_dam_service import crystal_dam
         
-        dam_stats = crystal_dam.get_system_stats()
+        dam_stats = await crystal_dam.get_system_stats()
         
         return {
             "success": True,
