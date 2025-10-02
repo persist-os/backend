@@ -20,16 +20,53 @@ class FileValidationService:
         """Initialize file validation service with business rules."""
         self.max_file_size = 10 * 1024 * 1024  # 10MB
         self.allowed_types = [
+            # Text files
             'text/plain',
             'text/csv', 
+            'text/markdown',
+            'text/html',
+            'application/json',
+            
+            # Documents
             'application/pdf',
             'application/msword',
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-excel',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'application/vnd.ms-powerpoint',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            
+            # Images
             'image/jpeg',
+            'image/jpg',
             'image/png',
             'image/gif',
             'image/webp',
-            'text/markdown'
+            'image/bmp',
+            'image/tiff',
+            'image/svg+xml',
+            
+            # Videos
+            'video/mp4',
+            'video/avi',
+            'video/mov',
+            'video/wmv',
+            'video/flv',
+            'video/webm',
+            'video/mkv',
+            'video/quicktime',
+            
+            # Audio
+            'audio/mp3',
+            'audio/wav',
+            'audio/ogg',
+            'audio/m4a',
+            'audio/aac',
+            
+            # Archives
+            'application/zip',
+            'application/x-rar-compressed',
+            'application/x-7z-compressed'
         ]
     
     def validate_file_size(self, file_size: int) -> Tuple[bool, str]:

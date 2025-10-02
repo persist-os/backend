@@ -5,8 +5,8 @@ File upload API endpoints for chat file attachments.
 import os
 import logging
 from typing import Optional
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request, Query
+from fastapi.responses import JSONResponse, Response
 from datetime import datetime
 
 from app.auth.auth_service import auth_service
@@ -133,4 +133,57 @@ async def upload_file(
             status_code=500,
             detail="Failed to upload file"
         )
+
+
+@router.get("/serve/{file_path:path}")
+async def serve_file(
+    file_path: str,
+    request: Request
+):
+    """
+    Serve files from GCS for frontend display.
+    This endpoint provides authenticated access to uploaded files.
+    """
+    try:
+        # Get authenticated user ID from request state
+        user_id = get_user_id(request)
+        
+        # Construct GCS URL from file path
+        gcs_url = f"gs://content-image-storage/{file_path}"
+        
+        # Download file content from GCS
+        file_content = file_service.download_file(gcs_url)
+        
+        # Determine content type from file extension
+        content_type = "application/octet-stream"  # Default
+        if file_path.lower().endswith(('.jpg', '.jpeg')):
+            content_type = "image/jpeg"
+        elif file_path.lower().endswith('.png'):
+            content_type = "image/png"
+        elif file_path.lower().endswith('.gif'):
+            content_type = "image/gif"
+        elif file_path.lower().endswith('.webp'):
+            content_type = "image/webp"
+        elif file_path.lower().endswith('.mp4'):
+            content_type = "video/mp4"
+        elif file_path.lower().endswith('.pdf'):
+            content_type = "application/pdf"
+        elif file_path.lower().endswith('.txt'):
+            content_type = "text/plain"
+        
+        # Return file content with appropriate headers
+        return Response(
+            content=file_content,
+            media_type=content_type,
+            headers={
+                "Cache-Control": "public, max-age=3600",  # Cache for 1 hour
+                "Content-Disposition": f"inline; filename={os.path.basename(file_path)}"
+            }
+        )
+        
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="File not found")
+    except Exception as e:
+        logger.error(f"[FileServe] Error serving file {file_path}: {str(e)}")
+        raise HTTPException(status_code=500, detail="Error serving file")
 

@@ -9,7 +9,9 @@ content - ensuring consistent context quality across all agent types.
 """
 import json
 import time
-from typing import Dict, Any, Optional
+import base64
+import uuid
+from typing import Dict, Any, Optional, List
 from app.agents.agent_factory import create_agent
 from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
@@ -20,6 +22,7 @@ from app.convex_toolkit.api.chat_convex import (
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
 from app.agents.shared.context_enrichment_service import context_enrichment_service
 from app.utils.runoutput_utils import extract_content_from_runoutput, process_agent_result_with_fallback
+from app.services.file_service import file_service
 import logging
 
 logger = logging.getLogger(__name__)
@@ -32,6 +35,7 @@ class ChatAgent:
         self.memory = MemoryManager()
         self.suggestion_manager = SuggestionManager(self.memory)
         self.title_agent = ConversationTitleAgent()
+        self.file_service = file_service
     
     async def process_message(
         self,
@@ -126,12 +130,25 @@ class ChatAgent:
                 input_text, conversation_history, user_info, notepad_context, file_attachments
             )
             
-            # Generate response using the agent
-            response = agent.run(
-                input=agent_input,
-                stream=False,
-                add_to_memory=False
-            )
+            # Process file attachments for multimodal processing
+            processed_attachments = await self._process_file_attachments_multimodal(file_attachments)
+            
+            # Generate response using the agent with multimodal content if available
+            if processed_attachments:
+                response = agent.run(
+                    input=agent_input,
+                    images=processed_attachments.get('images'),
+                    videos=processed_attachments.get('videos'),
+                    files=processed_attachments.get('files'),
+                    stream=False,
+                    add_to_memory=False
+                )
+            else:
+                response = agent.run(
+                    input=agent_input,
+                    stream=False,
+                    add_to_memory=False
+                )
             
             # Extract response content
             response_content = extract_content_from_runoutput(
@@ -221,6 +238,88 @@ class ChatAgent:
             return "\n\n".join(context_parts) + f"\n\nUser: {input_text}"
         else:
             return f"User: {input_text}"
+    
+    async def _process_file_attachments_multimodal(self, file_attachments: Optional[list]) -> Optional[Dict[str, List[Any]]]:
+        """
+        Process file attachments for multimodal AI processing (images, videos, files).
+        
+        Args:
+            file_attachments: List of file attachment dictionaries
+            
+        Returns:
+            Dictionary with 'images', 'videos', and 'files' lists for Agno Agent
+        """
+        if not file_attachments:
+            return None
+        
+        # Import Agno media types
+        from agno.media import Image, Video, File
+        
+        processed_attachments = {
+            'images': [],
+            'videos': [],
+            'files': []
+        }
+        
+        for attachment in file_attachments:
+            try:
+                file_metadata = attachment.get('file_metadata', {})
+                content_type = file_metadata.get('content_type', '')
+                gcs_url = file_metadata.get('gcs_url', '')
+                filename = file_metadata.get('original_filename', 'unknown')
+                
+                if not gcs_url:
+                    logger.warning(f"[ChatAgent] No GCS URL for file: {filename}")
+                    continue
+                
+                # Download file content from GCS
+                file_content = self.file_service.download_file(gcs_url)
+                
+                # Generate unique ID for the media object
+                media_id = str(uuid.uuid4())
+                
+                # Categorize by content type and create appropriate Agno objects
+                if content_type.startswith('image/'):
+                    logger.info(f"[ChatAgent] Processing image: {filename}")
+                    # Create Image object with content
+                    image_obj = Image(
+                        id=media_id,
+                        content=file_content,
+                        format=content_type.split('/')[-1] if '/' in content_type else None
+                    )
+                    processed_attachments['images'].append(image_obj)
+                    
+                elif content_type.startswith('video/'):
+                    logger.info(f"[ChatAgent] Processing video: {filename}")
+                    # Create Video object with content
+                    video_obj = Video(
+                        content=file_content,
+                        format=content_type.split('/')[-1] if '/' in content_type else None
+                    )
+                    processed_attachments['videos'].append(video_obj)
+                    
+                else:
+                    # Handle other file types (documents, text files, etc.)
+                    logger.info(f"[ChatAgent] Processing file: {filename} ({content_type})")
+                    # Create File object with content
+                    file_obj = File(
+                        content=file_content,
+                        mime_type=content_type
+                    )
+                    processed_attachments['files'].append(file_obj)
+                
+                logger.info(f"[ChatAgent] Successfully processed: {filename}")
+                    
+            except Exception as e:
+                logger.error(f"[ChatAgent] Failed to process attachment {filename}: {str(e)}")
+                # Continue processing other attachments
+                continue
+        
+        # Return None if no files were processed successfully
+        if not any(processed_attachments.values()):
+            return None
+            
+        return processed_attachments
     
     async def _handle_conversation_persistence(
         self,
