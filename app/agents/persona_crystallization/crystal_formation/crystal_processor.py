@@ -10,7 +10,22 @@ import time
 from typing import List, Dict, Tuple, Any, Optional
 
 from app.models.crystal_models import Crystal, CrystalShard
-from app.utility.id_validation import safe_id_extract, filter_valid_ids
+# ID extraction helpers - no validation, Convex handles that
+def safe_id_extract(obj):
+    """Extract ID from object without validation"""
+    if isinstance(obj, str):
+        return obj
+    if hasattr(obj, 'convex_id'):
+        return obj.convex_id
+    if hasattr(obj, '_id'):
+        return obj._id
+    if hasattr(obj, 'id'):
+        return obj.id
+    return None
+
+def filter_valid_ids(ids, table_name=None):
+    """Filter to non-empty IDs - Convex will validate them"""
+    return [id_val for id_val in ids if id_val and isinstance(id_val, str) and id_val.strip()]
 
 logger = logging.getLogger(__name__)
 

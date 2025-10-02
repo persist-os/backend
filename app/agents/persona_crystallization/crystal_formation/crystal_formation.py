@@ -26,9 +26,8 @@ from app.convex_toolkit.api.crystal_convex import get_crystals
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
 from app.agents.persona_crystallization.crystal_intelligence.crystal_management_system import process_crystals_with_management
 # ShardLifecycleManager replaced with pure functions in shard_utils
-from app.utility.id_validation import (
-    FlexibleId
-)
+# FlexibleId type alias - just a string or None
+FlexibleId = Optional[str]
 
 logger = logging.getLogger(__name__)
 
