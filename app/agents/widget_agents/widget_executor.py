@@ -1,0 +1,199 @@
+"""
+Widget Executor Service
+Executes widgets and generates note + conversation prompts
+"""
+
+import logging
+import uuid
+from typing import Dict, Any, List, Tuple
+
+from app.agents.agent_factory import create_agent
+from app.convex_toolkit.api.smart_note_convex import update_note
+from app.convex_toolkit.api.widget_outputs_convex import create_widget_output
+
+logger = logging.getLogger(__name__)
+
+
+async def execute_widget(
+    widget_id: str,
+    widget_config: Dict[str, Any],
+    user_id: str,
+    project_id: str
+) -> Dict[str, Any]:
+    """
+    Execute widget and generate note + conversation prompts.
+    
+    Args:
+        widget_id: Widget ID
+        widget_config: Widget configuration dict
+        user_id: User ID
+        project_id: Project ID
+    
+    Returns:
+        {
+            "output_id": str,
+            "note_id": str,
+            "prompts": [{"text": str, "priority": int}]
+        }
+    """
+    try:
+        logger.info(f"[WIDGET_EXEC] Starting - widget: {widget_id}, user: {user_id}")
+        
+        # 1. Create agent using existing factory
+        # Stage 1: Use default widget agent for all widget types
+        agent = create_agent(
+            user_id=user_id,
+            agent_type="widget_default",
+        )
+        
+        # 2. Build execution prompt
+        prompt = _build_execution_prompt(widget_config)
+        
+        # 3. Execute agent
+        logger.info(f"[WIDGET_EXEC] Executing agent for widget: {widget_id}")
+        result = agent.run(prompt)
+        content = result.content if hasattr(result, 'content') else str(result)
+        
+        # 4. Parse note and prompts
+        note_content, prompts = _parse_agent_output(content)
+        logger.info(f"[WIDGET_EXEC] Parsed output - note length: {len(note_content)}, prompts: {len(prompts)}")
+        
+        # 5. Create note in Convex
+        note_result = await update_note(
+            note_id=None,  # None means create new note
+            updates={
+                "title": f"{widget_config.get('title', 'Widget')} - Generated Output",
+                "content": note_content,
+                "tags": [],
+                "important": False,
+                "widgetId": widget_id,
+                "projectId": project_id,
+                "isWidgetOutput": True
+            },
+            user_id=user_id
+        )
+        
+        if not note_result.get("success"):
+            raise Exception(f"Failed to create note: {note_result.get('error', 'Unknown error')}")
+        
+        note_id = note_result.get("noteId")
+        if not note_id:
+            raise Exception("Note created but no noteId returned")
+        
+        logger.info(f"[WIDGET_EXEC] Note created: {note_id}")
+        
+        # 6. Create widget output in Convex
+        output_id = str(uuid.uuid4())
+        output_result = await create_widget_output(
+            output_id=output_id,
+            widget_id=widget_id,
+            project_id=project_id,
+            user_id=user_id,
+            note_id=note_id,
+            prompts=prompts
+        )
+        
+        if not output_result.success:
+            raise Exception(f"Failed to create widget output: {output_result.error}")
+        
+        logger.info(f"[WIDGET_EXEC] Success - output: {output_id}, note: {note_id}")
+        
+        return {
+            "output_id": output_id,
+            "note_id": note_id,
+            "prompts": prompts
+        }
+        
+    except Exception as e:
+        logger.error(f"[WIDGET_EXEC] Failed: {str(e)}", exc_info=True)
+        raise
+
+
+def _build_execution_prompt(widget_config: Dict[str, Any]) -> str:
+    """
+    Build execution prompt for widget agent.
+    
+    Args:
+        widget_config: Widget configuration
+    
+    Returns:
+        Formatted prompt string
+    """
+    title = widget_config.get("title", "Untitled Widget")
+    description = widget_config.get("description", "No description provided")
+    widget_type = widget_config.get("widget_type", "default")
+    
+    prompt = f"""Generate content for this widget:
+
+Title: {title}
+Description: {description}
+Type: {widget_type}
+
+Create:
+1. A comprehensive note with useful content related to the widget's purpose
+2. 3-5 conversation prompts to help the user explore this topic further
+
+Format your response as:
+# Note Content
+[Your detailed content here - be specific and actionable]
+
+# Conversation Prompts
+1. [Prompt 1 - specific question about the content]
+2. [Prompt 2 - explore deeper aspects]
+3. [Prompt 3 - consider next steps or implications]
+4. [Prompt 4 - optional]
+5. [Prompt 5 - optional]
+
+Guidelines:
+- Make the note content practical and immediately useful
+- Ensure conversation prompts are engaging and thought-provoking
+- Tailor content to the widget type and description
+- Be specific rather than generic
+"""
+    
+    return prompt
+
+
+def _parse_agent_output(content: str) -> Tuple[str, List[Dict[str, Any]]]:
+    """
+    Parse agent output into note content and prompts.
+    
+    Args:
+        content: Raw agent output
+    
+    Returns:
+        Tuple of (note_content, prompts_list)
+    """
+    # Simple parsing - split on "# Conversation Prompts"
+    parts = content.split("# Conversation Prompts")
+    
+    # Extract note content
+    note_content = parts[0].replace("# Note Content", "").strip()
+    
+    # Extract prompts
+    prompts = []
+    if len(parts) > 1:
+        prompt_text = parts[1].strip()
+        lines = [l.strip() for l in prompt_text.split('\n') if l.strip()]
+        
+        for i, line in enumerate(lines[:5]):  # Max 5 prompts
+            # Remove numbering (1., 2., etc.)
+            clean_line = line.lstrip('0123456789.)-• ').strip()
+            if clean_line and len(clean_line) > 5:  # Ignore very short lines
+                prompts.append({
+                    "text": clean_line,
+                    "priority": i + 1
+                })
+    
+    # Fallback prompts if none generated or parsing failed
+    if not prompts:
+        logger.warning("[WIDGET_EXEC] No prompts parsed, using fallback prompts")
+        prompts = [
+            {"text": "Tell me more about this topic", "priority": 1},
+            {"text": "What are the next steps I should consider?", "priority": 2},
+            {"text": "Are there any challenges or risks to be aware of?", "priority": 3},
+            {"text": "How does this connect to my other work?", "priority": 4}
+        ]
+    
+    return note_content, prompts
+

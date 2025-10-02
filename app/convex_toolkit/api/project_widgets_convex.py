@@ -5,6 +5,7 @@ Convex API functions for project widgets operations.
 import logging
 from typing import Dict, Any, Optional, List
 from app.convex_toolkit.api.base import call_convex_api
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_dict
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,49 @@ async def get_project_widgets(widgets_id: str) -> Optional[Dict[str, Any]]:
         raise Exception(f"Failed to fetch widgets: {str(e)}")
 
 
+async def get_widget_by_id(project_id: str, widget_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """
+    Get a single widget by widget_id from a project.
+    
+    Args:
+        project_id: The ID of the project
+        widget_id: The widget_id to fetch
+        user_id: Optional user ID for access validation
+        
+    Returns:
+        Widget data or None if not found
+    """
+    try:
+        logger.info(f"[get_widget_by_id] Fetching widget {widget_id} from project {project_id}")
+
+        # Call the clean getWidget endpoint
+        args = {"projectId": project_id, "widgetId": widget_id}
+        if user_id:
+            args["userId"] = user_id
+            
+        result = await call_convex_api(
+            path="api/project-widgets/getWidget",
+            method="GET",
+            args=args
+        )
+
+        logger.info(f"[get_widget_by_id] Raw Convex response: {result}")
+        
+        # Use response handler to unwrap nested response
+        wrapped = unwrap_convex_response(result, context="widget_by_id")
+        
+        if wrapped.success and wrapped.data:
+            logger.info(f"[get_widget_by_id] Successfully retrieved widget {widget_id}")
+            return wrapped.data
+        else:
+            logger.warning(f"[get_widget_by_id] Widget not found: {wrapped.error}")
+            return None
+
+    except Exception as e:
+        logger.error(f"[get_widget_by_id] Exception during widget fetch: {str(e)}")
+        raise Exception(f"Failed to fetch widget: {str(e)}")
+
+
 async def get_project_widgets_by_project(project_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """
     Get project widgets by project ID from Convex using the clean getByProject endpoint.
@@ -110,15 +154,16 @@ async def get_project_widgets_by_project(project_id: str, user_id: Optional[str]
             args=args
         )
 
-        logger.info(f"[get_project_widgets_by_project] Convex response: {result}")
+        logger.info(f"[get_project_widgets_by_project] Raw Convex response: {result}")
         
-        # Extract the actual data from the formatted response
-        if result and result.get("success") and result.get("data"):
-            widgets_data = result["data"]
-            logger.info(f"[get_project_widgets_by_project] Found widgets for project {project_id}")
-            return widgets_data
+        # Use response handler to unwrap nested response
+        wrapped = unwrap_convex_response(result, context="project_widgets")
+        
+        if wrapped.success and wrapped.data:
+            logger.info(f"[get_project_widgets_by_project] Successfully unwrapped widgets for project {project_id}")
+            return wrapped.data
         else:
-            logger.warning(f"[get_project_widgets_by_project] No widgets found for project: {project_id}")
+            logger.warning(f"[get_project_widgets_by_project] Failed to get widgets: {wrapped.error}")
             return None
 
     except Exception as e:
