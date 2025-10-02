@@ -240,13 +240,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         # **OPTIMIZATION 2: Only initialize rate limiter for non-public routes**
-        logger.info(f"[USAGE] RateLimitMiddleware dispatch called for {method} {path}")
+        logger.debug(f"Processing {method} {path}")
         current_rate_limiter = _rate_limiter
         if not current_rate_limiter:
             logger.debug("Rate limiter not initialized yet. Allowing request.")
             return await call_next(request)
-
-        logger.info(f"[USAGE] Using rate limiter: {type(current_rate_limiter).__name__}")
 
         # --- AUTHENTICATION FOR ALL NON-PUBLIC ROUTES ---
         user_id = None
@@ -254,7 +252,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             user_id = await auth_service.authenticate_request(request)
             if not user_id:
                 raise ValueError("Authentication service returned None user ID.")
-            logger.info(f"[USAGE] Authenticated user ID: {user_id} for {method} {path}")
         except Exception as auth_error:
             logger.warning(f"Authentication failed for {method} {path}: {auth_error}")
             request_counters["auth_failures"] += 1
@@ -274,7 +271,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # --- ONLY APPLY USAGE/QUOTA/RATE LOGIC FOR METERED ROUTES ---
         if not is_metered_route(path):
-            logger.info(f"[USAGE] Skipping ALL usage/rate/quota logic for non-metered path: {method} {path}")
+            logger.debug(f"Skipping rate limiting for non-metered path: {method} {path}")
             return await call_next(request)
 
         # **OPTIMIZATION 3: Lazy initialize Redis only when first metered request is seen**

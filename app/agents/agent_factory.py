@@ -15,7 +15,7 @@ class AgentConfig(BaseModel):
     """Configuration for agent creation."""
     agent_type: str
     model_id: str = "gemini-2.0-flash"
-    debug_mode: bool = True
+    debug_mode: bool = False
     add_datetime_to_context: bool = True
     required_prompts: List[str] = ["description", "instructions"]
     custom_prompts: Optional[Dict[str, str]] = None
@@ -149,10 +149,6 @@ def _build_agent_context(
 
     if notepad_context:
         context["notepad_context"] = notepad_context
-        print(f"[create_agent] 📝 NOTEPAD CONTEXT ADDED TO DEPENDENCIES:")
-        print(f"  - Has content: {bool(notepad_context.get('content'))}")
-        print(f"  - Content length: {len(notepad_context.get('content', ''))}")
-        print(f"  - Title: {notepad_context.get('title', 'No title')}")
     
     # Add any additional context
     if additional_context:

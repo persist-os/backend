@@ -85,8 +85,7 @@ class CrystalService:
         # Fetch crystals via wrapper
         try:
             crystals_response = await CrystalService.fetch_crystals_for_user(user_id)
-            logger.debug(f"Crystals API response: {crystals_response}")
-            
+     
             if crystals_response and crystals_response.get("success"):
                 crystals_data = crystals_response.get("data", [])
                 logger.info(f"Successfully fetched {len(crystals_data)} crystals")

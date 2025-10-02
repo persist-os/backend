@@ -84,8 +84,14 @@ class CrystalFormationOrchestrator:
             # Apply loose threshold to balance formation frequency with data quality
             # Lower than strict 15 to allow more frequent formations during development
             min_shards_required = 12  # Loose threshold
+            
+            logger.info(
+                f"📊 [FORMATION ORCHESTRATOR] ELIGIBILITY CHECK - user: {user_id} | "
+                f"Unprocessed shards: {len(unprocessed_shards)} | Required: {min_shards_required} | "
+                f"Decision: {'ELIGIBLE ✅' if len(unprocessed_shards) >= min_shards_required else 'NOT ELIGIBLE ⏳'}"
+            )
+            
             if len(unprocessed_shards) < min_shards_required:
-                logger.info(f"⏳ [FORMATION ORCHESTRATOR] Not enough unprocessed shards: {len(unprocessed_shards)}/{min_shards_required}")
                 return {
                     "success": True,
                     "triggered": False,
@@ -95,7 +101,6 @@ class CrystalFormationOrchestrator:
                 }
             
             # If we have enough shards, proceed with formation
-            logger.info(f"✅ [FORMATION ORCHESTRATOR] Formation eligible: {len(unprocessed_shards)} unprocessed shards")
             return await self.trigger_formation_directly(user_id)
             
         except Exception as e:
@@ -187,11 +192,11 @@ class CrystalFormationOrchestrator:
                 owner_id=f"formation_orchestrator_{user_id}",
                 operation_name="CRYSTAL_FORMATION"
             ):
-                logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION RUN START: Starting formation run for user {user_id}")
-                logger.info(f"  • User ID: {user_id}")
-                logger.info(f"  • Shard count: {shard_count}")
-                logger.info(f"  • Formation version: {self.formation_version}")
-                logger.info(f"🔒 [FORMATION ORCHESTRATOR] DISTRIBUTED LOCK ACQUIRED: {lock_resource_key}")
+                logger.info(
+                    f"🔮 [FORMATION ORCHESTRATOR] ═══ FORMATION RUN START ═══ | "
+                    f"User: {user_id} | Shards: {shard_count} | Version: {self.formation_version} | "
+                    f"Lock: {lock_resource_key}"
+                )
                 
                 # Step 1: Create formation run in Convex for tracking and audit trail
                 # This ensures we have a record even if the pipeline fails
@@ -234,8 +239,12 @@ class CrystalFormationOrchestrator:
                 pipeline_duration = time.time() - pipeline_start_time
                 total_duration = time.time() - formation_run_start_time
                 
-                logger.info(f"🔮 [FORMATION ORCHESTRATOR] PIPELINE SUCCESS: Formation pipeline completed in {pipeline_duration:.2f}s")
-                logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION RUN COMPLETE: Total duration {total_duration:.2f}s")
+                logger.info(
+                    f"🔮 [FORMATION ORCHESTRATOR] ═══ FORMATION RUN COMPLETE ═══ | "
+                    f"User: {user_id} | Run: {run_id} | "
+                    f"Crystals: {formation_result.get('crystals_created', 0)} | "
+                    f"Pipeline: {pipeline_duration:.1f}s | Total: {total_duration:.1f}s"
+                )
                 
                 formation_result["convex_setup_duration"] = convex_duration
                 formation_result["pipeline_duration"] = pipeline_duration
@@ -296,17 +305,10 @@ class CrystalFormationOrchestrator:
         shard_ids = []  # Track reserved shards for cleanup on failure
         
         try:
-            logger.info(f"🔮 [FORMATION ORCHESTRATOR] Executing formation pipeline for run {run_id}")
+            logger.info(f"🔮 [FORMATION ORCHESTRATOR] Executing pipeline - run: {run_id}, user: {user_id}")
             
-            # Step 1: Retrieve and analyze user shards - the raw materials for crystal formation
-            logger.info(f"📡 [FORMATION ORCHESTRATOR] ===== SHARD RETRIEVAL FOR FORMATION =====")
-            logger.info(f"📡 [FORMATION ORCHESTRATOR] Calling get_unprocessed_shards API for user {user_id}...")
-            
+            # Step 1: Retrieve and analyze user shards
             shards_response = await crystal_convex.get_unprocessed_shards(user_id, limit=1000)
-            
-            # Log the raw response for debugging - critical for troubleshooting API issues
-            logger.info(f"📡 [FORMATION ORCHESTRATOR] Raw API response type: {type(shards_response)}")
-            logger.info(f"📡 [FORMATION ORCHESTRATOR] Raw API response keys: {list(shards_response.keys()) if isinstance(shards_response, dict) else 'Not a dict'}")
             
             # Use centralized response handler to extract shards data properly
             from app.convex_toolkit.convex_response_handler import unwrap_convex_list, unwrap_convex_response
@@ -320,80 +322,43 @@ class CrystalFormationOrchestrator:
             user_shards_data = unwrap_convex_list(shards_response, context="unprocessed_shards")
             shard_count = len(user_shards_data)
             
-            logger.info(f"📊 [FORMATION ORCHESTRATOR] ===== SHARD RETRIEVAL SUCCESS =====")
-            logger.info(f"📊 [FORMATION ORCHESTRATOR] Total shards retrieved: {shard_count}")
+            logger.info(
+                f"📊 [FORMATION ORCHESTRATOR] SHARDS RETRIEVED - user: {user_id} | "
+                f"Count: {shard_count} | Status: {'Ready ✅' if shard_count > 0 else 'Empty ⚠️'}"
+            )
             
             if not user_shards_data:
                 logger.error(f"❌ [FORMATION ORCHESTRATOR] No shards found for formation")
                 raise Exception("No shards found for formation")
             
-            # CRITICAL: Reserve shards IMMEDIATELY to prevent race conditions
-            logger.info(f"🔒 [FORMATION ORCHESTRATOR] Reserving {shard_count} shards for formation {run_id}")
+            # Distributed lock ensures atomicity - shards implicitly protected
             shard_ids = [shard.get('_id') for shard in user_shards_data if shard.get('_id')]
             
-            reservation_response = await crystal_convex.reserve_shards(shard_ids, run_id)
-            
-            from app.convex_toolkit.convex_response_handler import unwrap_convex_response
-            reservation_result = unwrap_convex_response(reservation_response, context="reserve_shards")
-            
-            if not reservation_result.success:
-                reserved_count = reservation_result.data.get('reservedCount', 0) if reservation_result.data else 0
-                already_reserved = reservation_result.data.get('alreadyReservedCount', 0) if reservation_result.data else 0
-                
-                logger.error(f"❌ [FORMATION ORCHESTRATOR] Failed to reserve shards!")
-                logger.error(f"  • Total shards: {shard_count}")
-                logger.error(f"  • Reserved successfully: {reserved_count}")
-                logger.error(f"  • Already reserved: {already_reserved}")
-                logger.error(f"  • Errors: {reservation_result.error}")
-                
-                # If NONE were reserved, another formation has them - abort
-                if reserved_count == 0:
-                    raise Exception(f"All {shard_count} shards are already reserved by another formation - aborting")
-                
-                # If SOME were reserved, continue with those
-                logger.warning(f"⚠️ [FORMATION ORCHESTRATOR] Continuing with {reserved_count} reserved shards")
-            else:
-                reserved_count = reservation_result.data.get('reservedCount', 0) if reservation_result.data else shard_count
-                logger.info(f"✅ [FORMATION ORCHESTRATOR] Successfully reserved {reserved_count} shards")
-            
-            # Enhanced shard analysis for debugging and quality assessment
-            # This helps understand the composition of data being processed
+            # Quick shard composition analysis - helps understand data quality
             if shard_count > 0:
                 shard_dimensions = {}
                 shard_sources = {}
-                shard_confidence_levels = {}
-                recent_shards = 0
+                recent_count = 0
                 
-                # Analyze first 10 shards for detailed logging (performance optimization)
-                for i, shard in enumerate(user_shards_data[:10]):
-                    shard_id = shard.get('_id', f'unknown_{i}')
+                # Sample first 10 shards for performance
+                for shard in user_shards_data[:10]:
                     dimension = shard.get('dimension', 'unknown')
                     source = shard.get('source', 'unknown')
-                    confidence = shard.get('confidence_level', 'unknown')
                     creation_time = shard.get('_creationTime', 0)
                     
-                    # Count by categories for distribution analysis
                     shard_dimensions[dimension] = shard_dimensions.get(dimension, 0) + 1
                     shard_sources[source] = shard_sources.get(source, 0) + 1
-                    shard_confidence_levels[confidence] = shard_confidence_levels.get(confidence, 0) + 1
                     
-                    # Check if shard is recent (within last 24 hours) - indicates fresh data
                     if creation_time and (time.time() * 1000 - creation_time) < (24 * 60 * 60 * 1000):
-                        recent_shards += 1
-                    
-                    logger.info(f"📊 [FORMATION ORCHESTRATOR] Shard {i+1}: ID={shard_id}, dimension={dimension}, source={source}, confidence={confidence}")
+                        recent_count += 1
                 
-                logger.info(f"📊 [FORMATION ORCHESTRATOR] ===== SHARD ANALYSIS FOR FORMATION =====")
-                logger.info(f"📊 [FORMATION ORCHESTRATOR] Dimensions distribution: {shard_dimensions}")
-                logger.info(f"📊 [FORMATION ORCHESTRATOR] Sources distribution: {shard_sources}")
-                logger.info(f"📊 [FORMATION ORCHESTRATOR] Confidence levels: {shard_confidence_levels}")
-                logger.info(f"📊 [FORMATION ORCHESTRATOR] Recent shards (24h): {recent_shards}")
+                logger.info(
+                    f"📊 [FORMATION ORCHESTRATOR] SHARD ANALYSIS - user: {user_id} | "
+                    f"Dimensions: {dict(shard_dimensions)} | Sources: {dict(shard_sources)} | Recent (24h): {recent_count}"
+                )
             
-            # Convert raw shard data to CrystalShard objects for processing
-            # This transformation enables type-safe operations in the formation pipeline
-            logger.info(f"🔄 [FORMATION ORCHESTRATOR] Converting {shard_count} shards to CrystalShard objects...")
+            # Convert to CrystalShard objects for type-safe processing
             user_shards = [CrystalShard(**shard_data) for shard_data in user_shards_data]
-            logger.info(f"✅ [FORMATION ORCHESTRATOR] Successfully converted shards to objects")
             
             # Step 2: Execute formation pipeline with circuit breaker protection
             # This prevents cascading failures during resource-intensive operations
@@ -418,12 +383,9 @@ class CrystalFormationOrchestrator:
                 fallback=formation_pipeline_fallback
             )
             
-            # Ensure formation_stats has duration for performance tracking
+            # Ensure formation_stats has duration
             if "duration_seconds" not in formation_stats:
                 formation_stats["duration_seconds"] = time.time() - pipeline_start_time
-            
-            # Step 3: Status update happens in finally block to guarantee execution
-            logger.info(f"✅ [FORMATION ORCHESTRATOR] Formation pipeline execution completed successfully for run {run_id}")
             
             return {
                 "success": True,
@@ -463,27 +425,18 @@ class CrystalFormationOrchestrator:
                 
                 if pipeline_error:
                     # Mark as failed with error details
-                    logger.info(f"🔄 [FORMATION ORCHESTRATOR] FINALLY: Marking run {run_id} as FAILED due to: {str(pipeline_error)}")
-                    
-                    # CRITICAL: Release reserved shards back to unprocessed pool
-                    # This prevents shard leaks when formation fails
-                    if shard_ids:
-                        logger.info(f"🔓 [FORMATION ORCHESTRATOR] CLEANUP: Releasing {len(shard_ids)} reserved shards for failed formation {run_id}")
-                        try:
-                            release_response = await crystal_convex.release_reserved_shards(shard_ids, run_id)
-                            if release_response.get('success'):
-                                released_count = release_response.get('data', {}).get('releasedCount', 0)
-                                consumed_count = release_response.get('data', {}).get('alreadyConsumedCount', 0)
-                                logger.info(f"✅ [FORMATION ORCHESTRATOR] CLEANUP SUCCESS: Released {released_count} shards, {consumed_count} already consumed")
-                            else:
-                                logger.warning(f"⚠️ [FORMATION ORCHESTRATOR] CLEANUP WARNING: Shard release had errors: {release_response.get('error')}")
-                        except Exception as release_error:
-                            logger.error(f"❌ [FORMATION ORCHESTRATOR] CLEANUP FAILED: Could not release shards: {str(release_error)}")
+                    logger.info(
+                        f"❌ [FORMATION ORCHESTRATOR] STATUS UPDATE - user: {user_id} | "
+                        f"Run: {run_id} | Status: FAILED | Error: {str(pipeline_error)[:100]}"
+                    )
                     
                     await self.fail_formation_run(user_id, run_id, str(pipeline_error))
                 else:
                     # Mark as completed with results
-                    logger.info(f"🔄 [FORMATION ORCHESTRATOR] FINALLY: Marking run {run_id} as COMPLETED")
+                    logger.info(
+                        f"✅ [FORMATION ORCHESTRATOR] STATUS UPDATE - user: {user_id} | "
+                        f"Run: {run_id} | Status: COMPLETED | Crystals: {len(crystals)}"
+                    )
                     await self.complete_formation_run(user_id, run_id, crystals, formation_stats)
                     
             except Exception as status_update_error:

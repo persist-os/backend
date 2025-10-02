@@ -165,7 +165,7 @@ async def validate_api_key(key_hash: str) -> Optional[str]:
                 result = response.json()
                 user_id = result.get("userId")
                 if result.get("success") and user_id:
-                    logger.info(f"Convex validation successful for key hash.")
+                    logger.debug(f"API key validated via Convex.")
                     return user_id
                 else:
                     # Should not happen with 200 OK and the expected route logic, but handle defensively
