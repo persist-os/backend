@@ -9,14 +9,16 @@ import logging
 from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
-from app.routes import smart_notes_inline, onboarding, project_discovery
+from app.routes import smart_notes_inline, onboarding, project_discovery, migration
 from app.routes.text_refinement import router as text_refinement_router
-from app.routes.project_fingerprint import router as project_fingerprint_router
+from app.routes.file_upload import router as file_upload_router
+from app.services.session_file_manager import session_file_manager
 
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
 from contextlib import asynccontextmanager
 import httpx
+from app.utility.async_resource_manager import get_shutdown_manager
 
 # Configure logging at the start
 logging.basicConfig(
@@ -64,9 +66,28 @@ logging.getLogger().addHandler(handler)
 
 # --- FastAPI Initialization ---
 async def lifespan(app: FastAPI):
+    # Initialize application resources
     app.state.async_client = httpx.AsyncClient(timeout=30.0)
+    
+    # Register shutdown callback for the app's HTTP client
+    shutdown_manager = get_shutdown_manager()
+    shutdown_manager.register_shutdown_callback(lambda: app.state.async_client.aclose())
+    
+    # Clean up old session files on startup
+    try:
+        session_file_manager.cleanup_old_sessions(max_age_hours=24)
+        logger.info("Cleaned up old session files on startup")
+    except Exception as e:
+        logger.error(f"Error cleaning up session files on startup: {e}")
+    
     yield
-    await app.state.async_client.aclose()
+    
+    # Graceful shutdown of all resources
+    await shutdown_manager.shutdown(timeout=30.0)
+    
+    # Cleanup app's HTTP client if not already closed
+    if not app.state.async_client.is_closed:
+        await app.state.async_client.aclose()
 
 app = FastAPI(
     title="HeyContext Backend",
@@ -217,16 +238,35 @@ app.include_router(ambient_insights.router, prefix="/api/v1")
 # --- Feedback System ---
 app.include_router(feedback.router, prefix="/api/v1/feedback", tags=["Feedback"])
 
-# Project Fingerprint routes
-app.include_router(project_fingerprint_router, tags=["Project Fingerprint"])
-
-# Project Discovery routes (for conversing about projects)
-app.include_router(project_discovery.router, prefix="/api/v1", tags=["Project Discovery"])
-
-# Fingerprint Evolution routes (for processing conversation data)
-from app.routes.fingerprint_evolution import router as fingerprint_evolution_router
-app.include_router(fingerprint_evolution_router, prefix="/api/v1", tags=["Fingerprint Evolution"])
+# Project Discovery routes (unified live fingerprint discovery system)
+app.include_router(project_discovery.router, tags=["Project Discovery"])
 
 # Project Widgets routes
 from app.routes.project_widgets import router as project_widgets_router
 app.include_router(project_widgets_router, tags=["Project Widgets"])
+
+# System Health routes
+from app.routes.system_health import router as system_health_router
+app.include_router(system_health_router, prefix="/api/v1", tags=["System Health"])
+
+# Crystal Formation routes
+from app.routes.crystal_formation import router as crystal_formation_router
+app.include_router(crystal_formation_router, tags=["Crystal Formation"])
+
+# Intelligence routes (crystal analysis and insights)
+from app.routes.intelligence import router as intelligence_router
+app.include_router(intelligence_router, tags=["Intelligence"])
+
+# Background Tasks routes
+from app.routes.background_tasks import router as background_tasks_router
+app.include_router(background_tasks_router, tags=["Background Tasks"])
+
+# Migration routes
+app.include_router(migration.router, tags=["Migration"])
+
+# Chat routes (with context crystal_intelligence)
+from app.routes.chat import router as chat_router
+app.include_router(chat_router, tags=["Chat"])
+
+# File Upload routes
+app.include_router(file_upload_router, prefix="/api/v1/files", tags=["File Upload"])

@@ -1,4 +1,15 @@
-"""Helper functions for handling persona generation and persistence."""
+"""
+⚠️ DEPRECATED: PERSONA HELPERS - SCHEDULED FOR REMOVAL
+
+This entire persona helper system has been deprecated and replaced by the crystal system.
+These helpers are kept for backwards compatibility only and will be removed in a future version.
+
+TODO: Remove this entire file after confirming no active usage
+TODO: Migrate any remaining persona helpers to crystal system
+TODO: Update all imports to use crystal helper functions instead
+
+@deprecated Use crystal system helpers instead
+"""
 
 import logging
 from typing import Dict, Any, Optional, List

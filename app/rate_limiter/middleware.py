@@ -40,6 +40,44 @@ batch_shutdown_event = None
 # Constants
 REDIS_SHORT_TIMEOUT = 2.0  # Short timeout for Redis operations
 
+# -----------------------------------------------------------------------
+# Strict helpers for scalar-only userId usage
+# -----------------------------------------------------------------------
+def _normalize_user_id(possible_user_id: Any) -> Optional[str]:
+    """
+    Return a scalar string userId if possible. If an object/dict is provided,
+    attempt to extract common keys; otherwise return None.
+
+    This helper must NEVER raise. It is used for building keys and for
+    downstream logging calls to ensure we never interpolate dicts into URLs
+    or identifiers.
+    """
+    try:
+        if possible_user_id is None:
+            return None
+        if isinstance(possible_user_id, str):
+            return possible_user_id.strip() or None
+        if isinstance(possible_user_id, (int, float)):
+            return str(possible_user_id)
+        if isinstance(possible_user_id, dict):
+            # Try common keys in order of likelihood
+            for key in ("userId", "user_id", "id", "_id"):  # keep small and strict
+                value = possible_user_id.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+                if isinstance(value, (int, float)):
+                    return str(value)
+            return None
+        # Fallback for other objects: use their string only if it looks scalar-ish
+        text = str(possible_user_id)
+        # Heuristic: avoid logging obviously dict-like/obj-like strings
+        if text.startswith("{") and text.endswith("}"):
+            return None
+        return text or None
+    except Exception:
+        # Be defensive; never raise from normalizer
+        return None
+
 # =======================================================================
 # METERED_ROUTE_PREFIXES
 # -----------------------------------------------------------------------
@@ -227,7 +265,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
 
         # Attach user_id to request state for potential use in route handlers
-        request.state.user_id = user_id
+        request.state.user_id = user_id.get("user_id") if isinstance(user_id, dict) else user_id
+        normalized_user_id = _normalize_user_id(request.state.user_id)
+        if not normalized_user_id:
+            logger.warning("[USAGE] user_id is not a scalar string; using 'invalid-user' placeholder for keys; logging will be skipped.")
+            normalized_user_id = "invalid-user"
+        request.state.normalized_user_id = normalized_user_id
 
         # --- ONLY APPLY USAGE/QUOTA/RATE LOGIC FOR METERED ROUTES ---
         if not is_metered_route(path):
@@ -252,15 +295,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         meter_name = getattr(request.state, "meter_name", "api_requests")
         should_meter = True
         today_date = datetime.utcnow().strftime("%Y%m%d")
-        rate_limit_key = f"{user_id}:{today_date}"
+        rate_limit_key = f"{normalized_user_id}:{today_date}"
 
         # First check rate limiting without tracking usage
         is_allowed, retry_after, remaining = await current_rate_limiter.check_rate_limit(rate_limit_key, path)
 
         if not is_allowed:
             request_counters["blocked"] += 1
-            await self._log_violation_to_redis(user_id, path, retry_after)
-            logger.warning(f"Rate limit blocked for user {user_id}, path: {method} {path}. Retry after: {retry_after}s")
+            await self._log_violation_to_redis(normalized_user_id, path, retry_after)
+            logger.warning(f"Rate limit blocked for user {normalized_user_id}, path: {method} {path}. Retry after: {retry_after}s")
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={"error": f"Rate limit exceeded. Try again in {retry_after} seconds.", "path": path},
@@ -274,7 +317,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # Request allowed, process it first
         request_counters["allowed"] += 1
-        logger.debug(f"Rate limit allowed for user {user_id}, path: {method} {path}. Remaining: {remaining}")
+        logger.debug(f"Rate limit allowed for user {normalized_user_id}, path: {method} {path}. Remaining: {remaining}")
         
         # --- FREE-TIER ENFORCEMENT: Block requests after free quota is exhausted ---
         try:
@@ -283,11 +326,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             plan_key = "free"
             interval_key = "monthly"
 
-            try:
-                subscription_data = await get_subscription_from_db(user_id)
-            except Exception as sub_e:
-                subscription_data = None
-                logger.warning(f"Failed to fetch subscription for user {user_id}: {sub_e}")
+            # Skip external lookups if user id is invalid placeholder
+            subscription_data = None
+            if normalized_user_id != "invalid-user":
+                try:
+                    subscription_data = await get_subscription_from_db(normalized_user_id)
+                except Exception as sub_e:
+                    subscription_data = None
+                    logger.warning(f"Failed to fetch subscription for user {normalized_user_id}: {sub_e}")
 
             if subscription_data:
                 # Extract plan and interval
@@ -307,32 +353,34 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     price_info = get_price_info(plan_key, interval_key)
                     included_requests = int(price_info.get("included_requests", 50))
                 except Exception as price_e:
-                    logger.warning(f"Price config lookup failed for user {user_id} ({plan_key}, {interval_key}): {price_e}. Using default 50.")
+                    logger.warning(f"Price config lookup failed for user {normalized_user_id} ({plan_key}, {interval_key}): {price_e}. Using default 50.")
                     included_requests = 50
 
             # Only enforce hard cap for free tier users
             if included_requests <= 50:
                 # Fetch current period usage total from Convex
-                try:
-                    import httpx
-                    async with httpx.AsyncClient() as client:
-                        usage_summary = await convex_get_usage_summary(user_id, client)
-                    # Convex returns keys like total/total_usage
-                    current_usage = int(
-                        usage_summary.get("total")
-                        or usage_summary.get("total_usage")
-                        or 0
-                    )
-                except Exception as usage_e:
-                    logger.error(f"Failed to load usage summary for user {user_id}: {usage_e}")
-                    current_usage = 0
+                current_usage = 0
+                if normalized_user_id != "invalid-user":
+                    try:
+                        import httpx
+                        async with httpx.AsyncClient() as client:
+                            usage_summary = await convex_get_usage_summary(normalized_user_id, client)
+                        # Convex returns keys like total/total_usage
+                        current_usage = int(
+                            usage_summary.get("total")
+                            or usage_summary.get("total_usage")
+                            or 0
+                        )
+                    except Exception as usage_e:
+                        logger.error(f"Failed to load usage summary for user {normalized_user_id}: {usage_e}")
+                        current_usage = 0
 
                 # If user already reached free quota, block this request
                 # 50th request is last allowed → block when current_usage >= included_requests
                 if current_usage >= included_requests:
                     request_counters["blocked"] += 1
                     logger.info(
-                        f"Blocking request for user {user_id}: free tier limit reached ({current_usage}/{included_requests})"
+                        f"Blocking request for user {normalized_user_id}: free tier limit reached ({current_usage}/{included_requests})"
                     )
                     return JSONResponse(
                         status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -349,7 +397,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         },
                     )
         except Exception as gate_e:
-            logger.error(f"Error during free-tier enforcement for user {user_id}: {gate_e}")
+            logger.error(f"Error during free-tier enforcement for user {normalized_user_id}: {gate_e}")
 
         # Process the request and get the response
         response = await call_next(request)
@@ -358,7 +406,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         try:
             await self.track_usage_after_response(
                 rate_limiter=current_rate_limiter,
-                user_id=user_id,
+                user_id=normalized_user_id,
                 rate_limit_key=rate_limit_key,
                 request=request,
                 response=response,
@@ -430,26 +478,35 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             # Determine status based on status code
             status = "success" if status_code < 400 else "error"
             
-            # Log the usage event with all available context
+            # Do not attempt external logging if user_id is invalid placeholder
+            if user_id == "invalid-user":
+                logger.warning("[USAGE] Skipping external usage logging due to invalid user_id placeholder.")
+                return
+
+            # Log the usage event with all available context (no retries, no raise)
             async with httpx.AsyncClient() as client:
-                result = await log_usage_event(
-                    user_id=user_id,
-                    timestamp=now,
-                    model=meter_name,
-                    status=status,
-                    qty=1,
-                    client=client,
-                    request_id=request_id,
-                    endpoint=request.url.hostname,
-                    method=method,
-                    path=path,
-                    status_code=status_code,
-                    user_agent=user_agent,
-                    ip_address=client_ip
-                )
-                
+                try:
+                    result = await log_usage_event(
+                        user_id=user_id,
+                        timestamp=now,
+                        model=meter_name,
+                        status=status,
+                        qty=1,
+                        client=client,
+                        request_id=request_id,
+                        endpoint=request.url.hostname,
+                        method=method,
+                        path=path,
+                        status_code=status_code,
+                        user_agent=user_agent,
+                        ip_address=client_ip
+                    )
+                except Exception as log_err:
+                    logger.warning(f"Convex usage log exception (non-fatal): {log_err}")
+                    result = {"success": False, "error": str(log_err)}
+
                 if not result.get("success", True):
-                    logger.error(f"Convex usage log failed: {result}")
+                    logger.warning(f"Convex usage log failed (non-fatal): {result}")
                 
                 # Report to Stripe for successful metered requests
                 if should_meter and status == "success":
@@ -462,8 +519,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 # No need to increment again here as it would double-count the usage
             
         except Exception as e:
-            logger.error(f"Error in track_usage_after_response: {e}")
-            raise
+            # Never raise from usage tracking; logging must not cause 500s
+            logger.error(f"Error in track_usage_after_response (non-fatal): {e}")
+            return
 
     async def _log_violation_to_redis(self, user_id: str, path: str, retry_after: int):
         """Logs rate limit violation details to Redis if available."""

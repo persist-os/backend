@@ -1,0 +1,473 @@
+"""
+Main Chat Agent Implementation
+
+Handles the core chat processing logic using the agent factory.
+This is the main chat agent that processes user messages and generates responses.
+
+Uses shared context enrichment service to fetch user info, crystals, and relevant
+content - ensuring consistent context quality across all agent types.
+"""
+import json
+import time
+import base64
+import uuid
+from typing import Dict, Any, Optional, List
+from app.agents.agent_factory import create_agent
+from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
+from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
+from app.agents.chat_engine.chat_utilities.conversation_title_agent import ConversationTitleAgent
+from app.convex_toolkit.api.chat_convex import (
+    create_conversation, add_message_to_conversation
+)
+from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
+from app.agents.shared.context_enrichment_service import context_enrichment_service
+from app.utils.runoutput_utils import extract_content_from_runoutput, process_agent_result_with_fallback
+from app.services.file_service import file_service
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+class ChatAgent:
+    """Main chat agent for processing user messages and generating responses."""
+    
+    def __init__(self):
+        self.memory = MemoryManager()
+        self.suggestion_manager = SuggestionManager(self.memory)
+        self.title_agent = ConversationTitleAgent()
+        self.file_service = file_service
+    
+    async def process_message(
+        self,
+        input_text: str,
+        user_id: str,
+        is_first_message: bool = True,
+        session_id: Optional[str] = None,
+        user_info: Optional[str] = None,
+        use_vector_search: bool = True,
+        notepad_context: Optional[Dict[str, Any]] = None,
+        file_attachments: Optional[list] = None
+    ) -> Dict[str, Any]:
+        """
+        Process a user message and generate a response.
+        
+        Args:
+            input_text: The user's message
+            user_id: The user ID
+            is_first_message: Whether this is the first message in the conversation
+            session_id: Optional session/conversation ID
+            user_info: Optional user context information
+            use_vector_search: Whether to use vector search for context
+            notepad_context: Optional notepad context
+            file_attachments: Optional list of file attachments
+            
+        Returns:
+            Dictionary containing response and metadata
+        """
+        try:
+            # Guard identity and session types early
+            if not isinstance(user_id, str) or not user_id.strip():
+                raise ValueError("user_id must be a non-empty string")
+            safe_user_id = user_id.strip()
+            safe_session_id = None
+            if session_id is not None:
+                if not isinstance(session_id, str) or not session_id.strip():
+                    raise ValueError("session_id must be a non-empty string when provided")
+                safe_session_id = session_id.strip()
+            
+            logger.info(f"[ChatAgent] Processing message for user {safe_user_id}, session {safe_session_id}")
+            
+            # Get memory key for this conversation
+            memory_key = self.memory.get_key(safe_user_id, safe_session_id)
+            
+            # Load conversation history if session_id provided and this isn't the first message
+            if safe_session_id and not is_first_message:
+                # Get the actual Convex conversation ID from the mapping
+                convex_conversation_id = self.memory.convex_conversation_ids.get(memory_key)
+                
+                if convex_conversation_id:
+                    await self.memory.load_conversation_history(safe_user_id, convex_conversation_id)
+                else:
+                    logger.warning(f"[ChatAgent] No Convex conversation ID found for session {safe_session_id}, skipping history load")
+            
+            # Get or enhance user info if not provided
+            # Note: We can optionally use the shared context enrichment service here in the future
+            # for now keeping existing logic to maintain backward compatibility
+            if not user_info and use_vector_search:
+                try:
+                    user_data = await get_user_info_and_crystals(safe_user_id)
+                    if user_data:
+                        # Format the user info for the agent context
+                        user_info = format_user_info("", user_data)
+                    else:
+                        user_info = ""
+                except Exception as e:
+                    logger.warning(f"[ChatAgent] Failed to fetch user info: {str(e)}")
+                    user_info = ""
+            
+            # Note: Chat agent receives pre-processed user_context from ChatOrchestrator
+            # which may include vector search results. The discovery agent uses the
+            # shared context enrichment service directly. Both approaches provide
+            # equivalent enriched context.
+            
+            # Create agent with context
+            agent = create_agent(
+                user_id=safe_user_id,
+                session_id=safe_session_id,
+                user_info=user_info,
+                agent_type="chat",
+                notepad_context=notepad_context
+            )
+            
+            # Add user message to memory
+            await self.memory.append(memory_key, "User", input_text, safe_user_id)
+            
+            # Get conversation history for context
+            conversation_history = self.memory.get_transcript(memory_key)
+            
+            # Prepare the full context for the agent
+            agent_input = self._prepare_agent_input(
+                input_text, conversation_history, user_info, notepad_context, file_attachments
+            )
+            
+            # Process file attachments for multimodal processing
+            processed_attachments = await self._process_file_attachments_multimodal(file_attachments)
+            
+            # Generate response using the agent with multimodal content if available
+            if processed_attachments:
+                response = agent.run(
+                    input=agent_input,
+                    images=processed_attachments.get('images'),
+                    videos=processed_attachments.get('videos'),
+                    files=processed_attachments.get('files'),
+                    stream=False,
+                    add_to_memory=False
+                )
+            else:
+                response = agent.run(
+                    input=agent_input,
+                    stream=False,
+                    add_to_memory=False
+                )
+            
+            # Extract response content
+            response_content = extract_content_from_runoutput(
+                response, 
+                fallback_content="I'm here to help! What would you like to discuss?"
+            )
+            
+            # Add AI response to memory
+            await self.memory.append(memory_key, "Assistant", response_content, safe_user_id)
+            
+            # Generate conversation title if this is the first message
+            conversation_title = None
+            if is_first_message:
+                conversation_title = self.title_agent.generate_title(
+                    input_text, response_content, user_id, user_info
+                )
+            
+            # Handle conversation persistence
+            final_session_id = await self._handle_conversation_persistence(
+                safe_user_id, safe_session_id, is_first_message, input_text, 
+                response_content, conversation_title, file_attachments
+            )
+            
+            # Generate conversation suggestions
+            suggestions = await self._generate_suggestions(
+                memory_key, user_id, final_session_id
+            )
+            
+            # Prepare final response
+            result = {
+                "response": response_content,
+                "status": "success",
+                "session_id": final_session_id,
+                "metadata": {
+                    "is_first_message": is_first_message,
+                    "used_vector_search": use_vector_search,
+                    "has_notepad_context": bool(notepad_context),
+                    "conversation_title": conversation_title
+                }
+            }
+            
+            if suggestions:
+                result["suggestions"] = suggestions
+            
+            logger.info(f"[ChatAgent] Successfully processed message for user {safe_user_id}")
+            return result
+            
+        except Exception as e:
+            logger.error(f"[ChatAgent] Error processing message: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            return {
+                "response": "I apologize, but I encountered an error processing your message. Please try again.",
+                "status": "error",
+                "session_id": safe_session_id if 'safe_session_id' in locals() else session_id,
+                "metadata": {"error": str(e)}
+            }
+    
+    def _prepare_agent_input(
+        self, 
+        input_text: str, 
+        conversation_history: str, 
+        user_info: Optional[str], 
+        notepad_context: Optional[Dict[str, Any]],
+        file_attachments: Optional[list] = None
+    ) -> str:
+        """Prepare the input for the agent with full context."""
+        context_parts = []
+        
+        if conversation_history:
+            context_parts.append(f"Conversation History:\n{conversation_history}")
+        
+        if user_info:
+            context_parts.append(f"User Context:\n{user_info}")
+        
+        if notepad_context:
+            context_parts.append(f"Current Notepad - {notepad_context.get('title', 'Untitled')}:\n{notepad_context.get('content', '')}")
+        
+        if file_attachments:
+            file_info = []
+            for attachment in file_attachments:
+                file_metadata = attachment.get('file_metadata', {})
+                file_info.append(f"- {file_metadata.get('original_filename', 'Unknown file')} ({file_metadata.get('content_type', 'Unknown type')}, {file_metadata.get('file_size', 0)} bytes)")
+            context_parts.append(f"Attached Files:\n" + "\n".join(file_info))
+        
+        if context_parts:
+            return "\n\n".join(context_parts) + f"\n\nUser: {input_text}"
+        else:
+            return f"User: {input_text}"
+    
+    async def _process_file_attachments_multimodal(self, file_attachments: Optional[list]) -> Optional[Dict[str, List[Any]]]:
+        """
+        Process file attachments for multimodal AI processing (images, videos, files).
+        
+        Args:
+            file_attachments: List of file attachment dictionaries
+            
+        Returns:
+            Dictionary with 'images', 'videos', and 'files' lists for Agno Agent
+        """
+        if not file_attachments:
+            return None
+        
+        # Import Agno media types
+        from agno.media import Image, Video, File
+        
+        processed_attachments = {
+            'images': [],
+            'videos': [],
+            'files': []
+        }
+        
+        for attachment in file_attachments:
+            try:
+                file_metadata = attachment.get('file_metadata', {})
+                content_type = file_metadata.get('content_type', '')
+                gcs_url = file_metadata.get('gcs_url', '')
+                filename = file_metadata.get('original_filename', 'unknown')
+                
+                if not gcs_url:
+                    logger.warning(f"[ChatAgent] No GCS URL for file: {filename}")
+                    continue
+                
+                # Download file content from GCS
+                file_content = self.file_service.download_file(gcs_url)
+                
+                # Generate unique ID for the media object
+                media_id = str(uuid.uuid4())
+                
+                # Categorize by content type and create appropriate Agno objects
+                if content_type.startswith('image/'):
+                    logger.info(f"[ChatAgent] Processing image: {filename}")
+                    # Create Image object with content
+                    image_obj = Image(
+                        id=media_id,
+                        content=file_content,
+                        format=content_type.split('/')[-1] if '/' in content_type else None
+                    )
+                    processed_attachments['images'].append(image_obj)
+                    
+                elif content_type.startswith('video/'):
+                    logger.info(f"[ChatAgent] Processing video: {filename}")
+                    # Create Video object with content
+                    video_obj = Video(
+                        content=file_content,
+                        format=content_type.split('/')[-1] if '/' in content_type else None
+                    )
+                    processed_attachments['videos'].append(video_obj)
+                    
+                else:
+                    # Handle other file types (documents, text files, etc.)
+                    logger.info(f"[ChatAgent] Processing file: {filename} ({content_type})")
+                    # Create File object with content
+                    file_obj = File(
+                        content=file_content,
+                        mime_type=content_type
+                    )
+                    processed_attachments['files'].append(file_obj)
+                
+                logger.info(f"[ChatAgent] Successfully processed: {filename}")
+                    
+            except Exception as e:
+                logger.error(f"[ChatAgent] Failed to process attachment {filename}: {str(e)}")
+                # Continue processing other attachments
+                continue
+        
+        # Return None if no files were processed successfully
+        if not any(processed_attachments.values()):
+            return None
+            
+        return processed_attachments
+    
+    def _format_file_attachments(self, file_attachments: list) -> list:
+        """Format file attachments for Convex storage (metadata only)."""
+        if not file_attachments:
+            return []
+        
+        formatted = []
+        for attachment in file_attachments:
+            metadata = attachment.get('file_metadata', {})
+            formatted.append({
+                'file_url': attachment.get('file_url', ''),
+                'original_filename': metadata.get('original_filename', ''),
+                'content_type': metadata.get('content_type', ''),
+                'file_size': metadata.get('file_size', 0),
+                'gcs_url': metadata.get('gcs_url', ''),
+                'uploaded_at': metadata.get('uploaded_at', ''),
+            })
+        return formatted
+    
+    async def _handle_conversation_persistence(
+        self,
+        user_id: str,
+        session_id: Optional[str],
+        is_first_message: bool,
+        user_message: str,
+        ai_response: str,
+        conversation_title: Optional[str],
+        file_attachments: Optional[list] = None
+    ) -> str:
+        """Handle saving the conversation to Convex."""
+        try:
+            if is_first_message and not session_id:
+                # Create new conversation
+                user_msg = {
+                    "role": "user", 
+                    "content": user_message, 
+                    "timestamp": int(time.time() * 1000)
+                }
+                if file_attachments:
+                    user_msg["fileAttachments"] = self._format_file_attachments(file_attachments)
+                
+                conversation_result = await create_conversation(
+                    user_id=user_id,
+                    title=conversation_title or "New Conversation",
+                    messages=[
+                        user_msg,
+                        {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                    ]
+                )
+                if conversation_result.get("success"):
+                    convex_conversation_id = conversation_result.get("conversation_id") or conversation_result.get("data")
+                    if convex_conversation_id:
+                        # Generate a frontend session ID for this conversation
+                        frontend_session_id = f"frontend_{int(time.time() * 1000)}"
+                        # Store the mapping between frontend session ID and Convex conversation ID
+                        memory_key = self.memory.get_key(user_id, frontend_session_id)
+                        self.memory.convex_conversation_ids[memory_key] = convex_conversation_id
+                        return frontend_session_id
+                else:
+                    logger.error(f"[ChatAgent] Failed to create conversation: {conversation_result.get('error')}")
+                    return session_id
+            
+            elif session_id:
+                # Get the actual Convex conversation ID from the mapping
+                memory_key = self.memory.get_key(user_id, session_id)
+                convex_conversation_id = self.memory.convex_conversation_ids.get(memory_key)
+                
+                if not convex_conversation_id:
+                    # Fallback: Try to find the conversation by searching user conversations
+                    # This handles cases where the server restarted and lost the in-memory mapping
+                    logger.warning(f"[ChatAgent] No Convex conversation ID found for session {session_id}, attempting to find by searching user conversations")
+                    try:
+                        from app.convex_toolkit.api.chat_convex import get_user_conversations
+                        conversations_result = await get_user_conversations(user_id)
+                        if conversations_result.get("success"):
+                            conversations = conversations_result.get("conversations", [])
+                            # Look for a conversation that might match this session
+                            # Since we can't directly match frontend IDs to Convex IDs, we'll create a new conversation
+                            logger.warning(f"[ChatAgent] Creating new conversation for orphaned session {session_id}")
+                            conversation_result = await create_conversation(
+                                user_id=user_id,
+                                title=f"Recovered Conversation",
+                                messages=[
+                                    {"role": "user", "content": user_message, "timestamp": int(time.time() * 1000)},
+                                    {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                                ]
+                            )
+                            if conversation_result.get("success"):
+                                convex_conversation_id = conversation_result.get("conversation_id") or conversation_result.get("data")
+                                if convex_conversation_id:
+                                    # Update the mapping
+                                    self.memory.convex_conversation_ids[memory_key] = convex_conversation_id
+                                    return session_id
+                    except Exception as e:
+                        logger.error(f"[ChatAgent] Failed to recover conversation for session {session_id}: {str(e)}")
+                    
+                    logger.error(f"[ChatAgent] No Convex conversation ID found for session {session_id}")
+                    return session_id
+                
+                # Add user message to existing conversation
+                user_msg = {
+                    "role": "user", 
+                    "content": user_message, 
+                    "timestamp": int(time.time() * 1000)
+                }
+                if file_attachments:
+                    user_msg["fileAttachments"] = self._format_file_attachments(file_attachments)
+                
+                await add_message_to_conversation(
+                    user_id=user_id,
+                    conversation_id=convex_conversation_id,
+                    message=user_msg
+                )
+                
+                # Add AI response to existing conversation
+                await add_message_to_conversation(
+                    user_id=user_id,
+                    conversation_id=convex_conversation_id,
+                    message={"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                )
+                
+                # Note: Title updates would need a separate function if needed
+                # For now, we'll skip title updates for existing conversations
+                
+                return session_id
+            
+            return session_id
+            
+        except Exception as e:
+            logger.error(f"[ChatAgent] Error handling conversation persistence: {str(e)}")
+            return session_id
+    
+    async def _generate_suggestions(
+        self, 
+        memory_key: str, 
+        user_id: str, 
+        session_id: Optional[str]
+    ) -> Optional[list]:
+        """Generate conversation suggestions as answer-style suggestions."""
+        try:
+            suggestions = await self.suggestion_manager.get_conversation_suggestions_answers(
+                memory_key, user_id, session_id, n=3
+            )
+            return suggestions if suggestions else None
+        except Exception as e:
+            logger.error(f"[ChatAgent] Error generating suggestions: {str(e)}")
+            return None
+
+
+# Create singleton instance
+chat_agent = ChatAgent()

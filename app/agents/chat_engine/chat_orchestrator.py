@@ -1,384 +1,99 @@
 """
-Chat Orchestrator System
-
-Coordinates chat memory, user info, and agent generation
-to process messages and maintain conversation state.
-
-Side effects:
-    - Interacts with Convex and Gemini APIs.
+Chat orchestrator that handles routing different types of chat requests
+to appropriate processors and agents.
 """
-import logging
-import time
-from typing import Optional, Dict, Any
-
-from .memory_manager import MemoryManager
-from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona, format_user_info
-from .agent_factory import create_agent
-from .suggestion_manager import SuggestionManager
-from .conversation_title_agent import ConversationTitleAgent
-from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation
-
-logger = logging.getLogger(__name__)
-
+from typing import Dict, Any
+from app.models.chat_models import ChatRequest
+from app.agents.chat_engine.chat_agent import chat_agent
+from app.agents.chat_engine.context.chat_context_processors import MentionsContextProcessor, AIInsightsContextProcessor
 
 class ChatOrchestrator:
-    """
-    Coordinates memory management, agent setup, and message processing for a chat session.
-
-    Attributes:
-        memory (MemoryManager): Stores and summarizes conversation history.
-    """
+    """Orchestrates chat processing based on context type."""
+    
     def __init__(self):
-        self.memory = MemoryManager()
-        self.suggestion_manager = SuggestionManager(self.memory)
-        self.title_agent = ConversationTitleAgent()
-
-    def extract_title_from_query(self, query: str, max_length: int = 50) -> str:
-        """Generate a conversation title from the first user query"""
-        if len(query) <= max_length:
-            return query
-        return query[:max_length-3] + "..."
-
-    def _extract_user_question(self, input_text: str) -> str:
-        """Extracts the user question from a formatted string."""
-        if "User question:" in input_text:
-            parts = input_text.split("User question:")
-            if len(parts) > 1 and parts[-1].strip():
-                return parts[-1].strip()
-        return input_text
-
-    def _prepend_notepad_content(self, user_message: str, notepad_context: Optional[Dict[str, Any]]) -> str:
+        self.mentions_processor = MentionsContextProcessor()
+        self.ai_insights_processor = AIInsightsContextProcessor()
+    
+    async def process_chat_request(self, request: ChatRequest) -> Dict[str, Any]:
         """
-        Prepends notepad content to the user message to ensure AI model sees it explicitly.
+        Process a chat request and route to appropriate handler.
         
         Args:
-            user_message: The original user message
-            notepad_context: Optional notepad context containing title and content
+            request: The validated and prepared chat request
             
         Returns:
-            Enhanced user message with notepad content prepended
+            Chat response dictionary
         """
-        if not notepad_context or not notepad_context.get('content'):
-            return user_message
-        
-        notepad_title = notepad_context.get('title', 'Untitled Note')
-        notepad_content = notepad_context.get('content', '')
-        
-        # Create enhanced message with notepad content
-        enhanced_message = f"""[CURRENT NOTEPAD CONTENT]
-Title: {notepad_title}
-Content: {notepad_content}
-[END NOTEPAD CONTENT]
-
-User message: {user_message}"""
-        
-        print(f"[ChatOrchestrator] 📝 NOTEPAD CONTENT PREPENDED TO MESSAGE:")
-        print(f"  - Notepad title: {notepad_title}")
-        print(f"  - Notepad content length: {len(notepad_content)}")
-        print(f"  - Enhanced message length: {len(enhanced_message)}")
-        print(f"  - Enhanced message preview: {enhanced_message[:200]}...")
-        
-        return enhanced_message
-
-    async def process_message(self, input_text: str, user_id: str,
-                        user_info: Optional[str] = None,
-                        is_first_message: bool = False,
-                        session_id: Optional[str] = None,
-                        include_suggestions: bool = True,
-                        use_vector_search: bool = True,
-                        notepad_context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """
-        Handles the full message-processing pipeline with proper Convex integration.
-
-        Parameters:
-            input_text (str): User's message.
-            user_id (str): User identifier.
-            user_info (str or dict, optional): User context.
-            is_first_message (bool): If it's the first message of the session.
-            session_id (str, optional): Session identifier (conversation ID for continuing chats).
-            include_suggestions (bool): Whether to include follow-up suggestions (default: True)
-            use_vector_search (bool): Whether to use vector search for context (default: True)
-            notepad_context (dict, optional): Current notepad content and title for context
-
-        Returns:
-            dict: {
-                'response': str,
-                'status': str,
-                'session_id': str,
-                'user_message': str,  # Cleaned user message for UI display
-                'suggestions': List[str] (optional)
-            }
-
-        Side effects:
-            - Creates/updates conversations in Convex
-            - Summarizes input/output if needed.
-            - Calls Gemini via Agno.
-            - Updates memory.
-        """
-        user_question = self._extract_user_question(input_text)
         try:
-            if is_first_message:
-                # Fetch user info for first messages if not already provided and search is enabled
-                if user_info is None and use_vector_search:
-                    try:
-                        user_info = await get_user_info_and_persona(user_id)
-                    except Exception as e:
-                        user_info = None
-                elif not use_vector_search:
-                    user_info = None # Explicitly clear user_info if search is disabled
-                
-                # Generate AI response first
-                agent = create_agent(user_id, None, user_info, "chat", notepad_context)
-                mem_key = self.memory.get_key(user_id, None)
-                
-                # Format user message with context for the agent (but don't save this to database)
-                user_message_for_agent = format_user_info(input_text, user_info)
-                
-                # Prepend notepad content to user message if available
-                enhanced_user_message = self._prepend_notepad_content(user_message_for_agent, notepad_context)
-                
-                # Get conversation context for agent
-                conversation_context = f"User: {enhanced_user_message}"
-                
-                # Generate AI response
-                final_output = agent.run(
-                    input=conversation_context,
-                    stream=False,
-                    add_to_memory=False
+            # Route based on context type
+            if request.is_mentions_context:
+                print(f"[ChatOrchestrator] Processing mentions context")
+                result = await self.mentions_processor.process_mentions_context(
+                    request, request.user_context
                 )
-                ai_response = final_output.get_content_as_string() if final_output else "I apologize, but I couldn't generate a response. Please try again."
-                
-                # Create conversation in Convex with BOTH user and AI messages
-                # Store raw user message in content, context in separate field
-                title = self.title_agent.generate_title(user_question, ai_response, user_id, user_info)
-                current_timestamp = int(time.time() * 1000)
-                
-                # Store raw user message in content, assembled context separately
-                messages = [
-                    {
-                        "content": user_question,  # Raw user message only
-                        "context": user_message_for_agent,  # Assembled context with user info
-                        "role": "user",
-                        "timestamp": current_timestamp
-                    },
-                    {
-                        "content": ai_response,
-                        "role": "assistant",
-                        "timestamp": current_timestamp + 1  # Slight offset for ordering
-                    }
-                ]
-                
-                convex_result = await create_conversation(user_id, title, messages)
-                
-                # Extract conversation ID from Convex response
-                conversation_id = None
-                if convex_result and isinstance(convex_result, dict):
-                    if convex_result.get("success") and convex_result.get("data"):
-                        conversation_id = convex_result["data"]
-                    elif "conversationId" in convex_result:
-                        conversation_id = convex_result["conversationId"]
-                    elif "_id" in convex_result:
-                        conversation_id = convex_result["_id"]
-                
-                if not conversation_id:
-                    logger.error(f"Failed to get conversation ID from Convex response: {convex_result}")
-                    return {
-                        "response": "Sorry, I encountered an error creating the conversation. Please try again.",
-                        "status": "error",
-                        "session_id": None
-                    }
-                
-                # Update memory with the conversation (use context for AI, raw for storage)
-                await self.memory.append(mem_key, "User", input_text, user_id)
-                await self.memory.append(mem_key, "Assistant", ai_response, user_id)
-                
-                # Store conversation mapping
-                self.memory.convex_conversation_ids[mem_key] = conversation_id
-                
-                result = {
-                    "response": ai_response,
-                    "status": "success", 
-                    "session_id": conversation_id,  # Return REAL Convex conversation ID
-                    "user_message": user_question  # Echo back cleaned user message for UI
-                }
-                
+            elif request.is_ai_insights_context:
+                print(f"[ChatOrchestrator] Processing AI insights context")
+                result = await self.ai_insights_processor.process_ai_insights_context(
+                    request, request.user_context
+                )
             else:
-                if not session_id:
-                    return {
-                        "response": "Session ID is required for subsequent messages.",
-                        "status": "error",
-                        "session_id": None
-                    }
-                
-                # CRITICAL FIX: Load conversation history from Convex before processing
-                mem_key = self.memory.get_key(user_id, session_id)
-                
-                # Check if conversation history is already loaded in memory
-                existing_transcript = self.memory.get_transcript(mem_key)
-                if not existing_transcript:
-                    logger.info(f"[ChatOrchestrator] No conversation history in memory for session {session_id}, loading from Convex...")
-                    
-                    # Load conversation history from Convex
-                    history_loaded = await self.memory.load_conversation_history(user_id, session_id)
-                    
-                    if not history_loaded:
-                        logger.error(f"[ChatOrchestrator] Failed to load conversation history for session {session_id}")
-                        return {
-                            "response": "I couldn't load our conversation history. Please try again or start a new conversation.",
-                            "status": "error",
-                            "session_id": session_id
-                        }
-                    
-                    logger.info(f"[ChatOrchestrator] Successfully loaded conversation history for session {session_id}")
-                else:
-                    logger.info(f"[ChatOrchestrator] Conversation history already loaded in memory for session {session_id}")
-                
-                # Add user message to existing conversation
-                current_timestamp = int(time.time() * 1000)
-                
-                # Store raw user message in content, assembled context separately
-                user_message_obj = {
-                    "content": user_question,  # Raw user message only
-                    "context": format_user_info(input_text, user_info),  # Assembled context with user info
-                    "role": "user",
-                    "timestamp": current_timestamp
-                }
-                
-                add_user_result = await add_message_to_conversation(user_id, session_id, user_message_obj)
-                
-                # Update memory with user message (use context for AI, raw for storage)
-                await self.memory.append(mem_key, "User", input_text, user_id)
-                
-                # Get conversation transcript for context - this now includes loaded history
-                transcript = self.memory.get_transcript(mem_key)
-                
-                if not transcript:
-                    logger.error(f"[ChatOrchestrator] No transcript available even after loading history")
-                    return {
-                        "response": "I couldn't access our conversation history. Please try again.",
-                        "status": "error",
-                        "session_id": session_id
-                    }
-                
-                # Prepend notepad content to transcript if available
-                enhanced_transcript = self._prepend_notepad_content(transcript, notepad_context)
-                
-                logger.info(f"[ChatOrchestrator] Using transcript with {len(enhanced_transcript)} characters for LLM context")
-                logger.debug(f"[ChatOrchestrator] Enhanced transcript preview: {enhanced_transcript[:200]}...")
-                
-                # Generate AI response using full conversation context
-                agent = create_agent(user_id, session_id, user_info, "chat", notepad_context)
-                final_output = agent.run(
-                    input=enhanced_transcript,
-                    stream=False,
-                    add_to_memory=False
-                )
-                ai_response = final_output.get_content_as_string() if final_output else "I apologize, but I couldn't generate a response. Please try again."
-                
-                # Add AI response to Convex
-                ai_message_obj = {
-                    "content": ai_response,
-                    "role": "assistant",
-                    "timestamp": current_timestamp + 1
-                }
-                
-                add_ai_result = await add_message_to_conversation(user_id, session_id, ai_message_obj)
-                
-                # Update memory with AI response
-                await self.memory.append(mem_key, "Assistant", ai_response, user_id)
-                
-                result = {
-                    "response": ai_response,
-                    "status": "success",
-                    "session_id": session_id,  # Echo back the SAME conversation ID
-                    "user_message": user_question  # Echo back cleaned user message for UI
-                }
+                print(f"[ChatOrchestrator] Processing general chat request")
+                result = await self._process_general_chat(request)
             
-            # Add suggestions if requested
-            if include_suggestions:
-                # For continuing conversations, pass the loaded conversation history to suggestions
-                conversation_history = None
-                if not is_first_message and session_id:
-                    # Convert transcript to conversation history format for suggestions
-                    transcript = self.memory.get_transcript(self.memory.get_key(user_id, session_id))
-                    if transcript:
-                        conversation_history = []
-                        lines = transcript.strip().split('\n')
-                        for line in lines:
-                            if line.startswith('User: '):
-                                conversation_history.append({"role": "user", "content": line[6:]})
-                            elif line.startswith('Assistant: '):
-                                conversation_history.append({"role": "assistant", "content": line[11:]})
-                        
-                        logger.info(f"[ChatOrchestrator] Prepared {len(conversation_history)} messages for suggestions")
-                
-                suggestions = await self.suggestion_manager.get_conversation_suggestions(
-                    mem_key if 'mem_key' in locals() else self.memory.get_key(user_id, session_id), 
-                    user_id, 
-                    session_id or result.get("session_id"),
-                    conversation_history=conversation_history
-                )
-                if suggestions:
-                    result["suggestions"] = suggestions
-            
-            return result
+            # Post-process the result
+            return self._post_process_result(result, request)
             
         except Exception as e:
-            logger.error(f"Error in process_message: {str(e)}")
+            print(f"[ChatOrchestrator] Error processing chat request: {str(e)}")
             import traceback
             traceback.print_exc()
             return {
-                "response": f"Sorry, I encountered an error: {str(e)}",
+                "response": "Something went wrong. Please try again later.",
                 "status": "error",
-                "session_id": session_id
+                "session_id": request.session_id,
+                "metadata": {"error": str(e)}
             }
-
-    def _format_persona_section(self, user_info: Optional[Dict[str, Any]]) -> str:
-        """Format persona information into a readable section"""
-        if not user_info or not isinstance(user_info, dict):
-            return "Persona: Not provided\n"
-            
-        persona = user_info.get("persona")
-        if not persona:
-            return "Persona: Not provided\n"
-            
-        if isinstance(persona, list):
-            persona_section = "Personas:\n"
-            for idx, p in enumerate(persona, 1):
-                persona_section += (
-                    f"  Persona {idx}:\n"
-                    f"    Name: {p.get('name', 'N/A')}\n"
-                    f"    User ID: {p.get('userId', 'N/A')}\n"
-                    f"    Current Persona: {p.get('currentPersona', {}).get('description', 'N/A')}\n"
-                    f"    Future Vision: {p.get('futureVision', {}).get('description', 'N/A')}\n"
-                )
-        elif isinstance(persona, dict):
-            # Get current persona description
-            current_persona = persona.get('currentPersona', {})
-            if isinstance(current_persona, str):
-                current_persona_desc = current_persona
-            elif isinstance(current_persona, dict):
-                current_persona_desc = current_persona.get('description', 'N/A')
-            else:
-                current_persona_desc = 'N/A'
-            
-            # Get future vision description
-            future_vision = persona.get('futureVision', {})
-            if isinstance(future_vision, str):
-                future_vision_desc = future_vision
-            elif isinstance(future_vision, dict):
-                future_vision_desc = future_vision.get('description', 'N/A')
-            else:
-                future_vision_desc = 'N/A'
-            
-            persona_section = (
-                "Persona:\n"
-                f"  Name: {persona.get('name', 'N/A')}\n"
-                f"  User ID: {persona.get('userId', 'N/A')}\n"
-                f"  Current Persona: {current_persona_desc}\n"
-                f"  Future Vision: {future_vision_desc}\n"
-            )
+    
+    async def _process_general_chat(self, request: ChatRequest) -> Dict[str, Any]:
+        """Process a general chat request without special context."""
+        result = await chat_agent.process_message(
+            input_text=request.query,
+            user_id=request.user_id,
+            is_first_message=request.is_first_message,
+            session_id=request.session_id,
+            user_info=request.user_context,
+            use_vector_search=request.use_vector_search if request.use_vector_search is not None else True,
+            notepad_context=request.notepad_context,
+            file_attachments=request.file_attachments
+        )
+        return result
+    
+    def _post_process_result(self, result: Dict[str, Any], request: ChatRequest) -> Dict[str, Any]:
+        """Post-process the chat result with common metadata and cleanup."""
+        # Ensure metadata exists and is a dictionary
+        if 'metadata' not in result or not isinstance(result['metadata'], dict):
+            result['metadata'] = {}
+        
+        # Move suggestions to root level if they exist in metadata
+        if 'suggestions' in result.get('metadata', {}):
+            result['suggestions'] = result['metadata']['suggestions']
+        
+        # Ensure we don't have a leftover onboarding flag
+        if result["metadata"].get("is_onboarding"):
+            result["metadata"]["is_onboarding"] = False
+        
+        # Add grading metadata to final response
+        if request.context_was_graded and request.grading_metadata:
+            result['metadata']['context_graded'] = True
+            result['metadata']['grading_summary'] = request.grading_metadata
+            print(f"[ChatOrchestrator] Added grading metadata: {request.grading_metadata.get('relevant_items', 0)}/{request.grading_metadata.get('total_items', 0)} items relevant")
         else:
-            persona_section = f"Persona: {str(persona)}\n"
-            
-        return persona_section
+            result['metadata']['context_graded'] = False
+        
+        # Log session ID changes
+        if result.get("session_id") != request.session_id:
+            print(f"[ChatOrchestrator] Session ID changed from {request.session_id} to {result.get('session_id')}")
+        else:
+            print(f"[ChatOrchestrator] Returning session_id: {result.get('session_id')}")
+        
+        return result

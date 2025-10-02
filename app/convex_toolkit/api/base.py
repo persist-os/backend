@@ -1,9 +1,12 @@
 import os
 import time
+import asyncio
+import random
 from typing import Dict, Any
 import httpx
 from agno.utils.log import logger
 from app.config import CONVEX_HTTP_URL
+from app.utility.async_resource_manager import managed_http_client, TimeoutManager
 
 def format_api_response(success: bool, data: Any = None, error: str = None) -> Dict[str, Any]:
     """
@@ -36,7 +39,7 @@ async def call_convex_api(
     args: Dict[str, Any] = None,
     timeout: int = 30,
     max_retries: int = 3,
-    retry_delay: int = 2
+    retry_delay: int = 1
 ) -> Dict[str, Any]:
     """
     Generic function to call any Convex API endpoint with retry logic.
@@ -75,20 +78,29 @@ async def call_convex_api(
     while attempts < max_retries:
         attempts += 1
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                if method.upper() == "GET":
-                    response = await client.get(
-                        full_url,
-                        headers=headers,
-                        params=args
-                    )
-                else:
-                    response = await client.request(
-                        method=method.upper(),
-                        url=full_url,
-                        headers=headers,
-                        json=args
-                    )
+            # Use managed HTTP client with connection pooling
+            async with managed_http_client("convex_api", timeout=timeout) as client:
+                # Wrap the request in timeout management
+                async def make_request():
+                    if method.upper() == "GET":
+                        return await client.get(
+                            full_url,
+                            headers=headers,
+                            params=args
+                        )
+                    else:
+                        return await client.request(
+                            method=method.upper(),
+                            url=full_url,
+                            headers=headers,
+                            json=args
+                        )
+                
+                response = await TimeoutManager.with_timeout(
+                    make_request(),
+                    timeout,
+                    f"Convex API {method} {path}"
+                )
 
             # Treat 200 OK and 201 Created as success
             if response.status_code == 200 or response.status_code == 201:
@@ -103,8 +115,25 @@ async def call_convex_api(
             # For 5xx server errors and 429 rate limiting, retry
             last_error = f"Request failed with status code {response.status_code}: {response.text}"
 
-        except httpx.TimeoutException:
+            # If 429, honor Retry-After header when present
+            retry_after = None
+            if response.status_code == 429:
+                try:
+                    header_val = response.headers.get("Retry-After")
+                    if header_val:
+                        retry_after = float(header_val)
+                except Exception:
+                    retry_after = None
+
+        except asyncio.CancelledError:
+            last_error = "Request was cancelled (likely due to client disconnect or resource cleanup)"
+            logger.warning(f"Convex API request cancelled: {method} {path}")
+            # Don't retry on cancellation - return immediately
+            break
+        except asyncio.TimeoutError:
             last_error = f"Request timed out after {timeout} seconds"
+        except httpx.TimeoutException:
+            last_error = f"HTTP timeout after {timeout} seconds"
         except httpx.ConnectError:
             last_error = "Connection error, unable to reach the server"
         except Exception as e:
@@ -112,8 +141,18 @@ async def call_convex_api(
 
         # Log the retry attempt
         if attempts < max_retries:
-            logger.warning(f"Attempt {attempts} failed: {last_error}. Retrying in {retry_delay} seconds...")
-            time.sleep(retry_delay)
+            # Exponential backoff with jitter; cap to a reasonable ceiling
+            backoff_base = retry_delay * (2 ** (attempts - 1))
+            backoff_cap = 10
+            backoff = min(backoff_base, backoff_cap)
+            # Full jitter (0 to backoff)
+            jitter = random.uniform(0, backoff)
+
+            # If 429 Retry-After provided, prefer it over computed backoff
+            sleep_seconds = retry_after if 'retry_after' in locals() and retry_after is not None else backoff + jitter
+
+            logger.warning(f"Attempt {attempts} failed: {last_error}. Retrying in {sleep_seconds:.2f} seconds...")
+            await asyncio.sleep(sleep_seconds)
         else:
             logger.error(f"All {max_retries} attempts failed. Last error: {last_error}")
 

@@ -147,10 +147,10 @@ async def convert_user_context_to_markdown(request: UserContextMarkdownRequest):
     including user profile information, social accounts, and optional persona data.
     """
     try:
-        # Merge persona information if provided
+        # Merge persona information if provided (TODO: Replace with crystal data)
         context_data = request.data.copy()
         if request.persona_info:
-            context_data['persona'] = request.persona_info
+            context_data['persona'] = request.persona_info  # ⚠️ DEPRECATED: Use crystal data instead
         
         # Configure for prompt-friendly output
         markdown_result = user_context_to_markdown(

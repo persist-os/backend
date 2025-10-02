@@ -1,0 +1,357 @@
+"""
+Session-based File Management System
+
+Manages files for each conversation session, downloading them from GCS
+to secure session-specific directories and providing them to the AI agent.
+"""
+
+import os
+import shutil
+import logging
+import json
+from typing import Dict, List, Optional, Any
+from datetime import datetime, timedelta
+import tempfile
+import uuid
+
+from app.services.file_service import file_service
+
+logger = logging.getLogger(__name__)
+
+class SessionFileManager:
+    """Manages files for conversation sessions."""
+    
+    def __init__(self, base_dir: str = None):
+        self.base_dir = base_dir or os.path.join(tempfile.gettempdir(), "chat_sessions")
+        self.session_files: Dict[str, List[Dict[str, Any]]] = {}
+        self.session_dirs: Dict[str, str] = {}
+        self.metadata_file = os.path.join(self.base_dir, "session_metadata.json")
+        
+        # Ensure base directory exists
+        os.makedirs(self.base_dir, exist_ok=True)
+        
+        # Load existing metadata
+        self._load_metadata()
+    
+    def _load_metadata(self) -> None:
+        """Load session metadata from disk."""
+        try:
+            if os.path.exists(self.metadata_file):
+                with open(self.metadata_file, 'r') as f:
+                    data = json.load(f)
+                    self.session_files = data.get('session_files', {})
+                    self.session_dirs = data.get('session_dirs', {})
+                logger.info(f"[SessionFileManager] Loaded metadata for {len(self.session_files)} sessions")
+            else:
+                logger.info("[SessionFileManager] No existing metadata found")
+        except Exception as e:
+            logger.error(f"Error loading session metadata: {str(e)}")
+            self.session_files = {}
+            self.session_dirs = {}
+    
+    def _save_metadata(self) -> None:
+        """Save session metadata to disk."""
+        try:
+            data = {
+                'session_files': self.session_files,
+                'session_dirs': self.session_dirs
+            }
+            with open(self.metadata_file, 'w') as f:
+                json.dump(data, f, indent=2)
+            logger.debug(f"[SessionFileManager] Saved metadata for {len(self.session_files)} sessions")
+        except Exception as e:
+            logger.error(f"Error saving session metadata: {str(e)}")
+    
+    def add_file_to_session(self, session_id: str, file_metadata: Dict[str, Any]) -> str:
+        """
+        Download a file from GCS to the session directory and track it.
+        
+        Args:
+            session_id: The conversation session ID
+            file_metadata: File metadata from upload response
+            
+        Returns:
+            Local file path
+        """
+        try:
+            # Create session directory if it doesn't exist
+            session_dir = self._get_session_dir(session_id)
+            
+            # Download file from GCS using unified service
+            gcs_url = file_metadata.get('gcs_url', '')
+            if not gcs_url.startswith('gs://'):
+                raise ValueError(f"Invalid GCS URL: {gcs_url}")
+            
+            # Generate local filename preserving original name
+            filename = file_metadata.get('original_filename', 'unknown_file')
+            file_extension = os.path.splitext(filename)[1]
+            # Use just the file ID for local storage (new format)
+            local_filename = file_metadata.get('file_id', str(uuid.uuid4()))
+            local_path = os.path.join(session_dir, local_filename)
+            
+            # Download file using file service
+            file_service.download_file_to_local(gcs_url, local_path)
+            
+            # Track file in session
+            file_info = {
+                'file_id': file_metadata.get('file_id'),
+                'original_filename': filename,
+                'content_type': file_metadata.get('content_type', ''),
+                'file_size': file_metadata.get('file_size', 0),
+                'local_path': local_path,
+                'gcs_url': gcs_url,
+                'added_at': datetime.utcnow().isoformat()
+            }
+            
+            if session_id not in self.session_files:
+                self.session_files[session_id] = []
+            
+            self.session_files[session_id].append(file_info)
+            
+            # Save metadata to disk
+            self._save_metadata()
+            
+            return local_path
+            
+        except Exception as e:
+            logger.error(f"Error adding file to session {session_id}: {str(e)}")
+            raise
+    
+    def get_session_files(self, session_id: str) -> List[Dict[str, Any]]:
+        """
+        Get all files for a session.
+        
+        Args:
+            session_id: The conversation session ID
+            
+        Returns:
+            List of file information dictionaries
+        """
+        return self.session_files.get(session_id, [])
+    
+    def get_files_for_agent(self, session_id: str) -> List[Dict[str, Any]]:
+        """
+        Get file content for the AI agent by downloading and extracting content from GCS files.
+        
+        Args:
+            session_id: The conversation session ID
+            
+        Returns:
+            List of dictionaries containing file content and metadata
+        """
+        try:
+            # Get all files from GCS for this session
+            files = self._get_files_from_gcs_by_session(session_id)
+            
+            if not files:
+                return []
+            
+            # Download and extract content from each file
+            file_contents = []
+            
+            for i, file_metadata in enumerate(files):
+                try:
+                    local_path = self._download_file_to_session(session_id, file_metadata)
+                    
+                    # Pass raw file content directly to AI (no parsing/extraction)
+                    # Read the raw file content as binary (same as new files)
+                    try:
+                        with open(local_path, 'rb') as f:
+                            raw_content = f.read()
+                        
+                        # Store raw binary content for Agno File objects (same as new files)
+                        file_content = raw_content  # Keep as binary for Agno File objects
+                        
+                        file_info = {
+                            'filename': file_metadata.get('original_filename', 'Unknown'),
+                            'original_filename': file_metadata.get('original_filename', 'Unknown'),
+                            'content_type': file_metadata.get('content_type', 'application/octet-stream'),
+                            'file_size': file_metadata.get('file_size', 0),
+                            'content': file_content,  # Raw binary content
+                            'content_length': len(raw_content),
+                            'local_path': local_path
+                        }
+                        file_contents.append(file_info)
+                    except Exception as e:
+                        logger.error(f"Failed to read file {file_metadata.get('original_filename', 'Unknown')}: {str(e)}")
+                        
+                except Exception as e:
+                    logger.error(f"Failed to process {file_metadata.get('original_filename', 'Unknown')}: {str(e)}")
+                    import traceback
+                    traceback.print_exc()
+            
+            return file_contents
+            
+        except Exception as e:
+            logger.error(f"[SessionFileManager] Error getting files for session {session_id}: {str(e)}")
+            return []
+    
+    def _get_files_from_gcs_by_session(self, session_id: str) -> List[Dict[str, Any]]:
+        """
+        Get all files from GCS for a specific session.
+        
+        Args:
+            session_id: The conversation session ID
+            
+        Returns:
+            List of file metadata dictionaries
+        """
+        try:
+            # List all files in the bucket with session_id prefix using file service
+            files = file_service.list_files(f"sessions/{session_id}/")
+            
+            # If no files found in session folder, check temp folders
+            if not files:
+                # Check user-specific temp folder (new approach)
+                # We need to get the user_id to search the correct temp folder
+                # For now, we'll check all temp_* folders and match by user
+                files = file_service.list_files("sessions/temp_")
+            
+            file_metadata_list = []
+            for file_info in files:
+                # Parse the path: sessions/{session_id}/{file_id}_{original_filename} or sessions/general/{file_id}_{original_filename}
+                path_parts = file_info['name'].split('/')
+                
+                # Check if this is a valid sessions path
+                if len(path_parts) < 3 or path_parts[0] != 'sessions':
+                    continue
+                
+                # Accept files from session folder or temp folders
+                if path_parts[1] not in [session_id] and not path_parts[1].startswith('temp_'):
+                    continue
+                    
+                # Extract file metadata from file_info
+                gcs_filename = path_parts[2]  # Full filename from GCS
+                
+                # Use the filename directly as both file_id and original_filename
+                file_id = gcs_filename
+                original_filename = gcs_filename
+                
+                # Get content type from file info
+                detected_content_type = file_info.get('content_type', 'application/octet-stream')
+                
+                file_metadata = {
+                    'file_id': file_id,
+                    'original_filename': original_filename,
+                    'filename': original_filename,  # For AI access
+                    'content_type': detected_content_type,
+                    'file_size': file_info.get('size', 0),
+                    'gcs_url': f"gs://{file_service.gcp.bucket_name}/{file_info['name']}",
+                    'uploaded_at': file_info.get('time_created'),
+                    'session_id': session_id,
+                    'source_folder': path_parts[1]  # Track whether file came from session or temp folder
+                }
+                file_metadata_list.append(file_metadata)
+                
+                # If file is from temp folder, move it to the session folder
+                if path_parts[1].startswith('temp_'):
+                    try:
+                        new_blob_name = f"sessions/{session_id}/{gcs_filename}"
+                        new_gcs_url = file_service.move_file(file_metadata['gcs_url'], new_blob_name)
+                        # Update the metadata with the new URL
+                        file_metadata['gcs_url'] = new_gcs_url
+                    except Exception as e:
+                        logger.error(f"Failed to move file from temp folder: {str(e)}")
+            
+            return file_metadata_list
+            
+        except Exception as e:
+            logger.error(f"[SessionFileManager] Error getting files from GCS for session {session_id}: {str(e)}")
+            return []
+    
+    def _download_file_to_session(self, session_id: str, file_metadata: Dict[str, Any]) -> str:
+        """
+        Download a single file from GCS to the session directory.
+        
+        Args:
+            session_id: The conversation session ID
+            file_metadata: File metadata dictionary
+            
+        Returns:
+            Local file path
+        """
+        # Create session directory if it doesn't exist
+        session_dir = self._get_session_dir(session_id)
+        
+        # Download file from GCS using unified service
+        gcs_url = file_metadata.get('gcs_url', '')
+        if not gcs_url.startswith('gs://'):
+            raise ValueError(f"Invalid GCS URL: {gcs_url}")
+        
+        # Generate local filename preserving original name
+        filename = file_metadata.get('original_filename', 'unknown_file')
+        file_extension = os.path.splitext(filename)[1]
+        # Use just the file ID for local storage (new format)
+        local_filename = file_metadata.get('file_id', str(uuid.uuid4()))
+        local_path = os.path.join(session_dir, local_filename)
+        
+        # Download file using file service
+        file_service.download_file_to_local(gcs_url, local_path)
+        
+        return local_path
+    
+    def _get_session_dir(self, session_id: str) -> str:
+        """Get or create session directory."""
+        if session_id not in self.session_dirs:
+            session_dir = os.path.join(self.base_dir, session_id)
+            os.makedirs(session_dir, exist_ok=True)
+            self.session_dirs[session_id] = session_dir
+        
+        return self.session_dirs[session_id]
+    
+    def cleanup_session(self, session_id: str) -> None:
+        """
+        Clean up files for a session.
+        
+        Args:
+            session_id: The conversation session ID
+        """
+        try:
+            if session_id in self.session_dirs:
+                session_dir = self.session_dirs[session_id]
+                if os.path.exists(session_dir):
+                    shutil.rmtree(session_dir)
+                    logger.info(f"Cleaned up session directory: {session_dir}")
+            
+            # Remove from tracking
+            if session_id in self.session_files:
+                del self.session_files[session_id]
+            if session_id in self.session_dirs:
+                del self.session_dirs[session_id]
+            
+            # Save metadata to disk
+            self._save_metadata()
+                
+        except Exception as e:
+            logger.error(f"Error cleaning up session {session_id}: {str(e)}")
+    
+    def cleanup_old_sessions(self, max_age_hours: int = 24) -> None:
+        """
+        Clean up sessions older than max_age_hours.
+        
+        Args:
+            max_age_hours: Maximum age in hours before cleanup
+        """
+        try:
+            cutoff_time = datetime.utcnow() - timedelta(hours=max_age_hours)
+            
+            for session_id, files in list(self.session_files.items()):
+                if files:
+                    # Check if any file is older than cutoff
+                    oldest_file_time = min(
+                        datetime.fromisoformat(f['added_at'].replace('Z', '+00:00'))
+                        for f in files
+                    )
+                    
+                    if oldest_file_time < cutoff_time:
+                        self.cleanup_session(session_id)
+                        logger.info(f"Cleaned up old session: {session_id}")
+            
+            # Save metadata after cleanup
+            self._save_metadata()
+                        
+        except Exception as e:
+            logger.error(f"Error cleaning up old sessions: {str(e)}")
+
+# Global instance
+session_file_manager = SessionFileManager()

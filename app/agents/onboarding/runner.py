@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from fastapi import HTTPException, status
 
 from app.agents.onboarding.persona_helpers import PersonaHelper
-from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona, format_user_info
+from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
 # Agent import removed - now using structured approach directly
 from app.agents.onboarding.suggestion_helpers import SuggestionHelper
 from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_user_conversations
@@ -310,8 +310,8 @@ class OnboardingManager:
                 session.metadata["is_update_mode"] = True
 
                 # Fetch user and persona info using the shared fetcher
-                user_info = await get_user_info_and_persona(user_id)
-                if user_info and (user_info.get("user") or user_info.get("persona")):
+                user_info = await get_user_info_and_crystals(user_id)
+                if user_info and (user_info.get("user") or user_info.get("crystals")):
                     # Format the context using the shared formatter
                     existing_context = format_user_info(
                         "The user is updating their content persona. Use their existing persona information as context for the conversation:",
@@ -327,7 +327,7 @@ class OnboardingManager:
             if self._is_onboarding_complete(session):
                 logger.info(f"Onboarding complete, generating persona... (update mode: {is_update})")
                 if is_update and not existing_context:
-                     user_info = await get_user_info_and_persona(user_id)
+                     user_info = await get_user_info_and_crystals(user_id)
                      if user_info:
                         existing_context = format_user_info("Context:", user_info)
 

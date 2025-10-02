@@ -1,8 +1,10 @@
 """
 Project Widgets Agent Runner and Orchestration Logic.
 
-Handles the execution of widget generation based on project fingerprints,
-including widget configuration, layout design, and theme selection.
+Handles the complete widget generation workflow:
+- Executes agent to generate widgets
+- Saves/updates widgets in Convex  
+- Returns consistent response format
 """
 
 import logging
@@ -11,107 +13,162 @@ from typing import Dict, Any, Optional, List
 from datetime import datetime
 
 from agno.agent import Agent
-from app.agents.project_widgets.agent import (
-    project_widgets_agent,
-    ProjectWidgetsResponse
+from app.agents.project_widgets.agent import project_widgets_agent
+from app.models.project_widgets import (
+    ProjectWidgetsConfig,
+    ProjectWidgetsResponse,
+    config_to_convex_format
 )
+from app.convex_toolkit.api.project_widgets_convex import create_project_widgets
 
 
 logger = logging.getLogger(__name__)
 
 
 class ProjectWidgetsRunner:
-    """Orchestrates the project widgets generation process."""
+    """Orchestrates the complete project widgets workflow."""
     
     def __init__(self):
         self.agent = project_widgets_agent
     
-    async def generate_widgets(
-        self, 
+    async def generate_and_save_widgets(
+        self,
         project_fingerprint: Dict[str, Any],
         project_id: str,
         fingerprint_id: str,
+        user_id: str,
         user_preferences: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, Any]:
+    ) -> ProjectWidgetsResponse:
         """
-        Generate personalized widgets based on project fingerprint.
+        Complete workflow: Generate widgets using AI agent and save to Convex.
         
         Args:
             project_fingerprint: Complete project fingerprint data
             project_id: ID of the project
             fingerprint_id: ID of the fingerprint
+            user_id: ID of the user
             user_preferences: Optional user preferences for customization
             
         Returns:
-            Dict containing the generated widgets and metadata
+            ProjectWidgetsResponse with success status and widget data
         """
         try:
-            logger.info(f"Starting widget generation for project: {project_id}")
+            logger.info(f"Starting widget generation and save for project: {project_id}")
             
-            # Prepare the widget generation context
-            widget_context = self._prepare_widget_context(
-                project_fingerprint,
-                project_id,
-                fingerprint_id,
-                user_preferences
+            # Step 1: Generate widgets using AI agent
+            logger.info("Step 1: Generating widgets with AI agent...")
+            widgets_config = await self._generate_widgets(
+                project_fingerprint, project_id, fingerprint_id, user_preferences
             )
             
-            # Execute the agent
-            logger.info("Executing project widgets agent...")
-            logger.info(f"Agent context: project_id={project_id}, fingerprint_id={fingerprint_id}")
-            logger.info(f"Widget context length: {len(widget_context)} characters")
+            # Step 2: Add user_id and ensure project/fingerprint IDs are correct
+            logger.info("Step 2: Setting user_id and validating IDs...")
+            widgets_config.user_id = user_id
+            widgets_config.project_id = project_id  # Ensure correct project ID
+            widgets_config.fingerprint_id = fingerprint_id  # Ensure correct fingerprint ID
             
-            # Execute the agent (handle both sync and async RunOutput)
-            logger.info("Executing project widgets agent...")
-            maybe_result = self.agent.run(
-                input=f"Generate personalized widgets for this project fingerprint:\n\n{widget_context}",
-                context={
-                    "project_id": project_id,
-                    "fingerprint_id": fingerprint_id
-                }
-            )
-            try:
-                import inspect
-                result = await maybe_result if inspect.isawaitable(maybe_result) else maybe_result
-            except TypeError:
-                # Fallback if library returns non-awaitable RunOutput
-                result = maybe_result
+            # Step 3: Save to Convex
+            logger.info("Step 3: Saving widgets to Convex...")
+            widgets_id = await self._save_widgets_to_convex(widgets_config)
             
-            logger.info(f"Agent execution completed. Result type: {type(result)}")
-            
-            # Process and validate the result
-            logger.info(f"Processing agent result: {type(result)}")
-            widgets_data = self._process_agent_result(result)
-            logger.info(f"Processed widgets data keys: {list(widgets_data.keys()) if isinstance(widgets_data, dict) else 'Not a dict'}")
-            logger.info(f"Widgets data structure: {widgets_data}")
-            logger.info(f"Number of widgets generated: {len(widgets_data.get('widgets', []))}")
-            
-            logger.info("Project widgets generation completed successfully")
-            return {
-                "success": True,
-                "widgets": widgets_data,
-                "metadata": {
+            logger.info(f"Widget generation and save completed successfully. Widgets ID: {widgets_id}")
+            return ProjectWidgetsResponse(
+                success=True,
+                widgets_config=widgets_config,
+                widgets_id=widgets_id,
+                metadata={
                     "generated_at": datetime.now().isoformat(),
                     "project_id": project_id,
                     "fingerprint_id": fingerprint_id,
+                    "user_id": user_id,
                     "agent_version": "1.0.0",
-                    "widget_count": len(widgets_data.get("widgets", []))
+                    "widget_count": len(widgets_config.widgets)
                 }
-            }
+            )
             
         except Exception as e:
-            logger.error(f"Failed to generate project widgets: {str(e)}")
+            logger.error(f"Failed to generate and save widgets: {str(e)}")
             logger.error(traceback.format_exc())
-            return {
-                "success": False,
-                "error": str(e),
-                "metadata": {
+            return ProjectWidgetsResponse(
+                success=False,
+                error=str(e),
+                metadata={
                     "generated_at": datetime.now().isoformat(),
                     "project_id": project_id,
                     "fingerprint_id": fingerprint_id,
+                    "user_id": user_id,
                     "agent_version": "1.0.0"
                 }
+            )
+    
+    async def _generate_widgets(
+        self,
+        project_fingerprint: Dict[str, Any],
+        project_id: str,
+        fingerprint_id: str,
+        user_preferences: Optional[Dict[str, Any]] = None
+    ) -> ProjectWidgetsConfig:
+        """Generate widgets using the AI agent only."""
+        # Prepare the widget generation context
+        widget_context = self._prepare_widget_context(
+            project_fingerprint,
+            project_id,
+            fingerprint_id,
+            user_preferences
+        )
+        
+        # Execute the agent
+        logger.info(f"Agent context: project_id={project_id}, fingerprint_id={fingerprint_id}")
+        logger.info(f"Widget context length: {len(widget_context)} characters")
+        
+        # Execute the agent (handle both sync and async RunOutput)
+        maybe_result = self.agent.run(
+            input=f"Generate personalized widgets for this project fingerprint:\n\n{widget_context}",
+            context={
+                "project_id": project_id,
+                "fingerprint_id": fingerprint_id
             }
+        )
+        try:
+            import inspect
+            result = await maybe_result if inspect.isawaitable(maybe_result) else maybe_result
+        except TypeError:
+            # Fallback if library returns non-awaitable RunOutput
+            result = maybe_result
+        
+        logger.info(f"Agent execution completed. Result type: {type(result)}")
+        
+        # Process and validate the result
+        widgets_config = self._process_agent_result(result)
+        logger.info(f"Number of widgets generated: {len(widgets_config.widgets)}")
+        
+        return widgets_config
+    
+    async def _save_widgets_to_convex(self, widgets_config: ProjectWidgetsConfig) -> str:
+        """Save widgets configuration to Convex."""
+        try:
+            logger.info(f"Saving widgets to Convex for project {widgets_config.project_id}")
+            
+            # Convert to Convex-compatible format
+            convex_data = config_to_convex_format(widgets_config)
+            
+            # Add timestamp
+            convex_data["generated_at"] = datetime.now().isoformat()
+            
+            logger.info(f"Prepared Convex data with {len(widgets_config.widgets)} widgets")
+            
+            # Call Convex API to create/update widgets
+            widgets_id = await create_project_widgets(convex_data)
+            
+            if not widgets_id:
+                raise Exception("Convex did not return a widgets ID")
+            
+            logger.info(f"Successfully saved widgets to Convex with ID: {widgets_id}")
+            return widgets_id
+            
+        except Exception as e:
+            logger.error(f"Failed to save widgets to Convex: {str(e)}")
+            raise Exception(f"Failed to save widgets: {str(e)}")
     
     def _prepare_widget_context(
         self,
@@ -242,99 +299,80 @@ class ProjectWidgetsRunner:
         
         return "\n".join(context_parts)
     
-    def _process_agent_result(self, result: Any) -> Dict[str, Any]:
-        """Process and validate the agent result following Agno v2.0 patterns."""
+    def _process_agent_result(self, result: Any) -> ProjectWidgetsConfig:
+        """Process and validate the agent result."""
         
         # Handle Agno v2.0 RunOutput object
         if hasattr(result, 'content') and hasattr(result, 'metadata'):
             # This is a RunOutput object from Agno v2.0
             logger.info(f"Processing Agno v2.0 RunOutput: content type={type(result.content)}")
             
-            if isinstance(result.content, ProjectWidgetsResponse):
-                widgets_data = result.content.dict()
+            if isinstance(result.content, ProjectWidgetsConfig):
+                return result.content
             elif isinstance(result.content, dict):
-                widgets_data = result.content
+                return ProjectWidgetsConfig(**result.content)
             else:
                 # Try to parse JSON if it's a string
                 try:
                     import json
                     if isinstance(result.content, str):
-                        widgets_data = json.loads(result.content)
+                        data = json.loads(result.content)
+                        return ProjectWidgetsConfig(**data)
                     else:
-                        widgets_data = result.content
-                except (json.JSONDecodeError, TypeError):
-                    widgets_data = {"project_id": "unknown", "fingerprint_id": "unknown", "categories": [], "widgets": []}
-        elif isinstance(result, ProjectWidgetsResponse):
+                        return ProjectWidgetsConfig(**result.content)
+                except (json.JSONDecodeError, TypeError, ValueError) as e:
+                    logger.error(f"Failed to parse agent result: {e}")
+                    # Return a minimal valid config
+                    return ProjectWidgetsConfig(
+                        project_id="unknown",
+                        fingerprint_id="unknown", 
+                        user_id="unknown",
+                        widgets=[]
+                    )
+        elif isinstance(result, ProjectWidgetsConfig):
             # Direct Pydantic model
-            widgets_data = result.dict()
+            return result
         elif isinstance(result, dict):
-            widgets_data = result
+            return ProjectWidgetsConfig(**result)
         else:
             # Fallback for unknown types
-            logger.warning(f"Unexpected result type: {type(result)}, using defaults")
-            widgets_data = {
-                "project_id": "unknown",
-                "fingerprint_id": "unknown",
-                "widgets": [],
-                "layout_type": "grid",
-                "global_theme": "clean"
-            }
-        
-        # Validate required fields for new flattened structure
-        required_fields = [
-            'project_id', 'fingerprint_id', 'widgets', 'layout_type', 'global_theme'
-        ]
-        
-        for field in required_fields:
-            if field not in widgets_data:
-                raise ValueError(f"Missing required field: {field}")
-        
-        # Ensure widgets list is properly formatted
-        if 'widgets' in widgets_data and not isinstance(widgets_data['widgets'], list):
-            widgets_data['widgets'] = []
-        
-        # Validate each widget
-        for widget in widgets_data.get('widgets', []):
-            if not isinstance(widget, dict):
-                continue
-            
-            # Ensure required widget fields
-            widget_required_fields = [
-                'widget_id', 'widget_type', 'title', 'description', 'category', 'priority', 'size', 'theme'
-            ]
-            
-            for field in widget_required_fields:
-                if field not in widget:
-                    raise ValueError(f"Missing required widget field: {field}")
-        
-        return widgets_data
+            logger.warning(f"Unexpected result type: {type(result)}, creating minimal config")
+            return ProjectWidgetsConfig(
+                project_id="unknown",
+                fingerprint_id="unknown",
+                user_id="unknown", 
+                widgets=[]
+            )
 
 
 # Create a global instance for easy access
 project_widgets_runner = ProjectWidgetsRunner()
 
 
-async def generate_project_widgets(
+async def generate_and_save_project_widgets(
     project_fingerprint: Dict[str, Any],
     project_id: str,
     fingerprint_id: str,
+    user_id: str,
     user_preferences: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
+) -> ProjectWidgetsResponse:
     """
-    Convenience function to generate project widgets.
+    Convenience function to generate and save project widgets.
     
     Args:
         project_fingerprint: Complete project fingerprint data
         project_id: ID of the project
         fingerprint_id: ID of the fingerprint
+        user_id: ID of the user
         user_preferences: Optional user preferences for customization
         
     Returns:
-        Dict containing the generated widgets and metadata
+        ProjectWidgetsResponse with success status and widget data
     """
-    return await project_widgets_runner.generate_widgets(
+    return await project_widgets_runner.generate_and_save_widgets(
         project_fingerprint=project_fingerprint,
         project_id=project_id,
         fingerprint_id=fingerprint_id,
+        user_id=user_id,
         user_preferences=user_preferences
     )
