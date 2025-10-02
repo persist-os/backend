@@ -1,4 +1,15 @@
-""" Persona Agent, takes in a transcript of onboarding conversation and creates a persona for the user """
+"""
+⚠️ DEPRECATED: PERSONA AGENT - SCHEDULED FOR REMOVAL
+
+This entire persona agent system has been deprecated and replaced by the crystal system.
+This agent is kept for backwards compatibility only and will be removed in a future version.
+
+TODO: Remove this entire file after confirming no active usage
+TODO: Migrate any remaining persona generation to crystal system
+TODO: Update all imports to use crystal agents instead
+
+@deprecated Use crystal system agents instead
+"""
 
 from agno.agent import Agent
 from agno.models.google import Gemini

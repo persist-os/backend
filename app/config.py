@@ -30,6 +30,10 @@ RESEND_API_KEY = os.getenv("RESEND_API_KEY")
 # Groq configuration
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
+# Google AI configuration
+GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+GOOGLE_EMBEDDING_URL = os.getenv("GOOGLE_EMBEDDING_URL", "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent")
+
 # Global backend URL
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 # Global frontend URL
@@ -45,10 +49,12 @@ def set_up():
     """Loads environment variables from .env and returns them as a tuple."""
     load_dotenv()
 
-    global STRIPE_API_KEY, RESEND_API_KEY, GROQ_API_KEY
+    global STRIPE_API_KEY, RESEND_API_KEY, GROQ_API_KEY, GOOGLE_API_KEY, GOOGLE_EMBEDDING_URL
     STRIPE_API_KEY = os.getenv("STRIPE_API_KEY")
     RESEND_API_KEY = os.getenv("RESEND_API_KEY")
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+    GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+    GOOGLE_EMBEDDING_URL = os.getenv("GOOGLE_EMBEDDING_URL", "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent")
 
     # Detect environment
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
@@ -118,7 +124,9 @@ def set_up():
         IS_CLOUD_RUN,
         STRIPE_API_KEY,
         RESEND_API_KEY,
-        GROQ_API_KEY
+        GROQ_API_KEY,
+        GOOGLE_API_KEY,
+        GOOGLE_EMBEDDING_URL
     )
 
 (
@@ -150,7 +158,9 @@ def set_up():
     IS_CLOUD_RUN,
     STRIPE_API_KEY,
     RESEND_API_KEY,
-    GROQ_API_KEY
+    GROQ_API_KEY,
+    GOOGLE_API_KEY,
+    GOOGLE_EMBEDDING_URL
 ) = set_up()
 
 # Log environment configuration when imported

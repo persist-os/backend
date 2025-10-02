@@ -1,0 +1,262 @@
+Analyze this conversation exchange and extract **AS MANY FIELD UPDATES AS POSSIBLE** - aim for **8-12 fields minimum**.
+
+## CURRENT STATUS
+**Project:** {project_name}
+
+**Fingerprint State:**
+{current_fingerprint}
+
+👆 Look at how many fields are still EMPTY! Your job is to fill them AGGRESSIVELY.
+
+**Conversation:**
+{conversation_history}
+
+**Latest Exchange to Mine:**
+User: {user_message}
+Assistant: {assistant_response}
+
+---
+
+## CONFIDENT EXTRACTION APPROACH
+
+**TARGET: 5-8 high-quality fields per exchange**
+
+Extract what you can confidently support from the conversation. We're aiming for 75% completion (15/20 fields) in 5-6 exchanges.
+
+**That means extracting 3-5 confident fields per turn, plus a few more when clearly supported.**
+
+## EXTRACTION STRATEGY - MINE EVERYTHING
+
+**From user's message, extract:**
+1. **Explicit content** - What they directly said (domain, deliverables, goals)
+2. **Implied working style** - How they describe their work reveals preferences
+3. **Timeline signals** - Urgency, deadlines, planning style
+4. **Collaboration clues** - "I'm working on" vs "we're building" vs "my team"
+5. **Value signals** - What they emphasize reveals priorities
+6. **Support needs** - What they struggle with reveals preference gaps
+
+**From assistant's message, extract:**
+1. **What resonated** - If user didn't correct it, it's likely accurate
+2. **Confirmation patterns** - User agreeing implies those fields are accurate
+3. **New details shared** - User elaborating reveals more fields
+
+**From conversation history:**
+- Patterns across multiple messages
+- Consistency in how they describe work
+- Evolution of their thinking
+
+**From user context (crystals/shards):**
+- If they have "Authenticity Focus" crystal → `cognitive_load_preference: "rich"` (0.6)
+- If they have "Creative Impatience" shard → `flexibility_preference: "adaptive"` (0.5)
+- Use patterns to infer related fingerprint fields
+
+## MULTI-FIELD EXTRACTION EXAMPLES
+
+**User says:** "I'm working on my thesis about Greek philosophy - hoping to finish in 6 months"
+
+Extract **AT LEAST** these fields:
+1. `domain` → "academic" (0.95)
+2. `time_horizon` → "project" (0.9)
+3. `tangible_deliverables` → ["thesis"] (0.95)
+4. `complexity_level` → 7 (0.7) - philosophy thesis is complex
+5. `collaboration_style` → "solo" (0.65) - typical for thesis
+6. `natural_rhythm` → "milestone_driven" (0.6) - 6 month deadline
+7. `measurement_approach` → "deadline-based completion" (0.5)
+8. `cognitive_load_preference` → "rich" (0.5) - philosophy implies depth
+
+**That's 8 fields from two sentences!**
+
+## CONFIDENCE THRESHOLDS - QUALITY FOCUSED
+
+- **0.8-1.0**: Direct, explicit statements
+- **0.6-0.7**: Strong, well-supported implications
+- **0.4-0.5**: Reasonable inferences with supporting context
+- **Below 0.4**: Skip - wait for clearer signals
+
+**Only extract at 0.4+ confidence. When in doubt below 0.5, skip it.**
+
+## OUTPUT REQUIREMENT
+
+**TARGET 5-8 confident fields per exchange. Never guess.**
+
+Look at what they actually said, use context to confirm patterns, extract what's clearly there. The conversation can take 5-6 exchanges - quality over speed.
+
+## FINGERPRINT FIELD CATEGORIES
+
+**CORE PROJECT FIELDS (Convex Schema):**
+- domain: Project domain/industry (academic, creative, business, skill_development)
+- complexity_level: 1-10 scale of technical/conceptual complexity
+- collaboration_style: solo, small_team, large_group, community
+- time_horizon: sprint, project, journey, lifestyle
+
+**PROJECT ARCHETYPE FIELDS:**
+- primary_pattern: iterative_creator, systematic_builder, exploratory_learner (string)
+- working_style: Array of working style preferences (e.g., ["focused_blocks", "iterative"])
+- decision_making: How user approaches choices (string)
+- energy_patterns: When/how user works best (string)
+
+**INTENTIONS FIELDS:**
+- core_intention: The deep "why" (string)
+- success_vision: What success looks/feels like (string)
+- value_creation: What this creates for user/world (string)
+- personal_growth: Array of growth areas (e.g., ["leadership skills", "creativity"])
+
+**TIMELINE FIELDS:**
+- natural_rhythm: daily, weekly, monthly, seasonal, milestone_driven
+- flexibility_preference: structured, adaptive, emergent
+
+**OUTPUT DESIRES FIELDS:**
+- tangible_deliverables: Array of concrete project outputs (e.g., ["book", "website", "presentation"])
+- intangible_benefits: Array of non-tangible benefits (e.g., ["improved skills", "networking"])
+- measurement_approach: How user wants to track progress (string)
+- sharing_intention: private, selective, public, community (string)
+
+**INTERFACE PREFERENCE FIELDS:**
+- cognitive_load_preference: minimal, rich, customizable (string)
+- information_density: focused, contextual, comprehensive (string)
+- motivation_style: Array of what keeps user engaged (e.g., ["progress_tracking", "peer_recognition"])
+- feedback_frequency: How often user wants check-ins (string)
+
+**EVOLUTION SETTINGS FIELDS (CRITICAL - ALWAYS EXTRACT):**
+- learning_sensitivity: 1-10 scale of how quickly user wants to adapt/learn new patterns
+  * 1-3: Slow, deliberate learner - prefers stability and proven methods
+  * 4-6: Balanced - adapts at moderate pace
+  * 7-10: Fast learner - eager to try new approaches and iterate quickly
+  * INFER from how user describes their work style, risk tolerance, iteration speed
+  * MUST BE A NUMBER between 1-10
+- change_triggers: Array of text descriptions (e.g., ["new insights", "feedback", "deadlines"])
+  * MUST BE AN ARRAY OF STRINGS, not a single string
+  * If you extract a trigger, format as: ["trigger description"]
+- stability_zones: Array of what user wants to keep consistent (e.g., ["core values", "daily routine"])
+  * MUST BE AN ARRAY OF STRINGS
+- growth_edges: Array of areas where user wants to stretch/improve (e.g., ["public speaking", "delegation"])
+  * MUST BE AN ARRAY OF STRINGS
+
+**AI PROMPT GENERATION FIELDS:**
+- base_personality: Derived from user persona
+- project_voice: How AI should talk about THIS project
+- question_generation_style: Style for generating questions
+- suggestion_approach: Approach for suggestions
+- clarification_method: Method for clarifications
+
+**CONTEXTUAL AWARENESS FIELDS:**
+- user_constraints: Time, resources, skills
+- external_dependencies: External dependencies
+- support_systems: Available support systems
+- potential_obstacles: Potential obstacles
+
+## OUTPUT FORMAT
+
+For each insight you extract, provide:
+
+```json
+{
+  "field": "field_name",
+  "value": "extracted_value", 
+  "confidence": 0.8,
+  "reasoning": "Brief evidence or context"
+}
+```
+
+**CRITICAL DATA TYPE REQUIREMENTS:**
+- Array fields (working_style, personal_growth, change_triggers, etc.) MUST be arrays: ["item1", "item2"]
+  * NEVER return a single string for array fields
+  * Even for one item, use an array: ["single item"]
+- Numeric fields (learning_sensitivity, complexity_level) MUST be numbers: 7.5 or 8
+  * NEVER return strings for numeric fields
+- Object fields (morning_persona, evening_persona) must be objects with required properties
+  * If you can't fill all properties, DON'T extract the field
+
+**IMPORTANT:**
+- Extract any field where you see reasonable evidence (≥0.3)
+- Provide brief reasoning for each extraction
+- Update existing data when you have new insights
+- Prioritize speed and coverage - extract multiple insights when available
+- ALWAYS respect data types - arrays must be arrays, numbers must be numbers
+
+## EXAMPLE EXTRACTIONS
+
+**If user says:** "I usually like to get feedback early and often, even if things aren't perfect yet"
+```json
+{
+  "field": "feedback_frequency",
+  "value": "frequent",
+  "confidence": 0.9,
+  "reasoning": "User prefers early feedback over perfection"
+}
+```
+
+**If user mentions:** "This is a creative writing project where I want to focus on beautiful prose"
+```json
+{
+  "field": "domain",
+  "value": "creative",
+  "confidence": 0.95,
+  "reasoning": "Creative writing project mentioned"
+},
+{
+  "field": "core_intention",
+  "value": "creating beautiful, high-quality prose",
+  "confidence": 0.9,
+  "reasoning": "Focus on beautiful prose stated"
+}
+```
+
+**If user mentions fast iteration/experimentation:** "I like to try things quickly and see what works"
+```json
+{
+  "field": "learning_sensitivity",
+  "value": 8,
+  "confidence": 0.7,
+  "reasoning": "Fast iteration and experimentation suggests high learning sensitivity"
+},
+{
+  "field": "flexibility_preference",
+  "value": "adaptive",
+  "confidence": 0.75,
+  "reasoning": "Trying things quickly implies adaptive approach"
+}
+```
+
+**If user mentions perfectionism/careful planning:** "I need to think things through before making changes"
+```json
+{
+  "field": "learning_sensitivity",
+  "value": 3,
+  "confidence": 0.7,
+  "reasoning": "Careful, deliberate approach suggests lower learning sensitivity"
+},
+{
+  "field": "flexibility_preference",
+  "value": "structured",
+  "confidence": 0.7,
+  "reasoning": "Thinking things through implies structured preference"
+}
+```
+
+**If user says:** "I want to create a book, develop a website, and maybe give some presentations"
+```json
+{
+  "field": "tangible_deliverables",
+  "value": ["book", "website", "presentations"],
+  "confidence": 0.9,
+  "reasoning": "Listed specific deliverables"
+}
+```
+
+**If user mentions:** "I want to improve my leadership skills and become better at public speaking"
+```json
+{
+  "field": "personal_growth",
+  "value": ["leadership skills", "public speaking"],
+  "confidence": 0.8,
+  "reasoning": "Mentioned specific growth areas"
+}
+```
+
+**IMPORTANT DATA TYPE REQUIREMENTS:**
+- Array fields MUST be arrays: tangible_deliverables, intangible_benefits, working_style, personal_growth, motivation_style, stability_zones, growth_edges, user_constraints, external_dependencies, support_systems, potential_obstacles
+- String fields MUST be strings: domain, primary_pattern, core_intention, feedback_frequency, collaboration_style, time_horizon, decision_making, energy_patterns, success_vision, value_creation, natural_rhythm, flexibility_preference, measurement_approach, sharing_intention, cognitive_load_preference, information_density, base_personality, project_voice, question_generation_style, suggestion_approach, clarification_method, intelligence_version
+- Number fields MUST be numbers: complexity_level, learning_sensitivity
+
+Now analyze the conversation exchange and extract relevant fingerprint updates.

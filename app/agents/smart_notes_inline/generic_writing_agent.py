@@ -2,36 +2,30 @@
 Generic Writing Agent for Smart Notes Inline.
 
 Handles "Ask AI Anything" functionality - continues writing, expands ideas,
-and answers arbitrary prompts within the note-taking workflow.
+and generates raw content within the note-taking workflow.
 """
-from agno.agent import Agent
-from agno.models.google import Gemini
-from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
-from app.agents.gemini_flash_utils import get_gemini_flash_client
-from app.utility.util_functions import load_prompt
-from pydantic import BaseModel, Field
+from app.agents.agent_factory import create_agent, AgentConfig
+from typing import Dict, Any
 
-class GenericWritingResponse(BaseModel):
-    """Response model for generic writing continuation."""
-    continuation: str = Field(..., description="The content continuation to append to the note")
-
-# Initialize Gemini client
-client = get_gemini_flash_client()
-
-generic_writing_agent = Agent(
-    name="Generic Writing Agent",
-    model=Gemini(
-        id="gemini-2.0-flash",
-        vertexai=True,
-        project_id=GOOGLE_PROJECT_ID,
-        location=GOOGLE_LOCATION,
-        client=client,
-    ),
-    output_schema=GenericWritingResponse,
-    parse_response=True,
-    markdown=True,
-    description=load_prompt("smart_notes_inline/description"),
-    instructions=load_prompt("smart_notes_inline/instructions"),
-    add_datetime_to_context=True,
-    debug_mode=True
-) 
+def create_generic_writing_agent(user_id: str, user_info: str = None, notepad_context: Dict[str, Any] = None):
+    """
+    Create a generic writing agent that outputs raw content without structured parsing.
+    
+    This agent generates content that appears as if the user wrote it themselves,
+    without any conversational framing or structured response formatting.
+    """
+    agent_config = AgentConfig(
+        agent_type="smart_notes_inline",
+        debug_mode=True,
+        add_dependencies_to_context=True,
+        add_datetime_to_context=True
+    )
+    
+    return create_agent(
+        user_id=user_id,
+        agent_config=agent_config,
+        user_info=user_info,
+        notepad_context=notepad_context,
+        response_model=None,  # No structured output - raw content only
+        parse_response=False  # Don't parse response - return raw string
+    ) 

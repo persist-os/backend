@@ -1,3 +1,16 @@
+"""
+⚠️ DEPRECATED: PERSONA CONVEX API - SCHEDULED FOR REMOVAL
+
+This entire persona Convex API has been deprecated and replaced by the crystal system.
+These functions are kept for backwards compatibility only and will be removed in a future version.
+
+TODO: Remove this entire file after confirming no active usage
+TODO: Migrate any remaining persona Convex operations to crystal system
+TODO: Update all imports to use crystal Convex functions instead
+
+@deprecated Use crystal system Convex API instead
+"""
+
 from .base import call_convex_api
 from typing import Union, List, Optional
 

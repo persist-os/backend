@@ -2,8 +2,8 @@
 
 import logging
 from typing import List, Dict, Any, Optional
-from app.agents.chat_engine.suggestion_manager import SuggestionManager
-from app.agents.chat_engine.memory_manager import MemoryManager
+from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
+from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 
 logger = logging.getLogger(__name__)
 

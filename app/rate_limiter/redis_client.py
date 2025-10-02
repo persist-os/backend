@@ -19,6 +19,9 @@ from app.config import (
     REDIS_RETRY_LIMIT,
     REDIS_POOL_TIMEOUT
 )
+from app.utility.async_resource_manager import (
+    get_resource_tracker, get_shutdown_manager, TimeoutManager
+)
 
 logger = logging.getLogger("rate_limiter.redis")
 

@@ -381,16 +381,15 @@ def enqueue_welcome_email_task(user_id: str, user_name: str, user_email: str) ->
 
 def enqueue_persona_welcome_email_task(user_id: str, user_name: str, user_email: str, persona_data: dict = None) -> dict:
     """
-    Enqueue a persona welcome email task after persona creation.
+    ⚠️ DEPRECATED: Persona welcome email task - SCHEDULED FOR REMOVAL
     
-    Args:
-        user_id: The user's ID
-        user_name: The user's name
-        user_email: The user's email address
-        persona_data: The persona data to include in the email (optional, will fetch if not provided)
-        
-    Returns:
-        dict: Task creation result
+    This function is part of the old persona system and should be replaced with 
+    crystal-based welcome email tasks or removed entirely.
+    
+    TODO: Remove this function after confirming no active usage
+    TODO: Replace with crystal-based welcome email system if needed
+    
+    @deprecated Use crystal system for user onboarding emails
     """
     logger.info(f"[enqueue_persona_welcome_email_task] Called for user {user_id} ({user_email})")
     
