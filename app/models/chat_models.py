@@ -85,6 +85,7 @@ class ChatRequest(BaseModel):
     has_context_injection: Optional[bool] = False
     vector_search_metadata: Optional[Dict[str, Any]] = None
     use_vector_search: Optional[bool] = True
+    file_attachments: Optional[List[Dict[str, Any]]] = None
     
     # Additional processing attributes
     user_context: Optional[Dict[str, Any]] = None

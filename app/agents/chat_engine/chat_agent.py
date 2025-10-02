@@ -41,7 +41,8 @@ class ChatAgent:
         session_id: Optional[str] = None,
         user_info: Optional[str] = None,
         use_vector_search: bool = True,
-        notepad_context: Optional[Dict[str, Any]] = None
+        notepad_context: Optional[Dict[str, Any]] = None,
+        file_attachments: Optional[list] = None
     ) -> Dict[str, Any]:
         """
         Process a user message and generate a response.
@@ -54,6 +55,7 @@ class ChatAgent:
             user_info: Optional user context information
             use_vector_search: Whether to use vector search for context
             notepad_context: Optional notepad context
+            file_attachments: Optional list of file attachments
             
         Returns:
             Dictionary containing response and metadata
@@ -121,7 +123,7 @@ class ChatAgent:
             
             # Prepare the full context for the agent
             agent_input = self._prepare_agent_input(
-                input_text, conversation_history, user_info, notepad_context
+                input_text, conversation_history, user_info, notepad_context, file_attachments
             )
             
             # Generate response using the agent
@@ -193,7 +195,8 @@ class ChatAgent:
         input_text: str, 
         conversation_history: str, 
         user_info: Optional[str], 
-        notepad_context: Optional[Dict[str, Any]]
+        notepad_context: Optional[Dict[str, Any]],
+        file_attachments: Optional[list] = None
     ) -> str:
         """Prepare the input for the agent with full context."""
         context_parts = []
@@ -206,6 +209,13 @@ class ChatAgent:
         
         if notepad_context:
             context_parts.append(f"Current Notepad - {notepad_context.get('title', 'Untitled')}:\n{notepad_context.get('content', '')}")
+        
+        if file_attachments:
+            file_info = []
+            for attachment in file_attachments:
+                file_metadata = attachment.get('file_metadata', {})
+                file_info.append(f"- {file_metadata.get('original_filename', 'Unknown file')} ({file_metadata.get('content_type', 'Unknown type')}, {file_metadata.get('file_size', 0)} bytes)")
+            context_parts.append(f"Attached Files:\n" + "\n".join(file_info))
         
         if context_parts:
             return "\n\n".join(context_parts) + f"\n\nUser: {input_text}"

@@ -63,7 +63,8 @@ class ChatOrchestrator:
             session_id=request.session_id,
             user_info=request.user_context,
             use_vector_search=request.use_vector_search if request.use_vector_search is not None else True,
-            notepad_context=request.notepad_context
+            notepad_context=request.notepad_context,
+            file_attachments=request.file_attachments
         )
         return result
     

@@ -11,10 +11,13 @@ Routes that delegate to the comprehensive ChatAPIService which handles:
 This provides the full chat system with all context crystal_intelligence.
 """
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 import logging
+import time
+import json
+import re
 
 from app.agents.chat_engine.services.chat_api_service import chat_api_service
 from app.models.chat_models import ChatRequest as ChatRequestModel
@@ -39,6 +42,7 @@ class ChatRequest(BaseModel):
     notepad_context: Optional[Dict[str, Any]] = None
     content_context: Optional[Dict[str, Any]] = None
     vector_search_metadata: Optional[Dict[str, Any]] = None
+    file_attachments: Optional[List[Dict[str, Any]]] = None
 
 
 @router.post("/message")
