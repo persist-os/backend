@@ -24,8 +24,10 @@ aiohttp
 google-genai
 vertexai
 google-cloud-aiplatform
+google-cloud-storage>=2.10.0
 googlesearch-python
 redis
+psutil>=5.9.0
 asyncio
 pytest-asyncio
 PyJWT>=2.6.0
@@ -41,3 +43,5 @@ resend
 jinja2
 pendulum>=3.0.0
 scikit-learn
+pandas>=2.0.0
+numpy>=1.24.0
