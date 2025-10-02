@@ -118,9 +118,9 @@ async def force_process_user(user_id: Union[str, Dict]) -> bool:
         raise
 
 
-def get_dam_status(user_id: Union[str, Dict]) -> Dict:
+async def get_dam_status(user_id: Union[str, Dict]) -> Dict:
     """
-    Get the current status of a user's crystal dam.
+    Get the current status of a user's crystal dam from Redis.
     
     Provides information about the dam's current state including size,
     token/word counts and processing state.
@@ -140,7 +140,7 @@ def get_dam_status(user_id: Union[str, Dict]) -> Dict:
             - processing (bool): Whether the dam is currently being processed
     
     Example:
-        >>> status = get_dam_status("user123")
+        >>> status = await get_dam_status("user123")
         >>> print(f"Dam has {status['dam_size']} items")
         >>> if status['processing']:
         ...     print("Dam is being processed")
@@ -148,13 +148,13 @@ def get_dam_status(user_id: Union[str, Dict]) -> Dict:
     try:
         # Normalize user_id to ensure it's a string
         normalized_user_id = normalize_user_id(user_id)
-        return crystal_dam.get_dam_status(normalized_user_id)
+        return await crystal_dam.get_dam_status(normalized_user_id)
     except Exception as e:
         logger.error(f"Error getting dam status for user {user_id}: {str(e)}")
         raise
 
 
-def get_system_stats() -> Dict:
+async def get_system_stats() -> Dict:
     """
     Get overall system statistics for the crystal dam service.
     
@@ -169,25 +169,24 @@ def get_system_stats() -> Dict:
             - total_words_processed (int): Total words processed
             - total_batches (int): Total batches processed
             - active_dams (int): Number of users with non-empty dams
-            - total_pending_tokens (int): Total tokens across all pending dams
-            - total_pending_words (int): Total words across all pending dams
+            - storage_backend (str): Storage backend being used (Redis)
             - config (Dict): Current configuration settings
     
     Example:
-        >>> stats = get_system_stats()
+        >>> stats = await get_system_stats()
         >>> print(f"Total items processed: {stats['total_processed']}")
         >>> print(f"Active dams: {stats['active_dams']}")
     """
     try:
-        return crystal_dam.get_system_stats()
+        return await crystal_dam.get_system_stats()
     except Exception as e:
         logger.error(f"Error getting system stats: {str(e)}")
         raise
 
 
-def clear_user_dam(user_id: Union[str, Dict]) -> Dict:
+async def clear_user_dam(user_id: Union[str, Dict]) -> Dict:
     """
-    Clear all content from a user's crystal dam.
+    Clear all content from a user's crystal dam in Redis.
     
     Removes all accumulated content for the user.
     This is useful for cleanup or when a user wants to reset their dam.
@@ -202,13 +201,13 @@ def clear_user_dam(user_id: Union[str, Dict]) -> Dict:
             - words_cleared (int): Number of words that were cleared
     
     Example:
-        >>> result = clear_user_dam("user123")
+        >>> result = await clear_user_dam("user123")
         >>> print(f"Cleared {result['items_cleared']} items, {result['tokens_cleared']} tokens")
     """
     try:
         # Normalize user_id to ensure it's a string
         normalized_user_id = normalize_user_id(user_id)
-        return crystal_dam.clear_user_dam(normalized_user_id)
+        return await crystal_dam.clear_user_dam(normalized_user_id)
     except Exception as e:
         logger.error(f"Error clearing dam for user {user_id}: {str(e)}")
         raise
@@ -229,13 +228,15 @@ def get_dam_config() -> Dict:
             - min_content_length (int): Minimum content length to accept (default: 50)
     
     Example:
-        >>> config = get_dam_config()
+        >>> import asyncio
+        >>> config = asyncio.run(get_dam_config())
         >>> print(f"Max tokens: {config['max_tokens']}")
         >>> print(f"Max words: {config['max_words']}")
         >>> print(f"Min content length: {config['min_content_length']} chars")
     """
     try:
-        stats = crystal_dam.get_system_stats()
+        import asyncio
+        stats = asyncio.run(crystal_dam.get_system_stats())
         return stats.get('config', {})
     except Exception as e:
         logger.error(f"Error getting dam config: {str(e)}")
@@ -272,11 +273,6 @@ async def add_chat_content(
     
     # Normalize user_id to ensure it's a string
     normalized_user_id = normalize_user_id(user_id)
-    
-    print(f"[CrystalDam] Adding chat content for user {normalized_user_id}")
-    print(f"[CrystalDam] Content: {content}")
-    print(f"[CrystalDam] Conversation ID: {conversation_id}")
-    print(f"[CrystalDam] Metadata: {metadata}")
     
     return await add_content(
         user_id=normalized_user_id,
@@ -316,11 +312,6 @@ async def add_note_content(
     # Normalize user_id to ensure it's a string
     normalized_user_id = normalize_user_id(user_id)
     
-    print(f"[CrystalDam] Adding note content for user {normalized_user_id}")
-    print(f"[CrystalDam] Content: {content}")
-    print(f"[CrystalDam] Note ID: {note_id}")
-    print(f"[CrystalDam] Metadata: {metadata}")
-    
     return await add_content(
         user_id=normalized_user_id,
         content=content,
@@ -330,12 +321,12 @@ async def add_note_content(
     )
 
 
-def debug_dam_status(user_id: Union[str, Dict] = None) -> Dict:
+async def debug_dam_status(user_id: Union[str, Dict] = None) -> Dict:
     """
     Debug function to get detailed dam status for troubleshooting.
     
     Args:
-        user_id (str, optional): Specific user to check. If None, returns all users.
+        user_id (str, optional): Specific user to check. If None, returns system stats.
     
     Returns:
         Dict: Detailed status information for debugging
@@ -344,7 +335,7 @@ def debug_dam_status(user_id: Union[str, Dict] = None) -> Dict:
         if user_id:
             # Normalize user_id to ensure it's a string
             normalized_user_id = normalize_user_id(user_id)
-            status = crystal_dam.get_dam_status(normalized_user_id)
+            status = await crystal_dam.get_dam_status(normalized_user_id)
             print(f"\n=== CRYSTAL DAM DEBUG STATUS FOR USER {normalized_user_id} ===")
             print(f"Dam size: {status['dam_size']}")
             print(f"Processing: {status['processing']}")
@@ -359,7 +350,7 @@ def debug_dam_status(user_id: Union[str, Dict] = None) -> Dict:
             return status
         else:
             # Return system stats for all users
-            stats = crystal_dam.get_system_stats()
+            stats = await crystal_dam.get_system_stats()
             print(f"\n=== CRYSTAL DAM SYSTEM STATUS ===")
             print(f"Total added: {stats['total_added']}")
             print(f"Total processed: {stats['total_processed']}")
