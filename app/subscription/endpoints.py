@@ -625,17 +625,15 @@ async def stripe_webhook_route(request: Request, response: Response):
             return {"success": False, "error": "Invalid webhook payload"}
         
         # Call service layer to handle the webhook event
-        logger.info(f"Processing webhook event: {event.get('type')}")
         result = await handle_webhook_event(event)
         
         # Log the result of handling the webhook
         if result.get("success"):
             logger.info(f"Successfully processed webhook: {event.get('type')}")
-            logger.debug(f"Webhook processing result: {json.dumps(result, indent=2)}")
         else:
-            logger.error(f"Failed to process webhook: {result.get('error')}")
+            logger.warning(f"Webhook processing returned error: {result.get('error', 'Unknown error')}")
         
-        return {"success": True, "message": f"Webhook processed: {event.get('type')}", "data": result}
+        return result
     except HTTPException as e:
         # Pass through HTTP exceptions from service layer
         logger.error(f"HTTP exception in webhook handler: {e.detail} (status: {e.status_code})")
