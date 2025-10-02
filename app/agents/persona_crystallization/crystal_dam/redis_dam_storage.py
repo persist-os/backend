@@ -102,6 +102,11 @@ class RedisDamStorage:
             pipe.setex(counters_key, self.ttl_seconds, counters_data)
             await pipe.execute()
             
+            logger.info(
+                f"[REDIS_DAM] Saved to Redis - {user_id} | "
+                f"Dam: {len(current_content)} items, {new_tokens}t, {new_words}w"
+            )
+            
             return (len(current_content), new_tokens, new_words, True)
         
         try:
@@ -148,12 +153,15 @@ class RedisDamStorage:
                 except Exception as e:
                     logger.error(f"[REDIS_DAM] Clear counter deserialization error: {e}")
             
-            return (
-                cleared_content,
-                cleared_counters.get('tokens', 0),
-                cleared_counters.get('words', 0),
-                True
+            tokens = cleared_counters.get('tokens', 0)
+            words = cleared_counters.get('words', 0)
+            
+            logger.info(
+                f"[REDIS_DAM] Cleared from Redis - {user_id} | "
+                f"Removed: {len(cleared_content)} items, {tokens}t, {words}w"
             )
+            
+            return (cleared_content, tokens, words, True)
         
         try:
             result = await execute_with_retry(_atomic_operation)

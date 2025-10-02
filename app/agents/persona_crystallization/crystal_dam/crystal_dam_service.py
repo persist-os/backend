@@ -153,9 +153,16 @@ class CrystalDam:
                     self._stats["fallback_processes"] += 1
                     return True
                 
-                logger.debug(
-                    f"[CRYSTAL_DAM] Added - {normalized_user_id} | "
-                    f"{dam_size}/{self.max_items}i, {total_tokens}/{self.max_tokens}t"
+                # Calculate fullness percentages for visibility
+                token_pct = (total_tokens / self.max_tokens * 100) if self.max_tokens > 0 else 0
+                word_pct = (total_words / self.max_words * 100) if self.max_words > 0 else 0
+                item_pct = (dam_size / self.max_items * 100) if self.max_items > 0 else 0
+                
+                logger.info(
+                    f"[CRYSTAL_DAM] ✅ Content added - {normalized_user_id} | "
+                    f"Dam fullness: {dam_size}/{self.max_items} items ({item_pct:.0f}%), "
+                    f"{total_tokens}/{self.max_tokens}t ({token_pct:.0f}%), "
+                    f"{total_words}/{self.max_words}w ({word_pct:.0f}%)"
                 )
         
         except Exception as e:
@@ -194,7 +201,10 @@ class CrystalDam:
             words: Total word count
             user_id: User identifier
         """
-        logger.info(f"[CRYSTAL_DAM] Immediate processing - {user_id} ({len(content_list)} items)")
+        logger.warning(
+            f"[CRYSTAL_DAM] ⚠️ FALLBACK: Immediate processing - {user_id} | "
+            f"Redis unavailable, processing {len(content_list)} items immediately"
+        )
         
         await process_batch_to_shards_unified(
             user_id=user_id,
@@ -203,6 +213,8 @@ class CrystalDam:
             enable_formation_check=True,
             validate_convex_ids=True
         )
+        
+        logger.info(f"[CRYSTAL_DAM] ✅ Fallback processing complete - {user_id}")
         
         update_stats_after_processing(self._stats, len(content_list), tokens, words)
 
@@ -215,12 +227,29 @@ class CrystalDam:
         )
         
         if should_trigger:
-            logger.info(f"[CRYSTAL_DAM] Trigger - {user_id}: {trigger_reason}")
+            logger.info(
+                f"[CRYSTAL_DAM] 🚨 TRIGGER ACTIVATED - {user_id} | "
+                f"Reason: {trigger_reason} | "
+                f"Dam: {dam_size} items, {total_tokens}t, {total_words}w"
+            )
             try:
                 await self._process_user_dam(user_id)
+                logger.info(f"[CRYSTAL_DAM] ✅ Trigger processing complete - {user_id}")
             except Exception as e:
-                logger.error(f"[CRYSTAL_DAM] Trigger processing failed - {user_id}: {e}", exc_info=True)
+                logger.error(f"[CRYSTAL_DAM] ❌ Trigger processing failed - {user_id}: {e}", exc_info=True)
                 raise
+        else:
+            # Calculate how close to thresholds
+            token_pct = (total_tokens / self.max_tokens * 100) if self.max_tokens > 0 else 0
+            word_pct = (total_words / self.max_words * 100) if self.max_words > 0 else 0
+            item_pct = (dam_size / self.max_items * 100) if self.max_items > 0 else 0
+            
+            logger.info(
+                f"[CRYSTAL_DAM] ⏳ No trigger yet - {user_id} | "
+                f"Waiting: {dam_size}/{self.max_items}i ({item_pct:.0f}%), "
+                f"{total_tokens}/{self.max_tokens}t ({token_pct:.0f}%), "
+                f"{total_words}/{self.max_words}w ({word_pct:.0f}%)"
+            )
 
     async def _process_user_dam(self, user_id: str):
         """
@@ -232,7 +261,7 @@ class CrystalDam:
         resource_key = f"dam_processing:{user_id}"
         start_time = time.time()
         
-        logger.info(f"[CRYSTAL_DAM] Processing - {user_id}")
+        logger.info(f"[CRYSTAL_DAM] 🔨 STARTING DAM PROCESSING - {user_id}")
         
         try:
             async with self._lock_manager.timed_lock(
@@ -241,22 +270,27 @@ class CrystalDam:
                 owner_id=f"crystal_dam_{user_id}",
                 operation_name="DAM PROCESSING"
             ):
+                logger.info(f"[CRYSTAL_DAM] 🔒 Lock acquired for processing - {user_id}")
+                
                 # Check size
                 dam_size = await self._storage.get_dam_size(user_id)
+                logger.info(f"[CRYSTAL_DAM] Dam size check - {user_id}: {dam_size} items")
+                
                 if dam_size == 0:
-                    logger.debug(f"[CRYSTAL_DAM] Empty dam - {user_id}")
+                    logger.info(f"[CRYSTAL_DAM] ⚠️ Empty dam, nothing to process - {user_id}")
                     return
                 
                 # Clear atomically
+                logger.info(f"[CRYSTAL_DAM] Clearing dam from Redis - {user_id}")
                 batch_content, batch_tokens, batch_words, clear_success = await self._storage.clear_dam_with_counters(user_id)
                 
                 if not clear_success or not batch_content:
-                    logger.warning(f"[CRYSTAL_DAM] Clear failed - {user_id}")
+                    logger.warning(f"[CRYSTAL_DAM] ❌ Clear failed - {user_id}")
                     return
                 
                 logger.info(
-                    f"[CRYSTAL_DAM] Processing batch - {user_id} | "
-                    f"{len(batch_content)}i, {batch_tokens}t, {batch_words}w"
+                    f"[CRYSTAL_DAM] 📦 PROCESSING BATCH - {user_id} | "
+                    f"{len(batch_content)} items, {batch_tokens} tokens, {batch_words} words"
                 )
                 
                 try:
@@ -269,7 +303,11 @@ class CrystalDam:
                     )
                     
                     duration = time.time() - start_time
-                    logger.info(f"[CRYSTAL_DAM] Complete - {user_id} ({duration:.1f}s)")
+                    logger.info(
+                        f"[CRYSTAL_DAM] ✅ PROCESSING COMPLETE - {user_id} | "
+                        f"Processed {len(batch_content)} items in {duration:.1f}s | "
+                        f"Formation check initiated"
+                    )
                     
                     update_stats_after_processing(self._stats, len(batch_content), batch_tokens, batch_words)
                     
@@ -278,20 +316,23 @@ class CrystalDam:
                     is_recoverable = self._is_recoverable_error(e)
                     
                     logger.error(
-                        f"[CRYSTAL_DAM] Processing failed - {user_id} | "
-                        f"recoverable={is_recoverable}, duration={duration:.1f}s",
+                        f"[CRYSTAL_DAM] ❌ PROCESSING FAILED - {user_id} | "
+                        f"Error: {str(e)} | "
+                        f"Recoverable: {is_recoverable} | "
+                        f"Duration: {duration:.1f}s",
                         exc_info=True
                     )
                     
                     # Restore content for recoverable errors
                     if self.max_items > 1 and is_recoverable:
+                        logger.info(f"[CRYSTAL_DAM] ♻️ Attempting to restore content - {user_id}")
                         restore_success = await self._storage.restore_content_with_counters(
                             user_id, batch_content, batch_tokens, batch_words
                         )
                         if restore_success:
-                            logger.info(f"[CRYSTAL_DAM] Content restored - {user_id}")
+                            logger.info(f"[CRYSTAL_DAM] ✅ Content restored to Redis - {user_id}")
                         else:
-                            logger.error(f"[CRYSTAL_DAM] Restore failed - {user_id}")
+                            logger.error(f"[CRYSTAL_DAM] ❌ Content restore failed - {user_id}")
                     
                     raise
                     
