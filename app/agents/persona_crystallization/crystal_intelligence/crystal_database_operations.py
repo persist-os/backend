@@ -16,7 +16,10 @@ from datetime import datetime
 
 from app.models.crystal_models import Crystal, CrystalShard
 from app.convex_toolkit.api.crystal_convex import get_crystals, mutate_crystal_data
-from app.utility.id_validation import is_valid_convex_id
+# Simple ID check - just ensure it's a non-empty string
+def is_valid_convex_id(id_value):
+    """Check if ID is a non-empty string - Convex will validate the actual format"""
+    return isinstance(id_value, str) and len(id_value) > 0
 
 logger = logging.getLogger(__name__)
 

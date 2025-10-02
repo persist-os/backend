@@ -218,10 +218,6 @@ class CrystalFormationOrchestrator:
                 
                 # Extract run_id - should be a string ID from start_formation
                 run_id = start_response.data
-                if not isinstance(run_id, str):
-                    logger.error(f"📝 [FORMATION ORCHESTRATOR] INVALID RUN_ID TYPE: Expected string, got {type(run_id)}: {run_id}")
-                    raise Exception(f"Invalid run_id returned from start_formation: expected string, got {type(run_id)}")
-                
                 logger.info(f"📝 [FORMATION ORCHESTRATOR] CONVEX SUCCESS: Formation run {run_id} started in {convex_duration:.2f}s")
                 
                 # Step 2: Execute the actual crystal formation pipeline

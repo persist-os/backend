@@ -183,8 +183,11 @@ def agent_response_to_config(agent_response: Dict[str, Any]) -> ProjectWidgetsCo
 
 
 def config_to_convex_format(config: ProjectWidgetsConfig) -> Dict[str, Any]:
-    """Convert config to Convex-compatible format with proper field mapping."""
-    return {
+    """
+    Convert config to Convex-compatible format with proper field mapping.
+    Excludes timestamp fields (generated_at, updated_at) as Convex sets these programmatically.
+    """
+    payload = {
         "projectId": config.project_id,
         "fingerprintId": config.fingerprint_id,
         "userId": config.user_id,
@@ -203,6 +206,13 @@ def config_to_convex_format(config: ProjectWidgetsConfig) -> Dict[str, Any]:
         "data_refresh_strategy": config.data_refresh_strategy,
         "version": config.version,
         "confidence": config.confidence,
-        "generated_at": config.generated_at,
-        "updated_at": config.updated_at,
     }
+    
+    # Only include timestamp fields if they have valid values
+    # Convex mutation sets its own timestamps, so these are optional
+    if config.generated_at is not None:
+        payload["generated_at"] = config.generated_at
+    if config.updated_at is not None:
+        payload["updated_at"] = config.updated_at
+    
+    return payload

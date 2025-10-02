@@ -14,7 +14,10 @@ from typing import Dict, Optional
 from datetime import datetime
 
 from app.convex_toolkit.api.formation_convex import mutate_formation_data, start_formation
-from app.utility.id_validation import is_valid_convex_id
+# Simple ID check - just ensure it's a non-empty string
+def is_valid_convex_id(id_value):
+    """Check if ID is a non-empty string - Convex will validate the actual format"""
+    return isinstance(id_value, str) and len(id_value) > 0
 
 logger = logging.getLogger(__name__)
 
