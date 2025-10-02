@@ -94,6 +94,13 @@ class ChatRequestBuilder:
     
     def _extract_user_context(self, request: ChatRequest):
         """Extract user context from vector search metadata."""
+        has_vs_metadata = bool(request.vector_search_metadata)
+        print(
+            f"[ChatRequestBuilder] Vector search metadata - "
+            f"present: {has_vs_metadata}, "
+            f"use_vector_search: {request.use_vector_search}"
+        )
+        
         user_context, context_was_graded, grading_metadata = context_grader.extract_user_context(
             request.vector_search_metadata or {}
         )

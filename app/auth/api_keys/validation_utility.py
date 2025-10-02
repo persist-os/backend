@@ -6,7 +6,6 @@ import json
 from app.auth.api_keys.generate import hash_api_key
 
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.DEBUG)  # Ensure debug logs are enabled
 
 try:
     # When imported as part of the package
@@ -42,7 +41,6 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
 
     # Define key_prefix at the start of the function
     key_prefix = api_key[:8] if len(api_key) >= 8 else api_key
-    logger.debug(f"🔑 Starting API key validation (prefix: {key_prefix}...)")
 
     # Use hash of full API key for lookups and tracking (privacy-respecting and precise)
     from app.auth.api_keys.generate import hash_api_key
@@ -112,7 +110,7 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
 
     # If not in cache, cache check failed, or force validation, check with Convex
     if not redis_cache_checked or force_validation:
-        logger.info(f"🔄 Validating API key with Convex (prefix: {key_prefix})")
+        logger.debug(f"Validating API key with Convex (prefix: {key_prefix})")
         try:
             is_valid, key_data = await validate_api_key_direct(api_key)
             
@@ -134,7 +132,7 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
                             timeout=REDIS_SHORT_TIMEOUT
                         )
                         if cache_result:
-                            logger.info(f"✅ Successfully cached API key in Redis (prefix: {key_prefix})")
+                            logger.debug(f"Cached API key in Redis (prefix: {key_prefix})")
                         else:
                             logger.warning(f"⚠️ Redis cache update returned unexpected result")
                     except asyncio.TimeoutError:
@@ -161,18 +159,16 @@ async def validate_api_key_direct(api_key: str) -> Tuple[bool, Optional[Dict[str
         return False, None
 
     key_prefix = api_key[:8]
-    logger.debug(f"🔍 Starting direct Convex validation for API key (prefix: {key_prefix})")
 
     try:
         # Hash the provided API key using the same method as when storing it
         hashed_key = hash_api_key(api_key)
-        logger.debug(f"🔑 Hashed incoming key (prefix: {key_prefix}), validating hash with Convex...")
 
         # Call the secure Convex query function with the hash
         user_id = await validate_api_key_hash_in_convex(key_hash=hashed_key)
 
         if user_id:
-            logger.info(f"✅ API key hash validated successfully via Convex for user {user_id}")
+            logger.info(f"API key validated for user {user_id}")
             # Return format expected by the caching function
             # Note: We don't get key_id or rate_limit from this query.
             # If needed elsewhere, another query or adjustment is required.
@@ -198,7 +194,6 @@ from app.convex_toolkit.api.api_keys import validate_api_key
 
 # Configure logger
 logger = logging.getLogger("auth")
-logger.setLevel(logging.DEBUG)  # Ensure debug logs are enabled
 
 # Create security scheme for JWT
 security = HTTPBearer(auto_error=False)
@@ -211,14 +206,12 @@ async def get_api_key_from_bearer_header(request: Request) -> Optional[str]:
     auth_header = request.headers.get("Authorization")
     if auth_header and auth_header.startswith("Bearer "):
         api_key = auth_header.split(" ", 1)[1]
-        logger.debug(f"🔑 Found potential API key in Bearer token (prefix: {api_key[:8]}...)")
         # Basic check for expected format (optional, adjust as needed)
         if api_key.startswith("heycontent_"):
             return api_key
         else:
-            logger.debug("Bearer token does not match expected API key prefix 'heycontent_'.")
+            logger.debug("Bearer token does not match expected API key prefix.")
             return None  # Not our API key, don't make assumptions about type
-    logger.debug("ℹ️ No Authorization: Bearer header found or format incorrect.")
     return None
 
 

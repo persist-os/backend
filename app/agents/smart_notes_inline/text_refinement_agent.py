@@ -40,7 +40,7 @@ text_refinement_agent = Agent(
     description=load_prompt("text_refinement/description"),
     instructions=load_prompt("text_refinement/instructions"),
     add_datetime_to_context=True,
-    debug_mode=True
+    debug_mode=False
 )
 
 
@@ -330,9 +330,6 @@ Please refine the selected text according to the following specifications:
                 raise ValueError(f"Unexpected agent output type: {type(agent_output)}")
                 
         except (json.JSONDecodeError, TypeError, ValueError, KeyError) as e:
-            print(f"Failed to parse agent response: {e}")
-            print(f"Agent output: {agent_output}")
-            print(f"Response type: {type(response)}")
             raise RefinementError(
                 error_type="parse_failure",
                 error_message="Could not parse agent response",

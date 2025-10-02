@@ -16,7 +16,7 @@ def create_generic_writing_agent(user_id: str, user_info: str = None, notepad_co
     """
     agent_config = AgentConfig(
         agent_type="smart_notes_inline",
-        debug_mode=True,
+        debug_mode=False,
         add_dependencies_to_context=True,
         add_datetime_to_context=True
     )

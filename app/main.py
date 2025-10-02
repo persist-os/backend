@@ -23,27 +23,35 @@ from app.utility.async_resource_manager import get_shutdown_manager
 
 # Configure logging at the start
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=logging.INFO,
     format='%(asctime)s [%(name)s] %(levelname)s: %(message)s',
     datefmt='%Y-%m-%d %H:%M:%S'
 )
 
+# Silence noisy third-party libraries
+logging.getLogger('httpcore').setLevel(logging.WARNING)
+logging.getLogger('httpcore.http11').setLevel(logging.WARNING)
+logging.getLogger('httpx').setLevel(logging.WARNING)
+logging.getLogger('google_genai').setLevel(logging.WARNING)
+logging.getLogger('google_genai.models').setLevel(logging.WARNING)
+logging.getLogger('google.auth').setLevel(logging.WARNING)
+logging.getLogger('google.auth.transport').setLevel(logging.WARNING)
+logging.getLogger('urllib3').setLevel(logging.WARNING)
+
 # Create logger for this module
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.DEBUG)
+logger.setLevel(logging.INFO)
 
 # --- Pass-through authentication dependency ---
 async def get_api_key_or_token(request: Request):
     """Simple dependency that leverages the authentication from rate limiter middleware."""
     # Check if user is already authenticated by the rate limiter middleware
     if hasattr(request.state, "user_id") and request.state.user_id:
-        logger.debug(f"✅ Using authentication from middleware: {request.state.user_id}")
         return {"user_id": request.state.user_id, "from_middleware": True}
     
     # For public paths (already verified by middleware)
     from app.rate_limiter.middleware import _is_public_path
     if _is_public_path(request.url.path, request.method):
-        logger.debug(f"🟢 Public path access: {request.url.path}")
         return {"public": True}
     
     # This should not happen as rate limiter middleware should have authenticated or rejected the request already

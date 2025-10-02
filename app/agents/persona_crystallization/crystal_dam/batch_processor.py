@@ -108,12 +108,15 @@ async def robust_formation_eligibility_check(user_id: str) -> Dict[str, Any]:
     max_retries = 3
     base_delay = 2.0  # Base delay in seconds
     fallback_delay = 300  # 5 minutes fallback delay
+    check_start_time = time.time()
     
     _task_monitor.track_task(task_id, user_id, TaskStatus.PENDING)
     
-    logger.info(f"🚀 [ROBUST TASK] Starting formation eligibility check for user {user_id} (task_id: {task_id})")
+    logger.info(f"[FORMATION_CHECK] 🚀 START - user: {user_id}, task_id: {task_id}, max_retries: {max_retries}")
     
     for attempt in range(1, max_retries + 1):
+        attempt_start_time = time.time()
+        
         try:
             _task_monitor.track_task(task_id, user_id, TaskStatus.RUNNING)
             attempt_count = _task_monitor.increment_attempts(task_id)
@@ -122,20 +125,31 @@ async def robust_formation_eligibility_check(user_id: str) -> Dict[str, Any]:
             if attempt > 1:
                 _task_monitor.track_task(task_id, user_id, TaskStatus.RETRYING)
                 delay = base_delay * (2 ** (attempt - 2))  # Exponential backoff: 2^0, 2^1, 2^2
-                logger.info(f"🔄 [ROBUST TASK] Retry attempt {attempt}/{max_retries} for user {user_id} after {delay}s delay")
+                logger.info(f"[FORMATION_CHECK] ⏳ Retry backoff - user: {user_id}, attempt: {attempt}/{max_retries}, delay: {delay}s")
                 await asyncio.sleep(delay)
             
-            logger.info(f"🔍 [ROBUST TASK] Checking formation eligibility for user {user_id} (attempt {attempt}/{max_retries})")
+            logger.info(f"[FORMATION_CHECK] 🔍 Checking eligibility - user: {user_id}, attempt: {attempt}/{max_retries}, attempt_count: {attempt_count}")
             
             result = await FormationCheckUtility.check_formation_eligibility(user_id)
+            
+            attempt_duration = time.time() - attempt_start_time
             
             # Success - log and track completion
             _task_monitor.track_task(task_id, user_id, TaskStatus.COMPLETED)
             
             if result.get("triggered", False):
-                logger.info(f"✅ [ROBUST TASK] Formation triggered for user {user_id} on attempt {attempt}")
+                logger.info(
+                    f"[FORMATION_CHECK] ✅ FORMATION_TRIGGERED - user: {user_id}, "
+                    f"attempt: {attempt}, duration: {attempt_duration:.2f}s, result: {result}"
+                )
             else:
-                logger.debug(f"ℹ️ [ROBUST TASK] Formation not triggered for user {user_id}: {result.get('reason', 'unknown')}")
+                logger.info(
+                    f"[FORMATION_CHECK] ℹ️ NOT_TRIGGERED - user: {user_id}, "
+                    f"attempt: {attempt}, duration: {attempt_duration:.2f}s, reason: {result.get('reason', 'unknown')}"
+                )
+            
+            total_duration = time.time() - check_start_time
+            logger.info(f"[FORMATION_CHECK] ✅ COMPLETE - user: {user_id}, total_duration: {total_duration:.2f}s, attempts: {attempt}")
             
             return {
                 "status": "success",
@@ -146,59 +160,83 @@ async def robust_formation_eligibility_check(user_id: str) -> Dict[str, Any]:
             }
             
         except asyncio.CancelledError:
-            logger.warning(f"⚠️ [ROBUST TASK] Formation eligibility check cancelled for user {user_id} (attempt {attempt})")
+            attempt_duration = time.time() - attempt_start_time
+            logger.warning(
+                f"[FORMATION_CHECK] ⚠️ CANCELLED - user: {user_id}, "
+                f"attempt: {attempt}/{max_retries}, duration: {attempt_duration:.2f}s"
+            )
             _task_monitor.track_task(task_id, user_id, TaskStatus.CANCELLED)
             
             # Graceful recovery: if cancelled early, try to continue with next attempt
             if attempt < max_retries:
-                logger.info(f"🔄 [ROBUST TASK] Attempting graceful recovery from cancellation for user {user_id}")
-                await asyncio.sleep(min(2 ** attempt, 30))  # Exponential backoff with 30s cap
+                recovery_delay = min(2 ** attempt, 30)  # Exponential backoff with 30s cap
+                logger.info(
+                    f"[FORMATION_CHECK] 🔄 Graceful recovery - user: {user_id}, "
+                    f"next_attempt: {attempt + 1}, recovery_delay: {recovery_delay}s"
+                )
+                await asyncio.sleep(recovery_delay)
                 continue
             
             # Final cancellation - re-raise to propagate up the call stack
-            logger.error(f"❌ [ROBUST TASK] Final cancellation for user {user_id} after {attempt} attempts")
+            total_duration = time.time() - check_start_time
+            logger.error(
+                f"[FORMATION_CHECK] ❌ FINAL_CANCELLATION - user: {user_id}, "
+                f"attempts: {attempt}, total_duration: {total_duration:.2f}s"
+            )
             raise  # Re-raise cancellation
             
         except Exception as e:
+            attempt_duration = time.time() - attempt_start_time
             error_context = {
                 "user_id": user_id,
                 "task_id": task_id,
                 "attempt": attempt,
                 "max_retries": max_retries,
                 "error_type": type(e).__name__,
-                "error_message": str(e)
+                "error_message": str(e),
+                "attempt_duration": f"{attempt_duration:.2f}s"
             }
             
             logger.error(
-                f"❌ [ROBUST TASK] Error in formation eligibility check for user {user_id} "
-                f"(attempt {attempt}/{max_retries}): {str(e)}",
+                f"[FORMATION_CHECK] ❌ ERROR - user: {user_id}, "
+                f"attempt: {attempt}/{max_retries}, error: {str(e)}, "
+                f"error_type: {type(e).__name__}, duration: {attempt_duration:.2f}s",
                 extra={"error_context": error_context},
                 exc_info=True
             )
             
             # Last attempt failed - schedule fallback execution for later
             if attempt == max_retries:
+                total_duration = time.time() - check_start_time
                 logger.error(
-                    f"💥 [ROBUST TASK] All retry attempts failed for user {user_id}. "
-                    f"Scheduling fallback check in {fallback_delay} seconds"
+                    f"[FORMATION_CHECK] 💥 ALL_RETRIES_FAILED - user: {user_id}, "
+                    f"total_attempts: {max_retries}, total_duration: {total_duration:.2f}s, "
+                    f"scheduling_fallback: {fallback_delay}s"
                 )
                 
                 # Schedule fallback using timer manager
                 _task_monitor.track_task(task_id, user_id, TaskStatus.SCHEDULED_FALLBACK)
                 
                 try:
+                    fallback_user_id = f"fallback_{user_id}_{task_id}"
+                    logger.info(f"[FORMATION_CHECK] ⏰ Creating fallback timer - user: {user_id}, fallback_user_id: {fallback_user_id}")
+                    
                     # Create unique fallback user_id to avoid conflicts with main timer
                     _fallback_timer_manager.start_timer(
-                        user_id=f"fallback_{user_id}_{task_id}",
+                        user_id=fallback_user_id,
                         wait_seconds=fallback_delay,
                         callback=lambda _: _fallback_formation_check(user_id, task_id)
                     )
                     
-                    logger.info(f"⏰ [ROBUST TASK] Fallback scheduled for user {user_id} in {fallback_delay}s")
+                    logger.info(
+                        f"[FORMATION_CHECK] ✅ Fallback scheduled - user: {user_id}, "
+                        f"fallback_user_id: {fallback_user_id}, delay: {fallback_delay}s"
+                    )
                     
                 except Exception as fallback_error:
                     logger.error(
-                        f"🚨 [ROBUST TASK] Failed to schedule fallback for user {user_id}: {fallback_error}",
+                        f"[FORMATION_CHECK] 🚨 FALLBACK_SCHEDULING_FAILED - user: {user_id}, "
+                        f"error: {fallback_error}, error_type: {type(fallback_error).__name__}",
                         exc_info=True
                     )
                 
@@ -216,6 +254,11 @@ async def robust_formation_eligibility_check(user_id: str) -> Dict[str, Any]:
                 }
     
     # This should never be reached due to the logic above, but included for completeness
+    total_duration = time.time() - check_start_time
+    logger.error(
+        f"[FORMATION_CHECK] ❌ UNEXPECTED_END - user: {user_id}, "
+        f"attempts: {max_retries}, total_duration: {total_duration:.2f}s"
+    )
     _task_monitor.track_task(task_id, user_id, TaskStatus.FAILED)
     return {
         "status": "failed",
@@ -234,20 +277,37 @@ async def _fallback_formation_check(user_id: str, original_task_id: str) -> None
         original_task_id: Original task ID for tracking
     """
     fallback_task_id = f"fallback_{original_task_id}"
+    fallback_start_time = time.time()
     
     try:
-        logger.info(f"⏰ [FALLBACK TASK] Executing delayed formation eligibility check for user {user_id}")
+        logger.info(
+            f"[FALLBACK_CHECK] ⏰ START - user: {user_id}, "
+            f"fallback_task_id: {fallback_task_id}, original_task_id: {original_task_id}"
+        )
         
         result = await FormationCheckUtility.check_formation_eligibility(user_id)
         
+        fallback_duration = time.time() - fallback_start_time
+        
         if result.get("triggered", False):
-            logger.info(f"✅ [FALLBACK TASK] Formation triggered for user {user_id} via fallback")
+            logger.info(
+                f"[FALLBACK_CHECK] ✅ FORMATION_TRIGGERED - user: {user_id}, "
+                f"duration: {fallback_duration:.2f}s, result: {result}"
+            )
         else:
-            logger.debug(f"ℹ️ [FALLBACK TASK] Formation not triggered for user {user_id} via fallback: {result.get('reason', 'unknown')}")
+            logger.info(
+                f"[FALLBACK_CHECK] ℹ️ NOT_TRIGGERED - user: {user_id}, "
+                f"duration: {fallback_duration:.2f}s, reason: {result.get('reason', 'unknown')}"
+            )
+        
+        logger.info(f"[FALLBACK_CHECK] ✅ COMPLETE - user: {user_id}, duration: {fallback_duration:.2f}s")
             
     except Exception as e:
+        fallback_duration = time.time() - fallback_start_time
         logger.error(
-            f"❌ [FALLBACK TASK] Error in fallback formation eligibility check for user {user_id}: {str(e)}",
+            f"[FALLBACK_CHECK] ❌ ERROR - user: {user_id}, "
+            f"error: {str(e)}, error_type: {type(e).__name__}, "
+            f"duration: {fallback_duration:.2f}s",
             extra={"fallback_task_id": fallback_task_id, "original_task_id": original_task_id},
             exc_info=True
         )
@@ -288,13 +348,18 @@ async def process_batch_to_shards_unified(
     Raises:
         ValueError: If validate_convex_ids=True and any shard fails to save
     """
+    processing_start = time.time()
+    
     try:
-        logger.info(f"🔨 [BATCH PROCESSOR] Starting unified shard generation for user {user_id}")
-        logger.info(f"🔨 [BATCH PROCESSOR] Processing {len(batch_content)} content items")
+        logger.info(f"[BATCH_PROCESSOR] 🔨 START - user: {user_id}, batch_size: {len(batch_content)}, return_format: {return_format}, enable_formation_check: {enable_formation_check}, validate_convex_ids: {validate_convex_ids}")
         
         # Handle different input types and convert to text
+        content_type = "dict" if batch_content and isinstance(batch_content[0], dict) else "DamContent"
+        logger.debug(f"[BATCH_PROCESSOR] 📋 Content type detected - user: {user_id}, type: {content_type}")
+        
         if batch_content and isinstance(batch_content[0], dict):
             # Raw dict content - extract 'content' field or stringify entire dict
+            logger.debug(f"[BATCH_PROCESSOR] 🔄 Processing dict content - user: {user_id}")
             combined_text = "\n\n".join([
                 content.get('content', str(content)) 
                 for content in batch_content
@@ -308,34 +373,54 @@ async def process_batch_to_shards_unified(
             }
         else:
             # DamContent objects - use specialized functions for proper extraction
+            logger.debug(f"[BATCH_PROCESSOR] 🔄 Processing DamContent objects - user: {user_id}")
             combined_text = combine_content_text(batch_content)
             batch_metadata = create_batch_metadata(batch_content)
         
+        text_length = len(combined_text)
+        logger.info(f"[BATCH_PROCESSOR] 📝 Content prepared - user: {user_id}, text_length: {text_length}, metadata: {batch_metadata}")
+        
         # Format content with metadata
         formatted_content = f"BATCH METADATA: {batch_metadata}\n\n{combined_text}"
+        logger.debug(f"[BATCH_PROCESSOR] ✅ Content formatted - user: {user_id}, total_length: {len(formatted_content)}")
         
         # Process through shard agent
+        logger.info(f"[BATCH_PROCESSOR] 🚀 Calling shard agent - user: {user_id}")
+        shard_agent_start = time.time()
+        
         shard_tuples = await process_batch_to_shards(user_id, formatted_content)
+        
+        shard_agent_duration = time.time() - shard_agent_start
+        logger.info(f"[BATCH_PROCESSOR] ✅ Shard agent complete - user: {user_id}, shards_generated: {len(shard_tuples)}, duration: {shard_agent_duration:.2f}s")
         
         # Validate Convex IDs if requested - fail fast if any shard wasn't saved
         if validate_convex_ids:
+            logger.debug(f"[BATCH_PROCESSOR] 🔍 Validating Convex IDs - user: {user_id}, validate_convex_ids: {validate_convex_ids}")
             for i, (convex_id, shard) in enumerate(shard_tuples):
                 if not convex_id:
-                    raise ValueError(f"Shard {i} was not saved properly - no Convex ID returned")
+                    error_msg = f"Shard {i} was not saved properly - no Convex ID returned"
+                    logger.error(f"[BATCH_PROCESSOR] ❌ VALIDATION_FAILED - user: {user_id}, {error_msg}")
+                    raise ValueError(error_msg)
+            logger.debug(f"[BATCH_PROCESSOR] ✅ All Convex IDs validated - user: {user_id}")
         
         # Filter out shards without Convex IDs (when validation is disabled)
         valid_shards = []
-        for convex_id, shard in shard_tuples:
+        invalid_count = 0
+        for i, (convex_id, shard) in enumerate(shard_tuples):
             if convex_id:
                 valid_shards.append((convex_id, shard))
+                logger.debug(f"[BATCH_PROCESSOR] ✅ Valid shard {i} - user: {user_id}, convex_id: {convex_id}")
             else:
-                logger.warning(f"⚠️ [BATCH PROCESSOR] Shard was not saved properly - no Convex ID returned")
+                invalid_count += 1
+                logger.warning(f"[BATCH_PROCESSOR] ⚠️ Invalid shard {i} - user: {user_id}, no Convex ID")
         
         success_count = len(valid_shards)
-        logger.info(f"✅ [BATCH PROCESSOR] Created {success_count} shards from {len(batch_content)} content items")
+        logger.info(f"[BATCH_PROCESSOR] 📊 Shard validation complete - user: {user_id}, valid: {success_count}, invalid: {invalid_count}, total: {len(shard_tuples)}")
      
         # Trigger formation eligibility check if enabled and we have successful shards
         if enable_formation_check and success_count > 0:
+            logger.info(f"[BATCH_PROCESSOR] 🔄 Starting formation eligibility check - user: {user_id}, success_count: {success_count}")
+            
             # Fire-and-forget task - don't await to avoid blocking batch processing
             task = asyncio.create_task(robust_formation_eligibility_check(user_id))
             
@@ -344,32 +429,48 @@ async def process_batch_to_shards_unified(
                 """Handle task completion and any errors."""
                 try:
                     if completed_task.exception():
-                        logger.error(f"❌ [BATCH PROCESSOR] Formation eligibility task failed for user {user_id}: {completed_task.exception()}")
+                        logger.error(f"[BATCH_PROCESSOR] ❌ Formation eligibility task failed - user: {user_id}, error: {completed_task.exception()}")
                     else:
-                        logger.debug(f"✅ [BATCH PROCESSOR] Formation eligibility task completed successfully for user {user_id}")
+                        logger.debug(f"[BATCH_PROCESSOR] ✅ Formation eligibility task completed - user: {user_id}")
                 except Exception as e:
-                    logger.error(f"❌ [BATCH PROCESSOR] Error in task completion callback for user {user_id}: {e}")
+                    logger.error(f"[BATCH_PROCESSOR] ❌ Task completion callback error - user: {user_id}, error: {e}")
             
             task.add_done_callback(task_completion_callback)
-            logger.debug(f"🔄 [BATCH PROCESSOR] Started robust formation eligibility check task for user {user_id}")
+            logger.info(f"[BATCH_PROCESSOR] ✅ Formation eligibility check task created - user: {user_id}")
+        elif enable_formation_check and success_count == 0:
+            logger.warning(f"[BATCH_PROCESSOR] ⚠️ Formation check skipped - user: {user_id}, reason: no successful shards, success_count: {success_count}")
+        else:
+            logger.debug(f"[BATCH_PROCESSOR] ℹ️ Formation check disabled - user: {user_id}, enable_formation_check: {enable_formation_check}")
+        
+        processing_duration = time.time() - processing_start
         
         # Return in requested format - dict for API responses, tuples for internal use
         if return_format == "dict":
+            logger.debug(f"[BATCH_PROCESSOR] 📤 Converting to dict format - user: {user_id}")
             # Convert shards to dict format for API responses
             shard_dicts = ShardDictConverter.shards_to_dicts(valid_shards, user_id)
             
-            return {
+            result = {
                 "success": True,
                 "shards": shard_dicts,
                 "shard_count": success_count,
                 "processed_items": len(batch_content)
             }
+            logger.info(f"[BATCH_PROCESSOR] ✅ COMPLETE (dict) - user: {user_id}, duration: {processing_duration:.2f}s, shard_count: {success_count}")
+            return result
         else:
+            logger.info(f"[BATCH_PROCESSOR] ✅ COMPLETE (tuples) - user: {user_id}, duration: {processing_duration:.2f}s, shard_count: {success_count}")
             # Return raw tuples format for internal processing
             return valid_shards
         
     except Exception as e:
-        logger.error(f"❌ [BATCH PROCESSOR] Error in unified shard generation: {str(e)}")
+        processing_duration = time.time() - processing_start
+        logger.error(
+            f"[BATCH_PROCESSOR] ❌ ERROR - user: {user_id}, "
+            f"error: {str(e)}, error_type: {type(e).__name__}, "
+            f"duration: {processing_duration:.2f}s",
+            exc_info=True
+        )
         
         if return_format == "dict":
             # Return error dict for API responses

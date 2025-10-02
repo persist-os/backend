@@ -56,13 +56,22 @@ class ChatOrchestrator:
     
     async def _process_general_chat(self, request: ChatRequest) -> Dict[str, Any]:
         """Process a general chat request without special context."""
+        use_vs = request.use_vector_search if request.use_vector_search is not None else True
+        print(
+            f"[ChatOrchestrator] General chat config - "
+            f"use_vector_search: {use_vs}, "
+            f"has_user_context: {bool(request.user_context)}, "
+            f"has_notepad: {bool(request.notepad_context)}, "
+            f"has_files: {bool(request.file_attachments)}"
+        )
+        
         result = await chat_agent.process_message(
             input_text=request.query,
             user_id=request.user_id,
             is_first_message=request.is_first_message,
             session_id=request.session_id,
             user_info=request.user_context,
-            use_vector_search=request.use_vector_search if request.use_vector_search is not None else True,
+            use_vector_search=use_vs,
             notepad_context=request.notepad_context,
             file_attachments=request.file_attachments
         )
