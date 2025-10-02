@@ -38,11 +38,15 @@ class DamStateManager:
         Returns:
             Tuple of (new_dam_size, total_tokens, total_words)
         """
+        logger.debug(f"[DAM_STATE] 📦 Adding content - user: {user_id}, content_tokens: {tokens}, content_words: {words}")
+        
         dam_size = add_content_to_dam(self._user_dams[user_id], content)
+        logger.debug(f"[DAM_STATE] ✅ Content added to dam - user: {user_id}, new_dam_size: {dam_size}")
+        
         update_user_counters(self._token_counts, self._word_counts, user_id, tokens, words)
         total_tokens, total_words = get_user_counters(self._token_counts, self._word_counts, user_id)
         
-        logger.debug(f"Added content for user {user_id}: size={dam_size}, tokens={total_tokens}, words={total_words}")
+        logger.info(f"[DAM_STATE] ✅ Content added with counters - user: {user_id}, dam_size: {dam_size}, total_tokens: {total_tokens}, total_words: {total_words}")
         return dam_size, total_tokens, total_words
     
     def clear_dam_with_counters(self, user_id: str) -> Tuple[List[DamContent], int, int]:
@@ -52,10 +56,15 @@ class DamStateManager:
         Returns:
             Tuple of (cleared_content, tokens_cleared, words_cleared)
         """
-        batch_content = clear_dam_contents(self._user_dams[user_id])
-        tokens_cleared, words_cleared = reset_user_counters(self._token_counts, self._word_counts, user_id)
+        logger.info(f"[DAM_STATE] 🗑️ CLEAR_DAM START - user: {user_id}")
         
-        logger.debug(f"Cleared dam for user {user_id}: {len(batch_content)} items, {tokens_cleared} tokens, {words_cleared} words")
+        batch_content = clear_dam_contents(self._user_dams[user_id])
+        logger.debug(f"[DAM_STATE] ✅ Dam contents cleared - user: {user_id}, items_cleared: {len(batch_content)}")
+        
+        tokens_cleared, words_cleared = reset_user_counters(self._token_counts, self._word_counts, user_id)
+        logger.debug(f"[DAM_STATE] ✅ Counters reset - user: {user_id}, tokens_cleared: {tokens_cleared}, words_cleared: {words_cleared}")
+        
+        logger.info(f"[DAM_STATE] ✅ CLEAR_DAM COMPLETE - user: {user_id}, items: {len(batch_content)}, tokens: {tokens_cleared}, words: {words_cleared}")
         return batch_content, tokens_cleared, words_cleared
     
     def get_dam_state(self, user_id: str) -> Tuple[int, int, int]:
@@ -99,18 +108,24 @@ class DamStateManager:
         Returns:
             Tuple of (new_dam_size, total_tokens, total_words)
         """
+        logger.info(f"[DAM_STATE] ♻️ RESTORE_CONTENT START - user: {user_id}, items_to_restore: {len(content_list)}, tokens: {tokens}, words: {words}")
+        
         # Add all content back to the dam
-        for content in content_list:
+        for i, content in enumerate(content_list):
             add_content_to_dam(self._user_dams[user_id], content)
+            logger.debug(f"[DAM_STATE] 📦 Restored content item {i+1}/{len(content_list)} - user: {user_id}")
+        
+        logger.debug(f"[DAM_STATE] ✅ All content restored to dam - user: {user_id}")
         
         # Update counters
         update_user_counters(self._token_counts, self._word_counts, user_id, tokens, words)
+        logger.debug(f"[DAM_STATE] ✅ Counters updated - user: {user_id}, added_tokens: {tokens}, added_words: {words}")
         
         # Get final state
         dam_size = get_dam_size(self._user_dams[user_id])
         total_tokens, total_words = get_user_counters(self._token_counts, self._word_counts, user_id)
         
-        logger.debug(f"Restored content for user {user_id}: {len(content_list)} items, {tokens} tokens, {words} words")
+        logger.info(f"[DAM_STATE] ✅ RESTORE_CONTENT COMPLETE - user: {user_id}, items: {len(content_list)}, final_dam_size: {dam_size}, final_tokens: {total_tokens}, final_words: {total_words}")
         return dam_size, total_tokens, total_words
     
     def has_content(self, user_id: str) -> bool:

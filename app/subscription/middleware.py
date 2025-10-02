@@ -44,11 +44,8 @@ class SubscriptionEnforcementMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         method = request.method
 
-        logger.info(f"Subscription middleware processing: {method} {path}")
-
         # Skip subscription check for exempt paths
         if self._is_exempt_path(path):
-            logger.debug(f"Subscription check skipped for exempt path: {method} {path}")
             return await call_next(request)
 
         # Skip subscription check for OPTIONS requests (CORS preflight)
@@ -66,8 +63,6 @@ class SubscriptionEnforcementMiddleware(BaseHTTPMiddleware):
                     "detail": "User must be authenticated to access this resource"
                 }
             )
-        
-        logger.info(f"Subscription check for user {user_id} on {method} {path}")
 
         # Check if user has an active subscription
         try:
@@ -75,8 +70,6 @@ class SubscriptionEnforcementMiddleware(BaseHTTPMiddleware):
             is_subscribed = subscription_status.get("is_subscribed", False)
             plan_type = subscription_status.get("plan_type", "none")
             status = subscription_status.get("status", "inactive")
-            
-            logger.info(f"Subscription check for user {user_id}: is_subscribed={is_subscribed}, plan_type={plan_type}, status={status}")
 
             # Block access if user doesn't have an active subscription
             # A user must have:
@@ -110,7 +103,6 @@ class SubscriptionEnforcementMiddleware(BaseHTTPMiddleware):
                 )
 
             # User has valid subscription, allow request to proceed
-            logger.debug(f"Subscription check passed for user {user_id} with plan {plan_type}")
             return await call_next(request)
 
         except Exception as e:

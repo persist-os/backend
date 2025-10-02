@@ -37,7 +37,7 @@ class NoteMetadataAgent(Agent):
             add_datetime_to_context=True,
             output_schema=NoteMetadata,
             parse_response=True,
-            debug_mode=True
+            debug_mode=False
         )
         logger.info(f"NoteMetadataAgent initialized with model: {model}")
 

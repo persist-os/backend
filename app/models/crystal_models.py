@@ -54,6 +54,7 @@ class RecencyWeight(str, Enum):
 class ShardStatus(str, Enum):
     """Lifecycle status of a crystal shard."""
     unprocessed = "unprocessed"          # Never used for crystal generation
+    reserved = "reserved"                # Temporarily locked during formation (prevents race conditions)
     used_for_crystal = "used_for_crystal"  # Consumed by a crystal
     archived = "archived"                # Marked as irrelevant/outdated
 
