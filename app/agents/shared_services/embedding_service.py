@@ -158,23 +158,30 @@ class EmbeddingService:
         Returns:
             EmbeddingResult with embedding vector or error
         """
+        logger.info(f"🔷 EMBEDDING REQUEST | Type: {request.content_type} | Content ID: {request.content_id} | Text Length: {len(request.text)}")
         start_time = asyncio.get_event_loop().time()
         
         try:
             # Preprocess content
+            logger.debug(f"📝 Preprocessing content for {request.content_type}")
             processed_text = self._preprocess_content(
                 request.text, 
                 request.content_type or "generic"
             )
+            logger.info(f"✂️  Processed text length: {len(processed_text)} chars ({len(processed_text.encode('utf-8'))} bytes)")
             
             # Generate embedding via Google API
+            logger.info(f"🌐 Calling Google Embedding API...")
             embedding = await self._call_google_api(processed_text)
+            logger.info(f"✅ Google API returned embedding with dimension: {len(embedding)}")
             
             # Update stats
             self.stats["embeddings_generated"] += 1
             self.stats["total_tokens_processed"] += len(processed_text)
             
             processing_time = int((asyncio.get_event_loop().time() - start_time) * 1000)
+            
+            logger.info(f"🎉 EMBEDDING SUCCESS | Content ID: {request.content_id} | Dimension: {len(embedding)} | Time: {processing_time}ms")
             
             return EmbeddingResult(
                 embedding=embedding,
@@ -189,7 +196,7 @@ class EmbeddingService:
             self.stats["failures"] += 1
             processing_time = int((asyncio.get_event_loop().time() - start_time) * 1000)
             
-            logger.error(f"Failed to generate embedding: {str(e)}")
+            logger.error(f"❌ EMBEDDING FAILED | Content ID: {request.content_id} | Error: {str(e)} | Time: {processing_time}ms")
             return EmbeddingResult(
                 embedding=[],
                 content_id=request.content_id,
@@ -212,13 +219,15 @@ class EmbeddingService:
         Raises:
             Exception: If API call fails after all retries
         """
-        url = f"{GOOGLE_API_URL}?key={self.api_key}"
+        url = f"{GOOGLE_API_URL}?key={self.api_key[:10]}..."
         
         request_body = {
             "model": "models/text-embedding-004",
             "content": {"parts": [{"text": text}]},
             "taskType": "RETRIEVAL_DOCUMENT"
         }
+        
+        logger.debug(f"📤 Request body: model={request_body['model']}, text_length={len(text)}, task={request_body['taskType']}")
         
         session = await self._get_session()
         last_error = None
@@ -227,9 +236,11 @@ class EmbeddingService:
             try:
                 self.stats["api_calls"] += 1
                 
-                logger.debug(f"Google API call attempt {attempt}/{MAX_RETRIES}")
+                logger.info(f"🔄 Google API call attempt {attempt}/{MAX_RETRIES}")
                 
-                async with session.post(url, json=request_body) as response:
+                async with session.post(f"{GOOGLE_API_URL}?key={self.api_key}", json=request_body) as response:
+                    logger.info(f"📥 Google API response status: {response.status}")
+                    
                     if response.status == 200:
                         data = await response.json()
                         
@@ -237,7 +248,7 @@ class EmbeddingService:
                             raise ValueError("Invalid response structure from Google API")
                         
                         embedding = data["embedding"]["values"]
-                        logger.debug(f"Successfully generated embedding with dimension {len(embedding)}")
+                        logger.info(f"✅ Google API SUCCESS | Dimension: {len(embedding)}")
                         return embedding
                     
                     # Handle errors
@@ -357,6 +368,8 @@ class EmbeddingService:
         Returns:
             ConvexResponse with operation result
         """
+        logger.info(f"💾 GENERATE & STORE | User: {user_id[:8]}... | Type: {content_type} | Content ID: {content_id} | Title: {title[:50]}...")
+        
         try:
             # Generate embedding
             request = EmbeddingRequest(
@@ -367,12 +380,15 @@ class EmbeddingService:
                 title=title
             )
             
+            logger.info(f"🔷 Starting embedding generation...")
             result = await self.generate_embedding(request)
             
             if not result.success:
+                logger.error(f"❌ Embedding generation failed: {result.error}")
                 return ConvexResponse.error_response(f"Failed to generate embedding: {result.error}")
             
             # Store in database via Convex
+            logger.info(f"💿 Storing embedding in Convex database...")
             store_response = await mutate_vector_search_data(
                 operation="create_embedding_record",
                 user_id=user_id,
@@ -385,17 +401,21 @@ class EmbeddingService:
             )
             
             if store_response.get("success"):
+                embedding_id = store_response.get("data", {}).get("id")
+                logger.info(f"✅ STORED IN DB | Embedding ID: {embedding_id} | Dimension: {len(result.embedding)}")
                 return ConvexResponse.success_response({
-                    "embeddingId": store_response.get("data", {}).get("id"),
+                    "embeddingId": embedding_id,
                     "contentId": content_id,
                     "dimension": len(result.embedding),
                     "processingTimeMs": result.processing_time_ms
                 })
             else:
-                return ConvexResponse.error_response(store_response.get("error", "Failed to store embedding"))
+                error_msg = store_response.get("error", "Failed to store embedding")
+                logger.error(f"❌ Storage failed: {error_msg}")
+                return ConvexResponse.error_response(error_msg)
                 
         except Exception as e:
-            logger.error(f"Failed to generate and store embedding: {str(e)}")
+            logger.error(f"❌ EMBEDDING OPERATION FAILED | Error: {str(e)}")
             return ConvexResponse.error_response(f"Embedding operation failed: {str(e)}")
     
     def get_stats(self) -> Dict[str, Any]:

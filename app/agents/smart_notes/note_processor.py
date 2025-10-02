@@ -103,6 +103,29 @@ class SmartNoteProcessor:
             # Add the note content to the crystal dam
             await add_note_content(user_id, request_data.note_content, returned_note_id)
             
+            # Generate embedding for the note (fire-and-forget to avoid blocking)
+            try:
+                from app.agents.shared_services.embedding_service import generate_content_embedding
+                import asyncio
+                
+                logger.info(f"🚀 [NOTE PROCESSOR] Triggering embedding generation for note {returned_note_id}")
+                logger.info(f"   📄 Title: {metadata.title}")
+                logger.info(f"   📝 Content length: {len(request_data.note_content)} chars")
+                logger.info(f"   👤 User: {user_id[:8]}...")
+                
+                asyncio.create_task(generate_content_embedding(
+                    user_id=user_id,
+                    content_id=f"notes:{returned_note_id}",
+                    content_type="note",
+                    title=metadata.title,
+                    content=request_data.note_content,
+                    store_in_db=True
+                ))
+                logger.info(f"✅ [NOTE PROCESSOR] Successfully triggered embedding task for note {returned_note_id}")
+            except Exception as embed_error:
+                logger.warning(f"⚠️  [NOTE PROCESSOR] Failed to trigger embedding generation for note {returned_note_id}: {embed_error}")
+                # Don't fail the request if embedding fails
+            
             return NoteMetadataResponse(
                 success=True,
                 note_id=returned_note_id,
