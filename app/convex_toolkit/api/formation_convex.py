@@ -125,6 +125,8 @@ async def check_formation_eligibility(user_id: str, min_shards: int = 20, min_da
 async def start_formation(user_id: str, data: dict) -> ConvexResponse:
     """
     Start a new formation run.
+    
+    Returns a ConvexResponse containing the formation run ID (string) as the data field.
     """
     try:
         response = await mutate_formation_data(
@@ -133,13 +135,17 @@ async def start_formation(user_id: str, data: dict) -> ConvexResponse:
             data=data
         )
         
-        # Use the centralized response handler to properly unwrap the response
-        unwrapped = unwrap_convex_response(response, context="start_formation")
+        # Convex mutation returns the run ID directly as a string
+        # Use specialized ID extractor to handle the response properly
+        from app.convex_toolkit.convex_response_handler import unwrap_convex_id
+        run_id = unwrap_convex_id(response, context="start_formation")
         
-        if unwrapped.success:
-            return ConvexResponse.success_response(unwrapped.data, "Formation started successfully")
-        else:
-            return ConvexResponse.error_response(unwrapped.error or "Unknown error occurred")
+        if not run_id:
+            unwrapped = unwrap_convex_response(response, context="start_formation")
+            error_msg = unwrapped.error or "Failed to get formation run ID from response"
+            return ConvexResponse.error_response(error_msg)
+        
+        return ConvexResponse.success_response(run_id, "Formation started successfully")
             
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to start formation: {str(e)}")
@@ -156,7 +162,6 @@ async def complete_formation(user_id: str, run_id: str, data: dict) -> ConvexRes
             data=data
         )
         
-        # Use the centralized response handler to properly unwrap the response
         unwrapped = unwrap_convex_response(response, context="complete_formation")
         
         if unwrapped.success:
@@ -179,7 +184,6 @@ async def fail_formation(user_id: str, run_id: str, data: dict) -> ConvexRespons
             data=data
         )
         
-        # Use the centralized response handler to properly unwrap the response
         unwrapped = unwrap_convex_response(response, context="fail_formation")
         
         if unwrapped.success:
