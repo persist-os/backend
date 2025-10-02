@@ -11,6 +11,8 @@ from fastapi import Request, Depends, HTTPException, status
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
 from app.routes import smart_notes_inline, onboarding, project_discovery, migration
 from app.routes.text_refinement import router as text_refinement_router
+from app.routes.file_upload import router as file_upload_router
+from app.services.session_file_manager import session_file_manager
 
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
@@ -70,6 +72,13 @@ async def lifespan(app: FastAPI):
     # Register shutdown callback for the app's HTTP client
     shutdown_manager = get_shutdown_manager()
     shutdown_manager.register_shutdown_callback(lambda: app.state.async_client.aclose())
+    
+    # Clean up old session files on startup
+    try:
+        session_file_manager.cleanup_old_sessions(max_age_hours=24)
+        logger.info("Cleaned up old session files on startup")
+    except Exception as e:
+        logger.error(f"Error cleaning up session files on startup: {e}")
     
     yield
     
@@ -258,3 +267,6 @@ app.include_router(migration.router, tags=["Migration"])
 # Chat routes (with context crystal_intelligence)
 from app.routes.chat import router as chat_router
 app.include_router(chat_router, tags=["Chat"])
+
+# File Upload routes
+app.include_router(file_upload_router, prefix="/api/v1/files", tags=["File Upload"])
