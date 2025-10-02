@@ -169,7 +169,7 @@ class ChatAgent:
             # Handle conversation persistence
             final_session_id = await self._handle_conversation_persistence(
                 safe_user_id, safe_session_id, is_first_message, input_text, 
-                response_content, conversation_title
+                response_content, conversation_title, file_attachments
             )
             
             # Generate conversation suggestions
@@ -321,6 +321,24 @@ class ChatAgent:
             
         return processed_attachments
     
+    def _format_file_attachments(self, file_attachments: list) -> list:
+        """Format file attachments for Convex storage (metadata only)."""
+        if not file_attachments:
+            return []
+        
+        formatted = []
+        for attachment in file_attachments:
+            metadata = attachment.get('file_metadata', {})
+            formatted.append({
+                'file_url': attachment.get('file_url', ''),
+                'original_filename': metadata.get('original_filename', ''),
+                'content_type': metadata.get('content_type', ''),
+                'file_size': metadata.get('file_size', 0),
+                'gcs_url': metadata.get('gcs_url', ''),
+                'uploaded_at': metadata.get('uploaded_at', ''),
+            })
+        return formatted
+    
     async def _handle_conversation_persistence(
         self,
         user_id: str,
@@ -328,17 +346,26 @@ class ChatAgent:
         is_first_message: bool,
         user_message: str,
         ai_response: str,
-        conversation_title: Optional[str]
+        conversation_title: Optional[str],
+        file_attachments: Optional[list] = None
     ) -> str:
         """Handle saving the conversation to Convex."""
         try:
             if is_first_message and not session_id:
                 # Create new conversation
+                user_msg = {
+                    "role": "user", 
+                    "content": user_message, 
+                    "timestamp": int(time.time() * 1000)
+                }
+                if file_attachments:
+                    user_msg["fileAttachments"] = self._format_file_attachments(file_attachments)
+                
                 conversation_result = await create_conversation(
                     user_id=user_id,
                     title=conversation_title or "New Conversation",
                     messages=[
-                        {"role": "user", "content": user_message, "timestamp": int(time.time() * 1000)},
+                        user_msg,
                         {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
                     ]
                 )
@@ -393,10 +420,18 @@ class ChatAgent:
                     return session_id
                 
                 # Add user message to existing conversation
+                user_msg = {
+                    "role": "user", 
+                    "content": user_message, 
+                    "timestamp": int(time.time() * 1000)
+                }
+                if file_attachments:
+                    user_msg["fileAttachments"] = self._format_file_attachments(file_attachments)
+                
                 await add_message_to_conversation(
                     user_id=user_id,
                     conversation_id=convex_conversation_id,
-                    message={"role": "user", "content": user_message, "timestamp": int(time.time() * 1000)}
+                    message=user_msg
                 )
                 
                 # Add AI response to existing conversation
