@@ -6,8 +6,11 @@ validation, and request/response transformation.
 Extracted from routes/chat.py to improve separation of concerns.
 """
 import asyncio
+import logging
 from typing import Dict, Any, Union
 from fastapi import Request, HTTPException, status
+
+logger = logging.getLogger(__name__)
 from app.models.chat_models import (
     ChatRequest, IntentAnalysisRequest, IntentAnalysisResponse, 
     GradeContextRequest, GradeContextResponse
@@ -175,7 +178,30 @@ class ChatAPIService:
 Assistant: {result.get('response')}"""
             
             # Add the complete conversation to the crystal dam (fire-and-forget to avoid blocking response)
-            asyncio.create_task(add_chat_content(request.user_id, conversation_text, request.session_id))
+            conversation_id = result.get('session_id') or request.session_id
+            asyncio.create_task(add_chat_content(request.user_id, conversation_text, conversation_id))
+            
+            # Generate embedding for the conversation (fire-and-forget)
+            try:
+                from app.agents.shared_services.embedding_service import generate_content_embedding
+                
+                conversation_id = result.get('session_id') or request.session_id
+                logger.info(f"🚀 [CHAT SERVICE] Triggering embedding generation for conversation {conversation_id}")
+                logger.info(f"   💬 Conversation length: {len(conversation_text)} chars")
+                logger.info(f"   👤 User: {request.user_id[:8]}...")
+                
+                asyncio.create_task(generate_content_embedding(
+                    user_id=request.user_id,
+                    content_id=f"conversations:{conversation_id}",
+                    content_type="conversation",
+                    title=f"Conversation {conversation_id[:8]}" if conversation_id else "New Conversation",
+                    content=conversation_text,
+                    store_in_db=True
+                ))
+                logger.info(f"✅ [CHAT SERVICE] Successfully triggered embedding task for conversation {conversation_id}")
+            except Exception as embed_error:
+                logger.warning(f"⚠️  [CHAT SERVICE] Failed to trigger embedding: {embed_error}")
+                # Don't fail the request if embedding fails
             
             # Reduced logging noise; one success marker
             print({"component": "ChatAPIService", "event": "chat_processed", "user_id": request.user_id})

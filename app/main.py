@@ -12,6 +12,7 @@ from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, m
 from app.routes import smart_notes_inline, onboarding, project_discovery, migration
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.file_upload import router as file_upload_router
+from app.routes.embeddings import router as embeddings_router
 from app.services.session_file_manager import session_file_manager
 
 from app.subscription import endpoints as subscription_endpoints
@@ -270,3 +271,6 @@ app.include_router(chat_router, tags=["Chat"])
 
 # File Upload routes
 app.include_router(file_upload_router, prefix="/api/v1/files", tags=["File Upload"])
+
+# Embeddings routes
+app.include_router(embeddings_router, tags=["Embeddings"])
