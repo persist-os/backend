@@ -274,17 +274,8 @@ def mock_convex_api():
             "errors": []
         })
     
-    # Mock mark_shards_as_consumed
-    async def mock_consume_shards(shard_ids, crystal_id):
-        return success_response({
-            "markedCount": len(shard_ids),
-            "failedCount": 0,
-            "errors": []
-        })
-    
     mocks.reserve_shards = AsyncMock(side_effect=mock_reserve_shards)
     mocks.release_reserved_shards = AsyncMock(side_effect=mock_release_shards)
-    mocks.mark_shards_as_consumed = AsyncMock(side_effect=mock_consume_shards)
     
     return mocks
 

@@ -307,7 +307,10 @@ async def add_note_content(
     user_id: Union[str, Dict],
     content: str,
     note_id: Optional[str] = None,
-    metadata: Optional[Dict] = None
+    metadata: Optional[Dict] = None,
+    # Context parameters
+    project_id: Optional[str] = None,
+    widget_id: Optional[str] = None
 ) -> bool:
     """
     Convenience function to add note content to the crystal dam.
@@ -317,6 +320,8 @@ async def add_note_content(
         content (str): The note content to add
         note_id (Optional[str]): ID of the note. Defaults to None.
         metadata (Optional[Dict]): Additional metadata. Defaults to None.
+        project_id (Optional[str]): Project context. Defaults to None.
+        widget_id (Optional[str]): Widget context. Defaults to None.
     
     Returns:
         bool: True if content was successfully added, False if rejected
@@ -325,7 +330,9 @@ async def add_note_content(
         >>> success = await add_note_content(
         ...     user_id="user123",
         ...     content="Meeting notes: Discussed project timeline...",
-        ...     note_id="note_456"
+        ...     note_id="note_456",
+        ...     project_id="proj_123",
+        ...     widget_id="widget_456"
         ... )
     """
     
@@ -337,7 +344,9 @@ async def add_note_content(
         content=content,
         source=ContentSource.NOTE,
         source_id=note_id,
-        metadata=metadata
+        metadata=metadata,
+        project_id=project_id,
+        widget_id=widget_id
     )
 
 

@@ -64,42 +64,6 @@ async def get_unprocessed_shards(user_id: str, limit: Optional[int] = None) -> L
         return []
 
 
-async def mark_shards_consumed(shard_ids: List[str], crystal_id: str) -> Dict[str, Any]:
-    """
-    Mark shards as consumed by a specific crystal but preserve them.
-    
-    Args:
-        shard_ids: List of shard Convex IDs to mark as consumed
-        crystal_id: Crystal ID that consumed these shards
-        
-    Returns:
-        Dict with success status, updated count, and any errors
-    """
-    try:
-        logger.info(f"🔄 [SHARD UTILS] Marking {len(shard_ids)} shards as consumed by crystal {crystal_id}")
-        
-        # Mark shards as used but preserve them
-        response = await crystal_convex.mark_shards_as_consumed(shard_ids, crystal_id)
-        result = unwrap_convex_response(response, context="mark_shards_consumed")
-        
-        # Verify the marking was successful
-        if result.success and isinstance(result.data, dict):
-            data = result.data
-            success_count = data.get('markedCount', 0)
-            if success_count > 0:
-                logger.info(f"✅ [SHARD UTILS] Successfully marked {success_count}/{len(shard_ids)} shards as consumed")
-            else:
-                logger.warning(f"⚠️ [SHARD UTILS] No shards marked as consumed: {data}")
-        else:
-            logger.warning(f"⚠️ [SHARD UTILS] Failed to mark shards: {result.error}")
-        
-        return result.data if result.success else result
-        
-    except Exception as e:
-        logger.error(f"❌ [SHARD UTILS] Error marking shards consumed: {str(e)}")
-        return {"success": False, "error": str(e)}
-
-
 async def validate_shard_allocation(user_id: str, proposed_shard_ids: List[str]) -> Dict[str, Any]:
     """
     Validate that proposed shards can be used for crystal creation.
