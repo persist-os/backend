@@ -179,7 +179,7 @@ async def update_crystal_intelligence(
         args={
             "userId": user_id,
             "crystalId": crystal_id,
-            "crystal_intelligence": intelligence_data,
+            "intelligence": intelligence_data,  # Match Convex parameter name
             "analysis_depth": analysis_depth
         },
         timeout=15
