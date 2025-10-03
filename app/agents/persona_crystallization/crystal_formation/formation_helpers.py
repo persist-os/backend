@@ -191,32 +191,6 @@ def handle_formation_error(
     return [], formation_stats
 
 
-async def mark_all_shards_consumed(
-    crystals: List[Crystal],
-    formation_stats: Dict[str, Any]
-) -> None:
-    """Mark all crystal shards as consumed and update stats."""
-    from app.agents.persona_crystallization.shard_formation import shard_utils
-
-    total_consumed = 0
-    
-    for crystal in crystals:
-        if crystal.shardIds:
-            result = await shard_utils.mark_shards_consumed(crystal.shardIds, crystal.crystal_id)
-            # Handle response from shard lifecycle manager
-            if isinstance(result, dict) and result.get('markedCount', 0) > 0:
-                marked_count = result['markedCount']
-                total_consumed += marked_count
-                logger.info(f"✅ [FORMATION HELPERS] Marked {marked_count} shards as consumed for crystal {crystal.crystal_id}")
-            else:
-                logger.warning(f"Failed to mark shards as consumed for crystal {crystal.crystal_id}: {result}")
-                if isinstance(result, dict) and 'error' in result:
-                    logger.error(f"Error details: {result['error']}")
-    
-    formation_stats["shards_consumed"] = total_consumed
-    logger.info(f"🔄 [FORMATION HELPERS] Marked {total_consumed} shards as consumed")
-
-
 def extract_cluster_names(shard_clusters: Dict[str, List[CrystalShard]]) -> List[str]:
     """Extract cluster names for logging purposes."""
     return [f"{name}({len(shards)})" for name, shards in shard_clusters.items()]

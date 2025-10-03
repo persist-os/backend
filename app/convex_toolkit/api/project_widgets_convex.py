@@ -37,10 +37,19 @@ async def create_project_widgets(widgets_data: Dict[str, Any]) -> str:
             data = result["data"]
             # Handle double-wrapped response structure
             if isinstance(data, dict) and data.get("success") and data.get("data"):
-                widgets_id = data["data"]
+                convex_result = data["data"]
             else:
-                widgets_id = data
-            logger.info(f"[create_project_widgets] Upserted widgets with ID: {widgets_id}")
+                convex_result = data
+            
+            # ✅ Handle new Convex response structure: {layoutId, widgetIds, widgetCount}
+            if isinstance(convex_result, dict) and "layoutId" in convex_result:
+                widgets_id = convex_result["layoutId"]
+                logger.info(f"[create_project_widgets] Upserted widgets with layout ID: {widgets_id}, widget count: {convex_result.get('widgetCount', 0)}")
+            else:
+                # Legacy: single string ID
+                widgets_id = convex_result
+                logger.info(f"[create_project_widgets] Upserted widgets with ID: {widgets_id}")
+            
             return widgets_id
         else:
             error_msg = result.get("error", "Unknown error") if result else "Empty response from Convex"
@@ -88,11 +97,11 @@ async def get_project_widgets(widgets_id: str) -> Optional[Dict[str, Any]]:
 
 async def get_widget_by_id(project_id: str, widget_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """
-    Get a single widget by widget_id from a project.
+    Get a single widget by Convex widget ID.
     
     Args:
-        project_id: The ID of the project
-        widget_id: The widget_id to fetch
+        project_id: The ID of the project (used for validation)
+        widget_id: The Convex widget ID (e.g., "k18xxxxx")
         user_id: Optional user ID for access validation
         
     Returns:
@@ -101,13 +110,13 @@ async def get_widget_by_id(project_id: str, widget_id: str, user_id: Optional[st
     try:
         logger.info(f"[get_widget_by_id] Fetching widget {widget_id} from project {project_id}")
 
-        # Call the clean getWidget endpoint
-        args = {"projectId": project_id, "widgetId": widget_id}
+        # ✅ Use the new widgets endpoint that accepts Convex IDs directly
+        args = {"widgetId": widget_id}
         if user_id:
             args["userId"] = user_id
             
         result = await call_convex_api(
-            path="api/project-widgets/getWidget",
+            path=f"api/widgets/{widget_id}",  # ✅ Updated to use new endpoint
             method="GET",
             args=args
         )
@@ -118,8 +127,14 @@ async def get_widget_by_id(project_id: str, widget_id: str, user_id: Optional[st
         wrapped = unwrap_convex_response(result, context="widget_by_id")
         
         if wrapped.success and wrapped.data:
+            # ✅ Verify widget belongs to the project
+            widget_data = wrapped.data
+            if widget_data.get("projectId") != project_id:
+                logger.warning(f"[get_widget_by_id] Widget {widget_id} does not belong to project {project_id}")
+                return None
+            
             logger.info(f"[get_widget_by_id] Successfully retrieved widget {widget_id}")
-            return wrapped.data
+            return widget_data
         else:
             logger.warning(f"[get_widget_by_id] Widget not found: {wrapped.error}")
             return None

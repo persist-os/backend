@@ -56,7 +56,7 @@ async def complete_crystal_formation_pipeline(
     """
     from .formation_helpers import (
         create_formation_stats, validate_shard_requirements,
-        create_insufficient_shards_response, finalize_formation_stats, log_formation_summary, mark_all_shards_consumed
+        create_insufficient_shards_response, finalize_formation_stats, log_formation_summary
     )
     
     # PHASE 1: Use the shards passed in (already reserved by orchestrator)
@@ -115,8 +115,9 @@ async def complete_crystal_formation_pipeline(
         
         logger.info(f"🔮 [CRYSTAL FORMATION] Processed {len(crystals)} final crystals")
         
-        # Step 4: Mark shards as consumed
-        await mark_all_shards_consumed(crystals, formation_stats)
+        # Step 4: Shards are now automatically marked as consumed during atomic crystal save
+        # No separate marking step needed - this eliminates the "already consumed" bug
+        logger.info(f"✅ [CRYSTAL FORMATION] Shards automatically marked during atomic crystal creation")
         
         # Step 5: Finalize and return results
         formation_stats = finalize_formation_stats(formation_stats, crystals, cluster_stats, management_stats)
