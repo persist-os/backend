@@ -20,11 +20,43 @@ from app.agents.persona_crystallization.shard_formation.shard_agent import proce
 from .dam_storage import combine_content_text, create_batch_metadata
 from app.agents.shared_services.timer_manager import TimerManager
 from .processing_utils import FormationCheckUtility, ShardDictConverter
+from collections import Counter
 
 logger = logging.getLogger(__name__)
 
 # Global timer manager for fallback scheduling
 _fallback_timer_manager = TimerManager()
+
+
+def extract_context_from_batch(batch_content: List[DamContent]) -> Dict[str, Optional[str]]:
+    """
+    Extract project/widget/conversation context from batch content.
+    Uses majority/consensus if multiple contexts exist.
+    
+    Args:
+        batch_content: List of DamContent objects
+        
+    Returns:
+        Dict with project_id, widget_id, conversation_id (or None if no consensus)
+    """
+    if not batch_content:
+        return {"project_id": None, "widget_id": None, "conversation_id": None}
+    
+    # Collect all context values
+    project_ids = [item.project_id for item in batch_content if item.project_id]
+    widget_ids = [item.widget_id for item in batch_content if item.widget_id]
+    conversation_ids = [item.conversation_id for item in batch_content if item.conversation_id]
+    
+    # Use most common context (or None if no consensus)
+    most_common_project = Counter(project_ids).most_common(1)[0][0] if project_ids else None
+    most_common_widget = Counter(widget_ids).most_common(1)[0][0] if widget_ids else None
+    most_common_conversation = Counter(conversation_ids).most_common(1)[0][0] if conversation_ids else None
+    
+    return {
+        "project_id": most_common_project,
+        "widget_id": most_common_widget,
+        "conversation_id": most_common_conversation
+    }
 
 
 class TaskStatus(Enum):
@@ -357,6 +389,9 @@ async def process_batch_to_shards_unified(
         content_type = "dict" if batch_content and isinstance(batch_content[0], dict) else "DamContent"
         logger.debug(f"[BATCH_PROCESSOR] 📋 Content type detected - user: {user_id}, type: {content_type}")
         
+        # Extract context for project/widget linkage
+        context = {"project_id": None, "widget_id": None, "conversation_id": None}
+        
         if batch_content and isinstance(batch_content[0], dict):
             # Raw dict content - extract 'content' field or stringify entire dict
             logger.debug(f"[BATCH_PROCESSOR] 🔄 Processing dict content - user: {user_id}")
@@ -376,6 +411,10 @@ async def process_batch_to_shards_unified(
             logger.debug(f"[BATCH_PROCESSOR] 🔄 Processing DamContent objects - user: {user_id}")
             combined_text = combine_content_text(batch_content)
             batch_metadata = create_batch_metadata(batch_content)
+            
+            # Extract context from DamContent objects
+            context = extract_context_from_batch(batch_content)
+            logger.info(f"[BATCH_PROCESSOR] 🏷️ Context extracted - user: {user_id}, context: {context}")
         
         text_length = len(combined_text)
         logger.info(f"[BATCH_PROCESSOR] 📝 Content prepared - user: {user_id}, text_length: {text_length}, metadata: {batch_metadata}")
@@ -384,11 +423,17 @@ async def process_batch_to_shards_unified(
         formatted_content = f"BATCH METADATA: {batch_metadata}\n\n{combined_text}"
         logger.debug(f"[BATCH_PROCESSOR] ✅ Content formatted - user: {user_id}, total_length: {len(formatted_content)}")
         
-        # Process through shard agent
-        logger.info(f"[BATCH_PROCESSOR] 🚀 Calling shard agent - user: {user_id}")
+        # Process through shard agent with context
+        logger.info(f"[BATCH_PROCESSOR] 🚀 Calling shard agent - user: {user_id}, context: {context}")
         shard_agent_start = time.time()
         
-        shard_tuples = await process_batch_to_shards(user_id, formatted_content)
+        shard_tuples = await process_batch_to_shards(
+            user_id=user_id,
+            batch_content=formatted_content,
+            project_id=context["project_id"],
+            widget_id=context["widget_id"],
+            conversation_id=context["conversation_id"]
+        )
         
         shard_agent_duration = time.time() - shard_agent_start
         logger.info(f"[BATCH_PROCESSOR] ✅ Shard agent complete - user: {user_id}, shards_generated: {len(shard_tuples)}, duration: {shard_agent_duration:.2f}s")

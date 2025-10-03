@@ -18,6 +18,11 @@ class DamContent(BaseModel):
     metadata: Dict = Field(default_factory=dict)
     timestamp: float = Field(default_factory=time.time)
     
+    # Context tracking for project/widget linkage
+    project_id: Optional[str] = None
+    widget_id: Optional[str] = None
+    conversation_id: Optional[str] = None
+    
     def get_formatted_content(self) -> str:
         """Format content with source header."""
         header = f"=== {self.source.value.upper()}"

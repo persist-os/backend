@@ -40,6 +40,12 @@ class ChatRequest(BaseModel):
     content_context: Optional[Dict[str, Any]] = None
     vector_search_metadata: Optional[Dict[str, Any]] = None
     file_attachments: Optional[List[Dict[str, Any]]] = None
+    
+    # Project/widget context for conversation linkage
+    project_id: Optional[str] = None
+    widget_id: Optional[str] = None
+    widget_output_id: Optional[str] = None
+    conversation_type: Optional[str] = "general"
 
 
 @router.post("/message")
@@ -69,7 +75,12 @@ async def send_message(request: ChatRequest, http_request: Request):
             notepad_context=request.notepad_context,
             content_context=request.content_context or {},
             vector_search_metadata=request.vector_search_metadata or {},
-            file_attachments=request.file_attachments
+            file_attachments=request.file_attachments,
+            # Pass project/widget context
+            project_id=request.project_id,
+            widget_id=request.widget_id,
+            widget_output_id=request.widget_output_id,
+            conversation_type=request.conversation_type
         )
         
         # Delegate to comprehensive chat API service

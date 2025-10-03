@@ -87,6 +87,12 @@ class ChatRequest(BaseModel):
     use_vector_search: Optional[bool] = True
     file_attachments: Optional[List[Dict[str, Any]]] = None
     
+    # Project/widget context for conversation linkage
+    project_id: Optional[str] = None
+    widget_id: Optional[str] = None
+    widget_output_id: Optional[str] = None
+    conversation_type: Optional[str] = "general"  # general, widget_prompt, discovery
+    
     # Additional processing attributes
     user_context: Optional[Dict[str, Any]] = None
     context_was_graded: Optional[bool] = None

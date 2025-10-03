@@ -102,7 +102,10 @@ async def process_batch_to_shards(
     source_type: SourceType = SourceType.conversation,
     extraction_method: ExtractionMethod = ExtractionMethod.pattern_synthesis,
     source_ids: Optional[List[str]] = None,
-    source: Optional[str] = None
+    source: Optional[str] = None,
+    project_id: Optional[str] = None,
+    widget_id: Optional[str] = None,
+    conversation_id: Optional[str] = None
 ) -> List[Tuple[str, CrystalShard]]:
     """
     Process batch content and extract multiple crystal shards.
@@ -117,6 +120,9 @@ async def process_batch_to_shards(
         extraction_method: How shards were extracted (defaults to pattern_synthesis)
         source_ids: Optional source document IDs
         source: Optional source description
+        project_id: Optional project context
+        widget_id: Optional widget context
+        conversation_id: Optional conversation context
         
     Returns:
         List of tuples containing (convex_id, complete_shard)
@@ -127,5 +133,8 @@ async def process_batch_to_shards(
         source_type=source_type,
         extraction_method=extraction_method,
         source_ids=source_ids,
-        source=source
+        source=source,
+        project_id=project_id,
+        widget_id=widget_id,
+        conversation_id=conversation_id
     )
