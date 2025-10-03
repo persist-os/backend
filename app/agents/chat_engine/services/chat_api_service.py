@@ -179,7 +179,13 @@ Assistant: {result.get('response')}"""
             
             # Add the complete conversation to the crystal dam (fire-and-forget to avoid blocking response)
             conversation_id = result.get('session_id') or request.session_id
-            asyncio.create_task(add_chat_content(request.user_id, conversation_text, conversation_id))
+            asyncio.create_task(add_chat_content(
+                request.user_id, 
+                conversation_text, 
+                conversation_id,
+                project_id=request.project_id,
+                widget_id=request.widget_id
+            ))
             
             # Generate embedding for the conversation (fire-and-forget)
             try:

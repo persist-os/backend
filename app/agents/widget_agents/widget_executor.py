@@ -213,16 +213,42 @@ def _parse_agent_output(content: str) -> Tuple[str, List[Dict[str, Any]]]:
     Returns:
         Tuple of (note_content, prompts_list)
     """
+    logger.info(f"[PARSE] Raw content length: {len(content)}")
+    
     # Simple parsing - split on "# Conversation Prompts"
     parts = content.split("# Conversation Prompts")
+    logger.info(f"[PARSE] Split into {len(parts)} parts")
     
     # Extract note content
     note_content = parts[0].replace("# Note Content", "").strip()
+    logger.info(f"[PARSE] Note content before fence removal: {len(note_content)} chars")
+    
+    # Remove code fences if AI wrapped output in backticks
+    if note_content.startswith("```"):
+        logger.info("[PARSE] Removing opening code fence")
+        # Remove opening fence (may have language like ```markdown)
+        lines = note_content.split('\n', 1)
+        note_content = lines[1] if len(lines) > 1 else ""
+    
+    if note_content.rstrip().endswith("```"):
+        logger.info("[PARSE] Removing closing code fence")
+        # Remove closing fence
+        note_content = note_content.rstrip()[:-3].rstrip()
+    
+    logger.info(f"[PARSE] Note content after fence removal: {len(note_content)} chars")
     
     # Extract prompts
     prompts = []
     if len(parts) > 1:
         prompt_text = parts[1].strip()
+        
+        # Remove code fences from prompts section too
+        if prompt_text.startswith("```"):
+            lines = prompt_text.split('\n', 1)
+            prompt_text = lines[1] if len(lines) > 1 else ""
+        if prompt_text.rstrip().endswith("```"):
+            prompt_text = prompt_text.rstrip()[:-3].rstrip()
+        
         lines = [l.strip() for l in prompt_text.split('\n') if l.strip()]
         
         for i, line in enumerate(lines[:5]):  # Max 5 prompts
@@ -243,6 +269,8 @@ def _parse_agent_output(content: str) -> Tuple[str, List[Dict[str, Any]]]:
             {"text": "Are there any challenges or risks to be aware of?", "priority": 3},
             {"text": "How does this connect to my other work?", "priority": 4}
         ]
+    
+    logger.info(f"[PARSE] Final: note={len(note_content)} chars, prompts={len(prompts)}")
     
     return note_content, prompts
 

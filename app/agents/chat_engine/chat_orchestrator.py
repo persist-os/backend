@@ -73,7 +73,12 @@ class ChatOrchestrator:
             user_info=request.user_context,
             use_vector_search=use_vs,
             notepad_context=request.notepad_context,
-            file_attachments=request.file_attachments
+            file_attachments=request.file_attachments,
+            # Pass project/widget context
+            project_id=request.project_id,
+            widget_id=request.widget_id,
+            widget_output_id=request.widget_output_id,
+            conversation_type=request.conversation_type
         )
         return result
     

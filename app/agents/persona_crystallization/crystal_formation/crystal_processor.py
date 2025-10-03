@@ -8,6 +8,7 @@ Extracted from crystal_formation.py to improve modularity.
 import logging
 import time
 from typing import List, Dict, Tuple, Any, Optional
+from collections import Counter
 
 from app.models.crystal_models import Crystal, CrystalShard
 # ID extraction helpers - no validation, Convex handles that
@@ -468,6 +469,33 @@ def validate_crystal_completeness(crystal: Crystal) -> Tuple[bool, List[str]]:
     return len(missing_fields) == 0, missing_fields
 
 
+def extract_context_from_shards(shards: List[CrystalShard]) -> Dict[str, Optional[str]]:
+    """
+    Extract project/widget context from shards using majority/consensus.
+    
+    Args:
+        shards: List of CrystalShard objects
+        
+    Returns:
+        Dict with project_id and widget_id (or None if no consensus)
+    """
+    if not shards:
+        return {"project_id": None, "widget_id": None}
+    
+    # Collect all context values
+    project_ids = [s.project_id for s in shards if hasattr(s, 'project_id') and s.project_id]
+    widget_ids = [s.widget_id for s in shards if hasattr(s, 'widget_id') and s.widget_id]
+    
+    # Use most common context (or None if no consensus)
+    most_common_project = Counter(project_ids).most_common(1)[0][0] if project_ids else None
+    most_common_widget = Counter(widget_ids).most_common(1)[0][0] if widget_ids else None
+    
+    return {
+        "project_id": most_common_project,
+        "widget_id": most_common_widget
+    }
+
+
 async def form_crystals_from_clusters(
     user_id: str, 
     shard_clusters: Dict[str, List[CrystalShard]]
@@ -521,6 +549,11 @@ async def form_crystals_from_clusters(
             
             logger.info(f"🔮 [CRYSTAL PROCESSOR] Cluster '{cluster_name}': {len(existing_crystals_from_db)} DB crystals + {len(formation_run_crystals)} formation run crystals")
             
+            # Extract project/widget context from source shards
+            shard_context = extract_context_from_shards(cluster_shards)
+            if shard_context["project_id"] or shard_context["widget_id"]:
+                logger.info(f"🏷️ [CRYSTAL PROCESSOR] Cluster '{cluster_name}' context: {shard_context}")
+            
             # Create crystal from cluster
             crystal_agent = create_crystal_agent(user_id)
             cluster_context = prepare_cluster_for_llm_with_context(cluster_shards, cluster_name, all_context_crystals)
@@ -542,6 +575,10 @@ async def form_crystals_from_clusters(
                 # Create complete crystal object (RAW - not saved yet)
                 # The management system will handle deduplication and saving
                 crystal = create_crystal_from_response(user_id, cluster_name, cluster_shards, extracted_crystal)
+                
+                # Inherit project/widget context from source shards
+                crystal.project_id = shard_context["project_id"]
+                crystal.widget_id = shard_context["widget_id"]
                 
                 # Add to crystals list for management system processing
                 crystals.append(crystal)

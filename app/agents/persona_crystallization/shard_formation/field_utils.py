@@ -46,7 +46,10 @@ def insert_programmatic_fields(
     source_type: SourceType = SourceType.conversation,
     extraction_method: ExtractionMethod = ExtractionMethod.direct_quote,
     source_ids: Optional[List[str]] = None,
-    source: Optional[str] = None
+    source: Optional[str] = None,
+    project_id: Optional[str] = None,
+    widget_id: Optional[str] = None,
+    conversation_id: Optional[str] = None
 ) -> CrystalShard:
     """
     Convert AI-generated shard to complete CrystalShard with programmatic fields.
@@ -58,6 +61,9 @@ def insert_programmatic_fields(
         extraction_method: How the shard was extracted
         source_ids: Source document IDs
         source: Source description
+        project_id: Optional project context
+        widget_id: Optional widget context
+        conversation_id: Optional conversation context
         
     Returns:
         Complete CrystalShard with all fields populated
@@ -78,6 +84,11 @@ def insert_programmatic_fields(
         recency_weight=calculate_recency_weight(current_timestamp),
         reference_count=0.0,  # Start with no references
         last_referenced=None,  # Not referenced yet
+        
+        # === PROJECT & WIDGET CONTEXT ===
+        project_id=project_id,
+        widget_id=widget_id,
+        conversation_id=conversation_id,
         
         # === SHARD LIFECYCLE STATUS (CRITICAL) ===
         shard_status=ShardStatus.unprocessed,  # Explicitly set to unprocessed
