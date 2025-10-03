@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import List, Optional, Dict, Any
 from enum import Enum
@@ -100,13 +101,47 @@ class SmartNoteProcessor:
             
             logger.info(f"Successfully processed note {returned_note_id} for user {user_id}")
             
-            # Add the note content to the crystal dam
-            await add_note_content(user_id, request_data.note_content, returned_note_id)
+            # Track intelligence: smart note generated
+            try:
+                from app.convex_toolkit.api.intelligence_convex import check_intelligence_triggers
+                asyncio.create_task(check_intelligence_triggers(user_id, "smart_note"))
+            except Exception as e:
+                logger.debug(f"Intelligence tracking skipped (non-critical): {e}")
+            
+            # Extract context from the note for crystal dam
+            project_id = None
+            widget_id = None
+            if result.get("note"):
+                note_data = result["note"]
+                project_id = note_data.get("projectId")
+                widget_id = note_data.get("widgetId")
+                logger.debug(f"Note context extracted: projectId={project_id}, widgetId={widget_id}")
+            
+            # Add the note content to the crystal dam with context (fire-and-forget to avoid blocking)
+            try:
+                async def _add_to_crystal_dam():
+                    """Background task to add note to crystal dam without blocking response."""
+                    try:
+                        await add_note_content(
+                            user_id, 
+                            request_data.note_content, 
+                            returned_note_id,
+                            project_id=project_id,
+                            widget_id=widget_id
+                        )
+                        logger.info(f"✅ [NOTE PROCESSOR] Crystal dam task completed for note {returned_note_id}")
+                    except Exception as dam_error:
+                        logger.warning(f"⚠️ [NOTE PROCESSOR] Crystal dam task failed for note {returned_note_id}: {dam_error}")
+                
+                asyncio.create_task(_add_to_crystal_dam())
+                logger.info(f"🚀 [NOTE PROCESSOR] Crystal dam task created (non-blocking) for note {returned_note_id}")
+            except Exception as e:
+                logger.warning(f"⚠️ [NOTE PROCESSOR] Failed to create crystal dam task for note {returned_note_id}: {e}")
+                # Don't fail the request if crystal dam task creation fails
             
             # Generate embedding for the note (fire-and-forget to avoid blocking)
             try:
                 from app.agents.shared_services.embedding_service import generate_content_embedding
-                import asyncio
                 
                 logger.info(f"🚀 [NOTE PROCESSOR] Triggering embedding generation for note {returned_note_id}")
                 logger.info(f"   📄 Title: {metadata.title}")

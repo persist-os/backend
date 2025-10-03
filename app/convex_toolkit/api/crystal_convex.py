@@ -108,6 +108,117 @@ async def get_crystals(user_id: str, limit: int = 10):
     
     return response
 
+
+# === ATOMIC CRYSTAL OPERATIONS ===
+# These functions ensure crystal creation and shard consumption happen atomically
+
+async def create_crystal_with_shards_atomic(
+    user_id: str, 
+    crystal: Crystal,
+    shard_ids: List[str]
+) -> dict:
+    """
+    Atomically create a crystal and mark its shards as consumed.
+    
+    This is the RECOMMENDED way to create crystals. It ensures that:
+    1. Crystal is inserted into the database
+    2. All specified shards are marked as consumed by this crystal
+    3. Both operations happen in a single atomic transaction
+    
+    Benefits:
+    - No "already consumed" errors on retry
+    - No race conditions between concurrent formations  
+    - If crystal save fails, shards remain unchanged
+    - Emergency saves can safely retry the entire operation
+    
+    Args:
+        user_id: User identifier
+        crystal: Crystal object to save
+        shard_ids: List of shard Convex IDs to mark as consumed
+        
+    Returns:
+        ConvexResponse with crystal ID and consumption results
+    """
+    path = "api/crystal/atomic-create"
+    
+    # Prepare crystal data
+    crystal_data = crystal.to_convex_payload()
+    if "userId" not in crystal_data:
+        crystal_data["userId"] = user_id
+    
+    args = {
+        "crystalData": crystal_data,
+        "shardIds": shard_ids
+    }
+    
+    response = await call_convex_api(path, method="POST", args=args)
+    return response
+
+
+async def update_crystal_with_shards_atomic(
+    crystal_id: str,
+    updates: dict,
+    add_shard_ids: Optional[List[str]] = None,
+    remove_shard_ids: Optional[List[str]] = None
+) -> dict:
+    """
+    Atomically update a crystal and adjust its shard associations.
+    
+    This handles crystal evolution/updates while maintaining shard integrity:
+    1. Update the crystal data
+    2. Add new shards to the crystal
+    3. Optionally remove shards from the crystal
+    
+    Args:
+        crystal_id: ID of crystal to update
+        updates: Dictionary of crystal field updates
+        add_shard_ids: Optional list of shard IDs to add to this crystal
+        remove_shard_ids: Optional list of shard IDs to remove from this crystal
+        
+    Returns:
+        ConvexResponse with update results
+    """
+    path = "api/crystal/atomic-update"
+    
+    args = {
+        "crystalId": crystal_id,
+        "updates": updates
+    }
+    
+    if add_shard_ids:
+        args["addShardIds"] = add_shard_ids
+    if remove_shard_ids:
+        args["removeShardIds"] = remove_shard_ids
+    
+    response = await call_convex_api(path, method="POST", args=args)
+    return response
+
+
+async def delete_crystal_and_release_shards_atomic(
+    crystal_id: str,
+    release_shards: bool = False
+) -> dict:
+    """
+    Delete a crystal and optionally release its shards back to unprocessed.
+    
+    Args:
+        crystal_id: ID of crystal to delete
+        release_shards: If True, shards become unprocessed again
+        
+    Returns:
+        ConvexResponse with deletion results
+    """
+    path = "api/crystal/atomic-delete"
+    
+    args = {
+        "crystalId": crystal_id,
+        "releaseShards": release_shards
+    }
+    
+    response = await call_convex_api(path, method="POST", args=args)
+    return response
+
+
 # === NEW SHARD LIFECYCLE FUNCTIONS ===
 
 async def get_unprocessed_shards(user_id: str, limit: int = None) -> dict:
@@ -191,27 +302,6 @@ async def reserve_shards(shard_ids: List[str], formation_run_id: str) -> dict:
     response = await call_convex_api(path, method="POST", args={
         "shardIds": shard_ids,
         "formationRunId": formation_run_id
-    })
-    return response
-
-async def consume_shards(shard_ids: List[str], crystal_id: str) -> dict:
-    """
-    Mark shards as consumed by a crystal.
-    
-    Permanently associates shards with a crystal, preventing reuse. Accepts
-    shards from both reserved and unprocessed states.
-    
-    Args:
-        shard_ids: List of shard IDs to consume
-        crystal_id: Crystal ID that will use these shards
-        
-    Returns:
-        ConvexResponse with consumption results
-    """
-    path = "api/shard-status/consume"
-    response = await call_convex_api(path, method="POST", args={
-        "shardIds": shard_ids,
-        "crystalId": crystal_id
     })
     return response
 

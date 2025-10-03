@@ -43,7 +43,7 @@ async def check_intelligence_triggers(
                 "userId": user_id,
                 "event_type": event_type
             },
-            timeout=5  # Short timeout - this is fire-and-forget
+            timeout=15  # Longer timeout for burst activity (shard processing)
         )
         
         if response.get("success"):

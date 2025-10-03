@@ -69,30 +69,55 @@ class CrystalDatabaseOperations:
             return None
 
     async def save_crystal_to_database(self, user_id: str, crystal: Crystal):
-        """Save new crystal to Convex database."""
+        """
+        Save new crystal to Convex database using ATOMIC operation.
+        
+        This automatically marks the crystal's shards as consumed in the SAME transaction.
+        This is the correct way to create crystals - it ensures consistency and prevents
+        the "already consumed" errors that occur with separate marking operations.
+        """
         try:
-            # Duplicate prevention is handled at the management system level
-            crystal_data = crystal.to_convex_payload()
-            crystal_data["userId"] = user_id
+            from app.convex_toolkit.api.crystal_convex import create_crystal_with_shards_atomic
             
-            response = await mutate_crystal_data(
-                table="crystals",
-                operation="create",
-                data=crystal_data
+            # Extract shard IDs from the crystal
+            shard_ids = crystal.shardIds or []
+            
+            if not shard_ids:
+                logger.warning(f"⚠️ [CRYSTAL DB] Crystal '{crystal.name}' has no shard IDs - this may be intentional for some crystal types")
+            
+            # Use atomic creation that marks shards consumed in same transaction
+            logger.info(f"💎 [CRYSTAL DB] Atomically creating crystal '{crystal.name}' with {len(shard_ids)} shards")
+            
+            response = await create_crystal_with_shards_atomic(
+                user_id=user_id,
+                crystal=crystal,
+                shard_ids=shard_ids
             )
             
             if not response.get("success"):
-                raise Exception(f"Database save failed: {response.get('error')}")
-                
-            # Store the Convex ID that was returned from the database
-            if response.get("data") and isinstance(response["data"], dict):
-                convex_id = response["data"].get("data")
-                if convex_id:
-                    crystal.convex_id = convex_id
-                    logger.info(f"✅ [CRYSTAL DB] Crystal '{crystal.name}' saved with Convex ID: {convex_id}")
+                raise Exception(f"Atomic crystal save failed: {response.get('error')}")
+            
+            # Extract results from atomic operation
+            result_data = response.get("data", {})
+            crystal_id = result_data.get("crystalId")
+            shardsMarked = result_data.get("shardsMarked", 0)
+            shardsFailed = result_data.get("shardsFailed", 0)
+            errors = result_data.get("errors", [])
+            
+            if crystal_id:
+                crystal.convex_id = crystal_id
+                logger.info(f"✅ [CRYSTAL DB] Crystal '{crystal.name}' saved atomically")
+                logger.info(f"   • Crystal ID: {crystal_id}")
+                logger.info(f"   • Shards marked: {shardsMarked}/{len(shard_ids)}")
+                if shardsFailed > 0:
+                    logger.warning(f"   • Shards failed: {shardsFailed}")
+                if errors:
+                    logger.warning(f"   • Errors: {errors}")
+            else:
+                raise Exception("No crystal ID returned from atomic operation")
                 
         except Exception as e:
-            logger.error(f"Error saving crystal to database: {str(e)}")
+            logger.error(f"❌ [CRYSTAL DB] Error saving crystal atomically: {str(e)}")
             raise
 
     async def update_crystal_in_database(self, user_id: str, crystal: Crystal):
