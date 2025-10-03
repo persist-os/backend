@@ -31,11 +31,22 @@ logger = logging.getLogger(__name__)
 class ChatAgent:
     """Main chat agent for processing user messages and generating responses."""
     
-    def __init__(self):
+    def __init__(
+        self,
+        project_id: Optional[str] = None,
+        widget_id: Optional[str] = None,
+        widget_output_id: Optional[str] = None,
+        conversation_type: Optional[str] = "general"
+    ):
         self.memory = MemoryManager()
         self.suggestion_manager = SuggestionManager(self.memory)
         self.title_agent = ConversationTitleAgent()
         self.file_service = file_service
+        # Store context for conversation creation
+        self.project_id = project_id
+        self.widget_id = widget_id
+        self.widget_output_id = widget_output_id
+        self.conversation_type = conversation_type
     
     async def process_message(
         self,
@@ -46,7 +57,12 @@ class ChatAgent:
         user_info: Optional[str] = None,
         use_vector_search: bool = True,
         notepad_context: Optional[Dict[str, Any]] = None,
-        file_attachments: Optional[list] = None
+        file_attachments: Optional[list] = None,
+        # Context parameters
+        project_id: Optional[str] = None,
+        widget_id: Optional[str] = None,
+        widget_output_id: Optional[str] = None,
+        conversation_type: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Process a user message and generate a response.
@@ -60,10 +76,23 @@ class ChatAgent:
             use_vector_search: Whether to use vector search for context
             notepad_context: Optional notepad context
             file_attachments: Optional list of file attachments
+            project_id: Optional project context
+            widget_id: Optional widget context
+            widget_output_id: Optional widget output context
+            conversation_type: Optional conversation type (general, widget_prompt, discovery)
             
         Returns:
             Dictionary containing response and metadata
         """
+        # Update context if provided (allows per-message override)
+        if project_id is not None:
+            self.project_id = project_id
+        if widget_id is not None:
+            self.widget_id = widget_id
+        if widget_output_id is not None:
+            self.widget_output_id = widget_output_id
+        if conversation_type is not None:
+            self.conversation_type = conversation_type
         try:
             # Guard identity and session types early
             if not isinstance(user_id, str) or not user_id.strip():
@@ -414,7 +443,12 @@ class ChatAgent:
                     messages=[
                         user_msg,
                         {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
-                    ]
+                    ],
+                    # Pass project/widget context
+                    project_id=self.project_id,
+                    widget_id=self.widget_id,
+                    widget_output_id=self.widget_output_id,
+                    conversation_type=self.conversation_type
                 )
                 if conversation_result.get("success"):
                     convex_conversation_id = conversation_result.get("conversation_id") or conversation_result.get("data")

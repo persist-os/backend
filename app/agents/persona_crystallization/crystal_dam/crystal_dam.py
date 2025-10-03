@@ -26,7 +26,11 @@ async def add_content(
     content: str,
     source: Union[ContentSource, str],
     source_id: Optional[str] = None,
-    metadata: Optional[Dict] = None
+    metadata: Optional[Dict] = None,
+    # Context parameters
+    project_id: Optional[str] = None,
+    widget_id: Optional[str] = None,
+    conversation_id: Optional[str] = None
 ) -> bool:
     """
     Add content to the crystal dam for a specific user.
@@ -43,6 +47,9 @@ async def add_content(
             (e.g., conversation_id, note_id). Defaults to None.
         metadata (Optional[Dict]): Additional metadata to store with the content.
             Defaults to None.
+        project_id (Optional[str]): Project context. Defaults to None.
+        widget_id (Optional[str]): Widget context. Defaults to None.
+        conversation_id (Optional[str]): Conversation context. Defaults to None.
     
     Returns:
         bool: True if content was successfully added, False if rejected
@@ -58,7 +65,8 @@ async def add_content(
         ...     content="I love working on machine learning projects...",
         ...     source="chat",
         ...     source_id="conv_456",
-        ...     metadata={"sentiment": "positive"}
+        ...     metadata={"sentiment": "positive"},
+        ...     project_id="proj_789"
         ... )
         >>> print(f"Content added: {success}")
     """
@@ -78,7 +86,10 @@ async def add_content(
             content=content,
             source=source,
             source_id=source_id,
-            metadata=metadata
+            metadata=metadata,
+            project_id=project_id,
+            widget_id=widget_id,
+            conversation_id=conversation_id
         )
     except Exception as e:
         logger.error(f"Error adding content for user {user_id}: {str(e)}")
@@ -249,7 +260,10 @@ async def add_chat_content(
     user_id: Union[str, Dict],
     content: str,
     conversation_id: Optional[str] = None,
-    metadata: Optional[Dict] = None
+    metadata: Optional[Dict] = None,
+    # Context parameters
+    project_id: Optional[str] = None,
+    widget_id: Optional[str] = None
 ) -> bool:
     """
     Convenience function to add chat content to the crystal dam.
@@ -259,6 +273,8 @@ async def add_chat_content(
         content (str): The chat content to add
         conversation_id (Optional[str]): ID of the conversation. Defaults to None.
         metadata (Optional[Dict]): Additional metadata. Defaults to None.
+        project_id (Optional[str]): Project context. Defaults to None.
+        widget_id (Optional[str]): Widget context. Defaults to None.
     
     Returns:
         bool: True if content was successfully added, False if rejected
@@ -267,7 +283,8 @@ async def add_chat_content(
         >>> success = await add_chat_content(
         ...     user_id="user123",
         ...     content="I think we should focus on the user experience...",
-        ...     conversation_id="conv_789"
+        ...     conversation_id="conv_789",
+        ...     project_id="proj_456"
         ... )
     """
     
@@ -279,7 +296,10 @@ async def add_chat_content(
         content=content,
         source=ContentSource.CHAT,
         source_id=conversation_id,
-        metadata=metadata
+        metadata=metadata,
+        project_id=project_id,
+        widget_id=widget_id,
+        conversation_id=conversation_id
     )
 
 

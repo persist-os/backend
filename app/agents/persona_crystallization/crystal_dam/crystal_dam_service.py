@@ -97,7 +97,11 @@ class CrystalDam:
         content: str,
         source: ContentSource,
         source_id: Optional[str] = None,
-        metadata: Optional[Dict] = None
+        metadata: Optional[Dict] = None,
+        # Context parameters for project/widget linkage
+        project_id: Optional[str] = None,
+        widget_id: Optional[str] = None,
+        conversation_id: Optional[str] = None
     ) -> bool:
         """
         Add content to dam with atomic Redis operations and automatic fallback.
@@ -108,6 +112,9 @@ class CrystalDam:
             source: Content source type
             source_id: Optional source identifier
             metadata: Optional metadata dict
+            project_id: Optional project context identifier
+            widget_id: Optional widget context identifier
+            conversation_id: Optional conversation context identifier
             
         Returns:
             True if added successfully, False if rejected
@@ -122,13 +129,16 @@ class CrystalDam:
         if not validate_content_length(content, self.min_content_length):
             return False
         
-        # Create content object
+        # Create content object with context
         dam_content = DamContent(
             user_id=normalized_user_id,
             content=content.strip(),
             source=source,
             source_id=source_id,
-            metadata=metadata or {}
+            metadata=metadata or {},
+            project_id=project_id,
+            widget_id=widget_id,
+            conversation_id=conversation_id
         )
         
         # Calculate stats
