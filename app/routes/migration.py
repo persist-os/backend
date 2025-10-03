@@ -228,12 +228,22 @@ async def bulk_add_content_for_migration(
         content_items = request.content_items
         force_formation = request.force_formation
         
-        # Basic security check - user can only process their own content
-        if user_id != authenticated_user_id:
+        # For system/internal services: allow acting on behalf of any user
+        # System keys are identified by having userId starting with "system_" or "service_"
+        is_system_key = authenticated_user_id and (
+            authenticated_user_id.startswith("system_") or 
+            authenticated_user_id.startswith("service_")
+        )
+        
+        # Basic security check - user can only process their own content (unless system key)
+        if not is_system_key and user_id != authenticated_user_id:
             raise HTTPException(
                 status_code=403, 
                 detail="Cannot process content for different user"
             )
+        
+        if is_system_key:
+            logger.info(f"🔮 [MIGRATION] System service processing content for user {user_id}")
         
         logger.info(f"🔮 [MIGRATION] Starting bulk content processing for user {user_id} with {len(content_items)} items")
 

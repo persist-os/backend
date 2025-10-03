@@ -40,6 +40,7 @@ async def analyze_crystals(request: AnalyzeRequest, http_request: Request):
     Analyze user crystals for crystal_intelligence insights.
     
     Called by Convex scheduled action to process crystal_intelligence jobs.
+    This is a system service endpoint that accepts system-level authentication.
     
     Args:
         request: Analysis request with job details
@@ -54,13 +55,23 @@ async def analyze_crystals(request: AnalyzeRequest, http_request: Request):
         auth_result = await auth_service.authenticate_request(http_request)
         authenticated_user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
         
-        # Verify the authenticated user matches the request userId
-        if authenticated_user_id != request.userId:
+        # For system/internal services: allow acting on behalf of any user
+        # System keys are identified by having userId starting with "system_" or "service_"
+        is_system_key = authenticated_user_id and (
+            authenticated_user_id.startswith("system_") or 
+            authenticated_user_id.startswith("service_")
+        )
+        
+        # Verify the authenticated user matches the request userId (unless system key)
+        if not is_system_key and authenticated_user_id != request.userId:
             logger.warning(f"[INTELLIGENCE ROUTE] User mismatch: authenticated={authenticated_user_id}, requested={request.userId}")
             raise HTTPException(
                 status_code=403,
                 detail="Authenticated user does not match requested userId"
             )
+        
+        if is_system_key:
+            logger.info(f"[INTELLIGENCE ROUTE] System service processing job for user {request.userId}")
         
         logger.info(f"[INTELLIGENCE ROUTE] Analyzing crystals for user {request.userId}, job {request.jobId}")
         
