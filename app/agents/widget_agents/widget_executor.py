@@ -100,6 +100,20 @@ async def execute_widget(
         
         logger.info(f"[WIDGET_EXEC] Note created: {note_id}")
         
+        # 5.5. Add widget note content to crystal dam with context
+        try:
+            from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_note_content
+            await add_note_content(
+                user_id=user_id,
+                content=note_content,
+                note_id=note_id,
+                project_id=project_id,
+                widget_id=widget_id
+            )
+            logger.info(f"[WIDGET_EXEC] Widget note added to crystal dam with context")
+        except Exception as e:
+            logger.warning(f"[WIDGET_EXEC] Failed to add widget note to crystal dam: {e}")
+        
         # 6. Create widget output in Convex
         output_id = str(uuid.uuid4())
         output_result = await create_widget_output(

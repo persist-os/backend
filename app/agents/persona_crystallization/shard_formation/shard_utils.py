@@ -79,7 +79,7 @@ async def mark_shards_consumed(shard_ids: List[str], crystal_id: str) -> Dict[st
         logger.info(f"🔄 [SHARD UTILS] Marking {len(shard_ids)} shards as consumed by crystal {crystal_id}")
         
         # Mark shards as used but preserve them
-        response = await crystal_convex.mark_shards_as_consumed(shard_ids, crystal_id)
+        response = await crystal_convex.consume_shards(shard_ids, crystal_id)
         result = unwrap_convex_response(response, context="mark_shards_consumed")
         
         # Verify the marking was successful
