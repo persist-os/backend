@@ -148,16 +148,17 @@ class CrystalIntelligenceAnalyzer:
                 health_score = await self._compute_basic_health_score(crystal)
                 
                 # Update crystal_intelligence state
+                now_ms = int(datetime.now().timestamp() * 1000)
                 await update_crystal_intelligence(
                     user_id=user_id,
                     crystal_id=crystal_id,
                     intelligence_data={
                         "usage": {
-                            "last_retrieved": int(datetime.now().timestamp() * 1000),
+                            "last_retrieved": now_ms,
                         },
                         "health": {
                             "overall_score": health_score,
-                            "last_computed": int(datetime.now().timestamp() * 1000),
+                            "last_computed": now_ms,
                         },
                         "lifecycle": {
                             "review_priority": "low",
@@ -224,12 +225,13 @@ class CrystalIntelligenceAnalyzer:
                 )
                 
                 # Update crystal_intelligence
+                now_ms = int(datetime.now().timestamp() * 1000)
                 await update_crystal_intelligence(
                     user_id=user_id,
                     crystal_id=crystal_id,
                     intelligence_data={
                         "usage": {
-                            "last_retrieved": int(datetime.now().timestamp() * 1000),
+                            "last_retrieved": now_ms,
                         },
                         "relationships": {
                             "related_crystal_ids": [r["id"] for r in related],
@@ -237,7 +239,7 @@ class CrystalIntelligenceAnalyzer:
                         },
                         "health": {
                             "overall_score": health_score,
-                            "last_computed": int(datetime.now().timestamp() * 1000),
+                            "last_computed": now_ms,
                         },
                         "lifecycle": {
                             "review_priority": review_priority,
