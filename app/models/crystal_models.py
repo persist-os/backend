@@ -177,6 +177,11 @@ class CrystalShard(BaseModel):
     source: Optional[str] = Field(None, description="Optional: Source of the shard") 
     source_type: Optional[SourceType] = Field(None, description="Optional: conversation/note/document/behavior_observation")
     
+    # === PROJECT & WIDGET CONTEXT ===
+    project_id: Optional[str] = Field(None, alias="projectId", description="Optional: Project this shard belongs to")
+    widget_id: Optional[str] = Field(None, alias="widgetId", description="Optional: Widget this shard originated from")
+    conversation_id: Optional[str] = Field(None, alias="conversationId", description="Optional: Conversation this shard came from")
+    
     # === ALL RELATIONSHIP FIELDS ARE OPTIONAL ===
     connects_to: Optional[List[str]] = Field(None, description="Optional: Related concepts")
     contradicts: Optional[List[str]] = Field(None, description="Optional: Contradicting concepts")
@@ -336,6 +341,10 @@ class Crystal(ConvexBaseModel):
     crystal_type: Optional[str] = Field(default="behavioral_pattern", description="Type of crystal/pattern this represents")
     dimension: str = Field(default="", description="Primary identity dimension")
     secondary_dimensions: Optional[List[str]] = Field(default_factory=list, description="Other dimensions this crystal touches")
+    
+    # === PROJECT & WIDGET CONTEXT ===
+    project_id: Optional[str] = Field(None, alias="projectId", description="Optional: Project this crystal belongs to")
+    widget_id: Optional[str] = Field(None, alias="widgetId", description="Optional: Widget this crystal originated from")
     
     # === CONSOLIDATED INSIGHT ===
     description: Optional[str] = Field(default="", description="Comprehensive description of the pattern")

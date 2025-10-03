@@ -6,7 +6,15 @@ from .base import call_convex_api
 logger = logging.getLogger(__name__)
 
 
-async def create_conversation(user_id: str, title: str, messages: list) -> Dict[str, Any]:
+async def create_conversation(
+    user_id: str, 
+    title: str, 
+    messages: list,
+    project_id: Optional[str] = None,
+    widget_id: Optional[str] = None,
+    widget_output_id: Optional[str] = None,
+    conversation_type: Optional[str] = None
+) -> Dict[str, Any]:
     """
     Create a new conversation in Convex.
     
@@ -14,6 +22,10 @@ async def create_conversation(user_id: str, title: str, messages: list) -> Dict[
         user_id (str): The ID of the user creating the conversation
         title (str): The title of the conversation
         messages (list): List of messages to initialize the conversation with
+        project_id (Optional[str]): Project this conversation belongs to
+        widget_id (Optional[str]): Widget this conversation originated from
+        widget_output_id (Optional[str]): Widget output that prompted this conversation
+        conversation_type (Optional[str]): Type of conversation (general, widget_prompt, project_scoped, discovery)
         
     Returns:
         Dict[str, Any]: The created conversation data
@@ -21,16 +33,33 @@ async def create_conversation(user_id: str, title: str, messages: list) -> Dict[
     try:
         logger.info(f"[create_conversation] Creating conversation for user {user_id} with title: {title}")
         logger.info(f"[create_conversation] Messages to create: {len(messages)} messages")
+        if project_id:
+            logger.info(f"[create_conversation] Project context: {project_id}")
+        if widget_id:
+            logger.info(f"[create_conversation] Widget context: {widget_id}")
+        
+        # Build args with optional context fields
+        args = {
+            "userId": user_id,
+            "title": title,
+            "messages": messages
+        }
+        
+        # Add optional context fields if provided
+        if project_id:
+            args["projectId"] = project_id
+        if widget_id:
+            args["widgetId"] = widget_id
+        if widget_output_id:
+            args["widgetOutputId"] = widget_output_id
+        if conversation_type:
+            args["conversationType"] = conversation_type
         
         # Call the Convex API asynchronously
         result = await call_convex_api(
             path=f"api/users/{user_id}/create_conversation",
             method="POST",
-            args={
-                "userId": user_id,
-                "title": title,
-                "messages": messages
-            }
+            args=args
         )
         
         logger.info(f"[create_conversation] Convex response: {result!r}")
