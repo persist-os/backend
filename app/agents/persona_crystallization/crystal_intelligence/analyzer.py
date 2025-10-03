@@ -83,7 +83,8 @@ class CrystalIntelligenceAnalyzer:
                     error="Failed to fetch crystals"
                 )
             
-            crystals = crystals_response.get("data", {}).get("data", [])
+            # get_crystals already flattens the response, so data is directly accessible
+            crystals = crystals_response.get("data", [])
             
             if not crystals:
                 logger.info(f"[ANALYZER] No crystals found for user {user_id}")
