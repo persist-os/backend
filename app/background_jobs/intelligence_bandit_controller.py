@@ -265,13 +265,13 @@ async def _execute_mab_decision(user_id: str, event_type: str) -> BanditDecision
         
         # 4. Select arm with highest sampled value
         selected_arm = max(sampled_arms, key=lambda a: a.sampled_value)
-        
-    # 5. Check if this arm's strategy says to trigger
-    arm_config = next(
-        (a for a in current_arms if a.arm_id == selected_arm.arm_id),
-        None
-    )
-        
+
+        # 5. Check if this arm's strategy says to trigger
+        arm_config = next(
+            (a for a in current_arms if a.arm_id == selected_arm.arm_id),
+            None
+        )
+
         if not arm_config:
             logger.error(f"[MAB] Arm config not found: {selected_arm.arm_id}", exc_info=True)
             should_trigger = False
