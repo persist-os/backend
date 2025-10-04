@@ -13,10 +13,11 @@ from typing import Dict, Optional, Union
 from app.models.crystal_dam_models import DamContent, ContentSource
 from .token_utils import get_content_stats, validate_content_length
 from .dam_triggers import determine_trigger_reason, get_trigger_status, get_dam_fullness_metrics, log_dam_fullness
-from .batch_processor import process_batch_to_shards_unified, update_stats_after_processing
+from .batch_processor import update_stats_after_processing
 from app.agents.shared_services.distributed_lock_manager import distributed_lock_manager
 from .processing_utils import ProcessingStatusHelper, MetricsBuilder
 from .redis_dam_storage import redis_dam_storage
+from app.background_jobs.job_triggers import trigger_shard_extraction
 
 logger = logging.getLogger(__name__)
 
@@ -213,18 +214,21 @@ class CrystalDam:
         """
         logger.warning(
             f"[CRYSTAL_DAM] ⚠️ FALLBACK: Immediate processing - {user_id} | "
-            f"Redis unavailable, processing {len(content_list)} items immediately"
+            f"Redis unavailable, enqueuing {len(content_list)} items to job queue"
         )
         
-        await process_batch_to_shards_unified(
+        # Enqueue to job queue instead of direct processing
+        job_id = await trigger_shard_extraction(
             user_id=user_id,
             batch_content=content_list,
-            return_format="tuples",
             enable_formation_check=True,
             validate_convex_ids=True
         )
         
-        logger.info(f"[CRYSTAL_DAM] ✅ Fallback processing complete - {user_id}")
+        if job_id:
+            logger.info(f"[CRYSTAL_DAM] ✅ Fallback job enqueued - {user_id}, job_id: {job_id}")
+        else:
+            logger.error(f"[CRYSTAL_DAM] ❌ Failed to enqueue fallback job - {user_id}")
         
         update_stats_after_processing(self._stats, len(content_list), tokens, words)
 
@@ -304,20 +308,26 @@ class CrystalDam:
                 )
                 
                 try:
-                    await process_batch_to_shards_unified(
+                    # Enqueue to job queue for async processing
+                    job_id = await trigger_shard_extraction(
                         user_id=user_id,
                         batch_content=batch_content,
-                        return_format="tuples",
                         enable_formation_check=True,
                         validate_convex_ids=True
                     )
                     
                     duration = time.time() - start_time
-                    logger.info(
-                        f"[CRYSTAL_DAM] ✅ PROCESSING COMPLETE - {user_id} | "
-                        f"Processed {len(batch_content)} items in {duration:.1f}s | "
-                        f"Formation check initiated"
-                    )
+                    if job_id:
+                        logger.info(
+                            f"[CRYSTAL_DAM] ✅ JOB ENQUEUED - {user_id} | "
+                            f"Enqueued {len(batch_content)} items in {duration:.1f}s | "
+                            f"job_id: {job_id}"
+                        )
+                    else:
+                        logger.error(
+                            f"[CRYSTAL_DAM] ❌ JOB ENQUEUE FAILED - {user_id} | "
+                            f"Failed to enqueue {len(batch_content)} items"
+                        )
                     
                     update_stats_after_processing(self._stats, len(batch_content), batch_tokens, batch_words)
                     

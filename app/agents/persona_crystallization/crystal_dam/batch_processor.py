@@ -466,22 +466,21 @@ async def process_batch_to_shards_unified(
         if enable_formation_check and success_count > 0:
             logger.info(f"[BATCH_PROCESSOR] 🔄 Starting formation eligibility check - user: {user_id}, success_count: {success_count}")
             
-            # Fire-and-forget task - don't await to avoid blocking batch processing
-            task = asyncio.create_task(robust_formation_eligibility_check(user_id))
-            
-            # Add task completion monitoring for debugging
-            def task_completion_callback(completed_task):
-                """Handle task completion and any errors."""
-                try:
-                    if completed_task.exception():
-                        logger.error(f"[BATCH_PROCESSOR] ❌ Formation eligibility task failed - user: {user_id}, error: {completed_task.exception()}")
-                    else:
-                        logger.debug(f"[BATCH_PROCESSOR] ✅ Formation eligibility task completed - user: {user_id}")
-                except Exception as e:
-                    logger.error(f"[BATCH_PROCESSOR] ❌ Task completion callback error - user: {user_id}, error: {e}")
-            
-            task.add_done_callback(task_completion_callback)
-            logger.info(f"[BATCH_PROCESSOR] ✅ Formation eligibility check task created - user: {user_id}")
+            # Enqueue formation job to async queue (non-blocking)
+            try:
+                from app.background_jobs.job_triggers import trigger_crystal_formation
+                
+                # Fire-and-forget - enqueue job without awaiting
+                asyncio.create_task(
+                    trigger_crystal_formation(
+                        user_id=user_id,
+                        trigger_source="dam"
+                    )
+                )
+                logger.info(f"[BATCH_PROCESSOR] ✅ Formation job enqueued - user: {user_id}")
+            except Exception as e:
+                logger.error(f"[BATCH_PROCESSOR] ❌ Failed to enqueue formation job - user: {user_id}, error: {e}")
+                
         elif enable_formation_check and success_count == 0:
             logger.warning(f"[BATCH_PROCESSOR] ⚠️ Formation check skipped - user: {user_id}, reason: no successful shards, success_count: {success_count}")
         else:
