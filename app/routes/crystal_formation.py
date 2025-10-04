@@ -42,9 +42,8 @@ async def trigger_manual_formation(
     """
     Trigger manual crystal formation for the authenticated user.
     
-    This endpoint allows users to manually trigger crystal formation,
-    bypassing the usual automatic triggers. It will check eligibility
-    and either proceed with formation or explain why it's not possible.
+    This endpoint enqueues a crystal formation job to the async queue.
+    The formation will be processed by a background worker.
     """
     try:
         # Authenticate the request
@@ -52,78 +51,28 @@ async def trigger_manual_formation(
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
         logger.info(f"Manual crystal formation requested by user {user_id}")
 
-        # Check and trigger formation
-        result = await crystal_orchestrator.check_and_trigger_formation(user_id)
+        # Enqueue formation job to async queue
+        from app.background_jobs.job_triggers import trigger_crystal_formation
+        job_id = await trigger_crystal_formation(
+            user_id=user_id,
+            trigger_source="manual"
+        )
         
-        if not result.get("success", False):
-            error_msg = result.get("error", "Unknown error occurred")
-            logger.error(f"Manual formation failed for user {user_id}: {error_msg}")
+        if not job_id:
             return ManualFormationResponse(
                 success=False,
                 triggered=False,
-                message=f"Formation failed: {error_msg}",
-                error=error_msg
+                message="Failed to enqueue formation job (Redis unavailable)",
+                error="Job queue unavailable"
             )
         
-        if result.get("triggered", False):
-            # Formation was actually triggered
-            formation_result = result.get("formation_result", {})
-            crystals_created = formation_result.get("crystals_created", 0)
-            crystals_updated = formation_result.get("crystals_updated", 0)
-            
-            message = f"Crystal formation completed successfully! "
-            if crystals_created > 0:
-                message += f"Created {crystals_created} new crystal(s). "
-            if crystals_updated > 0:
-                message += f"Updated {crystals_updated} existing crystal(s). "
-            if crystals_created == 0 and crystals_updated == 0:
-                message += "No crystals were created or updated, but formation completed."
-            
-            logger.info(f"Manual formation successful for user {user_id}: {message}")
-            return ManualFormationResponse(
-                success=True,
-                triggered=True,
-                message=message,
-                data={
-                    "formation_result": formation_result,
-                    "crystals_created": crystals_created,
-                    "crystals_updated": crystals_updated,
-                    "circuit_breaker_metrics": result.get("circuit_breaker_metrics", {}),
-                    "formation_trigger_duration": result.get("formation_trigger_duration", 0)
-                }
-            )
-        else:
-            # Formation was not triggered (not eligible)
-            reason = result.get("reason", "unknown")
-            eligibility = result.get("eligibility", {})
-            
-            if reason == "not_eligible":
-                shard_count = eligibility.get("shardCount", 0)
-                min_shards = eligibility.get("minimumShards", crystal_orchestrator.default_min_shards)
-                days_since_last = eligibility.get("daysSinceLastRun", 0)
-                min_days = eligibility.get("minimumDaysSinceLastRun", crystal_orchestrator.default_cooldown_days)
-                
-                reasons = []
-                if shard_count < min_shards:
-                    reasons.append(f"Not enough shards ({shard_count}/{min_shards} required)")
-                if days_since_last < min_days:
-                    reasons.append(f"Too soon since last formation ({days_since_last}/{min_days} days required)")
-                
-                message = "Crystal formation not triggered. " + "; ".join(reasons) if reasons else "Not eligible for formation at this time."
-            else:
-                message = f"Crystal formation not triggered: {reason}"
-            
-            logger.info(f"Manual formation not triggered for user {user_id}: {message}")
-            return ManualFormationResponse(
-                success=True,
-                triggered=False,
-                message=message,
-                data={
-                    "reason": reason,
-                    "eligibility": eligibility,
-                    "circuit_breaker_metrics": result.get("circuit_breaker_metrics", {})
-                }
-            )
+        logger.info(f"Manual formation job enqueued for user {user_id}: {job_id}")
+        return ManualFormationResponse(
+            success=True,
+            triggered=True,
+            message=f"Formation job enqueued successfully! Check /api/v1/background-jobs/stats for status.",
+            data={"job_id": job_id}
+        )
 
     except HTTPException:
         # Re-raise HTTP exceptions (like authentication failures)

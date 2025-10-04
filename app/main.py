@@ -13,6 +13,7 @@ from app.routes import smart_notes_inline, onboarding, project_discovery, migrat
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.file_upload import router as file_upload_router
 from app.routes.embeddings import router as embeddings_router
+from app.routes.background_jobs import router as background_jobs_router
 from app.services.session_file_manager import session_file_manager
 
 from app.subscription import endpoints as subscription_endpoints
@@ -89,7 +90,66 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"Error cleaning up session files on startup: {e}")
     
+    # === BACKGROUND JOB SYSTEM STARTUP ===
+    logger.info("[STARTUP] Initializing background job system")
+    
+    try:
+        from app.background_jobs.redis_job_queue import get_redis_job_queue
+        from app.background_jobs.worker_pool import get_worker_pool
+        from app.background_jobs.executors import (
+            execute_shard_extraction,
+            execute_crystal_formation,
+            execute_intelligence_analysis,
+            shard_extraction_hook,
+            crystal_formation_hook,
+            intelligence_analysis_hook
+        )
+        from app.background_jobs.types.job_types import JobType
+        
+        # 1. Initialize Redis Stream
+        queue = get_redis_job_queue()
+        await queue.initialize_stream()
+        logger.info("[STARTUP] ✅ Redis job queue initialized")
+        
+        # 2. Create and configure workers
+        worker_pool = get_worker_pool()
+        workers = worker_pool.create_workers()
+        
+        for worker in workers:
+            # Register executors
+            worker.register_executor(JobType.SHARD_EXTRACTION.value, execute_shard_extraction)
+            worker.register_executor(JobType.CRYSTAL_FORMATION.value, execute_crystal_formation)
+            worker.register_executor(JobType.INTELLIGENCE_ANALYSIS.value, execute_intelligence_analysis)
+            
+            # Register post-execution hooks
+            worker.register_hook(JobType.SHARD_EXTRACTION.value, shard_extraction_hook)
+            worker.register_hook(JobType.CRYSTAL_FORMATION.value, crystal_formation_hook)
+            worker.register_hook(JobType.INTELLIGENCE_ANALYSIS.value, intelligence_analysis_hook)
+        
+        # 3. Start worker pool
+        await worker_pool.start()
+        logger.info("[STARTUP] ✅ Background job workers started")
+        
+    except Exception as e:
+        logger.error(f"[STARTUP] ❌ Failed to initialize background job system: {e}")
+        # Continue startup even if background jobs fail (graceful degradation)
+    
     yield
+    
+    # === BACKGROUND JOB SYSTEM SHUTDOWN ===
+    logger.info("[SHUTDOWN] Stopping background job system")
+    try:
+        from app.background_jobs.worker_pool import get_worker_pool
+        from app.background_jobs.redis_job_queue import get_redis_job_queue
+        
+        worker_pool = get_worker_pool()
+        await worker_pool.stop()
+        logger.info("[SHUTDOWN] ✅ Workers stopped")
+        
+        # Note: Redis connection is managed by the global redis client
+        
+    except Exception as e:
+        logger.error(f"[SHUTDOWN] Error stopping background job system: {e}")
     
     # Graceful shutdown of all resources
     await shutdown_manager.shutdown(timeout=30.0)
@@ -286,3 +346,6 @@ app.include_router(file_upload_router, prefix="/api/v1/files", tags=["File Uploa
 
 # Embeddings routes
 app.include_router(embeddings_router, tags=["Embeddings"])
+
+# Background Jobs Monitoring
+app.include_router(background_jobs_router, prefix="/api/v1")

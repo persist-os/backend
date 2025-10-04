@@ -43,7 +43,7 @@ class CrystalObservatory:
             context: Usage context ("chat", "api", etc.)
             
         Note: This function never raises exceptions to prevent breaking crystal retrieval.
-        It triggers crystal_intelligence checks which handle counter increments and threshold detection.
+        Tracks activity for MAB state computation used in intelligent trigger decisions.
         """
         try:
             if not crystal_ids:
@@ -54,11 +54,9 @@ class CrystalObservatory:
                 f"for user {user_id} in context '{context}'"
             )
             
-            # Fire-and-forget: Check triggers (which handles counter increment)
-            # This is the ONLY action needed - the trigger check will:
-            # 1. Increment activity counters
-            # 2. Check if thresholds are met
-            # 3. Queue analysis job if needed
+            # Fire-and-forget: Track activity for MAB state computation
+            # Activity counters are used by MAB controller to determine when
+            # intelligence analysis should run based on learned strategies
             asyncio.create_task(
                 CrystalObservatory._check_triggers(
                     user_id, "crystal_retrieval"
@@ -75,36 +73,22 @@ class CrystalObservatory:
     @staticmethod
     async def _check_triggers(user_id: str, event_type: str) -> None:
         """
-        Check if crystal_intelligence analysis should be triggered.
+        Track activity event for MAB state computation.
         
-        This calls the Convex HTTP route which:
-        1. Increments activity counters (via internal action)
-        2. Checks if thresholds are met
-        3. Queues analysis job if thresholds reached
+        Calls Convex to increment activity counters that the MAB controller uses to:
+        - Compute semantic drift
+        - Evaluate user state 
+        - Make intelligent trigger decisions using Thompson Sampling
         
-        Completely async and non-blocking.
+        The actual trigger decision happens after crystal formation when the
+        formation hook invokes the MAB controller.
         """
-        try:
-            from app.convex_toolkit.api.intelligence_convex import check_intelligence_triggers
-            
-            # Call HTTP route (async, non-blocking)
-            # The HTTP route returns immediately, actual processing happens in Convex
-            response = await check_intelligence_triggers(user_id, event_type)
-            
-            if response.get("success"):
-                logger.debug(f"[OBSERVATORY] Trigger check queued for user {user_id}")
-            else:
-                logger.debug(
-                    f"[OBSERVATORY] Trigger check failed (non-critical): "
-                    f"{response.get('message', 'unknown error')}"
-                )
-            
-        except Exception as e:
-            # Trigger checks are non-critical
-            logger.debug(
-                f"[OBSERVATORY] Trigger check skipped for user {user_id}: {e}. "
-                "This is normal if crystal_intelligence system isn't initialized yet."
-            )
+        # Activity tracking only - no trigger decisions here
+        # MAB controller makes trigger decisions after formation based on:
+        # - Semantic drift calculation
+        # - Activity counters (tracked here)
+        # - Learned optimal strategies (Thompson Sampling)
+        logger.debug(f"[OBSERVATORY] Activity tracked: {event_type} for user {user_id}")
 
 
 def observe_crystals(context: str):

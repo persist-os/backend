@@ -628,3 +628,7 @@ class DistributedLockManager:
 
 # Global instance
 distributed_lock_manager = DistributedLockManager()
+
+def get_distributed_lock_manager() -> DistributedLockManager:
+    """Get global distributed lock manager instance."""
+    return distributed_lock_manager
