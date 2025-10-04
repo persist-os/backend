@@ -126,14 +126,9 @@ async def complete_crystal_formation_pipeline(
         logger.info(f"🔮 [CRYSTAL FORMATION] PIPELINE SUCCESS: {len(crystals)} crystals created in {formation_stats['duration_seconds']:.2f}s (run_id: {formation_run_id})")
         logger.info(f"🔮 [CRYSTAL FORMATION] Average time per crystal: {formation_stats['duration_seconds']/max(1, len(crystals)):.2f}s")
         
-        # Track intelligence: crystals formed (fire-and-forget)
-        try:
-            from app.convex_toolkit.api.intelligence_convex import check_intelligence_triggers
-            import asyncio
-            # Track once per formation run (not per crystal)
-            asyncio.create_task(check_intelligence_triggers(user_id, "crystal_formation"))
-        except Exception as e:
-            logger.debug(f"Intelligence tracking skipped (non-critical): {e}")
+        # MAB-based intelligence triggering is now handled by the background job system
+        # See: executors.py -> crystal_formation_hook() -> intelligence_bandit_controller.decide_intelligence_trigger()
+        # This happens automatically after formation jobs complete via Redis workers
         
         return crystals, formation_stats
         
