@@ -16,53 +16,6 @@ from .base import call_convex_api
 logger = logging.getLogger(__name__)
 
 
-async def check_intelligence_triggers(
-    user_id: str,
-    event_type: str
-) -> Dict[str, Any]:
-    """
-    Check if crystal_intelligence analysis should be triggered.
-    
-    This is called automatically after tracked activities (chat, smart notes, etc.)
-    and is completely non-blocking.
-    
-    Args:
-        user_id: User ID to check triggers for
-        event_type: Type of event ("chat", "smart_note", "crystal_formation", "crystal_retrieval")
-        
-    Returns:
-        Formatted API response: {success: bool, data: Any, message: str}
-    """
-    try:
-        # Call HTTP route that triggers internal action
-        path = "api/intelligence/trigger"
-        response = await call_convex_api(
-            path,
-            method="POST",
-            args={
-                "userId": user_id,
-                "event_type": event_type
-            },
-            timeout=15  # Longer timeout for burst activity (shard processing)
-        )
-        
-        if response.get("success"):
-            logger.debug(f"[INTELLIGENCE API] Trigger check queued for user {user_id}")
-        
-        return response
-        
-    except Exception as e:
-        # Trigger checks are non-critical - log but don't fail
-        logger.debug(
-            f"[INTELLIGENCE API] Trigger check error (non-critical): {e}"
-        )
-        return {
-            "success": False,
-            "data": None,
-            "message": f"Trigger check failed: {str(e)}"
-        }
-
-
 async def get_user_intelligence_config(
     user_id: str
 ) -> Dict[str, Any]:
@@ -82,71 +35,6 @@ async def get_user_intelligence_config(
         path,
         method="POST",
         args={"userId": user_id},
-        timeout=10
-    )
-    return response
-
-
-async def get_pending_intelligence_jobs(
-    limit: int = 10
-) -> Dict[str, Any]:
-    """
-    Get pending crystal_intelligence jobs for processing.
-    
-    Used by background job processor (called from Convex scheduled action).
-    
-    Args:
-        limit: Maximum number of jobs to return
-        
-    Returns:
-        Formatted API response with list of pending jobs
-    """
-    path = "api/intelligence/jobs/pending"
-    response = await call_convex_api(
-        path,
-        method="POST",
-        args={"limit": limit},
-        timeout=10
-    )
-    return response
-
-
-async def update_job_status(
-    job_id: str,
-    status: str,
-    results: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
-    """
-    Update crystal_intelligence job status.
-    
-    Args:
-        job_id: Job ID to update
-        status: New status ("running", "completed", "failed")
-        results: Optional results data
-        
-    Returns:
-        Formatted API response
-    """
-    import time
-    
-    args: Dict[str, Any] = {
-        "jobId": job_id,
-        "status": status
-    }
-    
-    if status == "running":
-        args["started_at"] = int(time.time() * 1000)
-    elif status in ["completed", "failed"]:
-        args["completed_at"] = int(time.time() * 1000)
-    
-    if results:
-        args["results"] = results
-    
-    path = "api/intelligence/job/update"
-    response = await call_convex_api(
-        path,
-        method="POST",
-        args=args,
         timeout=10
     )
     return response
@@ -188,6 +76,41 @@ async def update_crystal_intelligence(
     if response.get("success"):
         logger.debug(
             f"[INTELLIGENCE API] Updated crystal_intelligence for crystal {crystal_id}"
+        )
+    
+    return response
+
+
+async def update_intelligence_config(
+    user_id: str,
+    updates: Dict[str, Any]
+) -> Dict[str, Any]:
+    """
+    Update user's intelligence configuration.
+    
+    Used to track last analysis time, snapshots, and other intelligence state.
+    
+    Args:
+        user_id: User ID
+        updates: Fields to update (e.g., {"last_analysis_triggered_at": timestamp})
+        
+    Returns:
+        Formatted API response
+    """
+    path = "api/intelligence/config/update"
+    response = await call_convex_api(
+        path,
+        method="POST",
+        args={
+            "userId": user_id,
+            "updates": updates
+        },
+        timeout=10
+    )
+    
+    if response.get("success"):
+        logger.debug(
+            f"[INTELLIGENCE API] Updated intelligence config for user {user_id}"
         )
     
     return response

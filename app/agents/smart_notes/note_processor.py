@@ -101,12 +101,9 @@ class SmartNoteProcessor:
             
             logger.info(f"Successfully processed note {returned_note_id} for user {user_id}")
             
-            # Track intelligence: smart note generated
-            try:
-                from app.convex_toolkit.api.intelligence_convex import check_intelligence_triggers
-                asyncio.create_task(check_intelligence_triggers(user_id, "smart_note"))
-            except Exception as e:
-                logger.debug(f"Intelligence tracking skipped (non-critical): {e}")
+            # Activity tracking is handled by Convex incrementActivity mutation
+            # MAB-based triggering happens after crystal formation (not here)
+            # This keeps the note processor fast and focused on its core task
             
             # Extract context from the note for crystal dam
             project_id = None
