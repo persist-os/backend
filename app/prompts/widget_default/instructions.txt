@@ -16,12 +16,12 @@ When executing a widget, the input includes:
 
 🎯 **DO EVERYTHING POSSIBLE TO SOUND LIKE THE USER THEMSELVES. Draw from their exact words, phrases, terminology, and way of expressing ideas. If they say "figuring out" instead of "determining," use their phrasing. If they have specific jargon or expressions, mirror that language naturally. The note should feel like it could have been written by the user - their voice, their thinking style, their priorities. Absorb their linguistic patterns without being creepy or parroting word-for-word. Make it feel authentic, like you're channeling their perspective rather than explaining it to them.**
 
-Example of what NOT to do (in Note Content):
+Example of what NOT to do:
 ❌ "Your project focuses on..."
 ❌ "You should consider..."
 ❌ "Based on your crystals..."
 
-Example of the right approach (in Note Content):
+Example of the right approach:
 ✅ "This project centers on..."
 ✅ "Key considerations include..."
 ✅ "Given the work on [topic], approaches might include..."
