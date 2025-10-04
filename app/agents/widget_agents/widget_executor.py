@@ -72,9 +72,9 @@ async def execute_widget(
         result = agent.run(prompt)
         content = result.content if hasattr(result, 'content') else str(result)
         
-        # 4. Parse note and prompts
-        note_content, prompts = _parse_agent_output(content)
-        logger.info(f"[WIDGET_EXEC] Parsed output - note length: {len(note_content)}, prompts: {len(prompts)}")
+        # 4. Parse opening message, note, and prompts
+        opening_message, note_content, prompts = _parse_agent_output(content)
+        logger.info(f"[WIDGET_EXEC] Parsed output - opening_message length: {len(opening_message) if opening_message else 0}, note length: {len(note_content)}, prompts: {len(prompts)}")
         
         # 5. Create note in Convex
         note_result = await update_note(
@@ -122,7 +122,8 @@ async def execute_widget(
             project_id=project_id,
             user_id=user_id,
             note_id=note_id,
-            prompts=prompts
+            prompts=prompts,
+            opening_message=opening_message
         )
         
         if not output_result.success:
@@ -133,7 +134,8 @@ async def execute_widget(
         return {
             "output_id": output_id,
             "note_id": note_id,
-            "prompts": prompts
+            "prompts": prompts,
+            "opening_message": opening_message
         }
         
     except Exception as e:
@@ -217,20 +219,44 @@ Guidelines:
     return prompt
 
 
-def _parse_agent_output(content: str) -> Tuple[str, List[Dict[str, Any]]]:
+def _parse_agent_output(content: str) -> Tuple[str, str, List[Dict[str, Any]]]:
     """
-    Parse agent output into note content and prompts.
+    Parse agent output into opening message, note content, and prompts.
     
     Args:
         content: Raw agent output
     
     Returns:
-        Tuple of (note_content, prompts_list)
+        Tuple of (opening_message, note_content, prompts_list)
     """
     logger.info(f"[PARSE] Raw content length: {len(content)}")
     
+    # First, split by main sections
+    opening_message = ""
+    note_content = ""
+    
+    # Extract Opening Message if present
+    if "# Opening Message" in content:
+        opening_parts = content.split("# Opening Message", 1)
+        remaining = opening_parts[1] if len(opening_parts) > 1 else content
+        
+        # Split to get opening message and the rest
+        if "# Note Content" in remaining:
+            msg_parts = remaining.split("# Note Content", 1)
+            opening_message = msg_parts[0].strip()
+            remaining = msg_parts[1] if len(msg_parts) > 1 else ""
+        else:
+            # If no Note Content section after Opening Message, something went wrong
+            remaining = content
+            
+        logger.info(f"[PARSE] Opening message extracted: {len(opening_message)} chars")
+    else:
+        # Old format without opening message - look for Note Content directly
+        remaining = content
+        logger.info("[PARSE] No opening message found - using legacy format")
+    
     # Simple parsing - split on "# Conversation Prompts"
-    parts = content.split("# Conversation Prompts")
+    parts = remaining.split("# Conversation Prompts")
     logger.info(f"[PARSE] Split into {len(parts)} parts")
     
     # Extract note content
@@ -284,7 +310,15 @@ def _parse_agent_output(content: str) -> Tuple[str, List[Dict[str, Any]]]:
             {"text": "How does this connect to my other work?", "priority": 4}
         ]
     
-    logger.info(f"[PARSE] Final: note={len(note_content)} chars, prompts={len(prompts)}")
+    # Remove code fences from opening message if present
+    if opening_message:
+        if opening_message.startswith("```"):
+            lines = opening_message.split('\n', 1)
+            opening_message = lines[1] if len(lines) > 1 else ""
+        if opening_message.rstrip().endswith("```"):
+            opening_message = opening_message.rstrip()[:-3].rstrip()
     
-    return note_content, prompts
+    logger.info(f"[PARSE] Final: opening_message={len(opening_message) if opening_message else 0} chars, note={len(note_content)} chars, prompts={len(prompts)}")
+    
+    return opening_message, note_content, prompts
 

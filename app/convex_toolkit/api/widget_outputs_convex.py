@@ -164,7 +164,8 @@ async def create_widget_output(
     project_id: str,
     user_id: str,
     note_id: str,
-    prompts: List[Dict[str, Any]]
+    prompts: List[Dict[str, Any]],
+    opening_message: Optional[str] = None
 ) -> ConvexResponse[str]:
     """
     Create a new widget output.
@@ -176,6 +177,7 @@ async def create_widget_output(
         user_id: User ID
         note_id: ID of generated note
         prompts: List of conversation prompts
+        opening_message: Optional AI's first conversational message to start the dialogue
     
     Returns:
         ConvexResponse with created output ID or error
@@ -184,17 +186,23 @@ async def create_widget_output(
     logger = logging.getLogger(__name__)
     
     try:
+        data = {
+            "outputId": output_id,
+            "widgetId": widget_id,
+            "projectId": project_id,
+            "userId": user_id,
+            "noteId": note_id,
+            "prompts": prompts
+        }
+        
+        # Add opening message if provided
+        if opening_message:
+            data["openingMessage"] = opening_message
+            
         response = await mutate_widget_output_data([
             {
                 "type": "create",
-                "data": {
-                    "outputId": output_id,
-                    "widgetId": widget_id,
-                    "projectId": project_id,
-                    "userId": user_id,
-                    "noteId": note_id,
-                    "prompts": prompts
-                }
+                "data": data
             }
         ])
         
