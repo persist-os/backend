@@ -99,6 +99,13 @@ class CrystalDatabaseOperations:
             
             # Extract results from atomic operation
             result_data = response.get("data", {})
+            
+            # Handle nested response structure from HTTP API (same pattern as get_crystals)
+            # The HTTP endpoint wraps the mutation result, creating: { success, data: { success, data: {...} } }
+            if isinstance(result_data, dict) and "success" in result_data and "data" in result_data:
+                # Unwrap the nested structure to get the actual mutation result
+                result_data = result_data.get("data", {})
+            
             crystal_id = result_data.get("crystalId")
             shardsMarked = result_data.get("shardsMarked", 0)
             shardsFailed = result_data.get("shardsFailed", 0)

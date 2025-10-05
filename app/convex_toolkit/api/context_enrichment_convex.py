@@ -152,17 +152,22 @@ async def update_arm_performance(
         Response dict with success status
     """
     try:
+        args = {
+            "userId": user_id,
+            "agentType": agent_type,
+            "decisionId": decision_id,
+            "engagementScore": engagement_score,
+            "finalReward": final_reward
+        }
+        
+        # Only include gradingScore if it's not None
+        if grading_score is not None:
+            args["gradingScore"] = grading_score
+        
         response = await call_convex_api(
             path="api/contextEnrichmentBandit/updateArmPerformance",
             method="POST",
-            args={
-                "userId": user_id,
-                "agentType": agent_type,
-                "decisionId": decision_id,
-                "engagementScore": engagement_score,
-                "gradingScore": grading_score,
-                "finalReward": final_reward
-            },
+            args=args,
             timeout=10
         )
         return response
