@@ -8,6 +8,7 @@ class JobType(str, Enum):
     SHARD_EXTRACTION = "shard_extraction"
     CRYSTAL_FORMATION = "crystal_formation"
     INTELLIGENCE_ANALYSIS = "intelligence_analysis"
+    CHATGPT_IMPORT = "chatgpt_import"
 
 class JobStatus(str, Enum):
     """Job execution status"""
@@ -45,6 +46,12 @@ class IntelligenceAnalysisPayload(JobPayload):
     analysis_depth: Literal["fast", "standard", "deep"] = "standard"
     decision_id: Optional[str] = None  # MAB decision ID
     trigger_source: str = "bandit"
+
+@dataclass
+class ChatGPTImportPayload(JobPayload):
+    """Payload for ChatGPT import jobs"""
+    file_path: str
+    filename: str
 
 @dataclass
 class JobResult:

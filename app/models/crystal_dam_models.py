@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 class ContentSource(Enum):
     CHAT = "chat"
     NOTE = "note"
+    CHATGPT = "chatgpt"
 
 
 class DamContent(BaseModel):

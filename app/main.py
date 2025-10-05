@@ -14,6 +14,7 @@ from app.routes.text_refinement import router as text_refinement_router
 from app.routes.file_upload import router as file_upload_router
 from app.routes.embeddings import router as embeddings_router
 from app.routes.background_jobs import router as background_jobs_router
+from app.routes.chatgpt_import import router as chatgpt_import_router
 from app.services.session_file_manager import session_file_manager
 
 from app.subscription import endpoints as subscription_endpoints
@@ -100,6 +101,7 @@ async def lifespan(app: FastAPI):
             execute_shard_extraction,
             execute_crystal_formation,
             execute_intelligence_analysis,
+            execute_chatgpt_import,
             shard_extraction_hook,
             crystal_formation_hook,
             intelligence_analysis_hook
@@ -120,6 +122,7 @@ async def lifespan(app: FastAPI):
             worker.register_executor(JobType.SHARD_EXTRACTION.value, execute_shard_extraction)
             worker.register_executor(JobType.CRYSTAL_FORMATION.value, execute_crystal_formation)
             worker.register_executor(JobType.INTELLIGENCE_ANALYSIS.value, execute_intelligence_analysis)
+            worker.register_executor(JobType.CHATGPT_IMPORT.value, execute_chatgpt_import)
             
             # Register post-execution hooks
             worker.register_hook(JobType.SHARD_EXTRACTION.value, shard_extraction_hook)
@@ -336,6 +339,9 @@ app.include_router(background_tasks_router, tags=["Background Tasks"])
 
 # Migration routes
 app.include_router(migration.router, tags=["Migration"])
+
+# ChatGPT Import routes
+app.include_router(chatgpt_import_router, tags=["ChatGPT Import"])
 
 # Chat routes (with context crystal_intelligence)
 from app.routes.chat import router as chat_router

@@ -20,6 +20,7 @@ from app.agents.shared_services.vector_search_service import vector_search_servi
 from app.agents.shared_services.embedding_service import embedding_service
 from app.convex_toolkit.api.crystal_convex import get_crystals, get_shards
 from app.convex_toolkit.api.intelligence_convex import update_crystal_intelligence
+from app.agents.persona_crystallization.crystal_intelligence.contradiction_detector import detect_contradictions
 
 logger = logging.getLogger(__name__)
 
@@ -194,10 +195,20 @@ class CrystalIntelligenceAnalyzer:
         user_id: str,
         crystals: List[Dict[str, Any]]
     ) -> IntelligenceAnalysisResult:
-        """Standard analysis - relationships + health scores."""
+        """Standard analysis - relationships + health scores + heuristic contradictions."""
         try:
             relationships_found = 0
             updated_count = 0
+            
+            # Detect contradictions (heuristic mode for standard)
+            contradictions = await detect_contradictions(
+                user_id=user_id,
+                crystals=crystals,
+                analysis_depth="standard"
+            )
+            
+            # Store contradictions in crystal intelligence
+            await self._store_contradictions(user_id, contradictions)
             
             # Analyze each crystal
             for crystal in crystals:
@@ -255,7 +266,7 @@ class CrystalIntelligenceAnalyzer:
             return IntelligenceAnalysisResult(
                 crystals_analyzed=len(crystals),
                 relationships_found=relationships_found,
-                contradictions_found=0,  # Not implemented in standard analysis
+                contradictions_found=len(contradictions),
                 health_scores_updated=updated_count,
                 success=True
             )
@@ -276,9 +287,92 @@ class CrystalIntelligenceAnalyzer:
         user_id: str,
         crystals: List[Dict[str, Any]]
     ) -> IntelligenceAnalysisResult:
-        """Deep analysis - full relationship detection + contradiction analysis."""
-        # For now, deep analysis is the same as standard (can be enhanced later)
-        return await self._standard_analysis(user_id, crystals)
+        """Deep analysis - full relationship detection + LLM contradiction analysis."""
+        try:
+            relationships_found = 0
+            updated_count = 0
+            
+            # Detect contradictions (deep mode with LLM)
+            contradictions = await detect_contradictions(
+                user_id=user_id,
+                crystals=crystals,
+                analysis_depth="deep"
+            )
+            
+            # Store contradictions in crystal intelligence
+            await self._store_contradictions(user_id, contradictions)
+            
+            # Analyze each crystal (same as standard)
+            for crystal in crystals:
+                crystal_id = crystal.get("_id")
+                crystal_name = crystal.get("name", "Unknown")
+                
+                if not crystal_id:
+                    continue
+                
+                logger.debug(f"[ANALYZER] Analyzing crystal: {crystal_name}")
+                
+                # Find related crystals via vector similarity
+                related = await self._find_related_crystals(
+                    user_id, crystal, crystals, limit=5
+                )
+                
+                # Compute health score
+                health_score = await self._compute_comprehensive_health_score(
+                    crystal, related
+                )
+                
+                # Determine review priority
+                review_priority = await self._determine_review_priority(
+                    crystal, health_score, related
+                )
+                
+                # Update crystal_intelligence
+                now_ms = int(datetime.now().timestamp() * 1000)
+                await update_crystal_intelligence(
+                    user_id=user_id,
+                    crystal_id=crystal_id,
+                    intelligence_data={
+                        "usage": {
+                            "last_retrieved": now_ms,
+                        },
+                        "relationships": {
+                            "related_crystal_ids": [r["id"] for r in related],
+                            "relationship_scores": {r["id"]: r["score"] for r in related},
+                        },
+                        "health": {
+                            "overall_score": health_score,
+                            "last_computed": now_ms,
+                        },
+                        "lifecycle": {
+                            "review_priority": review_priority,
+                            "archival_candidate": health_score < 0.3,
+                        }
+                    },
+                    analysis_depth="deep"
+                )
+                
+                relationships_found += len(related)
+                updated_count += 1
+            
+            return IntelligenceAnalysisResult(
+                crystals_analyzed=len(crystals),
+                relationships_found=relationships_found,
+                contradictions_found=len(contradictions),
+                health_scores_updated=updated_count,
+                success=True
+            )
+            
+        except Exception as e:
+            logger.error(f"[ANALYZER] Deep analysis failed: {e}")
+            return IntelligenceAnalysisResult(
+                crystals_analyzed=0,
+                relationships_found=0,
+                contradictions_found=0,
+                health_scores_updated=0,
+                success=False,
+                error=str(e)
+            )
     
     async def _find_related_crystals(
         self,
@@ -395,6 +489,62 @@ class CrystalIntelligenceAnalyzer:
         
         # Low otherwise
         return "low"
+    
+    async def _store_contradictions(
+        self,
+        user_id: str,
+        contradictions: List[Any]  # List[ContradictionResult]
+    ):
+        """Store detected contradictions in crystal intelligence data."""
+        if not contradictions:
+            return
+        
+        try:
+            # Group contradictions by crystal
+            by_crystal = {}
+            for contra in contradictions:
+                id1 = contra.crystal1_id
+                id2 = contra.crystal2_id
+                
+                if id1 not in by_crystal:
+                    by_crystal[id1] = []
+                if id2 not in by_crystal:
+                    by_crystal[id2] = []
+                
+                by_crystal[id1].append({
+                    "conflicting_crystal_id": id2,
+                    "confidence": contra.confidence,
+                    "reason": contra.reason,
+                    "method": contra.detection_method
+                })
+                
+                by_crystal[id2].append({
+                    "conflicting_crystal_id": id1,
+                    "confidence": contra.confidence,
+                    "reason": contra.reason,
+                    "method": contra.detection_method
+                })
+            
+            # Update each crystal with its contradictions
+            now_ms = int(datetime.now().timestamp() * 1000)
+            for crystal_id, conflicts in by_crystal.items():
+                await update_crystal_intelligence(
+                    user_id=user_id,
+                    crystal_id=crystal_id,
+                    intelligence_data={
+                        "contradictions": {
+                            "detected": conflicts,
+                            "last_checked": now_ms,
+                            "count": len(conflicts)
+                        }
+                    },
+                    analysis_depth="standard"
+                )
+            
+            logger.info(f"[ANALYZER] Stored {len(contradictions)} contradictions across {len(by_crystal)} crystals")
+            
+        except Exception as e:
+            logger.error(f"[ANALYZER] Failed to store contradictions: {e}", exc_info=True)
 
 
 # Global analyzer instance

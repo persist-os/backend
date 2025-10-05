@@ -21,7 +21,8 @@ from app.background_jobs.types.job_types import (
     JobPriority,
     ShardExtractionPayload,
     CrystalFormationPayload,
-    IntelligenceAnalysisPayload
+    IntelligenceAnalysisPayload,
+    ChatGPTImportPayload
 )
 from app.convex_toolkit.api import background_jobs_convex
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
@@ -305,6 +306,88 @@ async def trigger_intelligence_analysis(
     
     logger.info(
         f"[TRIGGER] ✅ Atomically created intelligence analysis job {job_id} for user {user_id}"
+    )
+    return job_id
+
+
+async def trigger_chatgpt_import(
+    user_id: str,
+    file_path: str,
+    filename: str,
+    priority: JobPriority = JobPriority.NORMAL
+) -> Optional[str]:
+    """
+    Trigger ChatGPT import job using atomic creation pattern.
+    
+    ATOMIC PATTERN:
+    1. Create Convex record first (get Convex-generated job ID)
+    2. Enqueue to Redis with that job_id (worker-safe)
+    
+    Args:
+        user_id: User ID
+        file_path: Path to uploaded .zip file
+        filename: Original filename
+        priority: Job priority
+    
+    Returns:
+        job_id if successfully enqueued, None otherwise
+    """
+    queue = get_redis_job_queue()
+    payload = ChatGPTImportPayload(file_path=file_path, filename=filename)
+    
+    # STEP 1: Create Convex record FIRST to get job_id
+    try:
+        raw_response = await background_jobs_convex.create_job(
+            user_id=user_id,
+            job_type=JobType.CHATGPT_IMPORT.value,
+            payload=payload.__dict__,
+            priority=priority.value
+        )
+        
+        # Use response handler to properly unwrap nested Convex response
+        response = unwrap_convex_response(raw_response, context="create_job")
+        
+        if not response.success:
+            logger.error(
+                f"[TRIGGER] Failed to create Convex job record: "
+                f"{response.error or response.message}"
+            )
+            return None
+        
+        # Extract jobId from unwrapped data
+        data = response.data or {}
+        job_id = data.get("jobId")
+        
+        if not job_id:
+            logger.error(
+                f"[TRIGGER] Convex record created but no jobId in response: {data}"
+            )
+            return None
+            
+    except Exception as e:
+        logger.error(
+            f"[TRIGGER] Exception creating Convex job record: {e}",
+            exc_info=True
+        )
+        return None
+    
+    # STEP 2: Enqueue to Redis with Convex-generated job_id
+    redis_success = await queue.enqueue_job(
+        job_type=JobType.CHATGPT_IMPORT,
+        user_id=user_id,
+        payload=payload.__dict__,
+        priority=priority,
+        job_id=job_id
+    )
+    
+    if not redis_success:
+        logger.error(
+            f"[TRIGGER] Failed to enqueue to Redis for job {job_id}"
+        )
+        return None
+    
+    logger.info(
+        f"[TRIGGER] ✅ Atomically created ChatGPT import job {job_id} for user {user_id}, file: {filename}"
     )
     return job_id
 
