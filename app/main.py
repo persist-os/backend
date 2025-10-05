@@ -140,7 +140,7 @@ async def lifespan(app: FastAPI):
         # 4. Recover stuck jobs from previous restarts
         try:
             from app.background_jobs.job_recovery import recover_stuck_jobs
-            recovery_result = await recover_stuck_jobs(max_age_minutes=30)
+            recovery_result = await recover_stuck_jobs(max_age_minutes=10)
             if recovery_result.get("recovered", 0) > 0:
                 logger.info(f"[STARTUP] ✅ Recovered {recovery_result['recovered']} stuck jobs")
         except Exception as recovery_error:

@@ -34,7 +34,7 @@ async def recover_stuck_jobs(max_age_minutes: int = 10) -> Dict[str, Any]:
         }
     """
     try:
-        logger.info(f"[JOB_RECOVERY] 🔍 Checking for stuck jobs (older than {max_age_minutes}m)...")
+        logger.info(f"[JOB_RECOVERY] 🔍 Checking for stuck jobs (older than 10 mins)...")
         
         result = await job_recovery_convex.reset_all_stuck_jobs(max_age_minutes)
         
