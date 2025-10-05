@@ -25,12 +25,24 @@ async def reset_arms_for_user(user_id: str, agent_type: str = "chat"):
     print(f"Resetting arms for user {user_id}, agent type: {agent_type}")
     
     try:
-        # Initialize with new arm definitions (this will overwrite existing arms)
+        # Import delete function
+        from app.convex_toolkit.api.context_enrichment_convex import delete_user_arms
+        
+        # Delete existing arms first
+        print(f"  Deleting existing arms...")
+        delete_result = await delete_user_arms(user_id, agent_type)
+        deleted_count = delete_result.get("deletedCount", 0)
+        print(f"  Deleted {deleted_count} old arms")
+        
+        # Initialize with new arm definitions
+        print(f"  Creating {len(CONTEXT_STRATEGY_ARMS)} new arms...")
         result = await initialize_user_arms(user_id, agent_type, CONTEXT_STRATEGY_ARMS)
-        print(f"✅ Successfully reset {len(CONTEXT_STRATEGY_ARMS)} arms for {user_id}")
+        print(f"✅ Successfully reset arms for {user_id}")
         return True
     except Exception as e:
         print(f"❌ Failed to reset arms for {user_id}: {e}")
+        import traceback
+        traceback.print_exc()
         return False
 
 

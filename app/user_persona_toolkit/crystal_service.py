@@ -118,6 +118,7 @@ class CrystalService:
     ) -> str:
         """
         Format crystal and shard data into structured context for AI agents.
+        Uses the enhanced rich metadata formatting from ContextEnrichmentService.
         
         Args:
             input_text: The original user message
@@ -131,6 +132,8 @@ class CrystalService:
             return input_text
         
         try:
+            from app.agents.shared.context_enrichment_service import ContextEnrichmentService
+            
             user_id = crystal_data.get("user_id", "Unknown")
             shards = crystal_data.get("shards", [])
             crystals = crystal_data.get("crystals", [])
@@ -146,22 +149,20 @@ class CrystalService:
                 summary_parts.append(f"{len(shards)} recent insights")
             if summary_parts:
                 context_parts.append(f"\n📋 Available: {' | '.join(summary_parts)}")
+            context_parts.append("\n")
             
+            # Use enhanced formatting from ContextEnrichmentService for rich metadata
             # Add crystals section (higher priority - established behavioral patterns)
             if crystals:
-                context_parts.append("\n\n=== 💎 BEHAVIORAL CRYSTALS (Established Patterns) ===")
-                context_parts.append("These are well-established behavioral patterns with strong evidence:")
-                for i, crystal in enumerate(crystals, 1):
-                    crystal_text = CrystalService._format_single_crystal(crystal, i)
-                    context_parts.append(crystal_text)
+                crystal_formatted = ContextEnrichmentService.format_crystals_for_context(crystals)
+                if crystal_formatted:
+                    context_parts.append("\n" + crystal_formatted)
             
-            # Add shards section (recent raw insights)
+            # Add shards section (recent raw insights with full metadata)
             if shards:
-                context_parts.append("\n\n=== ✨ RECENT SHARDS (Fresh Insights) ===")
-                context_parts.append("These are recent observations with raw user quotes and context:")
-                for i, shard in enumerate(shards, 1):
-                    shard_text = CrystalService._format_single_shard(shard, i)
-                    context_parts.append(shard_text)
+                shard_formatted = ContextEnrichmentService.format_shard_context(shards)
+                if shard_formatted:
+                    context_parts.append("\n" + shard_formatted)
             
             # Combine all context
             full_context = "".join(context_parts)
@@ -191,7 +192,10 @@ class CrystalService:
     
     @staticmethod
     def _format_single_crystal(crystal: Dict[str, Any], index: int) -> str:
-        """Format a single crystal for display with comprehensive metadata."""
+        """
+        DEPRECATED: Use ContextEnrichmentService.format_crystals_for_context() instead.
+        Format a single crystal for display with comprehensive metadata.
+        """
         try:
             name = crystal.get("name", f"Crystal {index}")
             crystal_type = crystal.get("crystal_type", "pattern")
@@ -246,7 +250,10 @@ class CrystalService:
     
     @staticmethod  
     def _format_single_shard(shard: Dict[str, Any], index: int) -> str:
-        """Format a single shard for display with comprehensive metadata."""
+        """
+        DEPRECATED: Use ContextEnrichmentService.format_shard_context() instead.
+        Format a single shard for display with comprehensive metadata.
+        """
         try:
             exact_quote = shard.get("exact_quote", "")
             what_it_reveals = shard.get("what_it_reveals", "")

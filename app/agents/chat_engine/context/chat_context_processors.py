@@ -28,7 +28,6 @@ class MentionsContextProcessor:
                 is_first_message=request.is_first_message,
                 session_id=request.session_id,
                 user_info=user_context,
-                use_vector_search=request.use_vector_search,
                 notepad_context=request.notepad_context
             )
             
@@ -120,7 +119,6 @@ class AIInsightsContextProcessor:
                 is_first_message=request.is_first_message,
                 session_id=request.session_id,
                 user_info=user_context,
-                use_vector_search=request.use_vector_search if request.use_vector_search is not None else True,
                 notepad_context=request.notepad_context
             )
             

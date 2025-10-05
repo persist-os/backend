@@ -55,7 +55,6 @@ class ChatAgent:
         is_first_message: bool = True,
         session_id: Optional[str] = None,
         user_info: Optional[str] = None,
-        use_vector_search: bool = True,
         notepad_context: Optional[Dict[str, Any]] = None,
         file_attachments: Optional[list] = None,
         # Context parameters
@@ -73,7 +72,6 @@ class ChatAgent:
             is_first_message: Whether this is the first message in the conversation
             session_id: Optional session/conversation ID
             user_info: Optional user context information
-            use_vector_search: Whether to use vector search for context
             notepad_context: Optional notepad context
             file_attachments: Optional list of file attachments
             project_id: Optional project context
@@ -109,8 +107,7 @@ class ChatAgent:
             
             logger.info(
                 f"[ChatAgent] PROCESSING START - user: {safe_user_id} | "
-                f"session: {safe_session_id} | use_vector_search: {use_vector_search} | "
-                f"has_user_info: {bool(user_info)}"
+                f"session: {safe_session_id} | has_user_info: {bool(user_info)}"
             )
             
             # Get memory key for this conversation
@@ -136,8 +133,8 @@ class ChatAgent:
                     await self.memory.load_conversation_history(safe_user_id, safe_session_id)
             
             # Get or enhance user info if not provided
-            # Use shared context enrichment service for consistent vector search across agents
-            if not user_info and use_vector_search:
+            # MAB now controls all context enrichment decisions automatically
+            if not user_info:
                 try:
                     logger.info(f"[ChatAgent] ENRICHING CONTEXT - user: {safe_user_id} | Fetching user info + vector search...")
                     
@@ -365,7 +362,6 @@ class ChatAgent:
                 "session_id": final_session_id,
                 "metadata": {
                     "is_first_message": is_first_message,
-                    "used_vector_search": use_vector_search,
                     "has_notepad_context": bool(notepad_context),
                     "conversation_title": conversation_title
                 }
@@ -376,8 +372,8 @@ class ChatAgent:
             
             logger.info(
                 f"[ChatAgent] PROCESSING COMPLETE - user: {safe_user_id} | "
-                f"session: {final_session_id} | used_vector_search: {use_vector_search} | "
-                f"had_context: {bool(user_info)} | response_length: {len(response_content)} chars"
+                f"session: {final_session_id} | had_context: {bool(user_info)} | "
+                f"response_length: {len(response_content)} chars"
             )
             return result
             
@@ -571,11 +567,27 @@ class ChatAgent:
                     "timestamp": int(time.time() * 1000)
                 }
                 
-                # Store the full context that was used for generation (hidden from UI)
-                if user_info:
-                    assistant_msg["context"] = user_info
+                # Store high-level context metadata (NOT the full 39k+ char enriched context)
+                # This provides visibility into what context was available without document size issues
+                if user_info and enrichment_metadata:
+                    context_summary = {
+                        "context_length_chars": len(user_info),
+                        "sources_used": {
+                            "user_info": enrichment_metadata.get("user_info_fetched", False),
+                            "crystals": enrichment_metadata.get("crystal_count", 0),
+                            "shards": enrichment_metadata.get("shard_count", 0),
+                            "vector_search": enrichment_metadata.get("relevant_content_count", 0),
+                            "shard_search": enrichment_metadata.get("relevant_shard_count", 0)
+                        },
+                        "search_performed": {
+                            "vector": enrichment_metadata.get("vector_search_performed", False),
+                            "shard": enrichment_metadata.get("shard_search_performed", False)
+                        },
+                        "timestamp": int(time.time() * 1000)
+                    }
+                    assistant_msg["context"] = str(context_summary)  # Convert to string for storage
                 
-                # Store enrichment metadata for MAB learning
+                # Store full enrichment_metadata for MAB learning (includes strategy params, decision_id, arm_id)
                 if enrichment_metadata:
                     assistant_msg["enrichment_metadata"] = enrichment_metadata
                 
@@ -606,45 +618,10 @@ class ChatAgent:
                     return session_id
             
             elif session_id:
-                # BACKWARD COMPATIBILITY: Handle both legacy frontend_ IDs and Convex IDs
-                is_legacy = self._is_legacy_frontend_id(session_id)
-                
-                if is_legacy:
-                    # LEGACY PATH: Try to look up Convex ID from mapping
-                    logger.info(f"[ChatAgent] Detected legacy frontend ID: {session_id}")
-                    memory_key = self.memory.get_key(user_id, session_id)
-                    convex_conversation_id = self.memory.convex_conversation_ids.get(memory_key)
-                    
-                    if not convex_conversation_id:
-                        # Mapping not found (server restart or expired)
-                        logger.warning(
-                            f"[ChatAgent] Legacy ID {session_id} mapping not found. "
-                            f"Creating new conversation to avoid data loss."
-                        )
-                        # Create new conversation to preserve data
-                        conversation_result = await create_conversation(
-                            user_id=user_id,
-                            title="Recovered Conversation",
-                            messages=[
-                                {"role": "user", "content": user_message, "timestamp": int(time.time() * 1000)},
-                                {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
-                            ],
-                            project_id=self.project_id,
-                            widget_id=self.widget_id,
-                            widget_output_id=self.widget_output_id,
-                            conversation_type=self.conversation_type
-                        )
-                        if conversation_result.get("success"):
-                            new_convex_id = conversation_result.get("conversation_id") or conversation_result.get("data")
-                            if new_convex_id:
-                                logger.info(f"[ChatAgent] Created recovery conversation {new_convex_id}")
-                                # ✅ Return the new Convex ID (transition away from legacy)
-                                return new_convex_id
-                        return session_id  # Fallback
-                else:
-                    # NEW PATH: session_id IS the Convex conversation ID
-                    convex_conversation_id = session_id
-                    logger.info(f"[ChatAgent] Using Convex conversation ID: {convex_conversation_id}")
+                # ✅ ATOMIC PATTERN: session_id MUST be a valid Convex conversation ID
+                # For non-first messages, the conversation must already exist
+                convex_conversation_id = session_id
+                logger.info(f"[ChatAgent] Using existing Convex conversation ID: {convex_conversation_id}")
                 
                 # Add user message to existing conversation
                 user_msg = {
@@ -668,11 +645,27 @@ class ChatAgent:
                     "timestamp": int(time.time() * 1000)
                 }
                 
-                # Store the full context that was used for generation (hidden from UI)
-                if user_info:
-                    assistant_msg["context"] = user_info
+                # Store high-level context metadata (NOT the full 39k+ char enriched context)
+                # This provides visibility into what context was available without document size issues
+                if user_info and enrichment_metadata:
+                    context_summary = {
+                        "context_length_chars": len(user_info),
+                        "sources_used": {
+                            "user_info": enrichment_metadata.get("user_info_fetched", False),
+                            "crystals": enrichment_metadata.get("crystal_count", 0),
+                            "shards": enrichment_metadata.get("shard_count", 0),
+                            "vector_search": enrichment_metadata.get("relevant_content_count", 0),
+                            "shard_search": enrichment_metadata.get("relevant_shard_count", 0)
+                        },
+                        "search_performed": {
+                            "vector": enrichment_metadata.get("vector_search_performed", False),
+                            "shard": enrichment_metadata.get("shard_search_performed", False)
+                        },
+                        "timestamp": int(time.time() * 1000)
+                    }
+                    assistant_msg["context"] = str(context_summary)  # Convert to string for storage
                 
-                # Store enrichment metadata for MAB learning
+                # Store full enrichment_metadata for MAB learning (includes strategy params, decision_id, arm_id)
                 if enrichment_metadata:
                     assistant_msg["enrichment_metadata"] = enrichment_metadata
                 

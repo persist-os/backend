@@ -290,6 +290,125 @@ class ContextEnrichmentService:
         return result
     
     @staticmethod
+    def format_crystals_for_context(crystals: List[Dict[str, Any]], max_items: Optional[int] = None) -> str:
+        """
+        Format crystal data with FULL rich metadata for agent context.
+        
+        Includes: type, confidence, evidence strength, observations, timeline, evolution,
+        behavioral implications, interaction guidance, relationships, and usage patterns.
+        
+        Args:
+            crystals: List of crystal objects with full metadata
+            max_items: Maximum number of crystals to format (None = all)
+            
+        Returns:
+            Beautifully formatted string with complete crystal metadata
+        """
+        if not crystals:
+            return ""
+        
+        effective_max = max_items if max_items is not None else len(crystals)
+        context_parts = ["=== 💎 BEHAVIORAL CRYSTALS (Established Patterns) ==="]
+        context_parts.append("These are well-established behavioral patterns with strong evidence:\n")
+        
+        for idx, crystal in enumerate(crystals[:effective_max], 1):
+            # Header with name and type
+            name = crystal.get("name", "Unnamed Pattern")
+            crystal_type = crystal.get("crystal_type", "pattern")
+            context_parts.append(f"{idx}. {name} ({crystal_type})")
+            
+            # Confidence & Evidence Metrics
+            confidence = crystal.get("confidence_score", "unknown")
+            evidence = crystal.get("evidence_strength", "unknown")
+            consistency = crystal.get("consistency_rating", "unknown")
+            obs_count = crystal.get("observation_count", 0)
+            time_span = crystal.get("time_span_days", 0)
+            
+            context_parts.append(
+                f"   📊 Confidence: {confidence} | Evidence: {evidence} | Consistency: {consistency} | "
+                f"Observations: {obs_count} | Span: {time_span} days"
+            )
+            
+            # Usage & Activity Metrics
+            usage_count = crystal.get("usage_count", 0)
+            usage_freq = crystal.get("usage_frequency", 0)
+            last_used_ts = crystal.get("last_used")
+            if last_used_ts:
+                from datetime import datetime
+                last_used_str = datetime.fromtimestamp(last_used_ts / 1000).strftime("%Y-%m-%d")
+                context_parts.append(f"   🔄 Used: {usage_count} times | Frequency: {usage_freq:.2f} | Last: {last_used_str}")
+            
+            # Stability & Evolution
+            stability = crystal.get("stability_trend", "unknown")
+            last_evolution_ts = crystal.get("last_evolution")
+            evolution_history = crystal.get("evolution_history", [])
+            if last_evolution_ts:
+                from datetime import datetime
+                last_evo_str = datetime.fromtimestamp(last_evolution_ts / 1000).strftime("%Y-%m-%d")
+                context_parts.append(
+                    f"   📈 Stability: {stability} | Last Evolution: {last_evo_str} | "
+                    f"Evolution Events: {len(evolution_history)}"
+                )
+            
+            # Dimensions
+            primary_dim = crystal.get("dimension", "unknown")
+            secondary_dims = crystal.get("secondary_dimensions", [])
+            if secondary_dims:
+                context_parts.append(f"   🎯 Dimensions: {primary_dim} + [{', '.join(secondary_dims)}]")
+            else:
+                context_parts.append(f"   🎯 Dimension: {primary_dim}")
+            
+            # Core Insight
+            core_insight = crystal.get("core_insight", "")
+            if core_insight:
+                context_parts.append(f"   💡 Core Insight: {core_insight}")
+            
+            # Supporting Quotes (3 max for brevity)
+            quotes = crystal.get("supporting_quotes", [])
+            if quotes:
+                context_parts.append("   💬 Key Quotes:")
+                for quote in quotes[:3]:
+                    context_parts.append(f"      • \"{quote}\"")
+                if len(quotes) > 3:
+                    context_parts.append(f"      ... and {len(quotes) - 3} more quotes")
+            
+            # Behavioral Implications
+            implications = crystal.get("behavioral_implications", [])
+            if implications:
+                context_parts.append("   🎯 Behavioral Implications:")
+                for impl in implications:
+                    context_parts.append(f"      • {impl}")
+            
+            # Interaction Guidance
+            guidance = crystal.get("interaction_guidance", [])
+            if guidance:
+                context_parts.append("   🤝 Interaction Guidance:")
+                for guide in guidance:
+                    context_parts.append(f"      • {guide}")
+            
+            # Relationships
+            related = crystal.get("related_crystals", [])
+            conflicting = crystal.get("conflicting_crystals", [])
+            if related or conflicting:
+                context_parts.append("   🔗 Relationships:")
+                if related:
+                    context_parts.append(f"      ↔ Related to {len(related)} other patterns")
+                if conflicting:
+                    context_parts.append(f"      ⚠ Conflicts with {len(conflicting)} patterns")
+            
+            # Detailed Analysis (if available)
+            detailed = crystal.get("detailed_analysis", "")
+            if detailed:
+                # Truncate if very long
+                if len(detailed) > 500:
+                    detailed = detailed[:500] + "..."
+                context_parts.append(f"   📝 Analysis: {detailed}")
+            
+            context_parts.append("")  # Spacing between crystals
+        
+        return "\n".join(context_parts)
+    
+    @staticmethod
     def format_vector_search_context(
         vector_results: List[Dict[str, Any]], 
         max_items: Optional[int] = None,
@@ -341,10 +460,10 @@ class ContextEnrichmentService:
         max_length_per_item: Optional[int] = None
     ) -> str:
         """
-        Format shard search results into readable context for agents.
+        Format shard search results with FULL rich metadata for agent context.
         
-        Uses intelligent, generous truncation that preserves almost all data.
-        Only truncates individual shards if they're unreasonably long (>8k chars).
+        Includes: confidence, extraction method, source type, emotional/linguistic weights,
+        specificity, context, significance, relationships, and usage patterns.
         
         Args:
             shard_results: List of shard search result items
@@ -352,7 +471,7 @@ class ContextEnrichmentService:
             max_length_per_item: Max chars per shard quote (None = 8k default)
             
         Returns:
-            Formatted string with relevant shard context
+            Beautifully formatted string with complete shard metadata
         """
         if not shard_results:
             return ""
@@ -361,22 +480,109 @@ class ContextEnrichmentService:
         effective_max_items = max_items if max_items is not None else len(shard_results)
         effective_max_length = max_length_per_item if max_length_per_item is not None else 8000
         
-        context_parts = ["=== RELEVANT SHARDS FROM YOUR KNOWLEDGE BASE ===\n"]
+        context_parts = ["=== ✨ RECENT SHARDS (Fresh Insights) ==="]
+        context_parts.append("These are recent observations with raw user quotes and rich context:\n")
         
         for idx, shard in enumerate(shard_results[:effective_max_items], 1):
+            # Header with dimension
             dimension = shard.get("dimension", "unknown")
-            quote = shard.get("exact_quote", "")
-            confidence = shard.get("confidence_level", "")
+            context_parts.append(f"{idx}. [{dimension.upper()}]")
             
-            # Only truncate if quote is unreasonably long (>8k chars)
+            # Quality & Metadata Indicators
+            confidence = shard.get("confidence_level", "unknown")
+            emotional_weight = shard.get("emotional_weight", "neutral")
+            linguistic_intensity = shard.get("linguistic_intensity", "moderate")
+            specificity = shard.get("specificity", "specific")
+            
+            # Create compact quality indicator line with emojis
+            quality_indicators = []
+            quality_indicators.append(f"📊 {confidence} confidence")
+            if emotional_weight != "neutral":
+                quality_indicators.append(f"💭 {emotional_weight} emotion")
+            if linguistic_intensity != "weak":
+                quality_indicators.append(f"🗣️ {linguistic_intensity} intensity")
+            quality_indicators.append(f"🎯 {specificity}")
+            
+            context_parts.append(f"   {' | '.join(quality_indicators)}")
+            
+            # Extract quote (with truncation if needed)
+            quote = shard.get("exact_quote", "")
             if len(quote) > effective_max_length:
                 quote = quote[:effective_max_length] + "... [truncated]"
+            context_parts.append(f"   💬 Quote: \"{quote}\"")
             
-            context_parts.append(f"{idx}. [{dimension.upper()}] {quote}")
-            if confidence:
-                context_parts.append(f"   (Confidence: {confidence})\n")
-            else:
-                context_parts.append("")  # Add spacing
+            # Context (situation + temporal)
+            situation_context = shard.get("situation_context", "")
+            temporal_context = shard.get("temporal_context", "")
+            if situation_context or temporal_context:
+                context_parts.append("   🔍 Context:")
+                if situation_context:
+                    context_parts.append(f"      Situation: {situation_context}")
+                if temporal_context:
+                    context_parts.append(f"      When: {temporal_context}")
+            
+            # What it reveals (insight)
+            reveals = shard.get("what_it_reveals", "")
+            if reveals:
+                context_parts.append(f"   🔎 Reveals: {reveals}")
+            
+            # Why it's significant
+            significance = shard.get("why_significant", "")
+            if significance:
+                context_parts.append(f"   ⭐ Significance: {significance}")
+            
+            # Source & Extraction Metadata
+            source_type = shard.get("source_type", "unknown")
+            extraction_method = shard.get("extraction_method", "unknown")
+            recency_weight = shard.get("recency_weight", "unknown")
+            
+            source_parts = []
+            if source_type != "unknown":
+                source_parts.append(f"from {source_type}")
+            if extraction_method != "unknown":
+                source_parts.append(f"via {extraction_method}")
+            if recency_weight != "unknown":
+                source_parts.append(f"({recency_weight})")
+            
+            if source_parts:
+                context_parts.append(f"   📋 Source: {' '.join(source_parts)}")
+            
+            # Relationships & Connections
+            connects_to = shard.get("connects_to", [])
+            contradicts = shard.get("contradicts", [])
+            reinforces = shard.get("reinforces", [])
+            
+            if connects_to or contradicts or reinforces:
+                context_parts.append("   🔗 Relationships:")
+                if connects_to:
+                    context_parts.append(f"      ↔ Connects to {len(connects_to)} other shards")
+                if reinforces:
+                    context_parts.append(f"      ✓ Reinforces {len(reinforces)} shards")
+                if contradicts:
+                    context_parts.append(f"      ⚠ Contradicts {len(contradicts)} shards")
+            
+            # Usage & Activity
+            ref_count = shard.get("reference_count", 0)
+            last_ref_ts = shard.get("last_referenced")
+            shard_status = shard.get("shard_status", "unknown")
+            used_in_crystal = shard.get("used_in_crystal_id")
+            
+            usage_parts = []
+            if ref_count > 0:
+                usage_parts.append(f"Referenced {ref_count} times")
+            if last_ref_ts:
+                from datetime import datetime
+                last_ref_str = datetime.fromtimestamp(last_ref_ts / 1000).strftime("%Y-%m-%d")
+                usage_parts.append(f"Last: {last_ref_str}")
+            if shard_status != "unknown":
+                usage_parts.append(f"Status: {shard_status}")
+            if used_in_crystal:
+                usage_parts.append("✨ Crystallized")
+            
+            if usage_parts:
+                context_parts.append(f"   🔄 Usage: {' | '.join(usage_parts)}")
+            
+            context_parts.append("")  # Spacing between shards
         
         return "\n".join(context_parts)
     

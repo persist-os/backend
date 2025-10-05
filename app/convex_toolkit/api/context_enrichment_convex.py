@@ -1,14 +1,49 @@
 """
-Context Enrichment MAB Convex API - CRUD operations for context enrichment MAB.
-
-Reuses existing MAB patterns from intelligence_bandit_convex.py.
+Convex API wrappers for Context Enrichment MAB operations.
 """
 
 import logging
-from typing import Dict, Any, List, Optional
+from typing import List, Dict, Any, Optional
 from app.convex_toolkit.api.base import call_convex_api
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response
 
 logger = logging.getLogger(__name__)
+
+
+async def delete_user_arms(
+    user_id: str,
+    agent_type: str = "chat"
+) -> Dict[str, Any]:
+    """
+    Delete all MAB arms for a user + agent type.
+    
+    Args:
+        user_id: User ID
+        agent_type: Agent type ("chat", "widget", "discovery")
+    
+    Returns:
+        Dict with success status and deletedCount
+    """
+    try:
+        raw_response = await call_convex_api(
+            path="api/contextEnrichmentBandit/deleteUserArms",
+            method="POST",
+            args={
+                "userId": user_id,
+                "agentType": agent_type
+            },
+            timeout=10
+        )
+        
+        response = unwrap_convex_response(raw_response, context="delete_user_arms")
+        return {
+            "success": response.success,
+            "data": response.data,
+            "message": response.message or response.error
+        }
+    except Exception as e:
+        logger.error(f"[ContextEnrichmentConvex] Failed to delete arms: {str(e)}", exc_info=True)
+        raise
 
 
 async def initialize_user_arms(
@@ -22,13 +57,13 @@ async def initialize_user_arms(
     Args:
         user_id: User ID
         agent_type: Agent type ("chat", "widget", "discovery")
-        arms: List of arm definitions with arm_id, arm_name, params, description
+        arms: List of arm definitions from CONTEXT_STRATEGY_ARMS
     
     Returns:
-        Response dict with success status
+        Dict with success status
     """
     try:
-        response = await call_convex_api(
+        raw_response = await call_convex_api(
             path="api/contextEnrichmentBandit/initializeArms",
             method="POST",
             args={
@@ -38,25 +73,34 @@ async def initialize_user_arms(
             },
             timeout=10
         )
-        return response
+        
+        response = unwrap_convex_response(raw_response, context="initialize_arms")
+        return {
+            "success": response.success,
+            "data": response.data,
+            "message": response.message or response.error
+        }
     except Exception as e:
         logger.error(f"[ContextEnrichmentConvex] Failed to initialize arms: {str(e)}", exc_info=True)
-        return {"success": False, "error": str(e)}
+        raise
 
 
-async def get_user_arms(user_id: str, agent_type: str) -> List[Dict[str, Any]]:
+async def get_user_arms(
+    user_id: str,
+    agent_type: str = "chat"
+) -> List[Dict[str, Any]]:
     """
-    Get user's MAB arms for a specific agent type.
+    Get MAB arms for a user + agent type.
     
     Args:
         user_id: User ID
-        agent_type: Agent type
+        agent_type: Agent type ("chat", "widget", "discovery")
     
     Returns:
-        List of arm records or empty list if not found
+        List of arm dictionaries
     """
     try:
-        response = await call_convex_api(
+        raw_response = await call_convex_api(
             path="api/contextEnrichmentBandit/getUserArms",
             method="POST",
             args={
@@ -66,11 +110,24 @@ async def get_user_arms(user_id: str, agent_type: str) -> List[Dict[str, Any]]:
             timeout=10
         )
         
-        if response.get("success"):
-            return response.get("data", [])
+        response = unwrap_convex_response(raw_response, context="get_user_arms")
+        
+        if response.success:
+            data = response.data
+            # The endpoint returns the array directly (not wrapped in data field)
+            if isinstance(data, list):
+                return data
+            # If it's wrapped in another layer, unwrap it
+            if isinstance(data, dict) and "data" in data:
+                inner_data = data.get("data", [])
+                if isinstance(inner_data, list):
+                    return inner_data
+            return []
+        
+        logger.error(f"[ContextEnrichmentConvex] Failed to get arms for user {user_id}: {response.error or response.message}")
         return []
     except Exception as e:
-        logger.error(f"[ContextEnrichmentConvex] Failed to get user arms: {str(e)}", exc_info=True)
+        logger.error(f"[ContextEnrichmentConvex] Failed to get arms: {str(e)}", exc_info=True)
         return []
 
 
@@ -84,19 +141,19 @@ async def create_decision_record(
     message_index: Optional[int] = None
 ) -> Optional[str]:
     """
-    Create MAB decision record in Convex.
+    Create a decision record in Convex.
     
     Args:
         user_id: User ID
         agent_type: Agent type
-        arm_pulled: ID of selected arm
+        arm_pulled: ID of arm that was selected
         strategy_used: Strategy parameters used
-        arms_state: State of all arms at decision time
-        conversation_id: Optional conversation ID (if available)
-        message_index: Optional message index (if available)
+        arms_state: Snapshot of all arms at decision time
+        conversation_id: Optional conversation ID
+        message_index: Optional message index
     
     Returns:
-        Decision ID or None if failed
+        Decision ID or None on error
     """
     try:
         args = {
@@ -104,7 +161,7 @@ async def create_decision_record(
             "agentType": agent_type,
             "armPulled": arm_pulled,
             "strategyUsed": strategy_used,
-            "arms_state": arms_state
+            "arms_state": arms_state,
         }
         
         if conversation_id:
@@ -112,15 +169,26 @@ async def create_decision_record(
         if message_index is not None:
             args["messageIndex"] = message_index
         
-        response = await call_convex_api(
+        raw_response = await call_convex_api(
             path="api/contextEnrichmentBandit/createDecision",
             method="POST",
             args=args,
             timeout=10
         )
         
-        if response.get("success"):
-            return response.get("data")
+        response = unwrap_convex_response(raw_response, context="create_decision")
+        
+        if response.success:
+            # The endpoint returns the decisionId string directly
+            data = response.data
+            if isinstance(data, str):
+                return data
+            # If it's wrapped, extract it
+            if isinstance(data, dict) and "decisionId" in data:
+                return data.get("decisionId")
+            return data
+        
+        logger.error(f"[ContextEnrichmentConvex] Failed to create decision: {response.error or response.message}")
         return None
     except Exception as e:
         logger.error(f"[ContextEnrichmentConvex] Failed to create decision: {str(e)}", exc_info=True)
@@ -135,19 +203,19 @@ async def update_decision_context(
     """
     Update decision record with conversation context after message persistence.
     
-    This fixes the issue where decisions are created before conversation_id
-    and message_index are available.
+    This fixes the bug where decisions are created before conversation_id/message_index
+    are available. Called after the conversation message is successfully persisted.
     
     Args:
-        decision_id: Decision record ID
+        decision_id: Decision ID to update
         conversation_id: Convex conversation ID
         message_index: Index of assistant message in conversation
     
     Returns:
-        Response dict with success status
+        Dict with success status
     """
     try:
-        response = await call_convex_api(
+        raw_response = await call_convex_api(
             path="api/contextEnrichmentBandit/updateDecisionContext",
             method="POST",
             args={
@@ -157,10 +225,17 @@ async def update_decision_context(
             },
             timeout=10
         )
-        return response
+        
+        response = unwrap_convex_response(raw_response, context="update_decision_context")
+        
+        return {
+            "success": response.success,
+            "data": response.data,
+            "message": response.message or response.error
+        }
     except Exception as e:
         logger.error(f"[ContextEnrichmentConvex] Failed to update decision context: {str(e)}", exc_info=True)
-        return {"success": False, "error": str(e)}
+        raise
 
 
 async def update_arm_performance(
@@ -172,20 +247,18 @@ async def update_arm_performance(
     final_reward: float
 ) -> Dict[str, Any]:
     """
-    Update arm with reward after observing outcome.
-    
-    Uses Bayesian update to adjust Beta distribution parameters.
+    Update arm performance with reward (Bayesian update).
     
     Args:
         user_id: User ID
         agent_type: Agent type
-        decision_id: Decision record ID
-        engagement_score: Engagement score (0-1)
-        grading_score: Optional LLM grading score (0-1)
-        final_reward: Final composite reward (0-1)
+        decision_id: Decision ID to update
+        engagement_score: Engagement metric (0-1)
+        grading_score: Optional quality metric (0-1)
+        final_reward: Final combined reward (0-1)
     
     Returns:
-        Response dict with success status
+        Dict with success status
     """
     try:
         args = {
@@ -196,48 +269,23 @@ async def update_arm_performance(
             "finalReward": final_reward
         }
         
-        # Only include gradingScore if it's not None
         if grading_score is not None:
             args["gradingScore"] = grading_score
         
-        response = await call_convex_api(
+        raw_response = await call_convex_api(
             path="api/contextEnrichmentBandit/updateArmPerformance",
             method="POST",
             args=args,
             timeout=10
         )
-        return response
-    except Exception as e:
-        logger.error(f"[ContextEnrichmentConvex] Failed to update arm performance: {str(e)}", exc_info=True)
-        return {"success": False, "error": str(e)}
-
-
-async def get_bandit_performance(user_id: str, agent_type: str) -> Dict[str, Any]:
-    """
-    Get MAB performance summary for a user + agent type.
-    
-    Args:
-        user_id: User ID
-        agent_type: Agent type
-    
-    Returns:
-        Dict with performance metrics or empty dict if failed
-    """
-    try:
-        response = await call_convex_api(
-            path="api/contextEnrichmentBandit/getBanditPerformance",
-            method="POST",
-            args={
-                "userId": user_id,
-                "agentType": agent_type
-            },
-            timeout=10
-        )
         
-        if response.get("success"):
-            return response.get("data", {})
-        return {}
+        response = unwrap_convex_response(raw_response, context="update_arm_performance")
+        
+        return {
+            "success": response.success,
+            "data": response.data,
+            "message": response.message or response.error
+        }
     except Exception as e:
-        logger.error(f"[ContextEnrichmentConvex] Failed to get bandit performance: {str(e)}", exc_info=True)
-        return {}
-
+        logger.error(f"[ContextEnrichmentConvex] Failed to update performance: {str(e)}", exc_info=True)
+        raise
