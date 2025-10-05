@@ -356,6 +356,16 @@ def create_crystal_from_response(
     
     logger.info(f"✅ Successfully extracted {len(shard_ids)} shard IDs from {len(cluster_shards)} shards")
     
+    # Check if all shards are from chatgpt_import and tag crystal accordingly
+    crystal_tags = llm_response.tags or []
+    if cluster_shards:
+        shard_sources = {shard.source for shard in cluster_shards if hasattr(shard, 'source')}
+        if shard_sources == {"chatgpt_import"}:
+            # All shards from ChatGPT import - tag crystal for easy cleanup
+            if "chatgpt_import" not in crystal_tags:
+                crystal_tags.append("chatgpt_import")
+            logger.info(f"🏷️ Crystal tagged with 'chatgpt_import' (all {len(cluster_shards)} shards from import)")
+    
     # Create crystal with LLM content + metadata
     crystal = Crystal(
         user_id=user_id,
@@ -380,7 +390,7 @@ def create_crystal_from_response(
         
         # Pattern metadata
         secondary_dimensions=llm_response.secondary_dimensions or [],
-        tags=llm_response.tags or [],
+        tags=crystal_tags,  # Use tags with potential chatgpt_import tag added
         behavioral_implications=llm_response.behavioral_implications or [],
         interaction_guidance=llm_response.interaction_guidance or [],
         

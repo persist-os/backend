@@ -483,9 +483,9 @@ class CrystalIntelligenceAnalyzer:
         if health_score < 0.6:
             return "high"
         
-        # Normal if few relationships
+        # Medium if few relationships
         if len(related_crystals) < 2:
-            return "normal"
+            return "medium"
         
         # Low otherwise
         return "low"

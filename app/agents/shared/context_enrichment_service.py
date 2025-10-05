@@ -32,6 +32,8 @@ class ContextEnrichmentService:
         user_message: str,
         use_vector_search: bool = True,
         vector_search_limit: int = 5,
+        vector_search_threshold: float = 0.35,
+        content_types: Optional[List[str]] = None,
         include_user_info: bool = True
     ) -> Dict[str, Any]:
         """
@@ -42,6 +44,8 @@ class ContextEnrichmentService:
             user_message: The user's current message
             use_vector_search: Whether to search for relevant content
             vector_search_limit: Number of vector search results to fetch
+            vector_search_threshold: Minimum similarity score (0-1) for vector search
+            content_types: Content types to search (e.g. ["shard", "crystal", "note"])
             include_user_info: Whether to include user info and crystals
             
         Returns:
@@ -49,7 +53,7 @@ class ContextEnrichmentService:
             - user_info_formatted: Formatted user info + crystals (empty string if not available)
             - vector_search_results: List of relevant content items (empty list if not used)
             - user_data_raw: Raw user data for custom formatting
-            - enrichment_metadata: Metadata about what was fetched
+            - enrichment_metadata: Metadata about what was fetched (includes strategy params)
         """
         result = {
             "user_info_formatted": "",
@@ -60,7 +64,13 @@ class ContextEnrichmentService:
                 "vector_search_performed": False,
                 "crystal_count": 0,
                 "shard_count": 0,
-                "relevant_content_count": 0
+                "relevant_content_count": 0,
+                # MAB strategy params (populated if MAB selection used)
+                "strategy_params": {
+                    "threshold": vector_search_threshold,
+                    "limit": vector_search_limit,
+                    "content_types": content_types or ["note", "crystal", "conversation"]
+                }
             }
         }
         
@@ -91,12 +101,15 @@ class ContextEnrichmentService:
                         f"query_length: {len(user_message)} chars, limit: {vector_search_limit}"
                     )
                     
+                    # Use MAB-provided params or defaults
+                    search_content_types = content_types or ["note", "crystal", "conversation"]
+                    
                     search_response = await search_similar_content(
                         user_id=user_id,
                         query=user_message,
-                        content_types=["note", "crystal", "conversation"],  # Removed "project" - not supported by Convex validator
+                        content_types=search_content_types,
                         limit=vector_search_limit,
-                        threshold=0.35,  # Lowered from 0.7 - was filtering out all results
+                        threshold=vector_search_threshold,
                         include_metadata=True
                     )
                     
@@ -241,6 +254,107 @@ class ContextEnrichmentService:
         context_parts.append(f"=== USER MESSAGE ===\n{user_message}")
         
         return "\n\n".join(context_parts)
+
+
+async def compute_engagement_score(
+    user_id: str,
+    conversation_id: str,
+    assistant_message_index: int
+) -> float:
+    """
+    Compute engagement score (0-1) based on user behavior AFTER assistant message.
+    
+    Uses simple pattern matching - NO LLM calls, NO user input required.
+    
+    Signals:
+    - User sent followup message? (base engagement)
+    - Followup was detailed (>50 chars)? (deeper engagement)
+    - Response was quick (<30s)? (momentum/relevance)
+    - No followup within 5min? (conversation ended)
+    - Conversation continued (multiple followups)? (sustained engagement)
+    
+    Args:
+        user_id: User ID
+        conversation_id: Convex conversation ID
+        assistant_message_index: Index of assistant message to evaluate
+    
+    Returns:
+        float: 0-1 score (higher = better engagement)
+    """
+    from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+    
+    try:
+        # Get conversation from Convex
+        conversation_result = await get_conversation_by_id(user_id, conversation_id)
+        
+        if not conversation_result.get("success"):
+            logger.warning(f"[EngagementScore] Failed to get conversation: {conversation_result.get('error')}")
+            return 0.5  # Neutral if we can't determine
+        
+        conversation = conversation_result.get("conversation", {})
+        messages = conversation.get("messages", [])
+        
+        # Validate index
+        if assistant_message_index >= len(messages):
+            logger.warning(f"[EngagementScore] Invalid message index {assistant_message_index} >= {len(messages)}")
+            return 0.5
+        
+        assistant_msg = messages[assistant_message_index]
+        assistant_timestamp = assistant_msg.get("timestamp", 0)
+        
+        # Look for next user message
+        next_user_msg = None
+        followup_count = 0
+        
+        for i in range(assistant_message_index + 1, len(messages)):
+            msg = messages[i]
+            if msg.get("role") == "user":
+                if next_user_msg is None:
+                    next_user_msg = msg
+                followup_count += 1
+        
+        # No followup = low engagement
+        if not next_user_msg:
+            logger.info(f"[EngagementScore] No followup message after assistant message {assistant_message_index}")
+            return 0.2
+        
+        # Start with base score for any followup
+        score = 0.4
+        
+        # Detailed response = deeper engagement (+0.2)
+        content_length = len(next_user_msg.get("content", ""))
+        if content_length > 50:
+            score += 0.2
+        elif content_length > 100:
+            score += 0.3  # Very detailed
+        
+        # Quick response = momentum/relevance (+0.2)
+        next_timestamp = next_user_msg.get("timestamp", 0)
+        time_diff_ms = next_timestamp - assistant_timestamp
+        if time_diff_ms > 0 and time_diff_ms < 30000:  # Less than 30 seconds
+            score += 0.2
+        
+        # Longer conversation = sustained engagement (+0.1 per additional followup, max +0.3)
+        if followup_count > 1:
+            score += min(0.3, (followup_count - 1) * 0.1)
+        
+        # Clamp to 0-1
+        final_score = max(0.0, min(1.0, score))
+        
+        logger.info(
+            f"[EngagementScore] conversation: {conversation_id} | "
+            f"message: {assistant_message_index} | "
+            f"followups: {followup_count} | "
+            f"content_length: {content_length} | "
+            f"time_diff: {time_diff_ms}ms | "
+            f"score: {final_score:.3f}"
+        )
+        
+        return final_score
+        
+    except Exception as e:
+        logger.error(f"[EngagementScore] Error computing score: {str(e)}", exc_info=True)
+        return 0.5  # Neutral on error
 
 
 # Create singleton instance

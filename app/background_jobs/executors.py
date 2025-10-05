@@ -44,21 +44,24 @@ async def execute_shard_extraction(user_id: str, payload: Dict[str, Any]) -> Dic
     enable_formation_check = payload.get("enable_formation_check", False)
     validate_convex_ids = payload.get("validate_convex_ids", True)
     
-    logger.info(f"[EXECUTOR:SHARD] Extracting shards for user {user_id}, batch_size={len(batch_content)}")
+    logger.info(f"[EXECUTOR:SHARD] Extracting shards for user {user_id}, batch_size={len(batch_content)}, enable_formation_check={enable_formation_check}")
     
     # Process batch through unified processor (async)
     # Returns List[Tuple[str, shard]] - we just need the IDs
+    # Note: We pass enable_formation_check=False here to avoid double-triggering
+    # (batch processor has its own trigger logic). We handle triggering in the post-hook.
     results: List[Tuple[str, Any]] = await process_batch_to_shards_unified(
         user_id=user_id,
         batch_content=batch_content,
         return_format="tuples",
-        enable_formation_check=False,  # We handle this in post-hook
+        enable_formation_check=False,  # Avoid double-trigger; we handle in post-hook
         validate_convex_ids=validate_convex_ids
     )
     
     shard_ids = [convex_id for convex_id, _ in results if convex_id]
     
-    # Determine if formation should trigger
+    # Determine if formation should trigger based on the flag from the payload
+    # This allows the dam to control when formation happens (disabled for bulk imports)
     should_trigger = enable_formation_check and len(shard_ids) > 0
     
     logger.info(

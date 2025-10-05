@@ -29,6 +29,7 @@ googlesearch-python
 redis
 psutil>=5.9.0
 asyncio
+APScheduler>=3.10.4
 pytest-asyncio
 PyJWT>=2.6.0
 httpx

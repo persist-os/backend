@@ -9,6 +9,7 @@ class JobType(str, Enum):
     CRYSTAL_FORMATION = "crystal_formation"
     INTELLIGENCE_ANALYSIS = "intelligence_analysis"
     CHATGPT_IMPORT = "chatgpt_import"
+    CONTEXT_ENRICHMENT_FEEDBACK = "context_enrichment_feedback"
 
 class JobStatus(str, Enum):
     """Job execution status"""

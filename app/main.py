@@ -106,6 +106,9 @@ async def lifespan(app: FastAPI):
             crystal_formation_hook,
             intelligence_analysis_hook
         )
+        from app.background_jobs.context_enrichment_feedback_executor import (
+            execute_context_enrichment_feedback
+        )
         from app.background_jobs.types.job_types import JobType
         
         # 1. Initialize Redis Stream
@@ -123,6 +126,7 @@ async def lifespan(app: FastAPI):
             worker.register_executor(JobType.CRYSTAL_FORMATION.value, execute_crystal_formation)
             worker.register_executor(JobType.INTELLIGENCE_ANALYSIS.value, execute_intelligence_analysis)
             worker.register_executor(JobType.CHATGPT_IMPORT.value, execute_chatgpt_import)
+            worker.register_executor(JobType.CONTEXT_ENRICHMENT_FEEDBACK.value, execute_context_enrichment_feedback)
             
             # Register post-execution hooks
             worker.register_hook(JobType.SHARD_EXTRACTION.value, shard_extraction_hook)

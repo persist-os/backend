@@ -7,10 +7,12 @@ Provides endpoints for the inline AI assistant functionality:
 - Idea suggestions (delegates to smart-note-ideas)
 """
 from fastapi import APIRouter, HTTPException, Request, status
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from pydantic import BaseModel, Field
 from app.agents.smart_notes_inline.generic_writing_agent import create_generic_writing_agent
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
+from app.user_persona_toolkit.crystal_service import CrystalService
+from app.convex_toolkit.api.crystal_convex import search_shards_for_inline_writing
 import logging
 from app.models.smart_note_models import GenericWritingRequest, GenericWritingResponse, SmartNoteAnalysisRequest, NoteIdeaSuggestionsRequest
 
@@ -34,6 +36,74 @@ def get_user_id(request: Request) -> str:
         )
     return user_id
 
+
+def extract_search_params_from_note_context(
+    note_title: Optional[str] = None,
+    note_content: Optional[str] = None,
+    platform: Optional[str] = None,
+    tags: Optional[List[str]] = None
+) -> Dict[str, Any]:
+    """
+    Extract search parameters for Convex shard search from note context.
+    No LLM calls - just keyword extraction for efficient Convex querying.
+    
+    Args:
+        note_title: Title of the current note
+        note_content: Content of the current note
+        platform: Platform/context of the note
+        tags: Tags associated with the note
+        
+    Returns:
+        Dictionary with dimensions, tags, and keywords for Convex search
+    """
+    # Extract keywords from note context (convert to lowercase for matching)
+    keywords = set()
+    
+    if note_title:
+        # Add significant words from title
+        keywords.update(word.lower() for word in note_title.split() if len(word) > 3)
+    
+    if platform:
+        keywords.add(platform.lower())
+    
+    # Add keywords from first 300 chars of content
+    if note_content:
+        content_sample = note_content[:300].lower()
+        keywords.update(word.lower() for word in content_sample.split() if len(word) > 4)
+    
+    # Potential dimensions based on common keywords (simple heuristics)
+    dimension_mapping = {
+        "career": ["work", "job", "career", "professional", "business", "startup", "company"],
+        "creativity": ["creative", "art", "design", "writing", "music", "craft"],
+        "relationships": ["relationship", "friend", "family", "connection", "social"],
+        "health": ["health", "fitness", "exercise", "wellness", "mental"],
+        "learning": ["learn", "study", "education", "course", "skill"],
+        "goals": ["goal", "objective", "target", "achieve", "accomplish"],
+        "values": ["value", "principle", "believe", "important", "matter"],
+    }
+    
+    # Detect likely dimensions
+    detected_dimensions = []
+    for dimension, dimension_keywords in dimension_mapping.items():
+        if any(kw in keywords for kw in dimension_keywords):
+            detected_dimensions.append(dimension)
+    
+    # Limit keywords to most relevant (top 10)
+    keyword_list = list(keywords)[:10]
+    
+    logger.info(
+        f"[NoteContextAnalysis] Extracted search params | "
+        f"Dimensions: {detected_dimensions} | "
+        f"Tags: {tags} | "
+        f"Keywords: {keyword_list[:5]}"
+    )
+    
+    return {
+        "dimensions": detected_dimensions if detected_dimensions else None,
+        "tags": tags if tags else None,
+        "keywords": keyword_list if keyword_list else None
+    }
+
 @router.post("/generic-writing", response_model=GenericWritingResponse)
 async def ask_ai_anything(
     request: Request,
@@ -48,8 +118,54 @@ async def ask_ai_anything(
     user_id = get_user_id(request)
     
     try:
-        # Fetch user info for context
-        user_info = await get_user_info_and_crystals(user_id)
+        logger.info(f"🚀 [InlineWriting] STARTING NEW DYNAMIC SHARD SEARCH for user {user_id}")
+        
+        # Extract search parameters from note context
+        search_params = extract_search_params_from_note_context(
+            note_title=body.title,
+            note_content=body.noteContent,
+            platform=body.platform,
+            tags=body.tags
+        )
+        
+        logger.info(f"📊 [InlineWriting] Extracted search params: {search_params}")
+        
+        # Search through ALL shards dynamically using Convex
+        logger.info(f"🔍 [InlineWriting] Calling search_shards_for_inline_writing...")
+        matched_shards = await search_shards_for_inline_writing(
+            user_id=user_id,
+            dimensions=search_params.get("dimensions"),
+            tags=search_params.get("tags"),
+            keywords=search_params.get("keywords"),
+            limit=50  # Get top 50 matches from potentially thousands of shards
+        )
+        
+        logger.info(
+            f"✅ [InlineWriting] Dynamic shard search COMPLETE for user {user_id}: "
+            f"Found {len(matched_shards)} relevant shards from full corpus"
+        )
+        
+        # Fetch basic user info (without shards - we already have them)
+        user_info = await get_user_info_and_crystals(user_id, shard_limit=0, crystal_limit=5)
+        
+        # Replace the shards with our dynamically searched ones
+        if user_info and user_info.get("crystals"):
+            user_info["crystals"]["shards"] = matched_shards
+        elif user_info:
+            user_info["crystals"] = {
+                "user_id": user_id,
+                "shards": matched_shards,
+                "crystals": []
+            }
+        else:
+            user_info = {
+                "user": {"userId": user_id},
+                "crystals": {
+                    "user_id": user_id,
+                    "shards": matched_shards,
+                    "crystals": []
+                }
+            }
         
         # Prepare notepad context for the agent
         notepad_context = {
@@ -88,6 +204,63 @@ async def ask_ai_anything(
         # Add user context if available
         if user_info:
             user_message = format_user_info(user_message, user_info)
+        
+        # === DEBUG LOGGING (LOCAL ONLY) ===
+        # Log complete context compilation for debugging
+        import os
+        is_local = os.getenv("ENVIRONMENT", "development") == "development"
+        
+        if is_local:
+            logger.info("=" * 80)
+            logger.info("📋 [DEBUG - LOCAL ONLY] COMPLETE CONTEXT COMPILATION")
+            logger.info("=" * 80)
+            
+            # Log user info structure
+            if user_info:
+                user_data = user_info.get("user", {})
+                crystal_data = user_info.get("crystals", {})
+                
+                logger.info(f"👤 USER INFO:")
+                logger.info(f"   - User ID: {user_data.get('userId', 'N/A')}")
+                logger.info(f"   - Name: {user_data.get('name', 'N/A')}")
+                logger.info(f"   - Email: {user_data.get('email', 'N/A')}")
+                
+                logger.info(f"🔮 CRYSTAL DATA:")
+                logger.info(f"   - Crystals: {len(crystal_data.get('crystals', []))}")
+                logger.info(f"   - Shards: {len(crystal_data.get('shards', []))}")
+                
+                # Log shard details
+                shards = crystal_data.get('shards', [])
+                if shards:
+                    logger.info(f"📝 SHARD DETAILS (showing first 3):")
+                    for idx, shard in enumerate(shards[:3], 1):
+                        logger.info(f"   Shard {idx}:")
+                        logger.info(f"      - Dimension: {shard.get('dimension', 'N/A')}")
+                        logger.info(f"      - Quote: {shard.get('exact_quote', 'N/A')[:100]}...")
+                        logger.info(f"      - Confidence: {shard.get('confidence_level', 'N/A')}")
+                        logger.info(f"      - Tags: {shard.get('tags', [])}")
+            else:
+                logger.info("⚠️  No user info available")
+            
+            # Log note context
+            logger.info(f"📄 NOTE CONTEXT:")
+            logger.info(f"   - Title: {body.title or 'N/A'}")
+            logger.info(f"   - Platform: {body.platform or 'N/A'}")
+            logger.info(f"   - Tags: {body.tags or []}")
+            logger.info(f"   - Content Length: {len(body.noteContent)} chars")
+            logger.info(f"   - User Prompt: {body.userPrompt[:100]}...")
+            
+            # Log the COMPLETE compiled message (truncated for readability)
+            logger.info(f"📨 COMPLETE COMPILED MESSAGE (first 1000 chars):")
+            logger.info("-" * 80)
+            logger.info(user_message[:1000])
+            if len(user_message) > 1000:
+                logger.info(f"... (truncated, total length: {len(user_message)} chars)")
+            logger.info("-" * 80)
+            
+            logger.info("=" * 80)
+            logger.info("END DEBUG CONTEXT")
+            logger.info("=" * 80)
         
         # Run the generic writing agent with user message
         result = await agent.arun(

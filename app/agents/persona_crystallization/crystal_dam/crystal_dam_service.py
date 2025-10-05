@@ -64,6 +64,12 @@ class CrystalDam:
         self.min_content_length = min_content_length
         self.fallback_process_size = 3  # Process immediately after 3 items if Redis fails
         
+        # Bulk import mode multipliers for ChatGPT imports and other high-volume processing
+        # This allows much more content to accumulate before triggering, reducing LLM calls
+        # For Gemini 2.0 Flash (1M tokens), we can use VERY high multipliers
+        # 100x = 150k words = ~200k tokens = only 20% of Gemini's capacity!
+        self.bulk_import_multiplier = float(os.getenv('BULK_IMPORT_MULTIPLIER', '100.0'))
+        
         self._storage = redis_dam_storage
         self._lock_manager = distributed_lock_manager
         self._status_helper = ProcessingStatusHelper(self._lock_manager)
@@ -76,7 +82,8 @@ class CrystalDam:
             "total_tokens_processed": 0,
             "total_words_processed": 0,
             "redis_failures": 0,
-            "fallback_processes": 0
+            "fallback_processes": 0,
+            "bulk_import_triggers": 0
         }
         
         self._recoverable_errors = ['network', 'timeout', 'connection', 'service unavailable']
@@ -84,6 +91,7 @@ class CrystalDam:
         logger.info(
             f"[CRYSTAL_DAM] Initialized - Redis persistence enabled | "
             f"Thresholds: {self.max_tokens}t/{self.max_words}w/{self.max_items}i | "
+            f"Bulk Import Multiplier: {self.bulk_import_multiplier}x | "
             f"Fallback: {self.fallback_process_size} items"
         )
 
@@ -102,7 +110,9 @@ class CrystalDam:
         # Context parameters for project/widget linkage
         project_id: Optional[str] = None,
         widget_id: Optional[str] = None,
-        conversation_id: Optional[str] = None
+        conversation_id: Optional[str] = None,
+        # Bulk import mode for high-volume processing
+        bulk_import_mode: bool = False
     ) -> bool:
         """
         Add content to dam with atomic Redis operations and automatic fallback.
@@ -116,6 +126,7 @@ class CrystalDam:
             project_id: Optional project context identifier
             widget_id: Optional widget context identifier
             conversation_id: Optional conversation context identifier
+            bulk_import_mode: If True, use higher thresholds for bulk imports (ChatGPT, etc.)
             
         Returns:
             True if added successfully, False if rejected
@@ -139,7 +150,8 @@ class CrystalDam:
             metadata=metadata or {},
             project_id=project_id,
             widget_id=widget_id,
-            conversation_id=conversation_id
+            conversation_id=conversation_id,
+            bulk_import_mode=bulk_import_mode
         )
         
         # Calculate stats
@@ -191,8 +203,8 @@ class CrystalDam:
         # Update stats
         self._stats["total_added"] += 1
         
-        # Check if should trigger processing
-        await self._check_triggers(normalized_user_id, dam_size, total_tokens, total_words)
+        # Check if should trigger processing (pass through bulk_import_mode from content)
+        await self._check_triggers(normalized_user_id, dam_size, total_tokens, total_words, dam_content.bulk_import_mode)
         
         return True
 
@@ -232,37 +244,62 @@ class CrystalDam:
         
         update_stats_after_processing(self._stats, len(content_list), tokens, words)
 
-    async def _check_triggers(self, user_id: str, dam_size: int, total_tokens: int, total_words: int):
-        """Check if dam should trigger processing."""
+    async def _check_triggers(self, user_id: str, dam_size: int, total_tokens: int, total_words: int, bulk_import_mode: bool = False):
+        """
+        Check if dam should trigger processing.
+        
+        Args:
+            user_id: User identifier
+            dam_size: Current number of items in dam
+            total_tokens: Current token count
+            total_words: Current word count
+            bulk_import_mode: If True, use higher thresholds (multiplied by bulk_import_multiplier)
+        """
+        # Apply multiplier for bulk import mode (ChatGPT imports, etc.)
+        if bulk_import_mode:
+            effective_max_tokens = int(self.max_tokens * self.bulk_import_multiplier)
+            effective_max_words = int(self.max_words * self.bulk_import_multiplier)
+            effective_max_items = int(self.max_items * self.bulk_import_multiplier)
+            mode_label = "BULK_IMPORT"
+        else:
+            effective_max_tokens = self.max_tokens
+            effective_max_words = self.max_words
+            effective_max_items = self.max_items
+            mode_label = "NORMAL"
+        
         should_trigger, trigger_reason = determine_trigger_reason(
-            total_tokens, self.max_tokens,
-            total_words, self.max_words,
-            dam_size, self.max_items
+            total_tokens, effective_max_tokens,
+            total_words, effective_max_words,
+            dam_size, effective_max_items
         )
         
         if should_trigger:
+            if bulk_import_mode:
+                self._stats["bulk_import_triggers"] += 1
+            
             logger.info(
-                f"[CRYSTAL_DAM] 🚨 TRIGGER ACTIVATED - {user_id} | "
+                f"[CRYSTAL_DAM] 🚨 TRIGGER ACTIVATED [{mode_label}] - {user_id} | "
                 f"Reason: {trigger_reason} | "
-                f"Dam: {dam_size} items, {total_tokens}t, {total_words}w"
+                f"Dam: {dam_size} items, {total_tokens}t, {total_words}w | "
+                f"Thresholds: {effective_max_tokens}t/{effective_max_words}w/{effective_max_items}i"
             )
             try:
                 await self._process_user_dam(user_id)
-                logger.info(f"[CRYSTAL_DAM] ✅ Trigger processing complete - {user_id}")
+                logger.info(f"[CRYSTAL_DAM] ✅ Trigger processing complete [{mode_label}] - {user_id}")
             except Exception as e:
                 logger.error(f"[CRYSTAL_DAM] ❌ Trigger processing failed - {user_id}: {e}", exc_info=True)
                 raise
         else:
             # Calculate how close to thresholds
-            token_pct = (total_tokens / self.max_tokens * 100) if self.max_tokens > 0 else 0
-            word_pct = (total_words / self.max_words * 100) if self.max_words > 0 else 0
-            item_pct = (dam_size / self.max_items * 100) if self.max_items > 0 else 0
+            token_pct = (total_tokens / effective_max_tokens * 100) if effective_max_tokens > 0 else 0
+            word_pct = (total_words / effective_max_words * 100) if effective_max_words > 0 else 0
+            item_pct = (dam_size / effective_max_items * 100) if effective_max_items > 0 else 0
             
             logger.info(
-                f"[CRYSTAL_DAM] ⏳ No trigger yet - {user_id} | "
-                f"Waiting: {dam_size}/{self.max_items}i ({item_pct:.0f}%), "
-                f"{total_tokens}/{self.max_tokens}t ({token_pct:.0f}%), "
-                f"{total_words}/{self.max_words}w ({word_pct:.0f}%)"
+                f"[CRYSTAL_DAM] ⏳ No trigger yet [{mode_label}] - {user_id} | "
+                f"Waiting: {dam_size}/{effective_max_items}i ({item_pct:.0f}%), "
+                f"{total_tokens}/{effective_max_tokens}t ({token_pct:.0f}%), "
+                f"{total_words}/{effective_max_words}w ({word_pct:.0f}%)"
             )
 
     async def _process_user_dam(self, user_id: str):
@@ -302,27 +339,38 @@ class CrystalDam:
                     logger.warning(f"[CRYSTAL_DAM] ❌ Clear failed - {user_id}")
                     return
                 
+                # Check if this is bulk import mode (prevents formation job explosion)
+                # If ANY content in batch is bulk_import_mode, disable formation auto-trigger
+                is_bulk_import = any(
+                    getattr(item, 'bulk_import_mode', False) 
+                    for item in batch_content
+                )
+                mode_label = "[BULK_IMPORT]" if is_bulk_import else "[NORMAL]"
+                
                 logger.info(
-                    f"[CRYSTAL_DAM] 📦 PROCESSING BATCH - {user_id} | "
+                    f"[CRYSTAL_DAM] 📦 PROCESSING BATCH {mode_label} - {user_id} | "
                     f"{len(batch_content)} items, {batch_tokens} tokens, {batch_words} words"
                 )
                 
                 try:
                     # Enqueue to job queue for async processing
+                    # Disable formation auto-trigger during bulk imports (prevents job explosion)
                     job_id = await trigger_shard_extraction(
                         user_id=user_id,
                         batch_content=batch_content,
-                        enable_formation_check=True,
+                        enable_formation_check=not is_bulk_import,  # Disable for bulk imports
                         validate_convex_ids=True
                     )
                     
                     duration = time.time() - start_time
                     if job_id:
+                        formation_note = " (formation disabled)" if is_bulk_import else ""
                         logger.info(
-                            f"[CRYSTAL_DAM] ✅ JOB ENQUEUED - {user_id} | "
+                            f"[CRYSTAL_DAM] ✅ JOB ENQUEUED {mode_label} - {user_id} | "
                             f"Enqueued {len(batch_content)} items in {duration:.1f}s | "
-                            f"job_id: {job_id}"
+                            f"job_id: {job_id}{formation_note}"
                         )
+                        # Note: Frontend now queries background_jobs table directly to track jobs
                     else:
                         logger.error(
                             f"[CRYSTAL_DAM] ❌ JOB ENQUEUE FAILED - {user_id} | "

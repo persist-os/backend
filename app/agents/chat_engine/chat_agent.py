@@ -104,6 +104,9 @@ class ChatAgent:
                     raise ValueError("session_id must be a non-empty string when provided")
                 safe_session_id = session_id.strip()
             
+            # Store enrichment metadata for MAB learning
+            enrichment_metadata = None
+            
             logger.info(
                 f"[ChatAgent] PROCESSING START - user: {safe_user_id} | "
                 f"session: {safe_session_id} | use_vector_search: {use_vector_search} | "
@@ -129,12 +132,28 @@ class ChatAgent:
                 try:
                     logger.info(f"[ChatAgent] ENRICHING CONTEXT - user: {safe_user_id} | Fetching user info + vector search...")
                     
-                    # Use context enrichment service which performs actual vector search on query
+                    # SELECT MAB STRATEGY (Thompson Sampling)
+                    from app.background_jobs.context_enrichment_mab import select_enrichment_strategy
+                    
+                    strategy = await select_enrichment_strategy(
+                        user_id=safe_user_id,
+                        agent_type="chat"
+                    )
+                    
+                    logger.info(
+                        f"[ChatAgent:MAB] Selected strategy: {strategy.get('arm_id')} | "
+                        f"threshold: {strategy.get('threshold')}, limit: {strategy.get('limit')}, "
+                        f"types: {strategy.get('content_types')}"
+                    )
+                    
+                    # Use context enrichment service with MAB-selected params
                     enrichment_result = await context_enrichment_service.enrich_context(
                         user_id=safe_user_id,
                         user_message=input_text,
                         use_vector_search=True,
-                        vector_search_limit=5,
+                        vector_search_limit=strategy.get("limit", 5),
+                        vector_search_threshold=strategy.get("threshold", 0.35),
+                        content_types=strategy.get("content_types"),
                         include_user_info=True
                     )
                     
@@ -155,6 +174,13 @@ class ChatAgent:
                             )
                             if vector_context:
                                 user_info = f"{user_info}\n\n{vector_context}"
+                        
+                        # Capture enrichment metadata for MAB learning
+                        enrichment_metadata = enrichment_result.get("enrichment_metadata")
+                        if enrichment_metadata:
+                            # Add MAB decision info for feedback loop
+                            enrichment_metadata["decision_id"] = strategy.get("decision_id")
+                            enrichment_metadata["arm_id"] = strategy.get("arm_id")
                         
                         metadata = enrichment_result["enrichment_metadata"]
                         logger.info(
@@ -238,11 +264,44 @@ class ChatAgent:
                     input_text, response_content, user_id, user_info
                 )
             
-            # Handle conversation persistence
+            # Handle conversation persistence (pass enrichment_metadata for MAB learning)
             final_session_id = await self._handle_conversation_persistence(
                 safe_user_id, safe_session_id, is_first_message, input_text, 
-                response_content, conversation_title, file_attachments
+                response_content, conversation_title, file_attachments, enrichment_metadata
             )
+            
+            # ENQUEUE FEEDBACK JOB for MAB learning (runs 5 min after response sent)
+            if enrichment_metadata and enrichment_metadata.get("decision_id"):
+                try:
+                    from app.background_jobs.job_triggers import trigger_context_enrichment_feedback
+                    from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+                    
+                    # Get conversation to determine message index
+                    conversation_result = await get_conversation_by_id(safe_user_id, final_session_id)
+                    if conversation_result.get("success"):
+                        conversation = conversation_result.get("conversation", {})
+                        messages = conversation.get("messages", [])
+                        # Assistant message is the last one
+                        assistant_message_index = len(messages) - 1
+                        
+                        # Enqueue feedback job (5 minute delay)
+                        await trigger_context_enrichment_feedback(
+                            user_id=safe_user_id,
+                            decision_id=enrichment_metadata["decision_id"],
+                            conversation_id=final_session_id,
+                            message_index=assistant_message_index,
+                            agent_type="chat",
+                            delay_seconds=300  # 5 minutes
+                        )
+                        
+                        logger.info(
+                            f"[ChatAgent:MAB] Enqueued feedback job | "
+                            f"decision: {enrichment_metadata['decision_id']} | "
+                            f"conversation: {final_session_id}"
+                        )
+                except Exception as e:
+                    # Non-fatal - don't fail the response if feedback job fails
+                    logger.warning(f"[ChatAgent:MAB] Failed to enqueue feedback job: {str(e)}")
             
             # Generate conversation suggestions
             suggestions = await self._generate_suggestions(
@@ -423,7 +482,8 @@ class ChatAgent:
         user_message: str,
         ai_response: str,
         conversation_title: Optional[str],
-        file_attachments: Optional[list] = None
+        file_attachments: Optional[list] = None,
+        enrichment_metadata: Optional[Dict[str, Any]] = None
     ) -> str:
         """Handle saving the conversation to Convex."""
         try:
@@ -437,12 +497,17 @@ class ChatAgent:
                 if file_attachments:
                     user_msg["fileAttachments"] = self._format_file_attachments(file_attachments)
                 
+                # Create assistant message with enrichment metadata for MAB learning
+                assistant_msg = {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                if enrichment_metadata:
+                    assistant_msg["enrichment_metadata"] = enrichment_metadata
+                
                 conversation_result = await create_conversation(
                     user_id=user_id,
                     title=conversation_title or "New Conversation",
                     messages=[
                         user_msg,
-                        {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                        assistant_msg
                     ],
                     # Pass project/widget context
                     project_id=self.project_id,
@@ -515,11 +580,15 @@ class ChatAgent:
                     message=user_msg
                 )
                 
-                # Add AI response to existing conversation
+                # Add AI response to existing conversation with enrichment metadata for MAB learning
+                assistant_msg = {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                if enrichment_metadata:
+                    assistant_msg["enrichment_metadata"] = enrichment_metadata
+                
                 await add_message_to_conversation(
                     user_id=user_id,
                     conversation_id=convex_conversation_id,
-                    message={"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                    message=assistant_msg
                 )
                 
                 # Note: Title updates would need a separate function if needed

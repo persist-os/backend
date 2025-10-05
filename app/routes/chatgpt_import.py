@@ -14,8 +14,11 @@ import logging
 
 from app.auth.auth_service import auth_service
 from app.background_jobs.job_triggers import trigger_chatgpt_import
-from app.background_jobs.types.job_types import JobPriority
+from app.background_jobs.types.job_types import JobPriority, JobType
 from app.convex_toolkit.api.background_jobs_convex import get_user_jobs
+from app.convex_toolkit.api.chatgpt_import_convex import check_has_imported, record_import_attempt
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+from fastapi import status as http_status
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -53,7 +56,18 @@ async def upload_chatgpt_export(
         
         logger.info(f"[CHATGPT_UPLOAD] User {user_id} uploading file: {file.filename}")
         
-        # 2. Validate file
+        # 2. Check if user has already imported (one-time import only)
+        import_check_response = await check_has_imported(user_id)
+        import_check = unwrap_convex_response(import_check_response, context="check_has_imported")
+        
+        if import_check.success and import_check.data.get("hasImported"):
+            logger.warning(f"[CHATGPT_UPLOAD] User {user_id} has already imported ChatGPT data")
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail="You have already imported your ChatGPT data. Each user can only import once."
+            )
+        
+        # 3. Validate file
         if not file.filename:
             raise HTTPException(status_code=400, detail="No file provided")
         
@@ -63,7 +77,7 @@ async def upload_chatgpt_export(
                 detail="File must be a .zip file (conversations.json.zip)"
             )
         
-        # 3. Check file size
+        # 4. Check file size
         # Read file content to check size
         file_content = await file.read()
         file_size_mb = len(file_content) / (1024 * 1024)
@@ -76,7 +90,10 @@ async def upload_chatgpt_export(
         
         logger.info(f"[CHATGPT_UPLOAD] File size: {file_size_mb:.2f}MB")
         
-        # 4. Save file to temp directory
+        # 5. Record import attempt
+        await record_import_attempt(user_id)
+        
+        # 6. Save file to temp directory
         os.makedirs(UPLOAD_DIR, exist_ok=True)
         
         timestamp = int(time.time() * 1000)
@@ -88,7 +105,7 @@ async def upload_chatgpt_export(
         
         logger.info(f"[CHATGPT_UPLOAD] Saved file to: {file_path}")
         
-        # 5. Trigger import job (atomic: Convex record -> Redis enqueue)
+        # 7. Trigger import job (atomic: Convex record -> Redis enqueue)
         job_id = await trigger_chatgpt_import(
             user_id=user_id,
             file_path=file_path,
@@ -246,4 +263,152 @@ def _format_progress_message(status: str, result: Optional[dict], error: Optiona
     
     else:
         return f"Status: {status}"
+
+
+@router.get("/api/v1/chatgpt/check-imported")
+async def check_has_imported_endpoint(http_request: Request):
+    """
+    Check if user has already imported ChatGPT data (one-time import).
+    
+    Returns:
+        {"hasImported": bool, "attempts": int, "lastAttempt": Optional[int]}
+    """
+    try:
+        # Authenticate user
+        auth_result = await auth_service.authenticate_request(http_request)
+        user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
+        
+        # Check import status
+        check_response = await check_has_imported(user_id)
+        check_result = unwrap_convex_response(check_response, context="check_has_imported")
+        
+        if not check_result.success:
+            raise HTTPException(
+                status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to check import status: {check_result.error or check_result.message}"
+            )
+        
+        return check_result.data
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[CHATGPT_CHECK] Failed to check import status: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to check import status: {str(e)}"
+        )
+
+
+@router.get("/api/v1/chatgpt/imports/active")
+async def get_active_imports(http_request: Request):
+    """
+    Get user's active ChatGPT import jobs (queued or running).
+    
+    Returns:
+        List[ImportStatusResponse]: List of active imports
+    """
+    try:
+        # Authenticate user
+        auth_result = await auth_service.authenticate_request(http_request)
+        user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
+        
+        # Get user's chatgpt_import jobs that are active
+        jobs_response = await get_user_jobs(
+            user_id=user_id,
+            job_type=JobType.CHATGPT_IMPORT.value,
+            limit=10
+        )
+        
+        # Unwrap response
+        response = unwrap_convex_response(jobs_response, context="get_user_jobs")
+        
+        if not response.success:
+            raise HTTPException(
+                status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to fetch jobs: {response.error or response.message}"
+            )
+        
+        jobs = response.data or []
+        
+        # Filter for active imports (queued or running)
+        active_imports = []
+        for job in jobs:
+            status = job.get("status")
+            if status in ["queued", "running"]:
+                job_id = job.get("jobId") or job.get("_id")
+                active_imports.append({
+                    "success": True,
+                    "job_id": job_id,
+                    "status": status,
+                    "result": job.get("result"),
+                    "error": job.get("error"),
+                    "progress": _format_progress_message(status, job.get("result"), job.get("error")),
+                    "created_at": job.get("createdAt"),
+                    "started_at": job.get("startedAt"),
+                    "completed_at": job.get("completedAt")
+                })
+        
+        return active_imports
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[CHATGPT_ACTIVE] Failed to get active imports: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get active imports: {str(e)}"
+        )
+
+
+@router.post("/api/v1/chatgpt/import/{job_id}/cancel")
+async def cancel_import(job_id: str, http_request: Request):
+    """
+    Cancel a ChatGPT import job.
+    
+    Args:
+        job_id: Job ID to cancel
+    
+    Returns:
+        dict: Success response
+    """
+    try:
+        # Authenticate user
+        auth_result = await auth_service.authenticate_request(http_request)
+        user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
+        
+        logger.info(f"[CHATGPT_CANCEL] User {user_id} cancelling job {job_id}")
+        
+        # Update job status to failed with cancellation message
+        from app.convex_toolkit.api.background_jobs_convex import update_job_status
+        
+        update_response = await update_job_status(
+            job_id=job_id,
+            status="failed",
+            error="Cancelled by user"
+        )
+        
+        response = unwrap_convex_response(update_response, context="update_job_status")
+        
+        if not response.success:
+            raise HTTPException(
+                status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to cancel job: {response.error or response.message}"
+            )
+        
+        logger.info(f"[CHATGPT_CANCEL] Successfully cancelled job {job_id}")
+        
+        return {
+            "success": True,
+            "message": "Import cancelled successfully"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[CHATGPT_CANCEL] Failed to cancel job {job_id}: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to cancel import: {str(e)}"
+        )
 

@@ -5,6 +5,11 @@ For each shard you identify, provide ONLY the fields that require AI analysis:
 **CORE REVELATION:**
 - dimension: What aspect of identity does this touch? (work_style, decision_making, creativity, relationships, stress_response, values, communication, learning, etc.)
 - exact_quote: Their precise words (verbatim quote from the conversation). ONLY EVER QUOTE THE USER, NEVER THE ASSISTANT.
+  * **CRITICAL: EXTRACT SUBSTANTIAL QUOTES** - Include AT LEAST 2-3 sentences, preferably a full paragraph (4-6 sentences)
+  * Capture the complete context and full expression of their thought
+  * Include surrounding sentences that provide richness and nuance
+  * Don't cherry-pick fragments - extract the whole meaningful passage
+  * Example length: 50-150 words per quote (paragraph-sized, not snippets)
 - what_it_reveals: What this quote reveals about their psychology (1-2 sentences)
 - situation_context: What was happening when they said this
 - why_significant: Why this matters for understanding them
@@ -41,19 +46,21 @@ For each shard you identify, provide ONLY the fields that require AI analysis:
 - Focus only on the psychological analysis and semantic understanding
 - Each field above is REQUIRED for every shard
 
-**EXAMPLE GOOD SHARDS:**
-- Quote: "I literally cannot work if my desk isn't completely organized"
-  * Reveals: Strong need for environmental control to maintain focus
+**EXAMPLE GOOD SHARDS (with substantial quotes):**
+
+- Quote: "I literally cannot work if my desk isn't completely organized. Everything needs to be in its place before I can even start thinking about the actual work. If there's clutter, my brain just keeps noticing it and I can't focus on what I'm supposed to be doing. I've tried to be more flexible about it, but it's just how I'm wired - the environment has to be right or nothing else works."
+  * Reveals: Strong need for environmental control to maintain focus, with awareness of the pattern but inability to override it
   * Dimension: work_style
-  * Linguistic intensity: strong ("literally cannot", "completely")
-  * Emotional weight: strong (absolute statement)
+  * Linguistic intensity: strong ("literally cannot", "completely", "just how I'm wired")
+  * Emotional weight: strong (absolute statement, repeated emphasis, detailed explanation)
   * Temporal context: "when working"
 
-- Quote: "I tend to overthink decisions until I miss the opportunity"
-  * Reveals: Analysis paralysis pattern in decision-making
+- Quote: "I tend to overthink decisions until I miss the opportunity. Like last week, I spent three days researching which project management tool to use, reading reviews, making comparison charts, and by the time I decided, the team had already moved on and picked something else. It happens all the time - I get so caught up in making sure I'm making the perfect choice that I end up making no choice at all."
+  * Reveals: Analysis paralysis pattern in decision-making with concrete self-awareness and repeated behavioral pattern
   * Dimension: decision_making  
   * Linguistic intensity: moderate ("tend to")
-  * Temporal context: "when facing important decisions"
+  * Emotional weight: strong (concrete example, frustration evident, pattern recognition)
+  * Temporal context: "when facing decisions of any significance"
 
 **AVOID:**
 - Factual information without psychological insight
@@ -61,8 +68,20 @@ For each shard you identify, provide ONLY the fields that require AI analysis:
 - Assumptions not grounded in their actual words
 - Multiple insights bundled into one shard
 - Including metadata fields (timestamps, IDs, source info)
+- **SHORT, FRAGMENTARY QUOTES** - No single-sentence snippets! Extract full, rich passages
+- Cherry-picking phrases out of context - capture the complete thought
+- Stopping mid-thought - include the full expression and any elaboration
 
 Only extract shards where you can clearly point to their words as evidence. If uncertain about an insight, don't include it.
+
+**EXTRACTION LIMIT:**
+- **Extract a MAXIMUM of 10 shards per batch**
+- Prioritize the most significant, highest-quality insights
+- If there are more than 10 potential insights, choose the strongest ones based on:
+  * Emotional weight (strong > mild > neutral)
+  * Linguistic intensity (strong > moderate > weak)
+  * Specificity (very_specific > specific > vague)
+  * Psychological significance
 
 CONVERSATION TO ANALYZE:
 {conversation_text}
@@ -88,4 +107,4 @@ Return as JSON object with this structure:
   ]
 }
 
-Each shard object should include ALL the fields above. Generate as many shards as you can identify from the conversation - there should typically be multiple insights to extract from each conversation.
+Each shard object should include ALL the fields above. **Extract UP TO 10 shards maximum** - prioritize quality and significance over quantity.

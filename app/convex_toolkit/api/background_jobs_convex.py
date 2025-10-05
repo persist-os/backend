@@ -31,7 +31,7 @@ async def create_job(
             "payload": payload,
             "priority": priority,
         },
-        timeout=10
+        timeout=60  # Increased for bulk import with large payloads (100k words)
     )
 
 
@@ -61,7 +61,7 @@ async def update_job_status(
         path="api/backgroundJobs/updateStatus",
         method="POST",
         args=args,
-        timeout=10
+        timeout=30  # Increased for updating large result payloads
     )
 
 
