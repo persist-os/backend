@@ -37,7 +37,7 @@ async def call_convex_api(
     path: str,
     method: str = "GET",
     args: Dict[str, Any] = None,
-    timeout: int = 30,
+    timeout: int = 60,
     max_retries: int = 3,
     retry_delay: int = 1
 ) -> Dict[str, Any]:

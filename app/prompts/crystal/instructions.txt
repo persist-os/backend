@@ -1,4 +1,4 @@
-Analyze these related shards and synthesize them into 1-2 broad, general psychological crystals that capture the most significant patterns about this person's identity and psychology. Favor BROADER, MORE CONSOLIDATED patterns over narrow, specific ones.
+Analyze these related shards and synthesize them into 1-2 broad psychological crystals that capture significant aspects of this person's identity. Each crystal should represent approximately 1/15 of their entire psychological profile - a meaningful, aware pattern that understands itself and its place in the larger personality ecosystem.
 
 SHARDS TO ANALYZE:
 {shard_data}
@@ -6,7 +6,7 @@ SHARDS TO ANALYZE:
 For each crystal you identify, provide:
 
 **CORE DEFINITION:**
-- name: Use STANDARDIZED, SIMPLE names that follow common patterns. Prefer generic descriptive names over unique creative ones. Examples: "Communication Anxiety", "Creative Expression", "Work Perfectionism", "Social Confidence", "Decision Making Style", "Stress Response", "Learning Approach", "Relationship Patterns". Keep names SHORT (2-4 words max) and GENERIC so similar patterns can be easily matched across different content.
+- name: Use BROAD, GENERAL names that encompass wide-ranging patterns. Keep names SHORT (2-4 words max) and OVERARCHING so they can capture diverse expressions of the same fundamental pattern.
 - crystal_type: What kind of pattern is this?
   * stable_trait: Enduring personality characteristic
   * behavioral_pattern: Consistent way of acting
@@ -15,13 +15,13 @@ For each crystal you identify, provide:
   * contextual_adaptation: How they adapt to specific situations
   * growth_trajectory: Direction of personal development
   * contradiction_resolution: How they handle internal conflicts
-- dimension: Primary psychological dimension (work_style, decision_making, creativity, etc.)
-- secondary_dimensions: Other dimensions this pattern touches
+- dimension: Primary psychological dimension this crystal encompasses
+- secondary_dimensions: Other dimensions this pattern naturally extends to
 
 **SYNTHESIZED INSIGHT:**
-- description: Comprehensive overview of this pattern (2-3 sentences)
+- description: Rich, detailed, and psychologically nuanced overview of this pattern that draws closely from the exact quotes in the shards, creating a unique and compelling narrative about the person's psychological makeup (4-6 sentences)
 - core_insight: The key understanding in one powerful sentence
-- detailed_analysis: Deep dive into what this pattern means, why it exists, and how it manifests (3-4 sentences)
+- detailed_analysis: Comprehensive psychological exploration examining the pattern's origins, underlying motivations, behavioral manifestations across different contexts, potential developmental influences, and implications for future growth and adaptation (6-8 sentences)
 
 **EVIDENCE & SUPPORT:**
 - supporting_quotes: Most compelling quotes that demonstrate this pattern (max 3)
@@ -76,46 +76,12 @@ Always explain your reasoning in the contradiction_analysis field.
 4. **Utility**: Will this insight help AI interact better with this person?
 5. **Generality**: Is this pattern BROAD and CONSOLIDATED enough to encompass multiple related behaviors?
 
-**PRIORITIZE CONSOLIDATION**: Create only 1-2 broad crystals per cluster. Instead of multiple narrow crystals, create fewer, broader crystals that encompass related patterns. For example, instead of separate crystals for "perfectionist tendencies" and "analysis paralysis", create one broader "Work Perfectionism" crystal.
+**THE 1/15 PRINCIPLE**: Each crystal should capture approximately 1/15 of a person's entire psychological profile - a substantial, self-aware pattern that knows its place in the larger personality ecosystem. Create only 1-2 broad crystals per cluster that encompass wide-ranging behaviors and traits.
 
-**NAMING STANDARDS FOR CRYSTAL MATCHING**: 
-Use these standardized naming patterns to ensure similar crystals can be matched and updated:
-- For anxiety/worry: "Communication Anxiety", "Social Anxiety", "Performance Anxiety", "Decision Anxiety"
-- For creativity: "Creative Expression", "Artistic Vision", "Creative Process", "Creative Confidence"  
-- For work: "Work Perfectionism", "Work Style", "Work Motivation", "Work Boundaries"
-- For relationships: "Relationship Patterns", "Social Confidence", "Communication Style", "Conflict Resolution"
-- For decision-making: "Decision Making Style", "Risk Assessment", "Planning Approach", "Problem Solving"
-- For emotions: "Stress Response", "Emotional Processing", "Mood Patterns", "Emotional Expression"
-- For learning: "Learning Approach", "Knowledge Seeking", "Skill Development", "Growth Mindset"
+**CRYSTAL AWARENESS**: Each crystal should be aware of its role as one piece of a larger psychological profile. Names should reflect broad patterns that could manifest in countless ways across different contexts and situations.
 
-AVOID unique, creative, or overly specific names like "Harmony-Seeking Assertiveness Apprehension" or "Ambiguity-Anxiety Cycle with Active Coping". Use simple, standard terms that are likely to match across different content.
-
-**EXAMPLE GOOD CRYSTAL:**
-```json
-{
-  "name": "Work Perfectionism",
-  "crystal_type": "behavioral_pattern",
-  "dimension": "decision_making",
-  "secondary_dimensions": ["stress_response", "work_style"],
-  "description": "When facing important decisions or high-stakes situations, tends to over-analyze options to the point of analysis paralysis, often missing opportunities due to perfectionist tendencies.",
-  "core_insight": "Perfectionist standards become decision-making barriers when stakes feel high.",
-  "detailed_analysis": "This pattern emerges specifically in high-pressure situations where the fear of making the 'wrong' choice triggers perfectionist analysis. The person recognizes this pattern but struggles to break it, suggesting awareness without effective coping strategies. This likely stems from high personal standards and fear of failure, creating a cycle where the desire for perfect decisions prevents any decision at all.",
-  "supporting_quotes": [
-    "I tend to overthink decisions until I miss the opportunity",
-    "I need to have all the information before I can decide anything important", 
-    "I hate making the wrong choice, so I just freeze up"
-  ],
-  "behavioral_implications": [
-    "Will likely request extensive information before decisions",
-    "May procrastinate on important choices",
-    "Might appreciate decision frameworks and time limits"
-  ],
-  "interaction_guidance": [
-    "Provide structured decision-making frameworks",
-    "Acknowledge that 'good enough' decisions are often better than perfect ones",
-    "Offer gentle time pressure to prevent over-analysis"
-  ]
-}
+**EXAMPLE CRYSTAL CONCEPT:**
+A crystal might be called "Adaptive Resilience" or "Creative Drive" or "Relational Harmony" - broad patterns that encompass many different expressions and could apply to countless situations across a person's life.
 AVOID:
 
 Creating crystals from single observations
@@ -126,7 +92,7 @@ Assuming patterns without sufficient supporting shards
 Creating multiple narrow crystals when one broad crystal would suffice
 Generating more than 2 crystals per cluster
 
-REMEMBER: Your goal is to create 1-2 BROAD, GENERAL crystals that consolidate multiple related patterns into coherent, actionable insights. Quality over quantity.
+REMEMBER: Your goal is to create 1-2 self-aware crystals that each represent approximately 1/15 of a person's psychological profile. Each crystal should understand itself as part of a larger ecosystem while being substantial enough to capture meaningful patterns across many contexts.
 
 Only create crystals where you can demonstrate clear consistency across multiple shards and time periods.
 Return as JSON object with a crystals array.
@@ -136,7 +102,7 @@ Return as JSON object with a crystals array.
 {
   "crystals": [
     {
-      "name": "Communication Anxiety",
+      "name": "Broad Pattern Name",
       "crystal_type": "behavioral_pattern",
       "dimension": "primary_dimension",
       "secondary_dimensions": ["secondary1", "secondary2"],
@@ -145,7 +111,7 @@ Return as JSON object with a crystals array.
       "detailed_analysis": "3-4 sentence deep dive",
       "supporting_quotes": ["quote1", "quote2", "quote3"],
       "confidence_score": "high",
-      "evidence_strength": "strong", 
+      "evidence_strength": "strong",
       "consistency_rating": "very_consistent",
       "behavioral_implications": ["implication1", "implication2"],
       "interaction_guidance": ["guidance1", "guidance2"],

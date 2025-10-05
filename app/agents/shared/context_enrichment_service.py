@@ -14,6 +14,7 @@ from typing import Dict, Any, Optional, List
 import logging
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
 from app.convex_toolkit.api.vector_search_convex import search_similar_content
+from app.convex_toolkit.api.crystal_convex import search_shards_for_inline_writing
 
 logger = logging.getLogger(__name__)
 
@@ -34,49 +35,66 @@ class ContextEnrichmentService:
         vector_search_limit: int = 5,
         vector_search_threshold: float = 0.35,
         content_types: Optional[List[str]] = None,
-        include_user_info: bool = True
+        include_user_info: bool = True,
+        shard_params: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Enrich conversation context with user information and relevant content.
         
+        Uses two separate search strategies:
+        1. Vector search for crystals, notes, conversations (semantic similarity)
+        2. Convex search for shards (keyword/dimension/tag matching)
+        
         Args:
             user_id: The user's ID
             user_message: The user's current message
-            use_vector_search: Whether to search for relevant content
+            use_vector_search: Whether to perform vector search
             vector_search_limit: Number of vector search results to fetch
             vector_search_threshold: Minimum similarity score (0-1) for vector search
-            content_types: Content types to search (e.g. ["shard", "crystal", "note"])
+            content_types: Vector search content types (e.g. ["crystal", "note", "conversation"])
             include_user_info: Whether to include user info and crystals
+            shard_params: Shard search parameters dict with keys:
+                - limit: int (number of shards to fetch)
+                - dimensions: List[str] or None (dimension filters)
+                - tags: List[str] or None (tag filters)
+                - keywords: List[str] or None (keyword filters)
+                - min_confidence: str or None ("low", "medium", "high")
             
         Returns:
             Dictionary containing:
             - user_info_formatted: Formatted user info + crystals (empty string if not available)
             - vector_search_results: List of relevant content items (empty list if not used)
+            - shard_results: List of shards from Convex search (empty list if not used)
             - user_data_raw: Raw user data for custom formatting
             - enrichment_metadata: Metadata about what was fetched (includes strategy params)
         """
         result = {
             "user_info_formatted": "",
             "vector_search_results": [],
+            "shard_results": [],
             "user_data_raw": None,
             "enrichment_metadata": {
                 "user_info_fetched": False,
                 "vector_search_performed": False,
+                "shard_search_performed": False,
                 "crystal_count": 0,
                 "shard_count": 0,
                 "relevant_content_count": 0,
+                "relevant_shard_count": 0,
                 # MAB strategy params (populated if MAB selection used)
                 "strategy_params": {
                     "threshold": vector_search_threshold,
                     "limit": vector_search_limit,
-                    "content_types": content_types or ["note", "crystal", "conversation"]
+                    "content_types": content_types or ["note", "crystal", "conversation"],
+                    "shard_params": shard_params
                 }
             }
         }
         
-        try:
-            # Fetch user info and crystals
-            if include_user_info:
+        # === USER INFO FETCH (isolated - failure won't affect other searches) ===
+        if include_user_info:
+            try:
+                logger.info(f"[ContextEnrichment] USER INFO START - user: {user_id}")
                 user_data = await get_user_info_and_crystals(user_id)
                 if user_data:
                     result["user_data_raw"] = user_data
@@ -89,87 +107,147 @@ class ContextEnrichmentService:
                         result["enrichment_metadata"]["crystal_count"] = len(crystals.get("crystals", []))
                         result["enrichment_metadata"]["shard_count"] = len(crystals.get("shards", []))
                     
-                    logger.info(f"[ContextEnrichment] Fetched user info for {user_id}")
+                    logger.info(f"[ContextEnrichment] USER INFO SUCCESS - user: {user_id}")
                 else:
-                    logger.warning(f"[ContextEnrichment] No user data found for {user_id}")
-            
-            # Optionally perform vector search for relevant content
-            if use_vector_search and user_message:
-                try:
-                    logger.info(
-                        f"[ContextEnrichment] VECTOR SEARCH START - user: {user_id} | "
-                        f"query_length: {len(user_message)} chars, limit: {vector_search_limit}"
-                    )
-                    
-                    # Use MAB-provided params or defaults
-                    search_content_types = content_types or ["note", "crystal", "conversation"]
-                    
-                    search_response = await search_similar_content(
-                        user_id=user_id,
-                        query=user_message,
-                        content_types=search_content_types,
-                        limit=vector_search_limit,
-                        threshold=vector_search_threshold,
-                        include_metadata=True
-                    )
-                    
-                    # DEBUG: Log the complete response structure
-                    logger.info(
-                        f"[ContextEnrichment] VECTOR SEARCH RAW RESPONSE - user: {user_id} | "
-                        f"Type: {type(search_response).__name__} | "
-                        f"Success: {getattr(search_response, 'success', 'NO_ATTR')} | "
-                        f"Data type: {type(getattr(search_response, 'data', None)).__name__} | "
-                        f"Data content: {str(getattr(search_response, 'data', None))[:200]} | "
-                        f"Error: {getattr(search_response, 'error', 'NO_ERROR')}"
-                    )
-                    
-                    # Check if vector search succeeded
-                    if hasattr(search_response, 'success') and search_response.success and hasattr(search_response, 'data') and search_response.data:
-                        # Ensure data is a list before processing
-                        if isinstance(search_response.data, list):
-                            result["vector_search_results"] = search_response.data
-                            result["enrichment_metadata"]["vector_search_performed"] = True
-                            result["enrichment_metadata"]["relevant_content_count"] = len(search_response.data)
-                            
-                            # Log types of content found
-                            content_types_found = {}
-                            for item in search_response.data:
-                                if isinstance(item, dict):
-                                    ctype = item.get("content_type", "unknown")
-                                    content_types_found[ctype] = content_types_found.get(ctype, 0) + 1
-                            
-                            logger.info(
-                                f"[ContextEnrichment] VECTOR SEARCH SUCCESS - user: {user_id} | "
-                                f"Found {len(search_response.data)} items | Types: {dict(content_types_found)}"
-                            )
-                        else:
-                            logger.warning(
-                                f"[ContextEnrichment] VECTOR SEARCH DATA TYPE ERROR - user: {user_id} | "
-                                f"Expected list, got {type(search_response.data).__name__}: {str(search_response.data)[:100]}"
-                            )
-                    else:
-                        # Either failed, or no data returned
-                        error_msg = getattr(search_response, 'error', 'No relevant content found')
-                        logger.info(
-                            f"[ContextEnrichment] VECTOR SEARCH EMPTY/FAILED - user: {user_id} | "
-                            f"Reason: {error_msg}"
-                        )
-                        
-                except Exception as e:
+                    logger.warning(f"[ContextEnrichment] USER INFO EMPTY - user: {user_id} | No user data found")
+            except Exception as e:
+                logger.error(
+                    f"[ContextEnrichment] USER INFO FAILED - user: {user_id} | "
+                    f"Error: {str(e)}", 
+                    exc_info=True
+                )
+                # Continue to other searches even if user info fails
+        
+        # === VECTOR SEARCH (isolated - failure won't affect shard search) ===
+        if use_vector_search and user_message and vector_search_limit > 0:
+            try:
+                logger.info(
+                    f"[ContextEnrichment] VECTOR SEARCH START - user: {user_id} | "
+                    f"query_length: {len(user_message)} chars, limit: {vector_search_limit}"
+                )
+                
+                # Use MAB-provided params or defaults (no shards in content_types!)
+                # CRITICAL: Filter out "shard" - it's not a valid vector search type
+                raw_content_types = content_types or ["note", "crystal", "conversation"]
+                search_content_types = [ct for ct in raw_content_types if ct != "shard"]
+                
+                # If all types were filtered out, use defaults
+                if not search_content_types:
+                    search_content_types = ["note", "crystal", "conversation"]
                     logger.warning(
-                        f"[ContextEnrichment] VECTOR SEARCH FAILED - user: {user_id} | "
-                        f"Error: {str(e)}"
+                        f"[ContextEnrichment] All content types filtered out (contained only 'shard'), "
+                        f"using defaults: {search_content_types}"
                     )
-                    # Don't fail the whole enrichment if vector search fails
-            elif not use_vector_search:
-                logger.info(f"[ContextEnrichment] VECTOR SEARCH DISABLED - user: {user_id}")
-            
-            return result
-            
-        except Exception as e:
-            logger.error(f"[ContextEnrichment] Failed to enrich context: {str(e)}")
-            # Return empty result rather than failing
-            return result
+                
+                search_response = await search_similar_content(
+                    user_id=user_id,
+                    query=user_message,
+                    content_types=search_content_types,
+                    limit=vector_search_limit,
+                    threshold=vector_search_threshold,
+                    include_metadata=True
+                )
+                
+                # DEBUG: Log the complete response structure
+                logger.info(
+                    f"[ContextEnrichment] VECTOR SEARCH RAW RESPONSE - user: {user_id} | "
+                    f"Type: {type(search_response).__name__} | "
+                    f"Success: {getattr(search_response, 'success', 'NO_ATTR')} | "
+                    f"Data type: {type(getattr(search_response, 'data', None)).__name__} | "
+                    f"Data content: {str(getattr(search_response, 'data', None))[:200]} | "
+                    f"Error: {getattr(search_response, 'error', 'NO_ERROR')}"
+                )
+                
+                # Check if vector search succeeded
+                if hasattr(search_response, 'success') and search_response.success and hasattr(search_response, 'data') and search_response.data:
+                    # Ensure data is a list before processing
+                    if isinstance(search_response.data, list):
+                        result["vector_search_results"] = search_response.data
+                        result["enrichment_metadata"]["vector_search_performed"] = True
+                        result["enrichment_metadata"]["relevant_content_count"] = len(search_response.data)
+                        
+                        # Log types of content found
+                        content_types_found = {}
+                        for item in search_response.data:
+                            if isinstance(item, dict):
+                                ctype = item.get("content_type", "unknown")
+                                content_types_found[ctype] = content_types_found.get(ctype, 0) + 1
+                        
+                        logger.info(
+                            f"[ContextEnrichment] VECTOR SEARCH SUCCESS - user: {user_id} | "
+                            f"Found {len(search_response.data)} items | Types: {dict(content_types_found)}"
+                        )
+                    else:
+                        logger.warning(
+                            f"[ContextEnrichment] VECTOR SEARCH DATA TYPE ERROR - user: {user_id} | "
+                            f"Expected list, got {type(search_response.data).__name__}: {str(search_response.data)[:100]}"
+                        )
+                else:
+                    # Either failed, or no data returned
+                    error_msg = getattr(search_response, 'error', 'No relevant content found')
+                    logger.info(
+                        f"[ContextEnrichment] VECTOR SEARCH EMPTY/FAILED - user: {user_id} | "
+                        f"Reason: {error_msg}"
+                    )
+                        
+            except Exception as e:
+                logger.error(
+                    f"[ContextEnrichment] VECTOR SEARCH FAILED - user: {user_id} | "
+                    f"Error: {str(e)}",
+                    exc_info=True
+                )
+                # Continue to shard search even if vector search fails
+        elif not use_vector_search:
+            logger.info(f"[ContextEnrichment] VECTOR SEARCH DISABLED - user: {user_id}")
+        
+        # === SHARD SEARCH (isolated - independent of vector search) ===
+        if shard_params and shard_params.get("limit", 0) > 0:
+            try:
+                logger.info(
+                    f"[ContextEnrichment] SHARD SEARCH START - user: {user_id} | "
+                    f"limit: {shard_params.get('limit')} | "
+                    f"min_confidence: {shard_params.get('min_confidence', 'any')}"
+                )
+                
+                shard_results = await search_shards_for_inline_writing(
+                        user_id=user_id,
+                        dimensions=shard_params.get("dimensions"),
+                        tags=shard_params.get("tags"),
+                        keywords=shard_params.get("keywords"),
+                        min_confidence=shard_params.get("min_confidence"),
+                    limit=shard_params.get("limit", 10)
+                )
+                
+                if shard_results:
+                    result["shard_results"] = shard_results
+                    result["enrichment_metadata"]["shard_search_performed"] = True
+                    result["enrichment_metadata"]["relevant_shard_count"] = len(shard_results)
+                    
+                    logger.info(
+                        f"[ContextEnrichment] SHARD SEARCH SUCCESS - user: {user_id} | "
+                        f"Found {len(shard_results)} shards"
+                    )
+                else:
+                    logger.info(f"[ContextEnrichment] SHARD SEARCH EMPTY - user: {user_id}")
+                        
+            except Exception as e:
+                logger.error(
+                    f"[ContextEnrichment] SHARD SEARCH FAILED - user: {user_id} | "
+                    f"Error: {str(e)}",
+                    exc_info=True
+                )
+                # Return partial results even if shard search fails
+        elif not shard_params or shard_params.get("limit", 0) == 0:
+            logger.info(f"[ContextEnrichment] SHARD SEARCH DISABLED - user: {user_id}")
+        
+        # === RETURN RESULTS (whatever succeeded) ===
+        logger.info(
+            f"[ContextEnrichment] COMPLETE - user: {user_id} | "
+            f"user_info: {result['enrichment_metadata']['user_info_fetched']}, "
+            f"vector: {result['enrichment_metadata']['vector_search_performed']}, "
+            f"shards: {result['enrichment_metadata']['shard_search_performed']}"
+        )
+        return result
     
     @staticmethod
     def format_vector_search_context(

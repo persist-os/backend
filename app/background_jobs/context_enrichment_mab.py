@@ -18,109 +18,161 @@ logger = logging.getLogger(__name__)
 
 
 # ===== CONTEXT STRATEGY ARM DEFINITIONS =====
-# Shards are prioritized in most strategies - they're granular, recent, and specific
-# Order matters: vector search returns results in the order of content_types
+# Two-pronged search strategy:
+# 1. Vector search for: crystals, notes, conversations (semantic similarity)
+# 2. Convex search for: shards (keyword/dimension/tag matching)
+# Each arm can customize both strategies independently
 
 CONTEXT_STRATEGY_ARMS = [
     {
-        "arm_id": "shard_heavy",
-        "arm_name": "Shard-Heavy (10 items: shards + crystals + notes)",
+        "arm_id": "shard_heavy_broad",
+        "arm_name": "Shard-Heavy Broad (20 shards + 5 vector)",
+        "params": {
+            "threshold": 0.4,
+            "limit": 5,
+            "content_types": ["crystal", "note"],  # Vector search
+            "shard_params": {
+                "limit": 20,
+                "dimensions": None,  # All dimensions
+                "min_confidence": None  # All confidence levels
+            }
+        },
+        "description": "Broad shard search with minimal vector context"
+    },
+    {
+        "arm_id": "balanced_mixed",
+        "arm_name": "Balanced Mix (12 shards + 10 vector)",
         "params": {
             "threshold": 0.35,
             "limit": 10,
-            "content_types": ["shard", "crystal", "note"]  # Shards first, then crystals, then notes
+            "content_types": ["crystal", "note", "conversation"],
+            "shard_params": {
+                "limit": 12,
+                "dimensions": None,
+                "min_confidence": "medium"  # Higher quality shards
+            }
         },
-        "description": "Prioritize granular shards with crystal + note context"
+        "description": "Balanced approach with quality shards"
     },
     {
-        "arm_id": "shard_only_recent",
-        "arm_name": "Recent Shards Only (8 items)",
-        "params": {
-            "threshold": 0.3,
-            "limit": 8,
-            "content_types": ["shard"]  # Only shards, most recent
-        },
-        "description": "Latest user knowledge - freshest insights, pure shards"
-    },
-    {
-        "arm_id": "balanced_shards_first",
-        "arm_name": "Balanced - Shards First (12 items, all types)",
-        "params": {
-            "threshold": 0.35,
-            "limit": 12,
-            "content_types": ["shard", "crystal", "note", "conversation"]  # Order matters
-        },
-        "description": "Shards prioritized, comprehensive context"
-    },
-    {
-        "arm_id": "comprehensive_with_shards",
-        "arm_name": "Comprehensive + Shards (15 items, all types)",
+        "arm_id": "comprehensive_all",
+        "arm_name": "Comprehensive (15 shards + 15 vector)",
         "params": {
             "threshold": 0.25,
             "limit": 15,
-            "content_types": ["shard", "crystal", "note", "conversation"]
+            "content_types": ["crystal", "note", "conversation"],
+            "shard_params": {
+                "limit": 15,
+                "dimensions": None,
+                "min_confidence": None
+            }
         },
-        "description": "Maximum context with shard priority"
+        "description": "Maximum context from both searches"
     },
     {
-        "arm_id": "shard_dimension_match",
-        "arm_name": "Dimension-Matched Shards (7 items)",
-        "params": {
-            "threshold": 0.4,
-            "limit": 7,
-            "content_types": ["shard", "crystal", "note"]  # Shards from same dimension
-        },
-        "description": "Shards matching query dimension/topic with supporting context"
-    },
-    {
-        "arm_id": "minimal_shards",
-        "arm_name": "Minimal Shards (5 items: shards + crystals)",
+        "arm_id": "minimal_focused",
+        "arm_name": "Minimal Focused (5 shards + 5 vector)",
         "params": {
             "threshold": 0.5,
             "limit": 5,
-            "content_types": ["shard", "crystal"]
+            "content_types": ["crystal"],
+            "shard_params": {
+                "limit": 5,
+                "dimensions": None,
+                "min_confidence": "high"  # Only high-confidence shards
+            }
         },
-        "description": "Quick context with top shards and insights"
+        "description": "Quick, high-quality context only"
     },
     {
-        "arm_id": "shard_conversation_mix",
-        "arm_name": "Shards + Conversations (10 items)",
+        "arm_id": "shard_only_rich",
+        "arm_name": "Shards Only (25 shards, no vector)",
         "params": {
-            "threshold": 0.35,
-            "limit": 10,
-            "content_types": ["shard", "conversation", "note"]  # Recent context + chat history + notes
+            "threshold": 0.5,
+            "limit": 0,  # No vector search
+            "content_types": [],
+            "shard_params": {
+                "limit": 25,
+                "dimensions": None,
+                "min_confidence": None
+            }
         },
-        "description": "Recent shards with conversation and note context"
+        "description": "Pure shard context, no vector search"
     },
     {
-        "arm_id": "shard_note_rich",
-        "arm_name": "Shard + Note Rich (12 items)",
+        "arm_id": "vector_heavy",
+        "arm_name": "Vector-Heavy (5 shards + 15 vector)",
         "params": {
             "threshold": 0.3,
-            "limit": 12,
-            "content_types": ["shard", "note", "crystal"]
-        },
-        "description": "Heavy on shards and detailed notes"
-    },
-    {
-        "arm_id": "shard_permissive",
-        "arm_name": "Permissive Shards (15 items, low threshold)",
-        "params": {
-            "threshold": 0.2,  # Very permissive
             "limit": 15,
-            "content_types": ["shard", "crystal", "note", "conversation"]
+            "content_types": ["crystal", "note", "conversation"],
+            "shard_params": {
+                "limit": 5,
+                "dimensions": None,
+                "min_confidence": "high"
+            }
         },
-        "description": "Cast wide net for potentially relevant shards + all context"
+        "description": "Prioritize vector search with shard supplements"
     },
     {
-        "arm_id": "crystal_focused_control",
-        "arm_name": "Crystal-Only Control (4 items)",
+        "arm_id": "conversation_focused",
+        "arm_name": "Conversation Focus (10 shards + 12 conversations)",
+        "params": {
+            "threshold": 0.35,
+            "limit": 12,
+            "content_types": ["conversation", "note"],
+            "shard_params": {
+                "limit": 10,
+                "dimensions": None,
+                "min_confidence": "medium"
+            }
+        },
+        "description": "Chat history plus recent shards"
+    },
+    {
+        "arm_id": "high_confidence_only",
+        "arm_name": "High Confidence (8 high shards + 8 vector)",
+        "params": {
+            "threshold": 0.45,
+            "limit": 8,
+            "content_types": ["crystal", "note"],
+            "shard_params": {
+                "limit": 8,
+                "dimensions": None,
+                "min_confidence": "high"  # Only high-confidence shards
+            }
+        },
+        "description": "Quality over quantity"
+    },
+    {
+        "arm_id": "permissive_all",
+        "arm_name": "Permissive All (20 shards + 12 vector, low thresholds)",
+        "params": {
+            "threshold": 0.2,
+            "limit": 12,
+            "content_types": ["crystal", "note", "conversation"],
+            "shard_params": {
+                "limit": 20,
+                "dimensions": None,
+                "min_confidence": None  # All shards
+            }
+        },
+        "description": "Cast wide net, lower quality filters"
+    },
+    {
+        "arm_id": "crystal_control",
+        "arm_name": "Crystal Control (0 shards + 6 crystals only)",
         "params": {
             "threshold": 0.4,
-            "limit": 4,
-            "content_types": ["crystal", "note"]
+            "limit": 6,
+            "content_types": ["crystal"],
+            "shard_params": {
+                "limit": 0,  # No shards
+                "dimensions": None,
+                "min_confidence": None
+            }
         },
-        "description": "Control arm: high-level insights without shards"
+        "description": "Control: high-level insights only, no granular data"
     },
 ]
 
@@ -202,18 +254,26 @@ async def select_enrichment_strategy(
         return {
             "arm_id": arm_id,
             "decision_id": decision_id,
-            **strategy_params  # threshold, limit, content_types
+            "threshold": strategy_params.get("threshold"),
+            "limit": strategy_params.get("limit"),
+            "content_types": strategy_params.get("content_types"),
+            "shard_params": strategy_params.get("shard_params")
         }
         
     except Exception as e:
         logger.error(f"[ContextMAB] Error selecting strategy: {str(e)}", exc_info=True)
         # Fallback to balanced strategy
         return {
-            "arm_id": "balanced",
+            "arm_id": "balanced_mixed",
             "decision_id": None,
             "threshold": 0.35,
-            "limit": 5,
-            "content_types": ["note", "crystal", "conversation"]
+            "limit": 10,
+            "content_types": ["crystal", "note", "conversation"],
+            "shard_params": {
+                "limit": 12,
+                "dimensions": None,
+                "min_confidence": "medium"
+            }
         }
 
 

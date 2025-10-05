@@ -41,7 +41,8 @@ def extract_search_params_from_note_context(
     note_title: Optional[str] = None,
     note_content: Optional[str] = None,
     platform: Optional[str] = None,
-    tags: Optional[List[str]] = None
+    tags: Optional[List[str]] = None,
+    user_prompt: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Extract search parameters for Convex shard search from note context.
@@ -52,30 +53,60 @@ def extract_search_params_from_note_context(
         note_content: Content of the current note
         platform: Platform/context of the note
         tags: Tags associated with the note
+        user_prompt: User's actual request/prompt (PRIMARY source for keywords)
         
     Returns:
         Dictionary with dimensions, tags, and keywords for Convex search
     """
+    # Stopwords to filter out
+    stopwords = {
+        'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 
+        'of', 'with', 'by', 'from', 'as', 'is', 'was', 'are', 'were', 'been',
+        'be', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could',
+        'should', 'may', 'might', 'can', 'this', 'that', 'these', 'those',
+        'i', 'you', 'he', 'she', 'it', 'we', 'they', 'me', 'him', 'her', 'us', 'them',
+        'my', 'your', 'his', 'its', 'our', 'their', 'what', 'which', 'who', 'when',
+        'where', 'why', 'how', 'please', 'provide', 'give', 'any', 'some',
+        'empty', 'currently', 'general', 'suggestions', 'write', 'help'
+    }
+    
     # Extract keywords from note context (convert to lowercase for matching)
     keywords = set()
     
+    # PRIMARY: Extract keywords from user's prompt (most relevant)
+    if user_prompt:
+        prompt_keywords = [
+            word.lower() for word in user_prompt.split() 
+            if len(word) > 3 and word.lower() not in stopwords
+        ]
+        keywords.update(prompt_keywords)
+        logger.info(f"[KeywordExtraction] From user prompt: {prompt_keywords}")
+    
+    # SECONDARY: Add significant words from title
     if note_title:
-        # Add significant words from title
-        keywords.update(word.lower() for word in note_title.split() if len(word) > 3)
+        title_keywords = [
+            word.lower() for word in note_title.split() 
+            if len(word) > 3 and word.lower() not in stopwords
+        ]
+        keywords.update(title_keywords)
     
     if platform:
         keywords.add(platform.lower())
     
-    # Add keywords from first 300 chars of content
-    if note_content:
+    # TERTIARY: Only use note content if we have very few keywords from prompt
+    if len(keywords) < 3 and note_content:
         content_sample = note_content[:300].lower()
-        keywords.update(word.lower() for word in content_sample.split() if len(word) > 4)
+        content_keywords = [
+            word.lower() for word in content_sample.split() 
+            if len(word) > 4 and word.lower() not in stopwords
+        ]
+        keywords.update(content_keywords[:5])  # Limit to top 5 from content
     
     # Potential dimensions based on common keywords (simple heuristics)
     dimension_mapping = {
         "career": ["work", "job", "career", "professional", "business", "startup", "company"],
-        "creativity": ["creative", "art", "design", "writing", "music", "craft"],
-        "relationships": ["relationship", "friend", "family", "connection", "social"],
+        "creativity": ["creative", "art", "design", "writing", "music", "craft", "poem", "poetry", "story", "novel"],
+        "relationships": ["relationship", "friend", "family", "connection", "social", "love", "romance", "dating"],
         "health": ["health", "fitness", "exercise", "wellness", "mental"],
         "learning": ["learn", "study", "education", "course", "skill"],
         "goals": ["goal", "objective", "target", "achieve", "accomplish"],
@@ -120,12 +151,13 @@ async def ask_ai_anything(
     try:
         logger.info(f"🚀 [InlineWriting] STARTING NEW DYNAMIC SHARD SEARCH for user {user_id}")
         
-        # Extract search parameters from note context
+        # Extract search parameters from note context AND user prompt
         search_params = extract_search_params_from_note_context(
             note_title=body.title,
             note_content=body.noteContent,
             platform=body.platform,
-            tags=body.tags
+            tags=body.tags,
+            user_prompt=body.userPrompt  # CRITICAL: Pass user's actual request
         )
         
         logger.info(f"📊 [InlineWriting] Extracted search params: {search_params}")

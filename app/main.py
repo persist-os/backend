@@ -137,6 +137,15 @@ async def lifespan(app: FastAPI):
         await worker_pool.start()
         logger.info("[STARTUP] ✅ Background job workers started")
         
+        # 4. Recover stuck jobs from previous restarts
+        try:
+            from app.background_jobs.job_recovery import recover_stuck_jobs
+            recovery_result = await recover_stuck_jobs(max_age_minutes=30)
+            if recovery_result.get("recovered", 0) > 0:
+                logger.info(f"[STARTUP] ✅ Recovered {recovery_result['recovered']} stuck jobs")
+        except Exception as recovery_error:
+            logger.warning(f"[STARTUP] ⚠️ Job recovery failed (non-critical): {recovery_error}")
+        
     except Exception as e:
         logger.error(f"[STARTUP] ❌ Failed to initialize background job system: {e}")
         # Continue startup even if background jobs fail (graceful degradation)

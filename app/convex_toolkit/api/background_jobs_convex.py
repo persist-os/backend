@@ -61,7 +61,7 @@ async def update_job_status(
         path="api/backgroundJobs/updateStatus",
         method="POST",
         args=args,
-        timeout=30  # Increased for updating large result payloads
+        timeout=90  # Increased for bulk imports with many concurrent updates
     )
 
 
