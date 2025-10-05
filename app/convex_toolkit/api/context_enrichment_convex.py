@@ -127,6 +127,42 @@ async def create_decision_record(
         return None
 
 
+async def update_decision_context(
+    decision_id: str,
+    conversation_id: str,
+    message_index: int
+) -> Dict[str, Any]:
+    """
+    Update decision record with conversation context after message persistence.
+    
+    This fixes the issue where decisions are created before conversation_id
+    and message_index are available.
+    
+    Args:
+        decision_id: Decision record ID
+        conversation_id: Convex conversation ID
+        message_index: Index of assistant message in conversation
+    
+    Returns:
+        Response dict with success status
+    """
+    try:
+        response = await call_convex_api(
+            path="api/contextEnrichmentBandit/updateDecisionContext",
+            method="POST",
+            args={
+                "decisionId": decision_id,
+                "conversationId": conversation_id,
+                "messageIndex": message_index
+            },
+            timeout=10
+        )
+        return response
+    except Exception as e:
+        logger.error(f"[ContextEnrichmentConvex] Failed to update decision context: {str(e)}", exc_info=True)
+        return {"success": False, "error": str(e)}
+
+
 async def update_arm_performance(
     user_id: str,
     agent_type: str,

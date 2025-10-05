@@ -333,6 +333,7 @@ class ChatAgent:
                 try:
                     from app.background_jobs.job_triggers import trigger_context_enrichment_feedback
                     from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+                    from app.convex_toolkit.api.context_enrichment_convex import update_decision_context
                     
                     # Get conversation to determine message index
                     conversation_result = await get_conversation_by_id(safe_user_id, final_session_id)
@@ -341,6 +342,26 @@ class ChatAgent:
                         messages = conversation.get("messages", [])
                         # Assistant message is the last one
                         assistant_message_index = len(messages) - 1
+                        
+                        # ✅ FIX: Update decision record with conversation context
+                        # This fixes the bug where decisions were created before conversation_id/message_index were available
+                        try:
+                            await update_decision_context(
+                                decision_id=enrichment_metadata["decision_id"],
+                                conversation_id=final_session_id,
+                                message_index=assistant_message_index
+                            )
+                            logger.info(
+                                f"[ChatAgent:MAB] Updated decision context | "
+                                f"decision: {enrichment_metadata['decision_id']} | "
+                                f"conversation: {final_session_id} | "
+                                f"message_index: {assistant_message_index}"
+                            )
+                        except Exception as update_error:
+                            logger.error(
+                                f"[ChatAgent:MAB] Failed to update decision context: {str(update_error)}",
+                                exc_info=True
+                            )
                         
                         # Enqueue feedback job (5 minute delay)
                         await trigger_context_enrichment_feedback(
