@@ -47,27 +47,6 @@ class ChatAgent:
         self.widget_id = widget_id
         self.widget_output_id = widget_output_id
     
-    def _format_shard_context(self, shard_results: List[Dict[str, Any]], max_items: int = 10) -> str:
-        """Format shard search results into readable context."""
-        if not shard_results:
-            return ""
-        
-        context_parts = ["=== RELEVANT SHARDS FROM YOUR KNOWLEDGE BASE ===\n"]
-        
-        for idx, shard in enumerate(shard_results[:max_items], 1):
-            dimension = shard.get("dimension", "unknown")
-            quote = shard.get("exact_quote", "")
-            confidence = shard.get("confidence_level", "")
-            
-            # Truncate long quotes
-            if len(quote) > 200:
-                quote = quote[:200] + "..."
-            
-            context_parts.append(f"{idx}. [{dimension.upper()}] {quote}")
-            if confidence:
-                context_parts.append(f"   (Confidence: {confidence})\n")
-        
-        return "\n".join(context_parts)
     
     async def process_message(
         self,
@@ -211,23 +190,15 @@ class ChatAgent:
                         f"Keys: {list(enrichment_result.keys()) if isinstance(enrichment_result, dict) else 'not a dict'}"
                     )
                     
-                    # Build complete context with user info and vector search results
-                    if isinstance(enrichment_result, dict) and enrichment_result.get("user_info_formatted"):
-                        user_info = enrichment_result["user_info_formatted"]
-                        
-                        # Add vector search context if found
-                        vector_results = enrichment_result.get("vector_search_results")
-                        if vector_results and isinstance(vector_results, list):
-                            vector_context = ContextEnrichmentService.format_vector_search_context(vector_results)
-                            if vector_context:
-                                user_info = f"{user_info}\n\n{vector_context}"
-                        
-                        # Add shard search context if found
-                        shard_results = enrichment_result.get("shard_results")
-                        if shard_results and isinstance(shard_results, list):
-                            shard_context = self._format_shard_context(shard_results)
-                            if shard_context:
-                                user_info = f"{user_info}\n\n{shard_context}"
+                    # Build complete context using centralized formatting (no per-use truncation)
+                    if isinstance(enrichment_result, dict):
+                        # Use the new centralized formatting method that handles all context types
+                        # with intelligent budget management (500k char default, very generous)
+                        user_info = ContextEnrichmentService.format_enriched_context(
+                            enrichment_result,
+                            include_vector_context=True,
+                            include_shard_context=True
+                        )
                         
                         # Capture enrichment metadata for MAB learning
                         enrichment_metadata = enrichment_result.get("enrichment_metadata", {})
@@ -325,7 +296,7 @@ class ChatAgent:
             # Handle conversation persistence (pass enrichment_metadata for MAB learning)
             final_session_id = await self._handle_conversation_persistence(
                 safe_user_id, safe_session_id, is_first_message, input_text, 
-                response_content, conversation_title, file_attachments, enrichment_metadata
+                response_content, conversation_title, file_attachments, enrichment_metadata, user_info
             )
             
             # ENQUEUE FEEDBACK JOB for MAB learning (runs 5 min after response sent)
@@ -568,7 +539,8 @@ class ChatAgent:
         ai_response: str,
         conversation_title: Optional[str],
         file_attachments: Optional[list] = None,
-        enrichment_metadata: Optional[Dict[str, Any]] = None
+        enrichment_metadata: Optional[Dict[str, Any]] = None,
+        user_info: Optional[str] = None
     ) -> str:
         """
         Handle saving the conversation to Convex.
@@ -593,7 +565,17 @@ class ChatAgent:
                     user_msg["fileAttachments"] = self._format_file_attachments(file_attachments)
                 
                 # Create assistant message with enrichment metadata for MAB learning
-                assistant_msg = {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                assistant_msg = {
+                    "role": "assistant", 
+                    "content": ai_response, 
+                    "timestamp": int(time.time() * 1000)
+                }
+                
+                # Store the full context that was used for generation (hidden from UI)
+                if user_info:
+                    assistant_msg["context"] = user_info
+                
+                # Store enrichment metadata for MAB learning
                 if enrichment_metadata:
                     assistant_msg["enrichment_metadata"] = enrichment_metadata
                 
@@ -680,7 +662,17 @@ class ChatAgent:
                 )
                 
                 # Add AI response to existing conversation with enrichment metadata for MAB learning
-                assistant_msg = {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                assistant_msg = {
+                    "role": "assistant", 
+                    "content": ai_response, 
+                    "timestamp": int(time.time() * 1000)
+                }
+                
+                # Store the full context that was used for generation (hidden from UI)
+                if user_info:
+                    assistant_msg["context"] = user_info
+                
+                # Store enrichment metadata for MAB learning
                 if enrichment_metadata:
                     assistant_msg["enrichment_metadata"] = enrichment_metadata
                 

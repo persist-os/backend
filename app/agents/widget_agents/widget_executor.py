@@ -169,38 +169,13 @@ def _build_execution_prompt(
     description = widget_config.get("description", "No description provided")
     widget_type = widget_config.get("widget_type", "default")
     
-    # Build context sections
-    context_sections = []
-    
-    # Add user info and crystals
-    if enrichment_result.get("user_info_formatted"):
-        context_sections.append(enrichment_result["user_info_formatted"])
-    
-    # Add relevant content from vector search
-    if enrichment_result.get("vector_search_results"):
-        from app.agents.shared.context_enrichment_service import ContextEnrichmentService
-        vector_context = ContextEnrichmentService.format_vector_search_context(
-            enrichment_result["vector_search_results"],
-            max_items=3,
-            max_length_per_item=200
-        )
-        if vector_context:
-            context_sections.append(vector_context)
-    
-    # Add related shards for additional context
-    shard_results = enrichment_result.get("shard_results")
-    if shard_results and isinstance(shard_results, list) and len(shard_results) > 0:
-        shard_context_parts = ["=== RELATED INSIGHTS FROM YOUR KNOWLEDGE BASE ===\n"]
-        for idx, shard in enumerate(shard_results[:5], 1):
-            if isinstance(shard, dict):
-                dimension = shard.get("dimension", "unknown")
-                quote = shard.get("exact_quote", "")[:150]
-                shard_context_parts.append(f"{idx}. [{dimension.upper()}] {quote}...")
-        if len(shard_context_parts) > 1:  # More than just the header
-            context_sections.append("\n".join(shard_context_parts))
-    
-    # Build the full prompt
-    context_block = "\n\n".join(context_sections) if context_sections else ""
+    # Build context using centralized formatting (no per-use truncation)
+    from app.agents.shared.context_enrichment_service import ContextEnrichmentService
+    context_block = ContextEnrichmentService.format_enriched_context(
+        enrichment_result,
+        include_vector_context=True,
+        include_shard_context=True
+    )
     
     prompt = f"""Generate content for this widget with awareness of the user's context:
 

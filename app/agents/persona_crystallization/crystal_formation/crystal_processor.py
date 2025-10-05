@@ -707,27 +707,27 @@ def prepare_cluster_for_llm_with_context(
         context_parts.append(user_info_formatted)
         context_parts.append("")  # Empty line for spacing
     
-    # Add vector search results for broader context
+    # Add vector search results for broader context (no truncation)
     if vector_search_results:
         from app.agents.shared.context_enrichment_service import ContextEnrichmentService
         vector_context = ContextEnrichmentService.format_vector_search_context(
-            vector_search_results,
-            max_items=5,
-            max_length_per_item=200
+            vector_search_results
+            # No limits - uses generous defaults (all items, 10k chars/item)
         )
         if vector_context:
             context_parts.append(vector_context)
             context_parts.append("")  # Empty line for spacing
     
-    # Add related shards for additional granular context
+    # Add related shards for additional granular context (no truncation)
     if shard_search_results:
-        shard_context_parts = ["=== RELATED SHARDS (ADDITIONAL CONTEXT) ===\n"]
-        for idx, shard in enumerate(shard_search_results[:8], 1):  # Limit to 8 shards
-            dimension = shard.get("dimension", "unknown")
-            quote = shard.get("exact_quote", "")[:150]  # Truncate
-            shard_context_parts.append(f"{idx}. [{dimension.upper()}] {quote}...")
-        context_parts.append("\n".join(shard_context_parts))
-        context_parts.append("")  # Empty line for spacing
+        from app.agents.shared.context_enrichment_service import ContextEnrichmentService
+        shard_context = ContextEnrichmentService.format_shard_context(
+            shard_search_results
+            # No limits - uses generous defaults (all items, 8k chars/item)
+        )
+        if shard_context:
+            context_parts.append(shard_context)
+            context_parts.append("")  # Empty line for spacing
     
     # Base context about the cluster
     base_context = f"""

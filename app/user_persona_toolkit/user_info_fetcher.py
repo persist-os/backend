@@ -270,9 +270,10 @@ def format_user_info(input_text: str, user_info: Optional[Union[Dict[str, Any], 
         # Crystal data section - use the enhanced crystal formatting
         crystal_data = user_info.get("crystals") if isinstance(user_info, dict) else None
         if crystal_data:
-            # Use the CrystalService formatter with increased max length to accommodate richer data
-            # The new formatting includes much more valuable metadata, so allow more space
-            available_length = 6000 - len(user_section) - len(f"\n\n{input_text}")
+            # Use the CrystalService formatter with VERY generous max length (250k chars)
+            # Aligned with the new context enrichment truncation system
+            # Only truncates if crystal data is truly massive (e.g., 50+ crystals with long descriptions)
+            available_length = 250000 - len(user_section) - len(f"\n\n{input_text}")
             crystal_formatted = CrystalService.format_crystal_context("", crystal_data, max_length=available_length)
             # Remove the empty input_text and user message header from crystal formatter
             crystal_formatted = crystal_formatted.replace("\n\n=== USER MESSAGE ===\n", "")

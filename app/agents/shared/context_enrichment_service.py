@@ -203,32 +203,72 @@ class ContextEnrichmentService:
         # === SHARD SEARCH (isolated - independent of vector search) ===
         if shard_params and shard_params.get("limit", 0) > 0:
             try:
+                # Check if all filter params are None - if so, use fallback to get recent shards
+                dimensions = shard_params.get("dimensions")
+                tags = shard_params.get("tags")
+                keywords = shard_params.get("keywords")
+                min_confidence = shard_params.get("min_confidence")
+                limit = shard_params.get("limit", 10)
+                
+                has_filters = bool(dimensions or tags or keywords or min_confidence)
+                
                 logger.info(
                     f"[ContextEnrichment] SHARD SEARCH START - user: {user_id} | "
-                    f"limit: {shard_params.get('limit')} | "
-                    f"min_confidence: {shard_params.get('min_confidence', 'any')}"
+                    f"limit: {limit} | "
+                    f"dimensions: {dimensions} | "
+                    f"tags: {tags} | "
+                    f"keywords: {keywords} | "
+                    f"min_confidence: {min_confidence or 'any'} | "
+                    f"has_filters: {has_filters}"
                 )
                 
-                shard_results = await search_shards_for_inline_writing(
-                        user_id=user_id,
-                        dimensions=shard_params.get("dimensions"),
-                        tags=shard_params.get("tags"),
-                        keywords=shard_params.get("keywords"),
-                        min_confidence=shard_params.get("min_confidence"),
-                    limit=shard_params.get("limit", 10)
-                )
-                
-                if shard_results:
-                    result["shard_results"] = shard_results
-                    result["enrichment_metadata"]["shard_search_performed"] = True
-                    result["enrichment_metadata"]["relevant_shard_count"] = len(shard_results)
-                    
+                # If no filters specified, get recent shards directly from user crystal data
+                # This is more reliable than searching with all-None params
+                if not has_filters:
                     logger.info(
-                        f"[ContextEnrichment] SHARD SEARCH SUCCESS - user: {user_id} | "
-                        f"Found {len(shard_results)} shards"
+                        f"[ContextEnrichment] No shard filters specified, fetching recent shards from user data"
                     )
+                    # Shards are already in user_data_raw from the user info fetch
+                    user_data = result.get("user_data_raw")
+                    if user_data and user_data.get("crystals"):
+                        recent_shards = user_data["crystals"].get("shards", [])[:limit]
+                        if recent_shards:
+                            result["shard_results"] = recent_shards
+                            result["enrichment_metadata"]["shard_search_performed"] = True
+                            result["enrichment_metadata"]["relevant_shard_count"] = len(recent_shards)
+                            logger.info(
+                                f"[ContextEnrichment] SHARD SEARCH SUCCESS (recent) - user: {user_id} | "
+                                f"Found {len(recent_shards)} recent shards"
+                            )
+                        else:
+                            logger.info(f"[ContextEnrichment] No recent shards available - user: {user_id}")
+                    else:
+                        logger.warning(f"[ContextEnrichment] No crystal data available for recent shards - user: {user_id}")
                 else:
-                    logger.info(f"[ContextEnrichment] SHARD SEARCH EMPTY - user: {user_id}")
+                    # Use filtered search when specific criteria provided
+                    shard_results = await search_shards_for_inline_writing(
+                        user_id=user_id,
+                        dimensions=dimensions,
+                        tags=tags,
+                        keywords=keywords,
+                        min_confidence=min_confidence,
+                        limit=limit
+                    )
+                    
+                    if shard_results:
+                        result["shard_results"] = shard_results
+                        result["enrichment_metadata"]["shard_search_performed"] = True
+                        result["enrichment_metadata"]["relevant_shard_count"] = len(shard_results)
+                        
+                        logger.info(
+                            f"[ContextEnrichment] SHARD SEARCH SUCCESS (filtered) - user: {user_id} | "
+                            f"Found {len(shard_results)} shards"
+                        )
+                    else:
+                        logger.info(
+                            f"[ContextEnrichment] SHARD SEARCH EMPTY (filtered) - user: {user_id} | "
+                            f"No shards matched filters"
+                        )
                         
             except Exception as e:
                 logger.error(
@@ -252,16 +292,20 @@ class ContextEnrichmentService:
     @staticmethod
     def format_vector_search_context(
         vector_results: List[Dict[str, Any]], 
-        max_items: int = 5,
-        max_length_per_item: int = 300
+        max_items: Optional[int] = None,
+        max_length_per_item: Optional[int] = None
     ) -> str:
         """
         Format vector search results into readable context for agents.
         
+        Uses intelligent, generous truncation that preserves almost all data.
+        Only truncates individual items if they're unreasonably long (>10k chars).
+        Overall budget management happens in format_enriched_context().
+        
         Args:
             vector_results: List of vector search result items
-            max_items: Maximum number of items to include
-            max_length_per_item: Max characters per item content
+            max_items: Maximum number of items (None = all items, recommended)
+            max_length_per_item: Max chars per item (None = 10k default, very generous)
             
         Returns:
             Formatted string with relevant content context
@@ -269,16 +313,21 @@ class ContextEnrichmentService:
         if not vector_results:
             return ""
         
+        # Use generous defaults - only truncate extreme cases
+        effective_max_items = max_items if max_items is not None else len(vector_results)
+        effective_max_length = max_length_per_item if max_length_per_item is not None else 10000
+        
         context_parts = ["=== RELEVANT CONTEXT FROM YOUR HISTORY ===\n"]
         
-        for idx, item in enumerate(vector_results[:max_items], 1):
-            content_type = item.get("content_type", "unknown")
+        for idx, item in enumerate(vector_results[:effective_max_items], 1):
+            # Handle both camelCase (from Convex) and snake_case (legacy) field names
+            content_type = item.get("contentType") or item.get("content_type", "unknown")
             title = item.get("title", "Untitled")
             content = item.get("content", "")
             
-            # Truncate long content
-            if len(content) > max_length_per_item:
-                content = content[:max_length_per_item] + "..."
+            # Only truncate if content is unreasonably long (>10k chars)
+            if len(content) > effective_max_length:
+                content = content[:effective_max_length] + "... [truncated]"
             
             context_parts.append(f"{idx}. [{content_type.upper()}] {title}")
             context_parts.append(f"   {content}\n")
@@ -286,12 +335,209 @@ class ContextEnrichmentService:
         return "\n".join(context_parts)
     
     @staticmethod
+    def format_shard_context(
+        shard_results: List[Dict[str, Any]], 
+        max_items: Optional[int] = None,
+        max_length_per_item: Optional[int] = None
+    ) -> str:
+        """
+        Format shard search results into readable context for agents.
+        
+        Uses intelligent, generous truncation that preserves almost all data.
+        Only truncates individual shards if they're unreasonably long (>8k chars).
+        
+        Args:
+            shard_results: List of shard search result items
+            max_items: Maximum number of items (None = all items, recommended)
+            max_length_per_item: Max chars per shard quote (None = 8k default)
+            
+        Returns:
+            Formatted string with relevant shard context
+        """
+        if not shard_results:
+            return ""
+        
+        # Use generous defaults - preserve full quotes
+        effective_max_items = max_items if max_items is not None else len(shard_results)
+        effective_max_length = max_length_per_item if max_length_per_item is not None else 8000
+        
+        context_parts = ["=== RELEVANT SHARDS FROM YOUR KNOWLEDGE BASE ===\n"]
+        
+        for idx, shard in enumerate(shard_results[:effective_max_items], 1):
+            dimension = shard.get("dimension", "unknown")
+            quote = shard.get("exact_quote", "")
+            confidence = shard.get("confidence_level", "")
+            
+            # Only truncate if quote is unreasonably long (>8k chars)
+            if len(quote) > effective_max_length:
+                quote = quote[:effective_max_length] + "... [truncated]"
+            
+            context_parts.append(f"{idx}. [{dimension.upper()}] {quote}")
+            if confidence:
+                context_parts.append(f"   (Confidence: {confidence})\n")
+            else:
+                context_parts.append("")  # Add spacing
+        
+        return "\n".join(context_parts)
+    
+    @staticmethod
+    def format_enriched_context(
+        enrichment_result: Dict[str, Any],
+        include_vector_context: bool = True,
+        include_shard_context: bool = True,
+        max_total_chars: Optional[int] = None
+    ) -> str:
+        """
+        Format all enriched context with PRIORITY-BASED intelligent budget management.
+        
+        PRIORITY ORDER (high to low):
+        1. User info + Crystals (established behavioral patterns) - ALWAYS INCLUDED
+        2. Shards (fresh insights with raw quotes) - HIGH PRIORITY
+        3. Vector search: Crystals from search - MEDIUM PRIORITY
+        4. Vector search: Notes - LOW PRIORITY (truncated if needed)
+        5. Vector search: Conversations - LOW PRIORITY (truncated if needed)
+        
+        Gemini 2.0 Flash has 1M token context (~4M chars). This method ensures
+        shards and crystals are never cut off by deprioritizing notes/conversations.
+        
+        Args:
+            enrichment_result: Result from enrich_context()
+            include_vector_context: Whether to include vector search results
+            include_shard_context: Whether to include shard search results
+            max_total_chars: Maximum total characters (None = 500k, very generous)
+            
+        Returns:
+            Formatted context string with prioritized enriched data
+        """
+        # Default to 500k chars (~125k tokens) - leaves plenty of room for everything else
+        effective_max_chars = max_total_chars if max_total_chars is not None else 500000
+        
+        # PRIORITY 1: User info and crystals (ALWAYS included, typically ~10-50k chars)
+        priority_1_parts = []
+        if enrichment_result.get("user_info_formatted"):
+            priority_1_parts.append(enrichment_result["user_info_formatted"])
+        
+        priority_1_text = "\n\n".join(priority_1_parts)
+        priority_1_size = len(priority_1_text)
+        
+        # PRIORITY 2: Shard search results (HIGH PRIORITY - preserve full shard details)
+        priority_2_parts = []
+        if include_shard_context and enrichment_result.get("shard_results"):
+            shard_context = ContextEnrichmentService.format_shard_context(
+                enrichment_result["shard_results"]
+            )
+            if shard_context:
+                priority_2_parts.append(shard_context)
+        
+        priority_2_text = "\n\n".join(priority_2_parts)
+        priority_2_size = len(priority_2_text)
+        
+        # Calculate remaining budget for vector search results
+        used_budget = priority_1_size + priority_2_size
+        remaining_budget = max(0, effective_max_chars - used_budget)
+        
+        # PRIORITY 3-5: Vector search results (notes, conversations, crystals)
+        # Apply intelligent truncation if budget is tight
+        vector_context = ""
+        if include_vector_context and enrichment_result.get("vector_search_results"):
+            vector_results = enrichment_result["vector_search_results"]
+            
+            # Separate by content type for prioritization
+            crystals_from_search = [r for r in vector_results if r.get("contentType") == "crystal"]
+            notes_from_search = [r for r in vector_results if r.get("contentType") == "note"]
+            convos_from_search = [r for r in vector_results if r.get("contentType") == "conversation"]
+            
+            # Format each category
+            formatted_parts = []
+            
+            # Priority 3: Crystals from vector search (medium priority)
+            if crystals_from_search:
+                crystal_context = ContextEnrichmentService.format_vector_search_context(crystals_from_search)
+                formatted_parts.append(("crystal", crystal_context))
+            
+            # Priority 4-5: Notes and conversations (low priority - may truncate)
+            if notes_from_search:
+                note_context = ContextEnrichmentService.format_vector_search_context(notes_from_search)
+                formatted_parts.append(("note", note_context))
+            
+            if convos_from_search:
+                convo_context = ContextEnrichmentService.format_vector_search_context(convos_from_search)
+                formatted_parts.append(("conversation", convo_context))
+            
+            # Assemble vector context with budget awareness
+            vector_parts = []
+            current_vector_size = 0
+            
+            for content_type, formatted_text in formatted_parts:
+                text_size = len(formatted_text)
+                
+                # Check if adding this would exceed budget
+                if current_vector_size + text_size <= remaining_budget:
+                    # Fits completely
+                    vector_parts.append(formatted_text)
+                    current_vector_size += text_size
+                elif content_type == "crystal":
+                    # Crystals are medium priority - include even if partial
+                    available = remaining_budget - current_vector_size
+                    if available > 1000:  # At least 1k chars
+                        truncated = formatted_text[:available] + "\n\n... [Crystal results truncated to preserve shard data]"
+                        vector_parts.append(truncated)
+                        current_vector_size += len(truncated)
+                else:
+                    # Notes/conversations are low priority - truncate aggressively or skip
+                    available = remaining_budget - current_vector_size
+                    if available > 2000:  # Need at least 2k chars to be useful
+                        truncated = formatted_text[:available] + f"\n\n... [{content_type.title()} results truncated to preserve shard and crystal data]"
+                        vector_parts.append(truncated)
+                        current_vector_size += len(truncated)
+                    else:
+                        # Skip entirely if budget is too tight
+                        logger.info(
+                            f"[ContextEnrichment] Skipping {content_type} results ({text_size} chars) to preserve shard data. "
+                            f"Available budget: {available} chars"
+                        )
+            
+            vector_context = "\n\n".join(vector_parts)
+        
+        # Assemble final context in priority order
+        final_parts = []
+        if priority_1_text:
+            final_parts.append(priority_1_text)
+        if priority_2_text:
+            final_parts.append(priority_2_text)
+        if vector_context:
+            final_parts.append(vector_context)
+        
+        full_context = "\n\n".join(final_parts)
+        
+        # Log context breakdown
+        logger.info(
+            f"[ContextEnrichment] Context assembly complete | "
+            f"Total: {len(full_context)} chars | "
+            f"User+Crystals: {priority_1_size} chars | "
+            f"Shards: {priority_2_size} chars | "
+            f"Vector: {len(vector_context)} chars | "
+            f"Budget: {effective_max_chars} chars"
+        )
+        
+        # Final safety check (should rarely trigger with priority system)
+        if len(full_context) > effective_max_chars:
+            logger.warning(
+                f"[ContextEnrichment] Context STILL exceeds budget after prioritization: "
+                f"{len(full_context)} > {effective_max_chars} chars. Applying hard truncation."
+            )
+            full_context = full_context[:effective_max_chars] + "\n\n... [Context truncated due to extreme size]"
+        
+        return full_context
+    
+    @staticmethod
     def build_enriched_agent_input(
         user_message: str,
         enrichment_result: Dict[str, Any],
         conversation_history: Optional[str] = None,
         additional_context: Optional[str] = None,
-        include_vector_context: bool = True
+        include_vector_context: bool = True,
+        include_shard_context: bool = True
     ) -> str:
         """
         Build a complete agent input with all enriched context.
@@ -302,23 +548,21 @@ class ContextEnrichmentService:
             conversation_history: Optional conversation history
             additional_context: Any additional context specific to the agent
             include_vector_context: Whether to include vector search results
+            include_shard_context: Whether to include shard search results
             
         Returns:
             Formatted input string with all context for the agent
         """
         context_parts = []
         
-        # Add user info and crystals
-        if enrichment_result.get("user_info_formatted"):
-            context_parts.append(enrichment_result["user_info_formatted"])
-        
-        # Add vector search context
-        if include_vector_context and enrichment_result.get("vector_search_results"):
-            vector_context = ContextEnrichmentService.format_vector_search_context(
-                enrichment_result["vector_search_results"]
-            )
-            if vector_context:
-                context_parts.append(vector_context)
+        # Add enriched context (user info, vector search, shards)
+        enriched_context = ContextEnrichmentService.format_enriched_context(
+            enrichment_result,
+            include_vector_context=include_vector_context,
+            include_shard_context=include_shard_context
+        )
+        if enriched_context:
+            context_parts.append(enriched_context)
         
         # Add conversation history
         if conversation_history:
@@ -345,11 +589,14 @@ async def compute_engagement_score(
     Uses simple pattern matching - NO LLM calls, NO user input required.
     
     Signals:
-    - User sent followup message? (base engagement)
-    - Followup was detailed (>50 chars)? (deeper engagement)
-    - Response was quick (<30s)? (momentum/relevance)
-    - No followup within 5min? (conversation ended)
-    - Conversation continued (multiple followups)? (sustained engagement)
+    - Conversation depth: Messages later in conversation get bonus (0-0.15)
+      * Rewards sustained engagement throughout conversation
+      * Index 0-1: no bonus, Index 10+: +0.15
+    - User sent followup message? (base engagement: 0.4)
+    - Followup was detailed (>50 chars)? (deeper engagement: +0.2-0.3)
+    - Response was quick (<30s)? (momentum/relevance: +0.2)
+    - No followup within 5min? (conversation ended: 0.2 + depth_bonus, max 0.5)
+    - Conversation continued (multiple followups)? (sustained engagement: +0.1-0.3)
     
     Args:
         user_id: User ID
@@ -391,13 +638,25 @@ async def compute_engagement_score(
                     next_user_msg = msg
                 followup_count += 1
         
-        # No followup = low engagement
+        # Calculate conversation depth bonus
+        # Messages later in conversation = sustained engagement
+        # Scale: 0.0 at index 0-1, up to +0.15 at index 10+
+        depth_bonus = min(0.15, assistant_message_index * 0.015)
+        
+        # No followup = low engagement, but still reward conversation depth
         if not next_user_msg:
-            logger.info(f"[EngagementScore] No followup message after assistant message {assistant_message_index}")
-            return 0.2
+            base_score = 0.2 + depth_bonus
+            logger.info(
+                f"[EngagementScore] No followup after message {assistant_message_index} | "
+                f"depth_bonus: {depth_bonus:.3f} | score: {base_score:.3f}"
+            )
+            return min(0.5, base_score)  # Cap at 0.5 for no followup
         
         # Start with base score for any followup
         score = 0.4
+        
+        # Add conversation depth bonus (messages later in conversation are more valuable)
+        score += depth_bonus
         
         # Detailed response = deeper engagement (+0.2)
         content_length = len(next_user_msg.get("content", ""))
@@ -422,6 +681,7 @@ async def compute_engagement_score(
         logger.info(
             f"[EngagementScore] conversation: {conversation_id} | "
             f"message: {assistant_message_index} | "
+            f"depth_bonus: {depth_bonus:.3f} | "
             f"followups: {followup_count} | "
             f"content_length: {content_length} | "
             f"time_diff: {time_diff_ms}ms | "

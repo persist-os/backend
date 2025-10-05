@@ -114,7 +114,7 @@ class CrystalService:
     def format_crystal_context(
         input_text: str, 
         crystal_data: Optional[Dict[str, Any]] = None,
-        max_length: int = 6000
+        max_length: int = 250000
     ) -> str:
         """
         Format crystal and shard data into structured context for AI agents.
@@ -169,14 +169,15 @@ class CrystalService:
             # Add original message
             final_text = f"{full_context}\n\n=== USER MESSAGE ===\n{input_text}"
             
-            # Truncate if necessary
+            # Only truncate if truly extreme (>max_length)
+            # Default max_length is now 250k (very generous, aligned with context enrichment service)
             if len(final_text) > max_length:
-                logger.warning(f"Context too long ({len(final_text)} chars), truncating to {max_length}")
+                logger.warning(f"Crystal context too long ({len(final_text)} chars), truncating to {max_length}")
                 # Try to preserve the user message by truncating context first
                 available_for_context = max_length - len(f"\n\n=== USER MESSAGE ===\n{input_text}") - 50  # buffer
                 
                 if available_for_context > 0:
-                    truncated_context = full_context[:available_for_context] + "...\n[Context truncated for length]"
+                    truncated_context = full_context[:available_for_context] + "...\n\n[Crystal context truncated due to extreme length - please contact support if you see this]"
                     final_text = f"{truncated_context}\n\n=== USER MESSAGE ===\n{input_text}"
                 else:
                     # If even that's too long, just truncate everything
@@ -272,29 +273,34 @@ class CrystalService:
                 parts.append(f" | 🎯 {specificity}")
             
             # Raw quote (most important - user's actual words)
+            # NO TRUNCATION - preserve full quote (up to 8k chars - extremely generous)
             if exact_quote:
-                quote_short = exact_quote[:200] + "..." if len(exact_quote) > 200 else exact_quote
-                parts.append(f"\n   💬 Quote: \"{quote_short}\"")
+                quote_display = exact_quote[:8000] + "... [quote truncated]" if len(exact_quote) > 8000 else exact_quote
+                parts.append(f"\n   💬 Quote: \"{quote_display}\"")
             
             # Context information (when/where this applies)
+            # NO TRUNCATION - preserve full context
             context_parts = []
             if situation_context:
-                context_short = situation_context[:100] + "..." if len(situation_context) > 100 else situation_context
-                context_parts.append(f"Situation: {context_short}")
+                # Allow up to 5k chars for situation
+                context_display = situation_context[:5000] + "..." if len(situation_context) > 5000 else situation_context
+                context_parts.append(f"Situation: {context_display}")
             if temporal_context:
                 context_parts.append(f"When: {temporal_context}")
             if context_parts:
                 parts.append(f"\n   🔍 Context: {' | '.join(context_parts)}")
             
             # What this reveals about the user
+            # NO TRUNCATION - preserve full analysis (up to 5k chars)
             if what_it_reveals:
-                reveal_short = what_it_reveals[:180] + "..." if len(what_it_reveals) > 180 else what_it_reveals
-                parts.append(f"\n   🔎 Reveals: {reveal_short}")
+                reveal_display = what_it_reveals[:5000] + "..." if len(what_it_reveals) > 5000 else what_it_reveals
+                parts.append(f"\n   🔎 Reveals: {reveal_display}")
             
             # Why this is significant (often more actionable than what_it_reveals)
+            # NO TRUNCATION - preserve full significance (up to 5k chars)
             if why_significant:
-                sig_short = why_significant[:150] + "..." if len(why_significant) > 150 else why_significant
-                parts.append(f"\n   ⭐ Significance: {sig_short}")
+                sig_display = why_significant[:5000] + "..." if len(why_significant) > 5000 else why_significant
+                parts.append(f"\n   ⭐ Significance: {sig_display}")
             
             # Source metadata (how this was captured)
             if source_type != "unknown" or extraction_method != "unknown":
