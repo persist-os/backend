@@ -112,7 +112,8 @@ class RedisJobQueue:
         user_id: str,
         payload: Dict[str, Any],
         priority: JobPriority = JobPriority.NORMAL,
-        job_id: Optional[str] = None
+        job_id: Optional[str] = None,
+        delay_seconds: int = 0
     ) -> Optional[str]:
         """
         Enqueue a new job to Redis Stream with automatic cleanup.
@@ -123,12 +124,14 @@ class RedisJobQueue:
             payload: Job-specific data
             priority: Job priority
             job_id: Optional pre-generated job ID (for atomic job creation)
+            delay_seconds: Delay before job should be processed (default 0)
         
         Returns:
             job_id: Redis message ID or provided job_id, None if Redis unavailable
         
         Best Practices:
         - Supports custom job_id for atomic create-then-enqueue pattern
+        - Supports delayed execution (worker checks process_after timestamp)
         - Uses MAXLEN to prevent unbounded stream growth
         - Graceful fallback if Redis unavailable
         - Atomic operation
@@ -142,17 +145,23 @@ class RedisJobQueue:
             self._redis_available = False
             return None
         
+        current_time = time.time()
         job_data = {
             "type": job_type.value,
             "user_id": user_id,
             "payload": json.dumps(payload),
             "priority": priority.value,
-            "enqueued_at": str(time.time()),
+            "enqueued_at": str(current_time),
         }
         
         # If job_id provided, store it in the data (for worker to use)
         if job_id:
             job_data["job_id"] = job_id
+        
+        # If delay_seconds provided, calculate process_after timestamp
+        if delay_seconds > 0:
+            process_after = current_time + delay_seconds
+            job_data["process_after"] = str(process_after)
         
         try:
             async def _add_job(client):

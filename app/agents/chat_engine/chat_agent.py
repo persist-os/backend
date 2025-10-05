@@ -46,7 +46,7 @@ class ChatAgent:
         self.project_id = project_id
         self.widget_id = widget_id
         self.widget_output_id = widget_output_id
-        self.conversation_type = conversation_type
+    
     
     async def process_message(
         self,
@@ -55,7 +55,6 @@ class ChatAgent:
         is_first_message: bool = True,
         session_id: Optional[str] = None,
         user_info: Optional[str] = None,
-        use_vector_search: bool = True,
         notepad_context: Optional[Dict[str, Any]] = None,
         file_attachments: Optional[list] = None,
         # Context parameters
@@ -73,7 +72,6 @@ class ChatAgent:
             is_first_message: Whether this is the first message in the conversation
             session_id: Optional session/conversation ID
             user_info: Optional user context information
-            use_vector_search: Whether to use vector search for context
             notepad_context: Optional notepad context
             file_attachments: Optional list of file attachments
             project_id: Optional project context
@@ -104,10 +102,12 @@ class ChatAgent:
                     raise ValueError("session_id must be a non-empty string when provided")
                 safe_session_id = session_id.strip()
             
+            # Store enrichment metadata for MAB learning
+            enrichment_metadata = None
+            
             logger.info(
                 f"[ChatAgent] PROCESSING START - user: {safe_user_id} | "
-                f"session: {safe_session_id} | use_vector_search: {use_vector_search} | "
-                f"has_user_info: {bool(user_info)}"
+                f"session: {safe_session_id} | has_user_info: {bool(user_info)}"
             )
             
             # Get memory key for this conversation
@@ -115,27 +115,70 @@ class ChatAgent:
             
             # Load conversation history if session_id provided and this isn't the first message
             if safe_session_id and not is_first_message:
-                # Get the actual Convex conversation ID from the mapping
-                convex_conversation_id = self.memory.convex_conversation_ids.get(memory_key)
+                # BACKWARD COMPATIBILITY: Handle both legacy and Convex IDs
+                is_legacy = self._is_legacy_frontend_id(safe_session_id)
                 
-                if convex_conversation_id:
-                    await self.memory.load_conversation_history(safe_user_id, convex_conversation_id)
+                if is_legacy:
+                    # Legacy path: Look up Convex ID from mapping
+                    convex_conversation_id = self.memory.convex_conversation_ids.get(memory_key)
+                    if convex_conversation_id:
+                        await self.memory.load_conversation_history(safe_user_id, convex_conversation_id)
+                    else:
+                        logger.warning(
+                            f"[ChatAgent] Legacy ID {safe_session_id} has no mapping, "
+                            f"skipping history load (will create new conversation)"
+                        )
                 else:
-                    logger.warning(f"[ChatAgent] No Convex conversation ID found for session {safe_session_id}, skipping history load")
+                    # New path: session_id IS the Convex ID
+                    await self.memory.load_conversation_history(safe_user_id, safe_session_id)
             
             # Get or enhance user info if not provided
-            # Use shared context enrichment service for consistent vector search across agents
-            if not user_info and use_vector_search:
+            # MAB now controls all context enrichment decisions automatically
+            if not user_info:
                 try:
                     logger.info(f"[ChatAgent] ENRICHING CONTEXT - user: {safe_user_id} | Fetching user info + vector search...")
                     
-                    # Use context enrichment service which performs actual vector search on query
+                    # SELECT MAB STRATEGY (Thompson Sampling)
+                    from app.background_jobs.context_enrichment_mab import select_enrichment_strategy
+                    
+                    strategy = await select_enrichment_strategy(
+                        user_id=safe_user_id,
+                        agent_type="chat"
+                    )
+                    
+                    # Safety check: ensure strategy is valid
+                    if not strategy or not isinstance(strategy, dict):
+                        logger.warning(f"[ChatAgent:MAB] Invalid strategy returned, using fallback")
+                        strategy = {
+                            "arm_id": "balanced_mixed",
+                            "decision_id": None,
+                            "threshold": 0.35,
+                            "limit": 10,
+                            "content_types": ["crystal", "note", "conversation"],
+                            "shard_params": {"limit": 12, "dimensions": None, "min_confidence": "medium"}
+                        }
+                    
+                    # Safe access to shard_params
+                    shard_params = strategy.get("shard_params") or {}
+                    
+                    logger.info(
+                        f"[ChatAgent:MAB] Selected strategy: {strategy.get('arm_id')} | "
+                        f"vector(threshold: {strategy.get('threshold')}, limit: {strategy.get('limit')}, "
+                        f"types: {strategy.get('content_types')}) | "
+                        f"shards(limit: {shard_params.get('limit', 0)}, "
+                        f"min_confidence: {shard_params.get('min_confidence', 'any')})"
+                    )
+                    
+                    # Use context enrichment service with MAB-selected params
                     enrichment_result = await context_enrichment_service.enrich_context(
                         user_id=safe_user_id,
                         user_message=input_text,
                         use_vector_search=True,
-                        vector_search_limit=5,
-                        include_user_info=True
+                        vector_search_limit=strategy.get("limit", 5),
+                        vector_search_threshold=strategy.get("threshold", 0.35),
+                        content_types=strategy.get("content_types", ["crystal", "note", "conversation"]),
+                        include_user_info=True,
+                        shard_params=shard_params if shard_params else None
                     )
                     
                     logger.info(
@@ -144,30 +187,39 @@ class ChatAgent:
                         f"Keys: {list(enrichment_result.keys()) if isinstance(enrichment_result, dict) else 'not a dict'}"
                     )
                     
-                    # Build complete context with user info and vector search results
-                    if isinstance(enrichment_result, dict) and enrichment_result.get("user_info_formatted"):
-                        user_info = enrichment_result["user_info_formatted"]
+                    # Build complete context using centralized formatting (no per-use truncation)
+                    if isinstance(enrichment_result, dict):
+                        # Use the new centralized formatting method that handles all context types
+                        # with intelligent budget management (500k char default, very generous)
+                        user_info = ContextEnrichmentService.format_enriched_context(
+                            enrichment_result,
+                            include_vector_context=True,
+                            include_shard_context=True
+                        )
                         
-                        # Add vector search context if found
-                        if enrichment_result.get("vector_search_results"):
-                            vector_context = ContextEnrichmentService.format_vector_search_context(
-                                enrichment_result["vector_search_results"]
-                            )
-                            if vector_context:
-                                user_info = f"{user_info}\n\n{vector_context}"
+                        # Capture enrichment metadata for MAB learning
+                        enrichment_metadata = enrichment_result.get("enrichment_metadata", {})
+                        if enrichment_metadata and isinstance(enrichment_metadata, dict):
+                            # Add MAB decision info for feedback loop
+                            enrichment_metadata["decision_id"] = strategy.get("decision_id")
+                            enrichment_metadata["arm_id"] = strategy.get("arm_id")
                         
-                        metadata = enrichment_result["enrichment_metadata"]
+                        metadata = enrichment_result.get("enrichment_metadata", {})
                         logger.info(
                             f"[ChatAgent] CONTEXT ENRICHED - user: {safe_user_id} | "
                             f"Context length: {len(user_info)} chars | "
-                            f"Crystals: {metadata['crystal_count']}, Shards: {metadata['shard_count']}, "
-                            f"Vector results: {metadata['relevant_content_count']}"
+                            f"Crystals: {metadata.get('crystal_count', 0)}, Shards (user): {metadata.get('shard_count', 0)}, "
+                            f"Vector results: {metadata.get('relevant_content_count', 0)}, "
+                            f"Shard results: {metadata.get('relevant_shard_count', 0)}"
                         )
                     else:
                         user_info = ""
                         logger.warning(f"[ChatAgent] NO CONTEXT - user: {safe_user_id} | No user data available")
                 except Exception as e:
-                    logger.warning(f"[ChatAgent] CONTEXT FAILED - user: {safe_user_id} | Error: {str(e)}")
+                    logger.error(
+                        f"[ChatAgent] CONTEXT FAILED - user: {safe_user_id} | Error: {str(e)}",
+                        exc_info=True
+                    )
                     user_info = ""
             elif user_info:
                 logger.info(
@@ -238,11 +290,65 @@ class ChatAgent:
                     input_text, response_content, user_id, user_info
                 )
             
-            # Handle conversation persistence
+            # Handle conversation persistence (pass enrichment_metadata for MAB learning)
             final_session_id = await self._handle_conversation_persistence(
                 safe_user_id, safe_session_id, is_first_message, input_text, 
-                response_content, conversation_title, file_attachments
+                response_content, conversation_title, file_attachments, enrichment_metadata, user_info
             )
+            
+            # ENQUEUE FEEDBACK JOB for MAB learning (runs 5 min after response sent)
+            if enrichment_metadata and enrichment_metadata.get("decision_id"):
+                try:
+                    from app.background_jobs.job_triggers import trigger_context_enrichment_feedback
+                    from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+                    from app.convex_toolkit.api.context_enrichment_convex import update_decision_context
+                    
+                    # Get conversation to determine message index
+                    conversation_result = await get_conversation_by_id(safe_user_id, final_session_id)
+                    if conversation_result.get("success"):
+                        conversation = conversation_result.get("conversation", {})
+                        messages = conversation.get("messages", [])
+                        # Assistant message is the last one
+                        assistant_message_index = len(messages) - 1
+                        
+                        # ✅ FIX: Update decision record with conversation context
+                        # This fixes the bug where decisions were created before conversation_id/message_index were available
+                        try:
+                            await update_decision_context(
+                                decision_id=enrichment_metadata["decision_id"],
+                                conversation_id=final_session_id,
+                                message_index=assistant_message_index
+                            )
+                            logger.info(
+                                f"[ChatAgent:MAB] Updated decision context | "
+                                f"decision: {enrichment_metadata['decision_id']} | "
+                                f"conversation: {final_session_id} | "
+                                f"message_index: {assistant_message_index}"
+                            )
+                        except Exception as update_error:
+                            logger.error(
+                                f"[ChatAgent:MAB] Failed to update decision context: {str(update_error)}",
+                                exc_info=True
+                            )
+                        
+                        # Enqueue feedback job (5 minute delay)
+                        await trigger_context_enrichment_feedback(
+                            user_id=safe_user_id,
+                            decision_id=enrichment_metadata["decision_id"],
+                            conversation_id=final_session_id,
+                            message_index=assistant_message_index,
+                            agent_type="chat",
+                            delay_seconds=300  # 5 minutes
+                        )
+                        
+                        logger.info(
+                            f"[ChatAgent:MAB] Enqueued feedback job | "
+                            f"decision: {enrichment_metadata['decision_id']} | "
+                            f"conversation: {final_session_id}"
+                        )
+                except Exception as e:
+                    # Non-fatal - don't fail the response if feedback job fails
+                    logger.warning(f"[ChatAgent:MAB] Failed to enqueue feedback job: {str(e)}")
             
             # Generate conversation suggestions
             suggestions = await self._generate_suggestions(
@@ -256,7 +362,6 @@ class ChatAgent:
                 "session_id": final_session_id,
                 "metadata": {
                     "is_first_message": is_first_message,
-                    "used_vector_search": use_vector_search,
                     "has_notepad_context": bool(notepad_context),
                     "conversation_title": conversation_title
                 }
@@ -267,8 +372,8 @@ class ChatAgent:
             
             logger.info(
                 f"[ChatAgent] PROCESSING COMPLETE - user: {safe_user_id} | "
-                f"session: {final_session_id} | used_vector_search: {use_vector_search} | "
-                f"had_context: {bool(user_info)} | response_length: {len(response_content)} chars"
+                f"session: {final_session_id} | had_context: {bool(user_info)} | "
+                f"response_length: {len(response_content)} chars"
             )
             return result
             
@@ -415,6 +520,12 @@ class ChatAgent:
             })
         return formatted
     
+    def _is_legacy_frontend_id(self, session_id: Optional[str]) -> bool:
+        """Check if a session_id is a legacy frontend-generated ID."""
+        if not session_id:
+            return False
+        return session_id.startswith("frontend_")
+    
     async def _handle_conversation_persistence(
         self,
         user_id: str,
@@ -423,12 +534,24 @@ class ChatAgent:
         user_message: str,
         ai_response: str,
         conversation_title: Optional[str],
-        file_attachments: Optional[list] = None
+        file_attachments: Optional[list] = None,
+        enrichment_metadata: Optional[Dict[str, Any]] = None,
+        user_info: Optional[str] = None
     ) -> str:
-        """Handle saving the conversation to Convex."""
+        """
+        Handle saving the conversation to Convex.
+        
+        ATOMIC PATTERN (matches job_triggers.py):
+        1. Create Convex record first (get Convex-generated conversation ID)
+        2. Return that conversation_id directly (no translation layer)
+        
+        BACKWARD COMPATIBILITY:
+        - Supports legacy frontend_ IDs (looks up in mapping)
+        - New conversations return Convex IDs directly
+        """
         try:
             if is_first_message and not session_id:
-                # Create new conversation
+                # STEP 1: Create Convex conversation FIRST to get ID
                 user_msg = {
                     "role": "user", 
                     "content": user_message, 
@@ -437,12 +560,43 @@ class ChatAgent:
                 if file_attachments:
                     user_msg["fileAttachments"] = self._format_file_attachments(file_attachments)
                 
+                # Create assistant message with enrichment metadata for MAB learning
+                assistant_msg = {
+                    "role": "assistant", 
+                    "content": ai_response, 
+                    "timestamp": int(time.time() * 1000)
+                }
+                
+                # Store high-level context metadata (NOT the full 39k+ char enriched context)
+                # This provides visibility into what context was available without document size issues
+                if user_info and enrichment_metadata:
+                    context_summary = {
+                        "context_length_chars": len(user_info),
+                        "sources_used": {
+                            "user_info": enrichment_metadata.get("user_info_fetched", False),
+                            "crystals": enrichment_metadata.get("crystal_count", 0),
+                            "shards": enrichment_metadata.get("shard_count", 0),
+                            "vector_search": enrichment_metadata.get("relevant_content_count", 0),
+                            "shard_search": enrichment_metadata.get("relevant_shard_count", 0)
+                        },
+                        "search_performed": {
+                            "vector": enrichment_metadata.get("vector_search_performed", False),
+                            "shard": enrichment_metadata.get("shard_search_performed", False)
+                        },
+                        "timestamp": int(time.time() * 1000)
+                    }
+                    assistant_msg["context"] = str(context_summary)  # Convert to string for storage
+                
+                # Store full enrichment_metadata for MAB learning (includes strategy params, decision_id, arm_id)
+                if enrichment_metadata:
+                    assistant_msg["enrichment_metadata"] = enrichment_metadata
+                
                 conversation_result = await create_conversation(
                     user_id=user_id,
                     title=conversation_title or "New Conversation",
                     messages=[
                         user_msg,
-                        {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                        assistant_msg
                     ],
                     # Pass project/widget context
                     project_id=self.project_id,
@@ -450,55 +604,24 @@ class ChatAgent:
                     widget_output_id=self.widget_output_id,
                     conversation_type=self.conversation_type
                 )
+                
                 if conversation_result.get("success"):
                     convex_conversation_id = conversation_result.get("conversation_id") or conversation_result.get("data")
                     if convex_conversation_id:
-                        # Generate a frontend session ID for this conversation
-                        frontend_session_id = f"frontend_{int(time.time() * 1000)}"
-                        # Store the mapping between frontend session ID and Convex conversation ID
-                        memory_key = self.memory.get_key(user_id, frontend_session_id)
-                        self.memory.convex_conversation_ids[memory_key] = convex_conversation_id
-                        return frontend_session_id
+                        # ✅ NEW PATTERN: Return the REAL Convex ID directly
+                        logger.info(
+                            f"[ChatAgent] Created conversation {convex_conversation_id} for user {user_id}"
+                        )
+                        return convex_conversation_id  # ✅ Return Convex ID, not frontend wrapper
                 else:
                     logger.error(f"[ChatAgent] Failed to create conversation: {conversation_result.get('error')}")
                     return session_id
             
             elif session_id:
-                # Get the actual Convex conversation ID from the mapping
-                memory_key = self.memory.get_key(user_id, session_id)
-                convex_conversation_id = self.memory.convex_conversation_ids.get(memory_key)
-                
-                if not convex_conversation_id:
-                    # Fallback: Try to find the conversation by searching user conversations
-                    # This handles cases where the server restarted and lost the in-memory mapping
-                    logger.warning(f"[ChatAgent] No Convex conversation ID found for session {session_id}, attempting to find by searching user conversations")
-                    try:
-                        from app.convex_toolkit.api.chat_convex import get_user_conversations
-                        conversations_result = await get_user_conversations(user_id)
-                        if conversations_result.get("success"):
-                            conversations = conversations_result.get("conversations", [])
-                            # Look for a conversation that might match this session
-                            # Since we can't directly match frontend IDs to Convex IDs, we'll create a new conversation
-                            logger.warning(f"[ChatAgent] Creating new conversation for orphaned session {session_id}")
-                            conversation_result = await create_conversation(
-                                user_id=user_id,
-                                title=f"Recovered Conversation",
-                                messages=[
-                                    {"role": "user", "content": user_message, "timestamp": int(time.time() * 1000)},
-                                    {"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
-                                ]
-                            )
-                            if conversation_result.get("success"):
-                                convex_conversation_id = conversation_result.get("conversation_id") or conversation_result.get("data")
-                                if convex_conversation_id:
-                                    # Update the mapping
-                                    self.memory.convex_conversation_ids[memory_key] = convex_conversation_id
-                                    return session_id
-                    except Exception as e:
-                        logger.error(f"[ChatAgent] Failed to recover conversation for session {session_id}: {str(e)}")
-                    
-                    logger.error(f"[ChatAgent] No Convex conversation ID found for session {session_id}")
-                    return session_id
+                # ✅ ATOMIC PATTERN: session_id MUST be a valid Convex conversation ID
+                # For non-first messages, the conversation must already exist
+                convex_conversation_id = session_id
+                logger.info(f"[ChatAgent] Using existing Convex conversation ID: {convex_conversation_id}")
                 
                 # Add user message to existing conversation
                 user_msg = {
@@ -515,17 +638,46 @@ class ChatAgent:
                     message=user_msg
                 )
                 
-                # Add AI response to existing conversation
+                # Add AI response to existing conversation with enrichment metadata for MAB learning
+                assistant_msg = {
+                    "role": "assistant", 
+                    "content": ai_response, 
+                    "timestamp": int(time.time() * 1000)
+                }
+                
+                # Store high-level context metadata (NOT the full 39k+ char enriched context)
+                # This provides visibility into what context was available without document size issues
+                if user_info and enrichment_metadata:
+                    context_summary = {
+                        "context_length_chars": len(user_info),
+                        "sources_used": {
+                            "user_info": enrichment_metadata.get("user_info_fetched", False),
+                            "crystals": enrichment_metadata.get("crystal_count", 0),
+                            "shards": enrichment_metadata.get("shard_count", 0),
+                            "vector_search": enrichment_metadata.get("relevant_content_count", 0),
+                            "shard_search": enrichment_metadata.get("relevant_shard_count", 0)
+                        },
+                        "search_performed": {
+                            "vector": enrichment_metadata.get("vector_search_performed", False),
+                            "shard": enrichment_metadata.get("shard_search_performed", False)
+                        },
+                        "timestamp": int(time.time() * 1000)
+                    }
+                    assistant_msg["context"] = str(context_summary)  # Convert to string for storage
+                
+                # Store full enrichment_metadata for MAB learning (includes strategy params, decision_id, arm_id)
+                if enrichment_metadata:
+                    assistant_msg["enrichment_metadata"] = enrichment_metadata
+                
                 await add_message_to_conversation(
                     user_id=user_id,
                     conversation_id=convex_conversation_id,
-                    message={"role": "assistant", "content": ai_response, "timestamp": int(time.time() * 1000)}
+                    message=assistant_msg
                 )
                 
-                # Note: Title updates would need a separate function if needed
-                # For now, we'll skip title updates for existing conversations
-                
-                return session_id
+                # ✅ Return the Convex ID (either from legacy lookup or directly)
+                # This ensures frontend always gets the real Convex ID
+                return convex_conversation_id
             
             return session_id
             

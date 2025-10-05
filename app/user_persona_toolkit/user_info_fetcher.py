@@ -10,7 +10,13 @@ convex_toolkit = ConvexToolkit()
 
 
 @observe_crystals(context="chat")
-async def get_user_info_and_crystals(user_id: str, max_retries: int = 3, timeout: int = 30) -> Optional[Dict[str, Any]]:
+async def get_user_info_and_crystals(
+    user_id: str, 
+    max_retries: int = 3, 
+    timeout: int = 30,
+    shard_limit: int = 10,
+    crystal_limit: int = 5
+) -> Optional[Dict[str, Any]]:
     """
     Fetches user information and crystal data (shards + crystals) from Convex API with robust error handling.
 
@@ -18,6 +24,8 @@ async def get_user_info_and_crystals(user_id: str, max_retries: int = 3, timeout
         user_id: The ID of the user to fetch.
         max_retries: Maximum number of retry attempts for transient errors
         timeout: Timeout in seconds for each request
+        shard_limit: Number of recent shards to fetch (default: 10)
+        crystal_limit: Number of recent crystals to fetch (default: 5)
 
     Returns:
         A dictionary containing user info and crystal data, or None if fetching fails.
@@ -56,7 +64,7 @@ async def get_user_info_and_crystals(user_id: str, max_retries: int = 3, timeout
     # Fetch crystal data using centralized retry policy; no local retry loop
     try:
         crystal_data = await TimeoutManager.with_timeout(
-            CrystalService.get_user_crystals_and_shards(user_id, shard_limit=10, crystal_limit=5),
+            CrystalService.get_user_crystals_and_shards(user_id, shard_limit=shard_limit, crystal_limit=crystal_limit),
             timeout,
             "crystal_fetch",
             cleanup_callback=None
@@ -262,9 +270,10 @@ def format_user_info(input_text: str, user_info: Optional[Union[Dict[str, Any], 
         # Crystal data section - use the enhanced crystal formatting
         crystal_data = user_info.get("crystals") if isinstance(user_info, dict) else None
         if crystal_data:
-            # Use the CrystalService formatter with increased max length to accommodate richer data
-            # The new formatting includes much more valuable metadata, so allow more space
-            available_length = 6000 - len(user_section) - len(f"\n\n{input_text}")
+            # Use the CrystalService formatter with VERY generous max length (250k chars)
+            # Aligned with the new context enrichment truncation system
+            # Only truncates if crystal data is truly massive (e.g., 50+ crystals with long descriptions)
+            available_length = 250000 - len(user_section) - len(f"\n\n{input_text}")
             crystal_formatted = CrystalService.format_crystal_context("", crystal_data, max_length=available_length)
             # Remove the empty input_text and user message header from crystal formatter
             crystal_formatted = crystal_formatted.replace("\n\n=== USER MESSAGE ===\n", "")

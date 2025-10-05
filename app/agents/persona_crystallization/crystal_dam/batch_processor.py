@@ -27,6 +27,12 @@ logger = logging.getLogger(__name__)
 # Global timer manager for fallback scheduling
 _fallback_timer_manager = TimerManager()
 
+# Maximum words per shard extraction call to prevent JSON generation issues
+MAX_WORDS_PER_SHARD_EXTRACTION = 30000  # Conservative limit for reliable JSON generation
+
+# Maximum shards per extraction call to prevent JSON generation failures
+MAX_SHARDS_PER_EXTRACTION = 10  # Hard limit - LLM struggles with larger JSON arrays
+
 
 def extract_context_from_batch(batch_content: List[DamContent]) -> Dict[str, Optional[str]]:
     """
@@ -417,26 +423,95 @@ async def process_batch_to_shards_unified(
             logger.info(f"[BATCH_PROCESSOR] 🏷️ Context extracted - user: {user_id}, context: {context}")
         
         text_length = len(combined_text)
-        logger.info(f"[BATCH_PROCESSOR] 📝 Content prepared - user: {user_id}, text_length: {text_length}, metadata: {batch_metadata}")
+        word_count = len(combined_text.split())
+        logger.info(f"[BATCH_PROCESSOR] 📝 Content prepared - user: {user_id}, text_length: {text_length}, words: {word_count}, metadata: {batch_metadata}")
         
-        # Format content with metadata
-        formatted_content = f"BATCH METADATA: {batch_metadata}\n\n{combined_text}"
-        logger.debug(f"[BATCH_PROCESSOR] ✅ Content formatted - user: {user_id}, total_length: {len(formatted_content)}")
-        
-        # Process through shard agent with context
-        logger.info(f"[BATCH_PROCESSOR] 🚀 Calling shard agent - user: {user_id}, context: {context}")
-        shard_agent_start = time.time()
-        
-        shard_tuples = await process_batch_to_shards(
-            user_id=user_id,
-            batch_content=formatted_content,
-            project_id=context["project_id"],
-            widget_id=context["widget_id"],
-            conversation_id=context["conversation_id"]
-        )
-        
-        shard_agent_duration = time.time() - shard_agent_start
-        logger.info(f"[BATCH_PROCESSOR] ✅ Shard agent complete - user: {user_id}, shards_generated: {len(shard_tuples)}, duration: {shard_agent_duration:.2f}s")
+        # Check if we need to chunk this batch to prevent JSON generation issues
+        if word_count > MAX_WORDS_PER_SHARD_EXTRACTION:
+            logger.warning(
+                f"[BATCH_PROCESSOR] ⚠️ LARGE BATCH - user: {user_id}, words: {word_count}, "
+                f"limit: {MAX_WORDS_PER_SHARD_EXTRACTION}. Chunking for reliable processing..."
+            )
+            
+            # Split batch_content into chunks (preserving item boundaries)
+            chunk_size = max(1, len(batch_content) // ((word_count // MAX_WORDS_PER_SHARD_EXTRACTION) + 1))
+            chunks = [batch_content[i:i + chunk_size] for i in range(0, len(batch_content), chunk_size)]
+            
+            logger.info(f"[BATCH_PROCESSOR] 🔪 Split into {len(chunks)} chunks - user: {user_id}, chunk_size: ~{chunk_size} items")
+            
+            all_shard_tuples = []
+            shard_agent_start = time.time()
+            
+            for chunk_idx, chunk in enumerate(chunks, 1):
+                # Prepare chunk text
+                if chunk and isinstance(chunk[0], dict):
+                    chunk_text = "\n\n".join([c.get('content', str(c)) for c in chunk])
+                else:
+                    chunk_text = combine_content_text(chunk)
+                
+                chunk_words = len(chunk_text.split())
+                formatted_chunk = f"BATCH METADATA: {batch_metadata} (chunk {chunk_idx}/{len(chunks)})\n\n{chunk_text}"
+                
+                logger.info(
+                    f"[BATCH_PROCESSOR] 🧠 Processing chunk {chunk_idx}/{len(chunks)} - "
+                    f"user: {user_id}, items: {len(chunk)}, words: {chunk_words}"
+                )
+                
+                # Extract source from first item's metadata for proper tagging
+                chunk_source = None
+                if chunk and not isinstance(chunk[0], dict):
+                    # DamContent objects - extract source from metadata
+                    first_item = chunk[0]
+                    if hasattr(first_item, 'metadata') and first_item.metadata:
+                        chunk_source = first_item.metadata.get('source')
+                
+                # Process chunk
+                chunk_results = await process_batch_to_shards(
+                    user_id=user_id,
+                    batch_content=formatted_chunk,
+                    source=chunk_source,  # Pass through source metadata (e.g. "chatgpt_import")
+                    project_id=context["project_id"],
+                    widget_id=context["widget_id"],
+                    conversation_id=context["conversation_id"]
+                )
+                
+                all_shard_tuples.extend(chunk_results)
+                logger.info(f"[BATCH_PROCESSOR] ✅ Chunk {chunk_idx}/{len(chunks)} complete - shards: {len(chunk_results)}")
+            
+            shard_tuples = all_shard_tuples
+            shard_agent_duration = time.time() - shard_agent_start
+            logger.info(
+                f"[BATCH_PROCESSOR] ✅ ALL CHUNKS COMPLETE - user: {user_id}, "
+                f"total_shards: {len(shard_tuples)}, duration: {shard_agent_duration:.2f}s"
+            )
+        else:
+            # Normal processing for reasonable batch sizes
+            formatted_content = f"BATCH METADATA: {batch_metadata}\n\n{combined_text}"
+            logger.debug(f"[BATCH_PROCESSOR] ✅ Content formatted - user: {user_id}, total_length: {len(formatted_content)}")
+            
+            # Extract source from first item's metadata for proper tagging
+            batch_source = None
+            if batch_content and not isinstance(batch_content[0], dict):
+                # DamContent objects - extract source from metadata
+                first_item = batch_content[0]
+                if hasattr(first_item, 'metadata') and first_item.metadata:
+                    batch_source = first_item.metadata.get('source')
+            
+            # Process through shard agent with context
+            logger.info(f"[BATCH_PROCESSOR] 🚀 Calling shard agent - user: {user_id}, source: {batch_source}, context: {context}")
+            shard_agent_start = time.time()
+            
+            shard_tuples = await process_batch_to_shards(
+                user_id=user_id,
+                batch_content=formatted_content,
+                source=batch_source,  # Pass through source metadata (e.g. "chatgpt_import")
+                project_id=context["project_id"],
+                widget_id=context["widget_id"],
+                conversation_id=context["conversation_id"]
+            )
+            
+            shard_agent_duration = time.time() - shard_agent_start
+            logger.info(f"[BATCH_PROCESSOR] ✅ Shard agent complete - user: {user_id}, shards_generated: {len(shard_tuples)}, duration: {shard_agent_duration:.2f}s")
         
         # Validate Convex IDs if requested - fail fast if any shard wasn't saved
         if validate_convex_ids:

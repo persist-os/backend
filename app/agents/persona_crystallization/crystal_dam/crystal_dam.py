@@ -30,7 +30,9 @@ async def add_content(
     # Context parameters
     project_id: Optional[str] = None,
     widget_id: Optional[str] = None,
-    conversation_id: Optional[str] = None
+    conversation_id: Optional[str] = None,
+    # Bulk import mode for high-volume processing
+    bulk_import_mode: bool = False
 ) -> bool:
     """
     Add content to the crystal dam for a specific user.
@@ -50,6 +52,8 @@ async def add_content(
         project_id (Optional[str]): Project context. Defaults to None.
         widget_id (Optional[str]): Widget context. Defaults to None.
         conversation_id (Optional[str]): Conversation context. Defaults to None.
+        bulk_import_mode (bool): If True, use higher thresholds for bulk imports (ChatGPT, etc.).
+            Defaults to False.
     
     Returns:
         bool: True if content was successfully added, False if rejected
@@ -89,7 +93,8 @@ async def add_content(
             metadata=metadata,
             project_id=project_id,
             widget_id=widget_id,
-            conversation_id=conversation_id
+            conversation_id=conversation_id,
+            bulk_import_mode=bulk_import_mode
         )
     except Exception as e:
         logger.error(f"Error adding content for user {user_id}: {str(e)}")
@@ -263,7 +268,9 @@ async def add_chat_content(
     metadata: Optional[Dict] = None,
     # Context parameters
     project_id: Optional[str] = None,
-    widget_id: Optional[str] = None
+    widget_id: Optional[str] = None,
+    # Bulk import mode for high-volume processing
+    bulk_import_mode: bool = False
 ) -> bool:
     """
     Convenience function to add chat content to the crystal dam.
@@ -275,6 +282,7 @@ async def add_chat_content(
         metadata (Optional[Dict]): Additional metadata. Defaults to None.
         project_id (Optional[str]): Project context. Defaults to None.
         widget_id (Optional[str]): Widget context. Defaults to None.
+        bulk_import_mode (bool): If True, use higher thresholds for bulk imports. Defaults to False.
     
     Returns:
         bool: True if content was successfully added, False if rejected
@@ -299,7 +307,8 @@ async def add_chat_content(
         metadata=metadata,
         project_id=project_id,
         widget_id=widget_id,
-        conversation_id=conversation_id
+        conversation_id=conversation_id,
+        bulk_import_mode=bulk_import_mode
     )
 
 

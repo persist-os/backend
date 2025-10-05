@@ -40,21 +40,29 @@ async def execute_widget(
     try:
         logger.info(f"[WIDGET_EXEC] Starting - widget: {widget_id}, user: {user_id}")
         
-        # 1. Enrich context with user info and relevant content
+        # 1. Enrich context with user info and relevant content (vector + shards)
         widget_description = widget_config.get("description", widget_config.get("title", ""))
         enrichment_result = await context_enrichment_service.enrich_context(
             user_id=user_id,
             user_message=widget_description,
             use_vector_search=True,
             vector_search_limit=3,  # Smaller limit for widget context
-            include_user_info=True
+            include_user_info=True,
+            shard_params={
+                "limit": 8,  # Get 8 related shards
+                "dimensions": None,
+                "min_confidence": "medium"  # Medium+ confidence
+            }
         )
         
+        # Safely access metadata
+        metadata = enrichment_result.get('enrichment_metadata', {}) if isinstance(enrichment_result, dict) else {}
         logger.info(
             f"[WIDGET_EXEC] Context enriched - "
-            f"user_info: {enrichment_result['enrichment_metadata']['user_info_fetched']}, "
-            f"crystals: {enrichment_result['enrichment_metadata']['crystal_count']}, "
-            f"relevant_content: {enrichment_result['enrichment_metadata']['relevant_content_count']}"
+            f"user_info: {metadata.get('user_info_fetched', False)}, "
+            f"crystals: {metadata.get('crystal_count', 0)}, "
+            f"vector_results: {metadata.get('relevant_content_count', 0)}, "
+            f"shard_results: {metadata.get('relevant_shard_count', 0)}"
         )
         
         # 2. Create agent using existing factory
@@ -161,25 +169,13 @@ def _build_execution_prompt(
     description = widget_config.get("description", "No description provided")
     widget_type = widget_config.get("widget_type", "default")
     
-    # Build context sections
-    context_sections = []
-    
-    # Add user info and crystals
-    if enrichment_result.get("user_info_formatted"):
-        context_sections.append(enrichment_result["user_info_formatted"])
-    
-    # Add relevant content from vector search
-    if enrichment_result.get("vector_search_results"):
-        vector_context = context_enrichment_service.format_vector_search_context(
-            enrichment_result["vector_search_results"],
-            max_items=3,
-            max_length_per_item=200
-        )
-        if vector_context:
-            context_sections.append(vector_context)
-    
-    # Build the full prompt
-    context_block = "\n\n".join(context_sections) if context_sections else ""
+    # Build context using centralized formatting (no per-use truncation)
+    from app.agents.shared.context_enrichment_service import ContextEnrichmentService
+    context_block = ContextEnrichmentService.format_enriched_context(
+        enrichment_result,
+        include_vector_context=True,
+        include_shard_context=True
+    )
     
     prompt = f"""Generate content for this widget with awareness of the user's context:
 

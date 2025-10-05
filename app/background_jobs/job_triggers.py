@@ -21,7 +21,8 @@ from app.background_jobs.types.job_types import (
     JobPriority,
     ShardExtractionPayload,
     CrystalFormationPayload,
-    IntelligenceAnalysisPayload
+    IntelligenceAnalysisPayload,
+    ChatGPTImportPayload
 )
 from app.convex_toolkit.api import background_jobs_convex
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
@@ -72,22 +73,34 @@ async def trigger_shard_extraction(
     else:
         serialized_content = batch_content
     
-    payload = ShardExtractionPayload(
-        batch_content=serialized_content,
-        batch_size=len(serialized_content)
-    )
+    # Calculate content stats for Convex (lightweight metadata only)
+    total_chars = sum(len(str(item.get("content", ""))) for item in serialized_content)
+    total_words = sum(len(str(item.get("content", "")).split()) for item in serialized_content)
     
-    # Add extra context to payload dict
-    payload_dict = payload.__dict__.copy()
-    payload_dict["enable_formation_check"] = enable_formation_check
-    payload_dict["validate_convex_ids"] = validate_convex_ids
+    # LIGHTWEIGHT payload for Convex (NO batch_content - just metadata!)
+    convex_payload = {
+        "batch_size": len(serialized_content),
+        "total_chars": total_chars,
+        "total_words": total_words,
+        "enable_formation_check": enable_formation_check,
+        "validate_convex_ids": validate_convex_ids,
+        "content_preview": serialized_content[0].get("content", "")[:200] if serialized_content else ""
+    }
     
-    # STEP 1: Create Convex record FIRST to get job_id
+    # FULL payload for Redis (includes actual content)
+    redis_payload = {
+        "batch_content": serialized_content,
+        "batch_size": len(serialized_content),
+        "enable_formation_check": enable_formation_check,
+        "validate_convex_ids": validate_convex_ids
+    }
+    
+    # STEP 1: Create Convex record FIRST with LIGHTWEIGHT payload
     try:
         raw_response = await background_jobs_convex.create_job(
             user_id=user_id,
             job_type=JobType.SHARD_EXTRACTION.value,
-            payload=payload_dict,
+            payload=convex_payload,  # Only metadata, NOT full content!
             priority=priority.value
         )
         
@@ -118,12 +131,12 @@ async def trigger_shard_extraction(
         )
         return None
     
-    # STEP 2: Enqueue to Redis with Convex-generated job_id
+    # STEP 2: Enqueue to Redis with FULL payload (Redis can handle large data)
     # Worker can now safely update the Convex record that exists
     redis_success = await queue.enqueue_job(
         job_type=JobType.SHARD_EXTRACTION,
         user_id=user_id,
-        payload=payload_dict,
+        payload=redis_payload,  # Full content goes to Redis, not Convex!
         priority=priority,
         job_id=job_id
     )
@@ -305,6 +318,194 @@ async def trigger_intelligence_analysis(
     
     logger.info(
         f"[TRIGGER] ✅ Atomically created intelligence analysis job {job_id} for user {user_id}"
+    )
+    return job_id
+
+
+async def trigger_chatgpt_import(
+    user_id: str,
+    file_path: str,
+    filename: str,
+    priority: JobPriority = JobPriority.NORMAL
+) -> Optional[str]:
+    """
+    Trigger ChatGPT import job using atomic creation pattern.
+    
+    ATOMIC PATTERN:
+    1. Create Convex record first (get Convex-generated job ID)
+    2. Enqueue to Redis with that job_id (worker-safe)
+    
+    Args:
+        user_id: User ID
+        file_path: Path to uploaded .zip file
+        filename: Original filename
+        priority: Job priority
+    
+    Returns:
+        job_id if successfully enqueued, None otherwise
+    """
+    queue = get_redis_job_queue()
+    
+    # STEP 1: Create Convex record FIRST to get job_id
+    try:
+        # Create initial payload (without job_id yet)
+        initial_payload = ChatGPTImportPayload(file_path=file_path, filename=filename)
+        
+        raw_response = await background_jobs_convex.create_job(
+            user_id=user_id,
+            job_type=JobType.CHATGPT_IMPORT.value,
+            payload=initial_payload.__dict__,
+            priority=priority.value
+        )
+        
+        # Use response handler to properly unwrap nested Convex response
+        response = unwrap_convex_response(raw_response, context="create_job")
+        
+        if not response.success:
+            logger.error(
+                f"[TRIGGER] Failed to create Convex job record: "
+                f"{response.error or response.message}"
+            )
+            return None
+        
+        # Extract jobId from unwrapped data
+        data = response.data or {}
+        job_id = data.get("jobId")
+        
+        if not job_id:
+            logger.error(
+                f"[TRIGGER] Convex record created but no jobId in response: {data}"
+            )
+            return None
+            
+    except Exception as e:
+        logger.error(
+            f"[TRIGGER] Exception creating Convex job record: {e}",
+            exc_info=True
+        )
+        return None
+    
+    # STEP 2: Enqueue to Redis with Convex-generated job_id
+    # Add job_id to payload so executor can use it
+    final_payload = initial_payload.__dict__.copy()
+    final_payload["job_id"] = job_id
+    
+    redis_success = await queue.enqueue_job(
+        job_type=JobType.CHATGPT_IMPORT,
+        user_id=user_id,
+        payload=final_payload,
+        priority=priority,
+        job_id=job_id
+    )
+    
+    if not redis_success:
+        logger.error(
+            f"[TRIGGER] Failed to enqueue to Redis for job {job_id}"
+        )
+        return None
+    
+    logger.info(
+        f"[TRIGGER] ✅ Atomically created ChatGPT import job {job_id} for user {user_id}, file: {filename}"
+    )
+    return job_id
+
+
+async def trigger_context_enrichment_feedback(
+    user_id: str,
+    decision_id: str,
+    conversation_id: str,
+    message_index: int,
+    agent_type: str = "chat",
+    delay_seconds: int = 300,
+    priority: JobPriority = JobPriority.NORMAL
+) -> Optional[str]:
+    """
+    Trigger context enrichment feedback job using atomic creation pattern.
+    
+    This job computes engagement score and updates MAB arm performance
+    after user has had time to respond (default 5 minutes delay).
+    
+    ATOMIC PATTERN:
+    1. Create Convex record first (get Convex-generated job ID)
+    2. Enqueue to Redis with that job_id + delay (worker-safe)
+    
+    Args:
+        user_id: User ID
+        decision_id: Convex MAB decision record ID
+        conversation_id: Convex conversation ID
+        message_index: Index of assistant message in conversation
+        agent_type: Type of agent ("chat", "widget", "discovery")
+        delay_seconds: Delay before processing (default 300 = 5 minutes)
+        priority: Job priority
+    
+    Returns:
+        job_id if successfully enqueued, None otherwise
+    """
+    queue = get_redis_job_queue()
+    
+    # Build payload
+    payload = {
+        "decision_id": decision_id,
+        "conversation_id": conversation_id,
+        "message_index": message_index,
+        "agent_type": agent_type
+    }
+    
+    # STEP 1: Create Convex record FIRST to get job_id
+    try:
+        raw_response = await background_jobs_convex.create_job(
+            user_id=user_id,
+            job_type=JobType.CONTEXT_ENRICHMENT_FEEDBACK.value,
+            payload=payload,
+            priority=priority.value
+        )
+        
+        # Use response handler to properly unwrap nested Convex response
+        response = unwrap_convex_response(raw_response, context="create_job")
+        
+        if not response.success:
+            logger.error(
+                f"[TRIGGER:ContextFeedback] Failed to create Convex job record: "
+                f"{response.error or response.message}"
+            )
+            return None
+        
+        # Extract jobId from unwrapped data
+        data = response.data or {}
+        job_id = data.get("jobId")
+        
+        if not job_id:
+            logger.error(
+                f"[TRIGGER:ContextFeedback] Convex record created but no jobId in response: {data}"
+            )
+            return None
+            
+    except Exception as e:
+        logger.error(
+            f"[TRIGGER:ContextFeedback] Exception creating Convex job record: {e}",
+            exc_info=True
+        )
+        return None
+    
+    # STEP 2: Enqueue to Redis with Convex-generated job_id + delay
+    redis_success = await queue.enqueue_job(
+        job_type=JobType.CONTEXT_ENRICHMENT_FEEDBACK,
+        user_id=user_id,
+        payload=payload,
+        priority=priority,
+        job_id=job_id,
+        delay_seconds=delay_seconds
+    )
+    
+    if not redis_success:
+        logger.error(
+            f"[TRIGGER:ContextFeedback] Failed to enqueue to Redis for job {job_id}"
+        )
+        return None
+    
+    logger.info(
+        f"[TRIGGER:ContextFeedback] ✅ Atomically created feedback job {job_id} for user {user_id}, "
+        f"decision {decision_id}, delay {delay_seconds}s"
     )
     return job_id
 

@@ -6,6 +6,7 @@ Simple, production-ready worker pool that:
 - Uses existing distributed lock manager
 - Executes jobs with registered async handlers
 - Handles errors gracefully
+- Supports long-running AI jobs (10+ minutes)
 - No over-engineering
 """
 
@@ -20,6 +21,26 @@ from app.agents.shared_services.distributed_lock_manager import get_distributed_
 from app.convex_toolkit.api import background_jobs_convex
 
 logger = logging.getLogger(__name__)
+
+
+# Job timeout configuration (in seconds)
+# Adjust these based on expected execution times for different job types
+JOB_TIMEOUTS = {
+    # Crystal Dam & Intelligence Jobs (can process large batches)
+    JobType.SHARD_EXTRACTION.value: 900,      # 15 minutes (batch processing)
+    JobType.CRYSTAL_FORMATION.value: 600,     # 10 minutes (LLM synthesis)
+    
+    # Import Jobs (process potentially large datasets)
+    JobType.CHATGPT_IMPORT.value: 1200,       # 20 minutes (bulk import + dam processing)
+    
+    # Widget Jobs (long-running AI agents)
+    "widget_execution": 1200,                  # 20 minutes (research, analysis)
+    "widget_research": 900,                    # 15 minutes
+    "widget_analysis": 900,                    # 15 minutes
+    
+    # Default for unknown job types
+    "default": 600,                            # 10 minutes
+}
 
 
 class AsyncWorker:
@@ -95,11 +116,31 @@ class AsyncWorker:
         user_id = job['user_id']
         payload = job['payload']
         
+        # Check if job has a delay (process_after timestamp)
+        process_after = job.get('process_after')
+        if process_after:
+            import time
+            process_after_time = float(process_after)
+            current_time = time.time()
+            
+            if current_time < process_after_time:
+                # Too early - reject job to retry later
+                wait_time = process_after_time - current_time
+                logger.info(
+                    f"[WORKER-{self.worker_id}] Job {job_id} not ready yet "
+                    f"(wait {wait_time:.1f}s), rejecting for retry"
+                )
+                await self.queue.reject_job(redis_message_id)
+                return
+        
         logger.info(f"[WORKER-{self.worker_id}] Executing {job_type} job {job_id}")
         start_time = datetime.now()
         
         # Update status: running (with retry for missing records)
         update_success = False
+        job_not_found = False
+        last_error_message = None
+        
         for attempt in range(3):
             try:
                 response = await background_jobs_convex.update_job_status(
@@ -111,23 +152,55 @@ class AsyncWorker:
                     update_success = True
                     break
                 else:
+                    error_msg = response.get('message', 'Unknown error')
+                    last_error_message = error_msg
+                    
+                    # Check if job doesn't exist in Convex (stale job in Redis)
+                    if "Job not found" in error_msg:
+                        job_not_found = True
+                        logger.warning(
+                            f"[WORKER-{self.worker_id}] ⚠️ STALE JOB DETECTED: {job_id} - "
+                            f"exists in Redis but not in Convex. Cleaning up..."
+                        )
+                        break
+                    
                     logger.warning(
-                        f"[WORKER-{self.worker_id}] Failed to update job status (attempt {attempt + 1}): "
-                        f"{response.get('message', 'Unknown error')}"
+                        f"[WORKER-{self.worker_id}] Failed to update job status (attempt {attempt + 1}): {error_msg}"
                     )
                     if attempt < 2:
                         await asyncio.sleep(0.5 * (attempt + 1))  # 0.5s, 1s backoff
             except Exception as e:
+                error_str = str(e)
+                last_error_message = error_str
+                
+                # Check if exception message indicates job not found
+                if "Job not found" in error_str:
+                    job_not_found = True
+                    logger.warning(
+                        f"[WORKER-{self.worker_id}] ⚠️ STALE JOB DETECTED: {job_id} - "
+                        f"exists in Redis but not in Convex. Cleaning up..."
+                    )
+                    break
+                
                 logger.warning(
                     f"[WORKER-{self.worker_id}] Exception updating job status (attempt {attempt + 1}): {e}"
                 )
                 if attempt < 2:
                     await asyncio.sleep(0.5 * (attempt + 1))
         
+        # Handle stale jobs - acknowledge and skip execution
+        if job_not_found:
+            logger.info(
+                f"[WORKER-{self.worker_id}] ✅ CLEANED STALE JOB: {job_id} - "
+                f"acknowledged in Redis to prevent re-execution"
+            )
+            await self.queue.acknowledge_job(redis_message_id)
+            return
+        
         if not update_success:
             logger.error(
-                f"[WORKER-{self.worker_id}] Could not update job status after 3 attempts, "
-                f"continuing with execution anyway"
+                f"[WORKER-{self.worker_id}] Could not update job status after 3 attempts: {last_error_message}. "
+                f"Continuing with execution anyway"
             )
         
         try:
@@ -137,9 +210,16 @@ class AsyncWorker:
                 raise ValueError(f"No executor registered for job type: {job_type}")
             
             # Acquire distributed lock for this user's operations
+            # Use job-specific timeout to support long-running AI jobs
             lock_key = f"job:{job_type}:{user_id}"
+            lock_timeout = JOB_TIMEOUTS.get(job_type, JOB_TIMEOUTS["default"])
             
-            async with self.lock_manager.lock(lock_key, timeout_seconds=300):
+            logger.debug(
+                f"[WORKER-{self.worker_id}] Acquiring lock for {job_type} "
+                f"with {lock_timeout}s timeout"
+            )
+            
+            async with self.lock_manager.lock(lock_key, timeout_seconds=lock_timeout):
                 # Execute async function directly (efficient for I/O-bound work)
                 result = await executor(user_id, payload)
             

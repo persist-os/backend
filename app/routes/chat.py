@@ -32,7 +32,6 @@ class ChatRequest(BaseModel):
     # Optional parameters
     session_id: Optional[str] = None
     is_first_message: bool = Field(default=True)
-    use_vector_search: bool = Field(default=True)
     store_conversation: bool = Field(default=True)
     
     # Context parameters
@@ -71,7 +70,6 @@ async def send_message(request: ChatRequest, http_request: Request):
             query=request.query,
             session_id=request.session_id,
             is_first_message=request.is_first_message,
-            use_vector_search=request.use_vector_search,
             notepad_context=request.notepad_context,
             content_context=request.content_context or {},
             vector_search_metadata=request.vector_search_metadata or {},

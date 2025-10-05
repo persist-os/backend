@@ -84,7 +84,6 @@ class ChatRequest(BaseModel):
     notepad_context: Optional[Dict[str, Any]] = None
     has_context_injection: Optional[bool] = False
     vector_search_metadata: Optional[Dict[str, Any]] = None
-    use_vector_search: Optional[bool] = True
     file_attachments: Optional[List[Dict[str, Any]]] = None
     
     # Project/widget context for conversation linkage
