@@ -10,6 +10,9 @@ Simple, focused, production-ready.
 import logging
 from typing import Dict, Any, List, Tuple
 
+# Import ChatGPT executor from its module
+from app.background_jobs.chatgpt_import_executor import execute_chatgpt_import
+
 logger = logging.getLogger(__name__)
 
 
@@ -41,21 +44,24 @@ async def execute_shard_extraction(user_id: str, payload: Dict[str, Any]) -> Dic
     enable_formation_check = payload.get("enable_formation_check", False)
     validate_convex_ids = payload.get("validate_convex_ids", True)
     
-    logger.info(f"[EXECUTOR:SHARD] Extracting shards for user {user_id}, batch_size={len(batch_content)}")
+    logger.info(f"[EXECUTOR:SHARD] Extracting shards for user {user_id}, batch_size={len(batch_content)}, enable_formation_check={enable_formation_check}")
     
     # Process batch through unified processor (async)
     # Returns List[Tuple[str, shard]] - we just need the IDs
+    # Note: We pass enable_formation_check=False here to avoid double-triggering
+    # (batch processor has its own trigger logic). We handle triggering in the post-hook.
     results: List[Tuple[str, Any]] = await process_batch_to_shards_unified(
         user_id=user_id,
         batch_content=batch_content,
         return_format="tuples",
-        enable_formation_check=False,  # We handle this in post-hook
+        enable_formation_check=False,  # Avoid double-trigger; we handle in post-hook
         validate_convex_ids=validate_convex_ids
     )
     
     shard_ids = [convex_id for convex_id, _ in results if convex_id]
     
-    # Determine if formation should trigger
+    # Determine if formation should trigger based on the flag from the payload
+    # This allows the dam to control when formation happens (disabled for bulk imports)
     should_trigger = enable_formation_check and len(shard_ids) > 0
     
     logger.info(
@@ -139,9 +145,11 @@ async def execute_intelligence_analysis(user_id: str, payload: Dict[str, Any]) -
             details: dict
         }
     """
-    from app.convex_toolkit.api.crystal_convex import get_crystals
-    from app.convex_toolkit.api.intelligence_convex import get_user_intelligence_config
+    from app.agents.persona_crystallization.crystal_intelligence.analyzer import crystal_analyzer
     from app.background_jobs.semantic_drift_calculator import create_analysis_snapshot
+    from app.convex_toolkit.api.crystal_convex import get_crystals
+    from app.convex_toolkit.api.intelligence_convex import update_intelligence_config
+    import time
     
     analysis_depth = payload.get("analysis_depth", "standard")
     decision_id = payload.get("decision_id")
@@ -153,103 +161,67 @@ async def execute_intelligence_analysis(user_id: str, payload: Dict[str, Any]) -
     )
     
     try:
-        # Get user's crystals
+        # Use the crystal analyzer for real analysis
+        # Maps analysis_depth to job_type for analyzer
+        job_type_map = {
+            "fast": "quick_update",
+            "standard": "standard_analysis",
+            "deep": "deep_analysis"
+        }
+        job_type = job_type_map.get(analysis_depth, "standard_analysis")
+        
+        result = await crystal_analyzer.analyze_user_crystals(
+            user_id=user_id,
+            job_type=job_type,
+            analysis_depth=analysis_depth
+        )
+        
+        if not result.success:
+            logger.error(f"[EXECUTOR:INTELLIGENCE] Analysis failed: {result.error}")
+            return {
+                "crystals_analyzed": 0,
+                "relationships_found": 0,
+                "contradictions_found": 0,
+                "health_scores_updated": 0,
+                "decision_id": decision_id,
+                "trigger_source": trigger_source,
+                "error": result.error
+            }
+        
+        # Get crystals for snapshot
         crystals_response = await get_crystals(user_id, limit=1000)
-        
-        if not crystals_response.get("success"):
-            logger.error(f"[EXECUTOR:INTELLIGENCE] Failed to get crystals: {crystals_response.get('message')}", exc_info=True)
-            return {
-                "crystals_analyzed": 0,
-                "relationships_found": 0,
-                "contradictions_found": 0,
-                "health_scores_updated": 0,
-                "decision_id": decision_id,
-                "trigger_source": trigger_source,
-                "error": "Failed to get crystals"
-            }
-        
-        crystals = crystals_response.get("data", [])
-        
-        if not crystals:
-            logger.info(f"[EXECUTOR:INTELLIGENCE] No crystals to analyze for user {user_id}")
-            return {
-                "crystals_analyzed": 0,
-                "relationships_found": 0,
-                "contradictions_found": 0,
-                "health_scores_updated": 0,
-                "decision_id": decision_id,
-                "trigger_source": trigger_source,
-            }
-        
-        # Perform analysis based on depth
-        # For now: basic relationship and health analysis
-        # TODO: Implement full contradiction detection when ready
-        
-        relationships_found = 0
-        contradictions_found = 0
-        health_updates = 0
-        
-        # Simple relationship detection (crystals with overlapping topics/dimensions)
-        dimensions = {}
-        for crystal in crystals:
-            dimension = crystal.get("dimension")
-            if dimension:
-                if dimension not in dimensions:
-                    dimensions[dimension] = []
-                dimensions[dimension].append(crystal)
-        
-        # Count potential relationships (crystals in same dimension)
-        for dimension, dim_crystals in dimensions.items():
-            if len(dim_crystals) > 1:
-                # Potential relationships between crystals in same dimension
-                relationships_found += len(dim_crystals) - 1
-        
-        # Health updates (mark all crystals as analyzed)
-        health_updates = len(crystals)
-        
-        # TODO: Add contradiction detection
-        # For now, simulate some contradictions based on heuristics
-        if analysis_depth == "deep":
-            # Deep analysis finds more
-            contradictions_found = max(1, len(crystals) // 20)  # ~5% have contradictions
-        elif analysis_depth == "standard":
-            contradictions_found = max(0, len(crystals) // 30)  # ~3%
-        else:
-            contradictions_found = 0
+        crystals = crystals_response.get("data", []) if crystals_response.get("success") else []
         
         # Create snapshot for future drift calculation
-        snapshot = await create_analysis_snapshot(user_id, crystals)
-        
-        # Update intelligence config with new snapshot
-        # This stores the baseline for next drift calculation
-        from app.convex_toolkit.api.intelligence_convex import update_intelligence_config
-        import time
-        
-        await update_intelligence_config(
-            user_id=user_id,
-            updates={
-                "last_analysis": int(time.time() * 1000),
-                "last_analysis_snapshot": snapshot
-            }
-        )
+        if crystals:
+            snapshot = await create_analysis_snapshot(user_id, crystals)
+            
+            # Update intelligence config with new snapshot
+            await update_intelligence_config(
+                user_id=user_id,
+                updates={
+                    "last_analysis": int(time.time() * 1000),
+                    "last_analysis_snapshot": snapshot
+                }
+            )
         
         logger.info(
             f"[EXECUTOR:INTELLIGENCE] Completed analysis for user {user_id}: "
-            f"{len(crystals)} crystals, {relationships_found} relationships, "
-            f"{contradictions_found} contradictions"
+            f"{result.crystals_analyzed} crystals, {result.relationships_found} relationships, "
+            f"{result.contradictions_found} contradictions"
         )
         
         return {
-            "crystals_analyzed": len(crystals),
-            "relationships_found": relationships_found,
-            "contradictions_found": contradictions_found,
-            "health_scores_updated": health_updates,
+            "crystals_analyzed": result.crystals_analyzed,
+            "relationships_found": result.relationships_found,
+            "contradictions_found": result.contradictions_found,
+            "health_scores_updated": result.health_scores_updated,
             "decision_id": decision_id,
             "trigger_source": trigger_source,
             "details": {
-                "dimensions_analyzed": len(dimensions),
                 "analysis_depth": analysis_depth,
-                "snapshot_created": True
+                "snapshot_created": len(crystals) > 0,
+                "job_type": job_type
             }
         }
         

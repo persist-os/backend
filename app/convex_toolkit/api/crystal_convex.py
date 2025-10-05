@@ -2,7 +2,7 @@ from .base import call_convex_api
 from typing import Union, List, Optional, Dict, Any
 from app.models.crystal_models import CrystalShard, Crystal
 from app.convex_toolkit.models.base import ConvexResponse
-from app.convex_toolkit.convex_response_handler import unwrap_convex_id
+from app.convex_toolkit.convex_response_handler import unwrap_convex_id, unwrap_convex_list
 
 async def query_crystal_data(user_id: str, table: str, **kwargs):
     """
@@ -92,6 +92,71 @@ async def get_shards(user_id: str, limit: int = 10):
             response["data"] = nested_data["data"]
     
     return response
+
+
+async def search_shards_for_inline_writing(
+    user_id: str,
+    dimensions: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+    keywords: Optional[List[str]] = None,
+    min_confidence: Optional[str] = None,
+    limit: int = 50
+) -> List[Dict[str, Any]]:
+    """
+    Search through ALL user shards for inline writing with contextual filtering.
+    
+    This function queries Convex to search across all 2000+ shards efficiently
+    using dimension indexes and keyword matching.
+    
+    Args:
+        user_id: User ID
+        dimensions: List of dimensions to filter by (e.g., ["career", "creativity"])
+        tags: List of tags to filter by
+        keywords: List of keywords to search in text fields
+        min_confidence: Minimum confidence level ("low", "medium", "high")
+        limit: Maximum number of results (default 50)
+        
+    Returns:
+        List of matching shards (empty list on error)
+    """
+    import logging
+    logger = logging.getLogger(__name__)
+    
+    logger.info(f"🔍 [ShardSearch] ENTERING search_shards_for_inline_writing for user {user_id}")
+    
+    args = {"userId": user_id}
+    if dimensions:
+        args["dimensions"] = dimensions
+    if tags:
+        args["tags"] = tags
+    if keywords:
+        args["keywords"] = keywords
+    if min_confidence:
+        args["minConfidence"] = min_confidence
+    if limit:
+        args["limit"] = limit
+    
+    logger.info(f"📤 [ShardSearch] Calling Convex with args: {args}")
+    
+    try:
+        response = await call_convex_api(
+            "api/query/searchShardsForInlineWriting",
+            method="POST",
+            args=args
+        )
+        
+        logger.info(f"📥 [ShardSearch] Got response from Convex: {type(response)}")
+        
+        # Use the standard response handler to unwrap the response
+        shards = unwrap_convex_list(response, context="shard_search_inline_writing")
+        
+        logger.info(f"✅ [ShardSearch] Unwrapped {len(shards)} shards successfully")
+        
+        return shards
+        
+    except Exception as e:
+        logger.error(f"❌ [ShardSearch] ERROR in search_shards_for_inline_writing: {str(e)}", exc_info=True)
+        return []
   
 async def get_crystals(user_id: str, limit: int = 10):
     """

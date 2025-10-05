@@ -20,6 +20,7 @@ from app.agents.shared_services.vector_search_service import vector_search_servi
 from app.agents.shared_services.embedding_service import embedding_service
 from app.convex_toolkit.api.crystal_convex import get_crystals, get_shards
 from app.convex_toolkit.api.intelligence_convex import update_crystal_intelligence
+from app.agents.persona_crystallization.crystal_intelligence.contradiction_detector import detect_contradictions
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,21 @@ class CrystalIntelligenceAnalyzer:
                     success=True,
                     details={"message": "No crystals to analyze"}
                 )
+            
+            # Step 1.5: Cleanup emergency crystals (legacy artifacts)
+            emergency_crystals = [c for c in crystals if c.get("crystal_id", "").startswith("emergency_")]
+            if emergency_crystals:
+                logger.warning(f"🧹 [ANALYZER] Found {len(emergency_crystals)} emergency crystals - cleaning up")
+                await self._cleanup_emergency_crystals(user_id, emergency_crystals)
+                # Refresh crystals list after cleanup
+                crystals = [c for c in crystals if not c.get("crystal_id", "").startswith("emergency_")]
+            
+            # Step 1.6: Deduplicate crystals (exact + semantic duplicates)
+            duplicates_found = await self._detect_and_merge_duplicates(user_id, crystals)
+            if duplicates_found > 0:
+                # Refresh crystals list after deduplication
+                crystals_response = await get_crystals(user_id, limit=100)
+                crystals = crystals_response.get("data", [])
             
             # Filter to specific crystals if provided
             if crystal_ids:
@@ -194,10 +210,20 @@ class CrystalIntelligenceAnalyzer:
         user_id: str,
         crystals: List[Dict[str, Any]]
     ) -> IntelligenceAnalysisResult:
-        """Standard analysis - relationships + health scores."""
+        """Standard analysis - relationships + health scores + heuristic contradictions."""
         try:
             relationships_found = 0
             updated_count = 0
+            
+            # Detect contradictions (heuristic mode for standard)
+            contradictions = await detect_contradictions(
+                user_id=user_id,
+                crystals=crystals,
+                analysis_depth="standard"
+            )
+            
+            # Store contradictions in crystal intelligence
+            await self._store_contradictions(user_id, contradictions)
             
             # Analyze each crystal
             for crystal in crystals:
@@ -255,7 +281,7 @@ class CrystalIntelligenceAnalyzer:
             return IntelligenceAnalysisResult(
                 crystals_analyzed=len(crystals),
                 relationships_found=relationships_found,
-                contradictions_found=0,  # Not implemented in standard analysis
+                contradictions_found=len(contradictions),
                 health_scores_updated=updated_count,
                 success=True
             )
@@ -276,9 +302,92 @@ class CrystalIntelligenceAnalyzer:
         user_id: str,
         crystals: List[Dict[str, Any]]
     ) -> IntelligenceAnalysisResult:
-        """Deep analysis - full relationship detection + contradiction analysis."""
-        # For now, deep analysis is the same as standard (can be enhanced later)
-        return await self._standard_analysis(user_id, crystals)
+        """Deep analysis - full relationship detection + LLM contradiction analysis."""
+        try:
+            relationships_found = 0
+            updated_count = 0
+            
+            # Detect contradictions (deep mode with LLM)
+            contradictions = await detect_contradictions(
+                user_id=user_id,
+                crystals=crystals,
+                analysis_depth="deep"
+            )
+            
+            # Store contradictions in crystal intelligence
+            await self._store_contradictions(user_id, contradictions)
+            
+            # Analyze each crystal (same as standard)
+            for crystal in crystals:
+                crystal_id = crystal.get("_id")
+                crystal_name = crystal.get("name", "Unknown")
+                
+                if not crystal_id:
+                    continue
+                
+                logger.debug(f"[ANALYZER] Analyzing crystal: {crystal_name}")
+                
+                # Find related crystals via vector similarity
+                related = await self._find_related_crystals(
+                    user_id, crystal, crystals, limit=5
+                )
+                
+                # Compute health score
+                health_score = await self._compute_comprehensive_health_score(
+                    crystal, related
+                )
+                
+                # Determine review priority
+                review_priority = await self._determine_review_priority(
+                    crystal, health_score, related
+                )
+                
+                # Update crystal_intelligence
+                now_ms = int(datetime.now().timestamp() * 1000)
+                await update_crystal_intelligence(
+                    user_id=user_id,
+                    crystal_id=crystal_id,
+                    intelligence_data={
+                        "usage": {
+                            "last_retrieved": now_ms,
+                        },
+                        "relationships": {
+                            "related_crystal_ids": [r["id"] for r in related],
+                            "relationship_scores": {r["id"]: r["score"] for r in related},
+                        },
+                        "health": {
+                            "overall_score": health_score,
+                            "last_computed": now_ms,
+                        },
+                        "lifecycle": {
+                            "review_priority": review_priority,
+                            "archival_candidate": health_score < 0.3,
+                        }
+                    },
+                    analysis_depth="deep"
+                )
+                
+                relationships_found += len(related)
+                updated_count += 1
+            
+            return IntelligenceAnalysisResult(
+                crystals_analyzed=len(crystals),
+                relationships_found=relationships_found,
+                contradictions_found=len(contradictions),
+                health_scores_updated=updated_count,
+                success=True
+            )
+            
+        except Exception as e:
+            logger.error(f"[ANALYZER] Deep analysis failed: {e}")
+            return IntelligenceAnalysisResult(
+                crystals_analyzed=0,
+                relationships_found=0,
+                contradictions_found=0,
+                health_scores_updated=0,
+                success=False,
+                error=str(e)
+            )
     
     async def _find_related_crystals(
         self,
@@ -389,12 +498,209 @@ class CrystalIntelligenceAnalyzer:
         if health_score < 0.6:
             return "high"
         
-        # Normal if few relationships
+        # Medium if few relationships
         if len(related_crystals) < 2:
-            return "normal"
+            return "medium"
         
         # Low otherwise
         return "low"
+    
+    async def _store_contradictions(
+        self,
+        user_id: str,
+        contradictions: List[Any]  # List[ContradictionResult]
+    ):
+        """Store detected contradictions in crystal intelligence data."""
+        if not contradictions:
+            return
+        
+        try:
+            # Group contradictions by crystal
+            by_crystal = {}
+            for contra in contradictions:
+                id1 = contra.crystal1_id
+                id2 = contra.crystal2_id
+                
+                if id1 not in by_crystal:
+                    by_crystal[id1] = []
+                if id2 not in by_crystal:
+                    by_crystal[id2] = []
+                
+                by_crystal[id1].append({
+                    "conflicting_crystal_id": id2,
+                    "confidence": contra.confidence,
+                    "reason": contra.reason,
+                    "method": contra.detection_method
+                })
+                
+                by_crystal[id2].append({
+                    "conflicting_crystal_id": id1,
+                    "confidence": contra.confidence,
+                    "reason": contra.reason,
+                    "method": contra.detection_method
+                })
+            
+            # Update each crystal with its contradictions
+            now_ms = int(datetime.now().timestamp() * 1000)
+            for crystal_id, conflicts in by_crystal.items():
+                await update_crystal_intelligence(
+                    user_id=user_id,
+                    crystal_id=crystal_id,
+                    intelligence_data={
+                        "contradictions": {
+                            "detected": conflicts,
+                            "last_checked": now_ms,
+                            "count": len(conflicts)
+                        }
+                    },
+                    analysis_depth="standard"
+                )
+            
+            logger.info(f"[ANALYZER] Stored {len(contradictions)} contradictions across {len(by_crystal)} crystals")
+            
+        except Exception as e:
+            logger.error(f"[ANALYZER] Failed to store contradictions: {e}", exc_info=True)
+    
+    async def _cleanup_emergency_crystals(self, user_id: str, emergency_crystals: List[Dict[str, Any]]):
+        """
+        Clean up emergency crystals (legacy artifacts from old fallback system).
+        
+        Strategy:
+        1. Delete if very low quality (< 3 shards, weak evidence)
+        2. Otherwise, convert to normal crystals by fixing the ID
+        """
+        from app.convex_toolkit.api.crystal_convex import delete_crystal_and_release_shards_atomic, update_crystal_with_shards_atomic
+        
+        deleted = 0
+        converted = 0
+        
+        for crystal in emergency_crystals:
+            try:
+                crystal_id = crystal.get("crystal_id", "")
+                shard_count = len(crystal.get("shardIds", []))
+                evidence = crystal.get("evidence_strength", "weak")
+                
+                # Delete if very low quality
+                if shard_count < 3 and evidence == "weak":
+                    logger.info(f"🗑️  [CLEANUP] Deleting low-quality emergency crystal: '{crystal.get('name')}' ({shard_count} shards)")
+                    result = await delete_crystal_and_release_shards_atomic(crystal_id, release_shards=True)
+                    if result.get("success"):
+                        deleted += 1
+                else:
+                    # Convert to normal crystal by generating proper ID
+                    logger.info(f"🔧 [CLEANUP] Converting emergency crystal to normal: '{crystal.get('name')}' ({shard_count} shards)")
+                    # Let Convex generate a new ID by clearing the emergency one
+                    update_data = {"crystal_id": ""}
+                    result = await update_crystal_with_shards_atomic(crystal_id, updates=update_data)
+                    if result.get("success"):
+                        converted += 1
+                        
+            except Exception as e:
+                logger.error(f"[CLEANUP] Failed to cleanup emergency crystal {crystal.get('crystal_id')}: {e}")
+        
+        logger.info(f"✅ [CLEANUP] Emergency crystals: {deleted} deleted, {converted} converted")
+    
+    async def _detect_and_merge_duplicates(self, user_id: str, crystals: List[Dict[str, Any]]) -> int:
+        """
+        Detect and merge duplicate crystals.
+        
+        Checks for:
+        1. Identical shard sets (exact duplicates)
+        2. Identical or very similar names
+        3. Same dimension + high semantic similarity
+        
+        Returns: Number of duplicates merged
+        """
+        from app.convex_toolkit.api.crystal_convex import delete_crystal_and_release_shards_atomic, update_crystal_with_shards_atomic
+        from app.agents.persona_crystallization.crystal_intelligence.crystal_evolution import crystal_evolution_tracker
+        from app.models.crystal_models import Crystal
+        
+        if len(crystals) < 2:
+            return 0
+        
+        merged_count = 0
+        crystals_to_skip = set()  # Track crystals we've already processed
+        
+        for i, crystal_a in enumerate(crystals):
+            if crystal_a.get("_id") in crystals_to_skip:
+                continue
+                
+            crystal_a_id = crystal_a.get("crystal_id", "")
+            crystal_a_shards = set(crystal_a.get("shardIds", []))
+            crystal_a_name = crystal_a.get("name", "").lower().strip()
+            crystal_a_dimension = crystal_a.get("dimension", "")
+            
+            for crystal_b in crystals[i+1:]:
+                if crystal_b.get("_id") in crystals_to_skip:
+                    continue
+                    
+                crystal_b_id = crystal_b.get("crystal_id", "")
+                crystal_b_shards = set(crystal_b.get("shardIds", []))
+                crystal_b_name = crystal_b.get("name", "").lower().strip()
+                crystal_b_dimension = crystal_b.get("dimension", "")
+                
+                is_duplicate = False
+                duplicate_reason = ""
+                
+                # Check 1: Identical shard sets (exact duplicate)
+                if crystal_a_shards and crystal_b_shards and crystal_a_shards == crystal_b_shards:
+                    is_duplicate = True
+                    duplicate_reason = "identical shard sets"
+                    logger.warning(f"🔍 [DEDUP] Exact duplicate found: '{crystal_a.get('name')}' == '{crystal_b.get('name')}' (same shards)")
+                
+                # Check 2: Identical names (likely duplicate)
+                elif crystal_a_name == crystal_b_name and crystal_a_name:
+                    is_duplicate = True
+                    duplicate_reason = "identical names"
+                    logger.warning(f"🔍 [DEDUP] Name duplicate found: '{crystal_a.get('name')}' == '{crystal_b.get('name')}'")
+                
+                # Check 3: High shard overlap in same dimension
+                elif crystal_a_dimension == crystal_b_dimension and crystal_a_shards and crystal_b_shards:
+                    overlap = len(crystal_a_shards.intersection(crystal_b_shards))
+                    total_unique = len(crystal_a_shards.union(crystal_b_shards))
+                    overlap_pct = overlap / total_unique if total_unique > 0 else 0
+                    
+                    if overlap_pct > 0.7:  # 70% overlap = duplicate
+                        is_duplicate = True
+                        duplicate_reason = f"70%+ shard overlap in same dimension ({overlap_pct:.0%})"
+                        logger.warning(f"🔍 [DEDUP] Overlap duplicate: '{crystal_a.get('name')}' ↔ '{crystal_b.get('name')}' ({overlap_pct:.0%} overlap)")
+                
+                # Merge duplicates intelligently
+                if is_duplicate:
+                    try:
+                        # Keep the one with more evidence/shards, delete the weaker
+                        keep_crystal = crystal_a if len(crystal_a_shards) >= len(crystal_b_shards) else crystal_b
+                        delete_crystal_data = crystal_b if keep_crystal == crystal_a else crystal_a
+                        
+                        keep_id = keep_crystal.get("crystal_id")
+                        delete_id = delete_crystal_data.get("crystal_id")
+                        
+                        # Get shards to merge from the crystal being deleted
+                        shards_to_add = list(delete_crystal_data.get("shardIds", []))
+                        observation_count = keep_crystal.get("observation_count", 0) + delete_crystal_data.get("observation_count", 0)
+                        
+                        logger.info(f"🔀 [DEDUP] Merging '{delete_crystal_data.get('name')}' → '{keep_crystal.get('name')}' ({duplicate_reason})")
+                        
+                        # Atomically update keeper with shards from deleted crystal
+                        await update_crystal_with_shards_atomic(
+                            crystal_id=keep_id,
+                            updates={"observation_count": observation_count},
+                            add_shard_ids=shards_to_add
+                        )
+                        
+                        # Delete the duplicate (release shards so they can be added to keeper)
+                        await delete_crystal_and_release_shards_atomic(delete_id, release_shards=True)
+                        
+                        crystals_to_skip.add(delete_crystal_data.get("_id"))
+                        merged_count += 1
+                        
+                    except Exception as e:
+                        logger.error(f"[DEDUP] Failed to merge duplicates: {e}")
+        
+        if merged_count > 0:
+            logger.info(f"✅ [DEDUP] Merged {merged_count} duplicate crystals")
+        
+        return merged_count
 
 
 # Global analyzer instance

@@ -14,6 +14,8 @@ from app.routes.text_refinement import router as text_refinement_router
 from app.routes.file_upload import router as file_upload_router
 from app.routes.embeddings import router as embeddings_router
 from app.routes.background_jobs import router as background_jobs_router
+from app.routes.chatgpt_import import router as chatgpt_import_router
+from app.routes.content_sharing import router as content_sharing_router
 from app.services.session_file_manager import session_file_manager
 
 from app.subscription import endpoints as subscription_endpoints
@@ -100,9 +102,13 @@ async def lifespan(app: FastAPI):
             execute_shard_extraction,
             execute_crystal_formation,
             execute_intelligence_analysis,
+            execute_chatgpt_import,
             shard_extraction_hook,
             crystal_formation_hook,
             intelligence_analysis_hook
+        )
+        from app.background_jobs.context_enrichment_feedback_executor import (
+            execute_context_enrichment_feedback
         )
         from app.background_jobs.types.job_types import JobType
         
@@ -120,6 +126,8 @@ async def lifespan(app: FastAPI):
             worker.register_executor(JobType.SHARD_EXTRACTION.value, execute_shard_extraction)
             worker.register_executor(JobType.CRYSTAL_FORMATION.value, execute_crystal_formation)
             worker.register_executor(JobType.INTELLIGENCE_ANALYSIS.value, execute_intelligence_analysis)
+            worker.register_executor(JobType.CHATGPT_IMPORT.value, execute_chatgpt_import)
+            worker.register_executor(JobType.CONTEXT_ENRICHMENT_FEEDBACK.value, execute_context_enrichment_feedback)
             
             # Register post-execution hooks
             worker.register_hook(JobType.SHARD_EXTRACTION.value, shard_extraction_hook)
@@ -129,6 +137,15 @@ async def lifespan(app: FastAPI):
         # 3. Start worker pool
         await worker_pool.start()
         logger.info("[STARTUP] ✅ Background job workers started")
+        
+        # 4. Recover stuck jobs from previous restarts
+        try:
+            from app.background_jobs.job_recovery import recover_stuck_jobs
+            recovery_result = await recover_stuck_jobs(max_age_minutes=10)
+            if recovery_result.get("recovered", 0) > 0:
+                logger.info(f"[STARTUP] ✅ Recovered {recovery_result['recovered']} stuck jobs")
+        except Exception as recovery_error:
+            logger.warning(f"[STARTUP] ⚠️ Job recovery failed (non-critical): {recovery_error}")
         
     except Exception as e:
         logger.error(f"[STARTUP] ❌ Failed to initialize background job system: {e}")
@@ -337,6 +354,9 @@ app.include_router(background_tasks_router, tags=["Background Tasks"])
 # Migration routes
 app.include_router(migration.router, tags=["Migration"])
 
+# ChatGPT Import routes
+app.include_router(chatgpt_import_router, tags=["ChatGPT Import"])
+
 # Chat routes (with context crystal_intelligence)
 from app.routes.chat import router as chat_router
 app.include_router(chat_router, tags=["Chat"])
@@ -349,3 +369,6 @@ app.include_router(embeddings_router, tags=["Embeddings"])
 
 # Background Jobs Monitoring
 app.include_router(background_jobs_router, prefix="/api/v1")
+
+# Content Sharing Routes
+app.include_router(content_sharing_router, prefix="/api/v1/content-sharing", tags=["Content Sharing"])

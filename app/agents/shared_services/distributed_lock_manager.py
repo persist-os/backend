@@ -93,15 +93,18 @@ class DistributedLockManager:
     """
     Distributed lock manager with Redis backend and comprehensive features:
     - Distributed locks using Redis with database fallback
-    - Lock timeout mechanism (max 5 minutes)
+    - Lock timeout mechanism (configurable, default 30 minutes for long-running AI jobs)
     - Exponential backoff retry logic
     - Deadlock detection and recovery
     - Lock contention monitoring
     - Automatic cleanup on exceptions
+    
+    Designed to support long-running async AI agents and widget jobs that may
+    take 10+ minutes to complete (LLM calls, batch processing, research tasks).
     """
     
-    def __init__(self, max_timeout_seconds: int = 300, max_retries: int = 10):
-        self.max_timeout_seconds = max_timeout_seconds  # 5 minutes max
+    def __init__(self, max_timeout_seconds: int = 1800, max_retries: int = 10):
+        self.max_timeout_seconds = max_timeout_seconds  # 30 minutes max (for long AI jobs)
         self.max_retries = max_retries
         self.instance_id = str(uuid.uuid4())[:8]  # Unique instance identifier
         
@@ -123,7 +126,7 @@ class DistributedLockManager:
     async def acquire_lock(
         self, 
         resource_key: str, 
-        timeout_seconds: int = 60,
+        timeout_seconds: int = 600,
         owner_id: Optional[str] = None
     ) -> Optional[LockInfo]:
         """
@@ -131,7 +134,11 @@ class DistributedLockManager:
         
         Args:
             resource_key: Unique identifier for the resource to lock
-            timeout_seconds: Lock timeout (max 5 minutes)
+            timeout_seconds: Lock timeout in seconds (default: 10 minutes)
+                - Short jobs (< 1 min): Use 60-120 seconds
+                - Medium jobs (1-5 min): Use 300-600 seconds
+                - Long AI jobs (5-15 min): Use 600-1200 seconds
+                - Very long jobs (15-30 min): Use 1200-1800 seconds
             owner_id: Optional owner identifier (defaults to instance_id)
             
         Returns:
@@ -323,10 +330,6 @@ class DistributedLockManager:
                 # Fallback to local
                 success = await self._release_local_lock(lock_info)
             
-            # If neither worked, still try to clean up local state
-            if not success:
-                success = await self._release_local_lock(lock_info)
-            
             if success:
                 self._metrics.active_locks = max(0, self._metrics.active_locks - 1)
                 
@@ -360,22 +363,32 @@ class DistributedLockManager:
             redis_key = f"crystal_dam_lock:{lock_info.resource_key}"
             
             # Use Lua script for atomic check-and-delete
+            # Returns: 1 if deleted, 0 if not found, -1 if exists but doesn't match
             lua_script = """
             local key = KEYS[1]
             local expected_data = ARGV[1]
             local current_data = redis.call('GET', key)
             
-            if current_data == expected_data then
-                return redis.call('DEL', key)
+            if current_data == nil then
+                return 0  -- Lock doesn't exist (already expired/released)
+            elseif current_data == expected_data then
+                return redis.call('DEL', key)  -- Delete and return 1
             else
-                return 0
+                return -1  -- Lock exists but doesn't match (owned by someone else)
             end
             """
             
             expected_data = json.dumps(lock_info.to_dict())
             result = await redis_client.eval(lua_script, 1, redis_key, expected_data)
             
-            return bool(result)
+            # Consider it successful if:
+            # - result == 1: Lock was deleted
+            # - result == 0: Lock doesn't exist (already expired/released)
+            # Only fail if result == -1 (lock exists but owned by someone else)
+            if result == -1:
+                logger.debug(f"Redis lock mismatch: {redis_key} (owned by different holder)")
+                return False
+            return True  # Either deleted or already gone
         
         try:
             result = await execute_with_retry(_redis_release_operation)
@@ -398,16 +411,25 @@ class DistributedLockManager:
     async def lock(
         self, 
         resource_key: str, 
-        timeout_seconds: int = 60,
+        timeout_seconds: int = 600,
         owner_id: Optional[str] = None
     ):
         """
         Context manager for distributed locking with automatic cleanup.
         
         Usage:
-            async with lock_manager.lock("user_123_dam", timeout_seconds=120):
-                # Critical section code here
+            # Short job (< 1 minute)
+            async with lock_manager.lock("quick_task", timeout_seconds=120):
                 pass
+            
+            # Long AI job (5-15 minutes)
+            async with lock_manager.lock("widget_execution", timeout_seconds=1200):
+                pass
+        
+        Args:
+            resource_key: Unique identifier for the resource to lock
+            timeout_seconds: Lock timeout (default: 10 minutes for AI jobs)
+            owner_id: Optional owner identifier
         """
         lock_info = None
         try:
@@ -425,7 +447,7 @@ class DistributedLockManager:
     async def timed_lock(
         self,
         resource_key: str,
-        timeout_seconds: int = 60,
+        timeout_seconds: int = 600,
         owner_id: Optional[str] = None,
         operation_name: Optional[str] = None
     ):
@@ -434,7 +456,7 @@ class DistributedLockManager:
         
         Args:
             resource_key: Unique identifier for the resource to lock
-            timeout_seconds: Lock timeout (max 5 minutes)
+            timeout_seconds: Lock timeout (default: 10 minutes for AI jobs)
             owner_id: Optional owner identifier
             operation_name: Optional operation name for logging
         """

@@ -91,36 +91,108 @@ class CrystalProcessor:
                     logger.warning(f"⚠️ [PROCESSOR] Dimension matching failed: {str(e)}")
                     fallback_level = "emergency"
             
-            # STEP 5: Create new crystal (if allowed) or emergency update
+            # STEP 5: Create new crystal (if allowed) or intelligent merge if at limit
             if not at_crystal_limit:
-                try:
-                    created_crystal = await self.create_new_crystal_with_management(user_id, new_crystal, source_shards, formation_run_id)
-                    await crystal_db_ops.save_crystal_to_database(user_id, created_crystal)
+                # Normal creation - below crystal limit
+                created_crystal = await self.create_new_crystal_with_management(user_id, new_crystal, source_shards, formation_run_id)
+                await crystal_db_ops.save_crystal_to_database(user_id, created_crystal)
+                
+                # NOTE: Embedding generation happens in batch AFTER all crystals are processed
+                # This prevents race conditions where embeddings aren't ready for vector search
+                logger.info(f"✅ [PROCESSOR] Created new crystal: '{created_crystal.name}' (embedding will be generated in batch)")
+                
+                return {
+                    "crystal": created_crystal,
+                    "action": "created",
+                    "evolution_event": False,
+                    "vector_match_used": False,
+                    "agent_recommendation_used": False,
+                    "fallback_level": fallback_level
+                }
+            else:
+                # At crystal limit - find best merge candidate using sophisticated matching
+                logger.info(f"⚠️ [PROCESSOR] At crystal limit - finding best merge candidate")
+                merge_target = await self._find_best_merge_target(user_id, new_crystal, existing_crystals)
+                
+                if merge_target:
+                    logger.info(f"🔀 [PROCESSOR] Merging '{new_crystal.name}' into '{merge_target.name}'")
+                    from app.agents.persona_crystallization.crystal_intelligence.crystal_evolution import crystal_evolution_tracker
                     
-                    # NOTE: Embedding generation happens in batch AFTER all crystals are processed
-                    # This prevents race conditions where embeddings aren't ready for vector search
-                    logger.info(f"✅ [PROCESSOR] Created new crystal: '{created_crystal.name}' (embedding will be generated in batch)")
+                    # Use sophisticated evolution/merge logic with LLM
+                    evolved_crystal = await crystal_evolution_tracker.evolve_crystal(
+                        user_id=user_id,
+                        existing_crystal=merge_target,
+                        new_crystal=new_crystal,
+                        source_shards=source_shards,
+                        formation_run_id=formation_run_id,
+                        evolution_type="merged_at_limit",
+                        force_evolution=True  # Force since we're at limit
+                    )
+                    
+                    await crystal_db_ops.update_crystal_in_database(user_id, evolved_crystal)
                     
                     return {
-                        "crystal": created_crystal,
-                        "action": "created",
-                        "evolution_event": False,
+                        "crystal": evolved_crystal,
+                        "action": "merged",
+                        "evolution_event": True,
                         "vector_match_used": False,
                         "agent_recommendation_used": False,
-                        "fallback_level": fallback_level
+                        "fallback_level": "intelligent_merge"
                     }
-                except Exception as e:
-                    logger.error(f"❌ [PROCESSOR] New crystal creation failed: {str(e)}")
-                    fallback_level = "emergency"
-            
-            # EMERGENCY FALLBACK: Always save the crystal somehow
-            return await fallback_handler.emergency_crystal_save(user_id, new_crystal, source_shards, formation_run_id, existing_crystals, fallback_level)
+                else:
+                    # No good merge candidate - skip this crystal
+                    logger.warning(f"⚠️ [PROCESSOR] No suitable merge target found - skipping crystal '{new_crystal.name}'")
+                    return None
                 
         except Exception as e:
-            logger.error(f"❌ [PROCESSOR] Critical error in crystal processing: {str(e)}")
-            # ULTIMATE FALLBACK: Emergency save
-            return await fallback_handler.emergency_crystal_save(user_id, new_crystal, source_shards, formation_run_id, [], "critical_error")
+            logger.error(f"❌ [PROCESSOR] Critical error in crystal processing: {str(e)}", exc_info=True)
+            # Don't create emergency crystals - raise error for proper handling upstream
+            raise Exception(f"Crystal processing failed for '{new_crystal.name}': {str(e)}")
 
+    async def _find_best_merge_target(
+        self,
+        user_id: str,
+        new_crystal: Crystal,
+        existing_crystals: List[Crystal]
+    ) -> Optional[Crystal]:
+        """
+        Find the best existing crystal to merge with when at limit.
+        
+        Priority:
+        1. Same dimension + high relevance
+        2. Related dimension + moderate relevance
+        3. Lowest relevance score (replace weakest)
+        """
+        if not existing_crystals:
+            return None
+        
+        # Strategy 1: Find same dimension crystals
+        same_dimension = [c for c in existing_crystals if c.dimension == new_crystal.dimension]
+        if same_dimension:
+            # Sort by relevance, return highest (to strengthen it further)
+            same_dimension.sort(key=lambda c: crystal_calculator.crystal_relevance_score(c), reverse=True)
+            logger.info(f"🎯 [MERGE TARGET] Found {len(same_dimension)} same-dimension crystals, selecting highest relevance")
+            return same_dimension[0]
+        
+        # Strategy 2: Find related dimensions (e.g., work_style + decision_making)
+        related_dimensions = {
+            'work_style': ['decision_making', 'goals'],
+            'communication_style': ['relationships', 'emotional_processing'],
+            'learning_preferences': ['interests', 'goals']
+        }
+        
+        related = related_dimensions.get(new_crystal.dimension, [])
+        related_crystals = [c for c in existing_crystals if c.dimension in related]
+        if related_crystals:
+            related_crystals.sort(key=lambda c: crystal_calculator.crystal_relevance_score(c), reverse=True)
+            logger.info(f"🔗 [MERGE TARGET] Found {len(related_crystals)} related-dimension crystals")
+            return related_crystals[0]
+        
+        # Strategy 3: Replace weakest crystal
+        weakest = min(existing_crystals, key=lambda c: crystal_calculator.crystal_relevance_score(c))
+        logger.info(f"🔄 [MERGE TARGET] No related crystals, replacing weakest: '{weakest.name}'")
+        return weakest
+    
     async def create_new_crystal_with_management(
         self, 
         user_id: str, 

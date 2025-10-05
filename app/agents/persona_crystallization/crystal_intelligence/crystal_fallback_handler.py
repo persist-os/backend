@@ -196,9 +196,9 @@ class CrystalFallbackHandler:
                 "fallback_level": "simple_merge"
             }
         except Exception as e:
-            logger.error(f"❌ [FALLBACK] Simple merge also failed: {str(e)}")
-            # Last resort: just save the new crystal
-            return await self.emergency_crystal_save(user_id, new_crystal, source_shards, formation_run_id, [], "merge_failed")
+            logger.error(f"❌ [FALLBACK] Simple merge also failed: {str(e)}", exc_info=True)
+            # Don't create emergency crystals - raise error
+            raise Exception(f"Merge failed for crystal '{new_crystal.name}': {str(e)}")
 
     async def emergency_crystal_save(self, user_id: str, new_crystal: Crystal, source_shards: List[CrystalShard],
                                     formation_run_id: str, existing_crystals: List[Crystal], failure_reason: str) -> Dict:

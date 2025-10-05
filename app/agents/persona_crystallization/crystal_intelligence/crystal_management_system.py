@@ -398,24 +398,11 @@ class CrystalManagementSystem:
                         
                 except Exception as e:
                     crystal_duration = time.time() - crystal_start_time
-                    logger.error(f"💥 [CRYSTAL MGMT] CRITICAL ERROR processing '{new_crystal.name}' in {crystal_duration:.2f}s: {str(e)}")
+                    logger.error(f"💥 [CRYSTAL MGMT] CRITICAL ERROR processing '{new_crystal.name}' in {crystal_duration:.2f}s: {str(e)}", exc_info=True)
                     
-                    # Emergency fallback - try to save the crystal in some form
-                    try:
-                        from app.agents.persona_crystallization.crystal_intelligence.crystal_fallback_handler import fallback_handler
-                        emergency_result = await fallback_handler.emergency_crystal_save(
-                            user_id, new_crystal, source_shards, actual_run_id, [], f"critical_processing_error: {str(e)}"
-                        )
-                        if emergency_result:
-                            processed_crystals.append(emergency_result["crystal"])
-                            stats["crystals_emergency"] = stats.get("crystals_emergency", 0) + 1
-                            logger.warning(f"🚨 [CRYSTAL MGMT] Emergency save successful for '{new_crystal.name}'")
-                        else:
-                            stats["crystals_lost"] = stats.get("crystals_lost", 0) + 1
-                            logger.error(f"💀 [CRYSTAL MGMT] TOTAL LOSS: Could not save '{new_crystal.name}'")
-                    except Exception as emergency_error:
-                        stats["crystals_lost"] = stats.get("crystals_lost", 0) + 1
-                        logger.error(f"💀 [CRYSTAL MGMT] EMERGENCY SAVE FAILED for '{new_crystal.name}': {str(emergency_error)}")
+                    # Don't create emergency crystals - track failure and continue
+                    stats["crystals_failed"] = stats.get("crystals_failed", 0) + 1
+                    logger.warning(f"⚠️ [CRYSTAL MGMT] Skipping failed crystal '{new_crystal.name}' - no emergency save")
             
             # Step 4: Enforce caps and archive old crystals if needed
             logger.info(f"🔮 [CRYSTAL MGMT] Step 4: Enforcing crystal caps for user {user_id}")

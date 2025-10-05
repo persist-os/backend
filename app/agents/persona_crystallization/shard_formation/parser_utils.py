@@ -6,9 +6,15 @@ into structured CrystalShardAI objects.
 """
 
 import json
+import logging
 from typing import List, Any
 
 from app.models.crystal_models import CrystalShardAI, ShardResponseAI
+
+logger = logging.getLogger(__name__)
+
+# Maximum shards per extraction (enforced programmatically)
+MAX_SHARDS_PER_EXTRACTION = 10
 
 
 def extract_ai_shards_from_response(result: Any) -> List[CrystalShardAI]:
@@ -19,7 +25,7 @@ def extract_ai_shards_from_response(result: Any) -> List[CrystalShardAI]:
         result: RunOutput object from agent.run()
         
     Returns:
-        List of CrystalShardAI objects (AI-generated content only)
+        List of CrystalShardAI objects (AI-generated content only, max 10)
         
     Raises:
         ValueError: If the response format is not recognized or parseable
@@ -31,18 +37,29 @@ def extract_ai_shards_from_response(result: Any) -> List[CrystalShardAI]:
         content = result
     
     # Handle different content types
+    shards = []
     if isinstance(content, ShardResponseAI):
-        return content.shards
+        shards = content.shards
     elif isinstance(content, CrystalShardAI):
-        return [content]
+        shards = [content]
     elif isinstance(content, list):
-        return _parse_shard_list(content)
+        shards = _parse_shard_list(content)
     elif isinstance(content, dict):
-        return _parse_shard_dict(content)
+        shards = _parse_shard_dict(content)
     elif isinstance(content, str):
-        return _parse_shard_string(content)
+        shards = _parse_shard_string(content)
     else:
         raise ValueError(f"Unexpected content type: {type(content)}")
+    
+    # Enforce hard limit on shard count to prevent JSON generation issues
+    if len(shards) > MAX_SHARDS_PER_EXTRACTION:
+        logger.warning(
+            f"⚠️ Truncating shards from {len(shards)} to {MAX_SHARDS_PER_EXTRACTION} "
+            f"to stay within safe extraction limits"
+        )
+        shards = shards[:MAX_SHARDS_PER_EXTRACTION]
+    
+    return shards
 
 
 def _parse_shard_list(content: List[Any]) -> List[CrystalShardAI]:
