@@ -101,7 +101,9 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
         logger.info(f"[CHATGPT_IMPORT] Downloading file from GCS: {gcs_url}")
         from app.services.file_service import file_service
         
-        file_content = file_service.download_file(gcs_url)
+        # Run blocking I/O in thread pool to avoid blocking event loop
+        # Critical for large files (e.g., 43 MB) which can take several seconds
+        file_content = await asyncio.to_thread(file_service.download_file, gcs_url)
         logger.info(f"[CHATGPT_IMPORT] Downloaded {len(file_content)} bytes from GCS")
         
         conversations = parse_conversations_from_bytes(file_content)
@@ -386,7 +388,8 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
         # 8. Cleanup temp file
         try:
             # Delete file from GCS after successful processing
-            file_service.delete_file(gcs_url)
+            # Run in thread pool (non-critical, but good practice)
+            await asyncio.to_thread(file_service.delete_file, gcs_url)
             logger.info(f"[CHATGPT_IMPORT] Cleaned up GCS file: {gcs_url}")
         except Exception as e:
             logger.warning(f"[CHATGPT_IMPORT] Failed to cleanup temp file: {e}")
@@ -421,7 +424,7 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
         try:
             # Clean up GCS file on failure
             try:
-                file_service.delete_file(gcs_url)
+                await asyncio.to_thread(file_service.delete_file, gcs_url)
                 logger.info(f"[CHATGPT_IMPORT] Cleaned up GCS file after failure: {gcs_url}")
             except Exception as cleanup_error:
                 logger.warning(f"[CHATGPT_IMPORT] Failed to cleanup GCS file: {cleanup_error}")
