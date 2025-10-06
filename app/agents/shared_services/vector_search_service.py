@@ -25,6 +25,7 @@ from app.convex_toolkit.api.vector_search_convex import (
 )
 from app.convex_toolkit.models.base import ConvexResponse
 from .embedding_service import embedding_service, EmbeddingRequest
+from app.utility.log_sanitizer import sanitize_user_id_for_log, sanitize_query
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +113,8 @@ class VectorSearchService:
         try:
             self._stats["searches_performed"] += 1
             
-            logger.info(f"🔍 [VECTOR_SEARCH] Searching for user {request.user_id}: '{request.query[:50]}...'")
+            user_hash = sanitize_user_id_for_log(request.user_id)
+            logger.info(f"🔍 [VECTOR_SEARCH] Searching (user_hash: {user_hash}, query: {sanitize_query(request.query)})")
             
             # Call convex vector search using proper wrapper
             convex_response = await asyncio.wait_for(

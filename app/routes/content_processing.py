@@ -20,6 +20,7 @@ from app.agents.shared_services import (
 )
 from app.agents.shared_services.embedding_service import EmbeddingRequest
 from app.agents.shared_services.vector_search_service import VectorSearchRequest
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,8 @@ async def send_message(request: ChatRequest):
     This IS the chat system - enhanced with smart context injection.
     """
     try:
-        logger.info(f"Processing content for user {request.user_id}: {request.query[:100]}...")
+        user_hash = sanitize_user_id_for_log(request.user_id)
+        logger.info(f"Processing content (user_hash: {user_hash}, query_length: {len(request.query)})")
         
         response_data = {
             "query": request.query,

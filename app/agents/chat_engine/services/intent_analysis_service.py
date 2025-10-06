@@ -9,6 +9,7 @@ import uuid
 from typing import Dict, Any
 from app.models.chat_models import IntentAnalysisRequest, IntentAnalysisResponse
 from app.agents.chat_engine.chat_utilities.intent_analyzer import intent_analyzer
+from app.utility.log_sanitizer import sanitize_query
 
 
 class IntentAnalysisService:
@@ -46,7 +47,7 @@ class IntentAnalysisService:
             # Record start time
             start_time = time.time()
             
-            print(f"[IntentAnalysisService] Analyzing query: '{request.query}'")
+            print(f"[IntentAnalysisService] Analyzing query: {sanitize_query(request.query)}")
             
             # Try quick heuristic check first
             heuristic_result = self.intent_analyzer.quick_heuristic_check(request.query)
