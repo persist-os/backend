@@ -324,8 +324,9 @@ async def trigger_intelligence_analysis(
 
 async def trigger_chatgpt_import(
     user_id: str,
-    file_path: str,
+    gcs_url: str,
     filename: str,
+    file_size_mb: float,
     priority: JobPriority = JobPriority.NORMAL
 ) -> Optional[str]:
     """
@@ -335,10 +336,13 @@ async def trigger_chatgpt_import(
     1. Create Convex record first (get Convex-generated job ID)
     2. Enqueue to Redis with that job_id (worker-safe)
     
+    Production-ready: Uses GCS for file storage across Cloud Run instances.
+    
     Args:
         user_id: User ID
-        file_path: Path to uploaded .zip file
+        gcs_url: Google Cloud Storage URL (gs://bucket/path)
         filename: Original filename
+        file_size_mb: File size in MB
         priority: Job priority
     
     Returns:
@@ -349,7 +353,11 @@ async def trigger_chatgpt_import(
     # STEP 1: Create Convex record FIRST to get job_id
     try:
         # Create initial payload (without job_id yet)
-        initial_payload = ChatGPTImportPayload(file_path=file_path, filename=filename)
+        initial_payload = ChatGPTImportPayload(
+            gcs_url=gcs_url, 
+            filename=filename,
+            file_size_mb=file_size_mb
+        )
         
         raw_response = await background_jobs_convex.create_job(
             user_id=user_id,
