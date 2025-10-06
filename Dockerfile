@@ -30,4 +30,7 @@ RUN mkdir -p /app/credentials
 EXPOSE 8080
 
 # Command to run the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "4", "--limit-concurrency", "100"]
+# --limit-max-requests 0: Disable max requests limit (let Cloud Run handle instance lifecycle)
+# --timeout-keep-alive 65: Keep connections alive for 65s (longer than load balancer timeout)
+# Note: Uvicorn doesn't have a direct body size limit; FastAPI handles file size validation
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "4", "--limit-concurrency", "100", "--timeout-keep-alive", "65"]

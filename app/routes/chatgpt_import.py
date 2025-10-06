@@ -19,6 +19,7 @@ from app.convex_toolkit.api.background_jobs_convex import get_user_jobs
 from app.convex_toolkit.api.chatgpt_import_convex import check_has_imported, record_import_attempt
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
 from app.services.file_service import file_service
+from app.services.signed_url_service import get_signed_url_service
 from fastapi import status as http_status
 
 router = APIRouter()
@@ -27,6 +28,165 @@ logger = logging.getLogger(__name__)
 # Configuration
 MAX_FILE_SIZE_MB = 100
 GCS_CHATGPT_PREFIX = "chatgpt_imports"  # GCS folder for imports
+
+
+@router.post("/api/v1/chatgpt/upload-url")
+async def get_upload_url(http_request: Request):
+    """
+    Generate a signed URL for direct GCS upload (bypasses backend size limits).
+    
+    This endpoint returns a signed URL that the client can use to upload
+    large files directly to GCS, bypassing the 32MB load balancer limit.
+    
+    Flow:
+    1. Client calls this endpoint to get signed URL
+    2. Client uploads file directly to GCS using PUT request
+    3. Client calls /api/v1/chatgpt/confirm-upload to trigger processing
+    
+    Returns:
+        {
+            "upload_url": str,   # Use this URL for PUT request
+            "gcs_url": str,      # Final GCS location
+            "file_path": str,    # GCS path for confirmation
+            "expires_in": int    # Seconds until URL expires
+        }
+    """
+    try:
+        # 1. Authenticate user
+        auth_result = await auth_service.authenticate_request(http_request)
+        user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
+        
+        logger.info(f"[CHATGPT_UPLOAD_URL] User {user_id} requesting upload URL")
+        
+        # 2. Check if user has already imported
+        import_check_response = await check_has_imported(user_id)
+        import_check = unwrap_convex_response(import_check_response, context="check_has_imported")
+        
+        if import_check.success and import_check.data.get("hasImported"):
+            logger.warning(f"[CHATGPT_UPLOAD_URL] User {user_id} has already imported")
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail="You have already imported your ChatGPT data. Each user can only import once."
+            )
+        
+        # 3. Generate unique file path
+        timestamp = int(time.time() * 1000)
+        file_path = f"{GCS_CHATGPT_PREFIX}/{user_id}/{timestamp}_conversations.zip"
+        
+        # 4. Generate signed URL
+        signed_url_service = get_signed_url_service()
+        url_data = signed_url_service.generate_upload_url(
+            file_path=file_path,
+            content_type='application/zip',
+            expiration_minutes=30,
+            max_size_bytes=MAX_FILE_SIZE_MB * 1024 * 1024  # 100MB
+        )
+        
+        logger.info(f"[CHATGPT_UPLOAD_URL] Generated signed URL for {user_id}")
+        
+        return {
+            "success": True,
+            **url_data
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[CHATGPT_UPLOAD_URL] Failed to generate upload URL: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to generate upload URL: {str(e)}"
+        )
+
+
+@router.post("/api/v1/chatgpt/confirm-upload")
+async def confirm_upload(
+    file_path: str,
+    filename: str,
+    http_request: Request
+):
+    """
+    Confirm that a file was uploaded to GCS and trigger processing.
+    
+    Call this after successfully uploading to the signed URL.
+    
+    Args:
+        file_path: The GCS path from get_upload_url response
+        filename: Original filename (e.g., "conversations.json.zip")
+    
+    Returns:
+        {
+            "import_id": str,
+            "status": "queued",
+            "message": str
+        }
+    """
+    try:
+        # 1. Authenticate user
+        auth_result = await auth_service.authenticate_request(http_request)
+        user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
+        
+        logger.info(f"[CHATGPT_CONFIRM] User {user_id} confirming upload: {file_path}")
+        
+        # 2. Verify file exists in GCS
+        signed_url_service = get_signed_url_service()
+        verification = signed_url_service.verify_upload(file_path)
+        
+        if not verification['exists']:
+            raise HTTPException(
+                status_code=404,
+                detail="File not found in GCS. Please upload the file first."
+            )
+        
+        file_size_mb = verification['size'] / (1024 * 1024)
+        
+        if file_size_mb > MAX_FILE_SIZE_MB:
+            raise HTTPException(
+                status_code=400,
+                detail=f"File too large ({file_size_mb:.1f}MB). Maximum: {MAX_FILE_SIZE_MB}MB"
+            )
+        
+        logger.info(f"[CHATGPT_CONFIRM] File verified: {file_size_mb:.2f}MB")
+        
+        # 3. Record import attempt
+        await record_import_attempt(user_id)
+        
+        # 4. Trigger import job
+        gcs_url = verification['gcs_url']
+        job_id = await trigger_chatgpt_import(
+            user_id=user_id,
+            gcs_url=gcs_url,
+            filename=filename,
+            file_size_mb=file_size_mb,
+            priority=JobPriority.NORMAL
+        )
+        
+        if not job_id:
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to create import job"
+            )
+        
+        logger.info(
+            f"[CHATGPT_CONFIRM] Successfully queued import for {user_id}, job_id: {job_id}"
+        )
+        
+        return {
+            "success": True,
+            "import_id": job_id,
+            "status": "queued",
+            "message": "Import queued for processing. Check status with import_id.",
+            "file_size_mb": round(file_size_mb, 2)
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[CHATGPT_CONFIRM] Confirmation failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Upload confirmation failed: {str(e)}"
+        )
 
 
 @router.post("/api/v1/chatgpt/upload")
