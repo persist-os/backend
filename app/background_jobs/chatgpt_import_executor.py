@@ -60,7 +60,7 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
     Args:
         user_id: User ID
         payload: {
-            file_path: str,  # Path to uploaded .zip file
+            gcs_url: str,  # Google Cloud Storage URL (gs://bucket/path)
             filename: str    # Original filename
         }
     
@@ -75,7 +75,7 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
     from app.convex_toolkit.api.chatgpt_import_convex import update_import_status
     from app.convex_toolkit.convex_response_handler import unwrap_convex_response
     
-    file_path = payload["file_path"]
+    gcs_url = payload["gcs_url"]
     filename = payload.get("filename", "unknown.zip")
     job_id = payload.get("job_id")  # Get job ID for status tracking
     
@@ -97,7 +97,14 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
     
     try:
         # 1. Unzip and parse conversations.json
-        conversations = parse_conversations_json(file_path)
+        # Download file from GCS and parse
+        logger.info(f"[CHATGPT_IMPORT] Downloading file from GCS: {gcs_url}")
+        from app.services.file_service import file_service
+        
+        file_content = file_service.download_file(gcs_url)
+        logger.info(f"[CHATGPT_IMPORT] Downloaded {len(file_content)} bytes from GCS")
+        
+        conversations = parse_conversations_from_bytes(file_content)
         total_conversations = len(conversations)
         logger.info(f"[CHATGPT_IMPORT] Found {total_conversations} conversations for user {user_id}")
         
@@ -378,8 +385,9 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
         
         # 8. Cleanup temp file
         try:
-            os.remove(file_path)
-            logger.debug(f"[CHATGPT_IMPORT] Cleaned up temp file: {file_path}")
+            # Delete file from GCS after successful processing
+            file_service.delete_file(gcs_url)
+            logger.info(f"[CHATGPT_IMPORT] Cleaned up GCS file: {gcs_url}")
         except Exception as e:
             logger.warning(f"[CHATGPT_IMPORT] Failed to cleanup temp file: {e}")
         
@@ -411,8 +419,12 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
         
         # Try to cleanup temp file even on error
         try:
-            if os.path.exists(file_path):
-                os.remove(file_path)
+            # Clean up GCS file on failure
+            try:
+                file_service.delete_file(gcs_url)
+                logger.info(f"[CHATGPT_IMPORT] Cleaned up GCS file after failure: {gcs_url}")
+            except Exception as cleanup_error:
+                logger.warning(f"[CHATGPT_IMPORT] Failed to cleanup GCS file: {cleanup_error}")
         except:
             pass
         
@@ -507,19 +519,20 @@ async def _add_combined_batch_to_dam(
         return False
 
 
-def parse_conversations_json(file_path: str) -> List[Dict]:
+def parse_conversations_from_bytes(file_content: bytes) -> List[Dict]:
     """
-    Unzip and parse conversations.json from ChatGPT export.
+    Parse conversations.json from zip file bytes (downloaded from GCS).
     
     Args:
-        file_path: Path to .zip file
+        file_content: Zip file content as bytes
     
     Returns:
-        List of conversation dicts
+        List of conversation dictionaries
     """
-    logger.debug(f"[CHATGPT_IMPORT] Parsing zip file: {file_path}")
+    logger.debug(f"[CHATGPT_IMPORT] Parsing zip file from bytes ({len(file_content)} bytes)")
     
-    with zipfile.ZipFile(file_path, 'r') as z:
+    import io
+    with zipfile.ZipFile(io.BytesIO(file_content), 'r') as z:
         # Find conversations.json (should be at root)
         if 'conversations.json' not in z.namelist():
             raise ValueError("conversations.json not found in zip file")

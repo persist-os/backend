@@ -18,6 +18,7 @@ from app.background_jobs.types.job_types import JobPriority, JobType
 from app.convex_toolkit.api.background_jobs_convex import get_user_jobs
 from app.convex_toolkit.api.chatgpt_import_convex import check_has_imported, record_import_attempt
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+from app.services.file_service import file_service
 from fastapi import status as http_status
 
 router = APIRouter()
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 # Configuration
 MAX_FILE_SIZE_MB = 100
-UPLOAD_DIR = "/tmp/chatgpt_uploads"
+GCS_CHATGPT_PREFIX = "chatgpt_imports"  # GCS folder for imports
 
 
 @router.post("/api/v1/chatgpt/upload")
@@ -93,32 +94,42 @@ async def upload_chatgpt_export(
         # 5. Record import attempt
         await record_import_attempt(user_id)
         
-        # 6. Save file to temp directory
-        os.makedirs(UPLOAD_DIR, exist_ok=True)
-        
+        # 6. Upload file to Google Cloud Storage
+        # This is production-ready: files persist across Cloud Run instances
         timestamp = int(time.time() * 1000)
-        safe_filename = f"{user_id}_{timestamp}.zip"
-        file_path = os.path.join(UPLOAD_DIR, safe_filename)
+        gcs_path = f"{GCS_CHATGPT_PREFIX}/{user_id}/{timestamp}_{file.filename}"
         
-        with open(file_path, 'wb') as f:
-            f.write(file_content)
-        
-        logger.info(f"[CHATGPT_UPLOAD] Saved file to: {file_path}")
+        try:
+            gcs_url = file_service.upload_file(
+                file_path=gcs_path,
+                content=file_content,
+                content_type='application/zip'
+            )
+            logger.info(f"[CHATGPT_UPLOAD] Uploaded file to GCS: {gcs_url}")
+        except Exception as e:
+            logger.error(f"[CHATGPT_UPLOAD] Failed to upload to GCS: {e}")
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to upload file to storage: {str(e)}"
+            )
         
         # 7. Trigger import job (atomic: Convex record -> Redis enqueue)
+        # Pass GCS URL instead of file path - worker will download from GCS
         job_id = await trigger_chatgpt_import(
             user_id=user_id,
-            file_path=file_path,
+            gcs_url=gcs_url,
             filename=file.filename,
+            file_size_mb=file_size_mb,
             priority=JobPriority.NORMAL
         )
         
         if not job_id:
-            # Clean up file if job creation failed
+            # Clean up GCS file if job creation failed
             try:
-                os.remove(file_path)
-            except:
-                pass
+                file_service.delete_file(gcs_url)
+            except Exception as cleanup_error:
+                logger.warning(f"[CHATGPT_UPLOAD] Failed to cleanup GCS file: {cleanup_error}")
+            
             raise HTTPException(
                 status_code=500,
                 detail="Failed to create import job"

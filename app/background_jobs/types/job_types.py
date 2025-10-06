@@ -50,9 +50,10 @@ class IntelligenceAnalysisPayload(JobPayload):
 
 @dataclass
 class ChatGPTImportPayload(JobPayload):
-    """Payload for ChatGPT import jobs"""
-    file_path: str
+    """Payload for ChatGPT import jobs (production-ready with GCS)"""
+    gcs_url: str  # Google Cloud Storage URL (gs://bucket/path)
     filename: str
+    file_size_mb: float = 0.0
 
 @dataclass
 class JobResult:
