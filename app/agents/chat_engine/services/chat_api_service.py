@@ -22,6 +22,7 @@ from app.agents.chat_engine.services.context_grading_service import context_grad
 from app.agents.chat_engine.chat_utilities.chat_request_builder import ChatRequestBuilder
 from app.agents.chat_engine.chat_orchestrator import ChatOrchestrator
 from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_chat_content
+from app.utility.log_sanitizer import log_request_metadata, sanitize_user_id_for_log
 
 
 class ChatAPIService:
@@ -151,13 +152,15 @@ class ChatAPIService:
             request.user_id = self.get_user_id_str(request)
             await self.authenticate_and_authorize(http_request, request.user_id)
             
-            # Single structured identity log
-            print({
-                "component": "ChatAPIService",
-                "event": "chat_request",
-                "user_id": request.user_id,
-                "has_session_id": bool(getattr(request, 'session_id', None))
-            })
+            # Log sanitized request metadata
+            log_entry = log_request_metadata(
+                component="ChatAPIService",
+                event="chat_request",
+                user_id=request.user_id,
+                has_session=bool(getattr(request, 'session_id', None)),
+                query_length=len(request.query) if request.query else 0
+            )
+            print(log_entry)
             
             # Build and validate the request using the modular approach
             built_request = await self.request_builder.build_chat_request(request, http_request)
@@ -192,9 +195,9 @@ Assistant: {result.get('response')}"""
                 from app.agents.shared_services.embedding_service import generate_content_embedding
                 
                 conversation_id = result.get('session_id') or request.session_id
-                logger.info(f"🚀 [CHAT SERVICE] Triggering embedding generation for conversation {conversation_id}")
+                user_hash = sanitize_user_id_for_log(request.user_id)
+                logger.info(f"🚀 [CHAT SERVICE] Triggering embedding generation (user_hash: {user_hash})")
                 logger.info(f"   💬 Conversation length: {len(conversation_text)} chars")
-                logger.info(f"   👤 User: {request.user_id[:8]}...")
                 
                 asyncio.create_task(generate_content_embedding(
                     user_id=request.user_id,
@@ -204,13 +207,18 @@ Assistant: {result.get('response')}"""
                     content=conversation_text,
                     store_in_db=True
                 ))
-                logger.info(f"✅ [CHAT SERVICE] Successfully triggered embedding task for conversation {conversation_id}")
+                logger.info(f"✅ [CHAT SERVICE] Successfully triggered embedding task (user_hash: {user_hash})")
             except Exception as embed_error:
                 logger.warning(f"⚠️  [CHAT SERVICE] Failed to trigger embedding: {embed_error}")
                 # Don't fail the request if embedding fails
             
             # Reduced logging noise; one success marker
-            print({"component": "ChatAPIService", "event": "chat_processed", "user_id": request.user_id})
+            log_entry = log_request_metadata(
+                component="ChatAPIService",
+                event="chat_processed",
+                user_id=request.user_id
+            )
+            print(log_entry)
             return result
 
         except Exception as e:

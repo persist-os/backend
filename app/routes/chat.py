@@ -17,6 +17,7 @@ from typing import List, Dict, Any, Optional
 import logging
 
 from app.agents.chat_engine.services.chat_api_service import chat_api_service
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 from app.models.chat_models import ChatRequest as ChatRequestModel
 
 logger = logging.getLogger(__name__)
@@ -62,7 +63,8 @@ async def send_message(request: ChatRequest, http_request: Request):
     This provides the full chat system with all context crystal_intelligence.
     """
     try:
-        logger.info(f"Processing comprehensive chat request for user {request.user_id}: {request.query[:100]}...")
+        user_hash = sanitize_user_id_for_log(request.user_id)
+        logger.info(f"Processing chat request (user_hash: {user_hash}, query_length: {len(request.query)})")
         
         # Convert simple request to comprehensive ChatRequestModel
         comprehensive_request = ChatRequestModel(
@@ -91,7 +93,8 @@ async def send_message(request: ChatRequest, http_request: Request):
         }
         
     except Exception as e:
-        logger.error(f"Comprehensive chat processing failed for user {request.user_id}: {str(e)}")
+        user_hash = sanitize_user_id_for_log(request.user_id)
+        logger.error(f"Chat processing failed (user_hash: {user_hash}): {str(e)}")
         return {
             "status": "error",
             "error": str(e)

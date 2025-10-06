@@ -1,0 +1,160 @@
+"""
+Log Sanitizer Utility
+
+Provides functions to sanitize sensitive user data from logs to protect privacy.
+"""
+import hashlib
+from typing import Any, Dict, List, Optional
+
+
+def hash_user_id(user_id: str) -> str:
+    """
+    Create a consistent hash of user_id for logging purposes.
+    
+    Args:
+        user_id: The user ID to hash
+        
+    Returns:
+        First 8 characters of SHA256 hash
+    """
+    if not user_id:
+        return "unknown"
+    return hashlib.sha256(user_id.encode()).hexdigest()[:8]
+
+
+def truncate_text(text: str, max_length: int = 50) -> str:
+    """
+    Truncate text to a maximum length for logging.
+    
+    Args:
+        text: The text to truncate
+        max_length: Maximum length before truncation
+        
+    Returns:
+        Truncated text with ellipsis if needed
+    """
+    if not text:
+        return ""
+    if len(text) <= max_length:
+        return text
+    return text[:max_length] + "..."
+
+
+def sanitize_query(query: str) -> str:
+    """
+    Sanitize user query for logging - only show length, not content.
+    
+    Args:
+        query: The user query
+        
+    Returns:
+        Safe representation of the query
+    """
+    if not query:
+        return "<empty>"
+    return f"<{len(query)} chars>"
+
+
+def sanitize_request_data(request_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Sanitize request data for logging, removing or masking sensitive fields.
+    
+    Args:
+        request_dict: The request dictionary
+        
+    Returns:
+        Sanitized dictionary safe for logging
+    """
+    # Fields that should be completely removed
+    sensitive_fields = [
+        'query',  # User's actual message content
+        'user_id',  # Actual user ID
+        'session_id',  # Session identifier
+        'notepad_context',  # User's notepad content
+        'content_context',  # User's content
+        'file_attachments',  # User's files
+        'user_context',  # User's context
+    ]
+    
+    # Create a sanitized copy
+    sanitized = {}
+    
+    for key, value in request_dict.items():
+        if key in sensitive_fields:
+            if key == 'query':
+                sanitized[key] = sanitize_query(value)
+            elif key == 'user_id':
+                sanitized[key] = hash_user_id(value) if value else None
+            elif key == 'session_id':
+                sanitized[key] = "<redacted>" if value else None
+            elif key in ['notepad_context', 'content_context', 'user_context']:
+                sanitized[key] = "<present>" if value else None
+            elif key == 'file_attachments':
+                sanitized[key] = f"<{len(value)} files>" if value else None
+        else:
+            # Keep non-sensitive fields
+            sanitized[key] = value
+    
+    return sanitized
+
+
+def log_request_metadata(
+    component: str,
+    event: str,
+    user_id: Optional[str] = None,
+    has_session: bool = False,
+    has_context: bool = False,
+    query_length: int = 0,
+    **kwargs
+) -> Dict[str, Any]:
+    """
+    Create a sanitized log entry for request metadata.
+    
+    Args:
+        component: Component name
+        event: Event name
+        user_id: Optional user ID (will be hashed)
+        has_session: Whether a session exists
+        has_context: Whether context is present
+        query_length: Length of user query
+        **kwargs: Additional non-sensitive metadata
+        
+    Returns:
+        Sanitized log dictionary
+    """
+    log_entry = {
+        "component": component,
+        "event": event,
+    }
+    
+    if user_id:
+        log_entry["user_hash"] = hash_user_id(user_id)
+    
+    if has_session:
+        log_entry["has_session"] = True
+        
+    if has_context:
+        log_entry["has_context"] = True
+        
+    if query_length > 0:
+        log_entry["query_length"] = query_length
+    
+    # Add any additional non-sensitive metadata
+    log_entry.update(kwargs)
+    
+    return log_entry
+
+
+def sanitize_user_id_for_log(user_id: str) -> str:
+    """
+    Create a consistent but privacy-preserving representation of user_id.
+    Shows only the first 8 chars of the hash for correlation in logs.
+    
+    Args:
+        user_id: The user ID
+        
+    Returns:
+        Hashed user ID prefix
+    """
+    return hash_user_id(user_id)
+

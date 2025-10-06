@@ -20,10 +20,21 @@ from app.convex_toolkit.api.chatgpt_import_convex import check_has_imported, rec
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
 from app.services.file_service import file_service
 from app.services.signed_url_service import get_signed_url_service
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 from fastapi import status as http_status
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+# Log router initialization
+logger.info("=" * 60)
+logger.info("[CHATGPT_IMPORT] ChatGPT Import Router Initialized")
+logger.info("[CHATGPT_IMPORT] Available endpoints:")
+logger.info("[CHATGPT_IMPORT]   - POST /api/v1/chatgpt/upload-url")
+logger.info("[CHATGPT_IMPORT]   - POST /api/v1/chatgpt/confirm-upload")
+logger.info("[CHATGPT_IMPORT]   - POST /api/v1/chatgpt/upload")
+logger.info("[CHATGPT_IMPORT]   - GET  /api/v1/chatgpt/import/{job_id}/status")
+logger.info("=" * 60)
 
 # Configuration
 MAX_FILE_SIZE_MB = 100
@@ -51,29 +62,40 @@ async def get_upload_url(http_request: Request):
             "expires_in": int    # Seconds until URL expires
         }
     """
+    logger.info(f"[CHATGPT_UPLOAD_URL] ===== ENDPOINT HIT =====")
+    logger.info(f"[CHATGPT_UPLOAD_URL] Request path: {http_request.url.path}")
+    logger.info(f"[CHATGPT_UPLOAD_URL] Request method: {http_request.method}")
+    
     try:
         # 1. Authenticate user
+        logger.info(f"[CHATGPT_UPLOAD_URL] Step 1: Authenticating user...")
         auth_result = await auth_service.authenticate_request(http_request)
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
         
-        logger.info(f"[CHATGPT_UPLOAD_URL] User {user_id} requesting upload URL")
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.info(f"[CHATGPT_UPLOAD_URL] ✓ User authenticated (user_hash: {user_hash})")
         
         # 2. Check if user has already imported
+        logger.info(f"[CHATGPT_UPLOAD_URL] Step 2: Checking if user has already imported...")
         import_check_response = await check_has_imported(user_id)
         import_check = unwrap_convex_response(import_check_response, context="check_has_imported")
         
         if import_check.success and import_check.data.get("hasImported"):
-            logger.warning(f"[CHATGPT_UPLOAD_URL] User {user_id} has already imported")
+            logger.warning(f"[CHATGPT_UPLOAD_URL] ⚠️ User has already imported (user_hash: {user_hash})")
             raise HTTPException(
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail="You have already imported your ChatGPT data. Each user can only import once."
             )
         
+        logger.info(f"[CHATGPT_UPLOAD_URL] ✓ User has not imported yet, proceeding...")
+        
         # 3. Generate unique file path
         timestamp = int(time.time() * 1000)
         file_path = f"{GCS_CHATGPT_PREFIX}/{user_id}/{timestamp}_conversations.zip"
+        logger.info(f"[CHATGPT_UPLOAD_URL] Step 3: Generated file path: {file_path}")
         
         # 4. Generate signed URL
+        logger.info(f"[CHATGPT_UPLOAD_URL] Step 4: Generating signed URL...")
         signed_url_service = get_signed_url_service()
         url_data = signed_url_service.generate_upload_url(
             file_path=file_path,
@@ -82,7 +104,8 @@ async def get_upload_url(http_request: Request):
             max_size_bytes=MAX_FILE_SIZE_MB * 1024 * 1024  # 100MB
         )
         
-        logger.info(f"[CHATGPT_UPLOAD_URL] Generated signed URL for {user_id}")
+        logger.info(f"[CHATGPT_UPLOAD_URL] ✓ Successfully generated signed URL (user_hash: {user_hash})")
+        logger.info(f"[CHATGPT_UPLOAD_URL] URL expires in 30 minutes")
         
         return {
             "success": True,
@@ -121,38 +144,50 @@ async def confirm_upload(
             "message": str
         }
     """
+    logger.info(f"[CHATGPT_CONFIRM] ===== CONFIRMATION ENDPOINT HIT =====")
+    logger.info(f"[CHATGPT_CONFIRM] File path: {file_path}")
+    logger.info(f"[CHATGPT_CONFIRM] Filename: {filename}")
+    
     try:
         # 1. Authenticate user
+        logger.info(f"[CHATGPT_CONFIRM] Step 1: Authenticating user...")
         auth_result = await auth_service.authenticate_request(http_request)
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
         
-        logger.info(f"[CHATGPT_CONFIRM] User {user_id} confirming upload: {file_path}")
+        logger.info(f"[CHATGPT_CONFIRM] ✓ User authenticated: {user_id}")
         
         # 2. Verify file exists in GCS
+        logger.info(f"[CHATGPT_CONFIRM] Step 2: Verifying file exists in GCS...")
         signed_url_service = get_signed_url_service()
         verification = signed_url_service.verify_upload(file_path)
         
         if not verification['exists']:
+            logger.error(f"[CHATGPT_CONFIRM] ❌ File not found: {file_path}")
             raise HTTPException(
                 status_code=404,
                 detail="File not found in GCS. Please upload the file first."
             )
         
         file_size_mb = verification['size'] / (1024 * 1024)
+        logger.info(f"[CHATGPT_CONFIRM] ✓ File verified: {file_size_mb:.2f}MB")
         
         if file_size_mb > MAX_FILE_SIZE_MB:
+            logger.error(f"[CHATGPT_CONFIRM] ❌ File too large: {file_size_mb:.1f}MB (max: {MAX_FILE_SIZE_MB}MB)")
             raise HTTPException(
                 status_code=400,
                 detail=f"File too large ({file_size_mb:.1f}MB). Maximum: {MAX_FILE_SIZE_MB}MB"
             )
         
-        logger.info(f"[CHATGPT_CONFIRM] File verified: {file_size_mb:.2f}MB")
-        
         # 3. Record import attempt
+        logger.info(f"[CHATGPT_CONFIRM] Step 3: Recording import attempt...")
         await record_import_attempt(user_id)
+        logger.info(f"[CHATGPT_CONFIRM] ✓ Import attempt recorded")
         
         # 4. Trigger import job
+        logger.info(f"[CHATGPT_CONFIRM] Step 4: Triggering import job...")
         gcs_url = verification['gcs_url']
+        logger.info(f"[CHATGPT_CONFIRM] GCS URL: {gcs_url}")
+        
         job_id = await trigger_chatgpt_import(
             user_id=user_id,
             gcs_url=gcs_url,
@@ -162,14 +197,15 @@ async def confirm_upload(
         )
         
         if not job_id:
+            logger.error(f"[CHATGPT_CONFIRM] ❌ Failed to create import job")
             raise HTTPException(
                 status_code=500,
                 detail="Failed to create import job"
             )
         
-        logger.info(
-            f"[CHATGPT_CONFIRM] Successfully queued import for {user_id}, job_id: {job_id}"
-        )
+        logger.info(f"[CHATGPT_CONFIRM] ✓ Successfully queued import job")
+        logger.info(f"[CHATGPT_CONFIRM] Job ID: {job_id}")
+        logger.info(f"[CHATGPT_CONFIRM] User: {user_id}")
         
         return {
             "success": True,
@@ -215,14 +251,15 @@ async def upload_chatgpt_export(
         auth_result = await auth_service.authenticate_request(http_request)
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
         
-        logger.info(f"[CHATGPT_UPLOAD] User {user_id} uploading file: {file.filename}")
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.info(f"[CHATGPT_UPLOAD] Uploading file (user_hash: {user_hash}, filename: {file.filename})")
         
         # 2. Check if user has already imported (one-time import only)
         import_check_response = await check_has_imported(user_id)
         import_check = unwrap_convex_response(import_check_response, context="check_has_imported")
         
         if import_check.success and import_check.data.get("hasImported"):
-            logger.warning(f"[CHATGPT_UPLOAD] User {user_id} has already imported ChatGPT data")
+            logger.warning(f"[CHATGPT_UPLOAD] User has already imported ChatGPT data (user_hash: {user_hash})")
             raise HTTPException(
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail="You have already imported your ChatGPT data. Each user can only import once."
@@ -548,7 +585,8 @@ async def cancel_import(job_id: str, http_request: Request):
         auth_result = await auth_service.authenticate_request(http_request)
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
         
-        logger.info(f"[CHATGPT_CANCEL] User {user_id} cancelling job {job_id}")
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.info(f"[CHATGPT_CANCEL] Cancelling job (user_hash: {user_hash}, job_id: {job_id})")
         
         # Update job status to failed with cancellation message
         from app.convex_toolkit.api.background_jobs_convex import update_job_status

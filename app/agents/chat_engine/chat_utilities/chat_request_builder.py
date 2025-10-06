@@ -7,6 +7,7 @@ from fastapi import Request
 from app.models.chat_models import ChatRequest
 from app.auth.auth_service import auth_service
 from app.utility import validate_required_fields
+from app.utility.log_sanitizer import sanitize_request_data, log_request_metadata
 from app.agents.chat_engine.context.context_grader import context_grader
 from app.agents.chat_engine.context.chat_context_processors import MentionResolver, ContentContextMerger
 
@@ -21,7 +22,9 @@ class ChatRequestBuilder:
     async def build_chat_request(self, request: ChatRequest, http_request: Request) -> Union[ChatRequest, Dict[str, Any]]:
         """Build a complete chat request from the incoming request."""
         try:
-            print(f"[ChatRequestBuilder] Building request with data: {request.dict()}")
+            # Log sanitized request metadata only
+            sanitized_data = sanitize_request_data(request.dict())
+            print(f"[ChatRequestBuilder] Building request: {sanitized_data}")
             
             # Validate basic requirements (only query is required initially)
             if not validate_required_fields(request.dict(), ['query']):
@@ -95,10 +98,7 @@ class ChatRequestBuilder:
     def _extract_user_context(self, request: ChatRequest):
         """Extract user context from vector search metadata."""
         has_vs_metadata = bool(request.vector_search_metadata)
-        print(
-            f"[ChatRequestBuilder] Vector search metadata - "
-            f"present: {has_vs_metadata}"
-        )
+        print(f"[ChatRequestBuilder] Vector search metadata present: {has_vs_metadata}")
         
         user_context, context_was_graded, grading_metadata = context_grader.extract_user_context(
             request.vector_search_metadata or {}

@@ -9,6 +9,7 @@ import uuid
 from typing import List
 from app.models.chat_models import GradeContextRequest, GradeContextResponse, RelevantContextItem, GradingSummary
 from app.agents.chat_engine.context.context_grader import context_grader
+from app.utility.log_sanitizer import sanitize_query
 
 
 class ContextGradingService:
@@ -48,7 +49,7 @@ class ContextGradingService:
             # Record start time
             start_time = time.time()
             
-            print(f"[ContextGradingService] Grading {len(request.vector_search_results)} items for query: '{request.query}'")
+            print(f"[ContextGradingService] Grading {len(request.vector_search_results)} items for query: {sanitize_query(request.query)}")
             
             # Grade the context using the context_grader
             vector_results = [item.dict() for item in request.vector_search_results]
