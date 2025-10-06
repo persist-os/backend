@@ -8,12 +8,25 @@ async def query_formation_data(user_id: str, operation: str, **kwargs):
     Query formation data from the database.
     
     Mirrors the formationQueries.queryFormation function which handles:
-    - operation: "status", "history", "stats", or "eligibility"
-    - Additional parameters like includeHistory, limit, timeRangeHours, etc.
+    - operation: "status", "history", "stats", "eligibility", "get_formation_candidates", 
+      "get_recently_active_users", "get_active_formation_candidates"
+    - Additional parameters like includeHistory, limit, timeRangeHours, minShards, 
+      minDaysSinceLastRun, hoursLookback, etc.
+    
+    Returns:
+        Dict with structure: {"success": bool, "data": Any, "error": Optional[str]}
     """
     path = f"api/formation/query"
     response = await call_convex_api(path, method="POST", args={"userId": user_id, "operation": operation, **kwargs})
-    return response
+    
+    # Use the centralized response handler to properly unwrap the response
+    # This handles the double-nested response structure from Convex HTTP endpoints
+    unwrapped = unwrap_convex_response(response, context=f"query_formation_data_{operation}")
+    
+    if unwrapped.success:
+        return {"success": True, "data": unwrapped.data}
+    else:
+        return {"success": False, "error": unwrapped.error or "Unknown error occurred"}
 
 async def mutate_formation_data(operation: str, user_id: str, **kwargs):
     """
