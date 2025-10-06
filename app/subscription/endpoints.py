@@ -36,6 +36,9 @@ from app.subscription.subscription_service import (
     get_usage_summary, check_rate_limit, list_plans
 )
 
+# Import Convex utilities
+from app.convex_toolkit.api.stripe_convex import sync_subscription_to_convex
+
 # Import rate limiter with Stripe integration
 from app.rate_limiter import create_stripe_rate_limiter
 import redis.asyncio as redis
@@ -624,8 +627,22 @@ async def stripe_webhook_route(request: Request, response: Response):
             response.status_code = status.HTTP_400_BAD_REQUEST
             return {"success": False, "error": "Invalid webhook payload"}
         
-        # Call service layer to handle the webhook event
-        result = await handle_webhook_event(event)
+        # Extract request metadata for tracking
+        client_ip = request.client.host if request.client else None
+        user_agent = request.headers.get("user-agent")
+        
+        # Track webhook event processing with automatic status updates
+        from app.convex_toolkit.api.webhook_events import track_webhook_processing
+        
+        async def handle_event_wrapper(event_data):
+            return await handle_webhook_event(event)
+        
+        result = await track_webhook_processing(
+            event=event,
+            handler_func=handle_event_wrapper,
+            ip_address=client_ip,
+            user_agent=user_agent,
+        )
         
         # Log the result of handling the webhook
         if result.get("success"):

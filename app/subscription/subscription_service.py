@@ -34,7 +34,8 @@ from app.subscription.usage.stripe_usage import (
 from app.subscription.webhooks.stripe_webhooks import handle_webhook_event_dict
 
 # Import Convex utilities
-from app.convex_toolkit.api.stripe_convex import get_async_client, get_subscription_from_db
+from app.convex_toolkit.api.stripe_convex import get_subscription_from_db
+from app.utility.async_resource_manager import managed_http_client
 from app.convex_toolkit.api.stripe_convex_usage import (
     get_last_reported_overage, 
     set_last_reported_overage, 
@@ -315,20 +316,18 @@ async def report_usage(
                 included_requests = 50  # Default free tier limit
                 logger.info(f"[report_usage] No valid plan_id/interval for user {user_id}, using default free tier limit")
         
-        client = get_async_client()
-        
-        # Fetch usage summary from Convex
-        usage_summary = await convex_get_usage_summary(user_id, client)
+        # Fetch usage summary from Convex (client=None will use managed_http_client internally)
+        usage_summary = await convex_get_usage_summary(user_id, None)
         usage = usage_summary.get("total", 0)
         overage = max(0, usage - included_requests)
-        last_reported = await get_last_reported_overage(user_id, meter_name, client)
+        last_reported = await get_last_reported_overage(user_id, meter_name, None)
         delta = overage - (last_reported or 0)
         
         # Only call Stripe if there's an overage delta
         if delta > 0:
             result = await report_stripe_usage(user_id, meter_name, delta, timestamp)
             if result.get("success"):
-                await set_last_reported_overage(user_id, meter_name, overage, client)
+                await set_last_reported_overage(user_id, meter_name, overage, None)
             return {
                 "success": True,
                 "message": f"Usage reported successfully: {quantity} units (overage: {delta})",
