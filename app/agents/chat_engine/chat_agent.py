@@ -521,10 +521,24 @@ class ChatAgent:
         return formatted
     
     def _is_legacy_frontend_id(self, session_id: Optional[str]) -> bool:
-        """Check if a session_id is a legacy frontend-generated ID."""
+        """
+        Check if a session_id is a legacy frontend-generated ID.
+        
+        Legacy formats:
+        - frontend_* (old pattern)
+        - session-* (timestamp-based pattern)
+        - "session-1" or other hardcoded fallbacks
+        
+        Valid Convex IDs are alphanumeric strings like: j5795mwt3mvvmgcvgm1mwdwamh7fej0w
+        """
         if not session_id:
             return False
-        return session_id.startswith("frontend_")
+        # Detect legacy patterns
+        return (
+            session_id.startswith("frontend_") or 
+            session_id.startswith("session-") or
+            session_id == "session-1"  # Hardcoded fallback
+        )
     
     async def _handle_conversation_persistence(
         self,
