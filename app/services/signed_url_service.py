@@ -6,10 +6,15 @@ bypassing the backend and avoiding load balancer size limits.
 """
 
 import logging
-from datetime import timedelta
+from datetime import timedelta, datetime
 from typing import Dict, Optional
 from google.cloud import storage
+from google.cloud import iam_credentials_v1
+from google.auth import compute_engine
+from google.auth.transport import requests
 import os
+import base64
+import urllib.parse
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +56,8 @@ class SignedUrlService:
         max_size_bytes: Optional[int] = None
     ) -> Dict[str, str]:
         """
-        Generate a signed URL for uploading a file directly to GCS.
+        Generate a signed URL for uploading a file directly to GCS using signBlob method.
+        This works with Cloud Run's default service account credentials without needing a private key.
         
         Args:
             file_path: The GCS path where the file will be stored
@@ -71,26 +77,44 @@ class SignedUrlService:
         logger.info(f"[generate_upload_url] Parameters - content_type: {content_type}, expiration: {expiration_minutes}min, max_size: {max_size_bytes} bytes")
         
         try:
-            blob = self.bucket.blob(file_path)
-            logger.info(f"[generate_upload_url] Created blob object for path: {file_path}")
+            # Get service account email from compute engine credentials
+            logger.info(f"[generate_upload_url] Getting service account credentials...")
+            credentials = compute_engine.Credentials()
+            credentials.refresh(requests.Request())
+            service_account_email = credentials.service_account_email
+            logger.info(f"[generate_upload_url] Service account: {service_account_email}")
             
-            # Build conditions for the signed URL
-            # These enforce security and constraints
-            max_size = max_size_bytes if max_size_bytes else 104857600  # 100MB default
-            conditions = [
-                ['content-length-range', 1, max_size]
-            ]
-            logger.info(f"[generate_upload_url] Size constraints: 1 byte to {max_size / (1024*1024):.1f}MB")
+            # Initialize IAM credentials client
+            logger.info(f"[generate_upload_url] Initializing IAM credentials client...")
+            iam_client = iam_credentials_v1.IAMCredentialsClient()
             
-            # Generate signed URL for PUT upload
-            logger.info(f"[generate_upload_url] Generating signed URL with v4 signature...")
-            signed_url = blob.generate_signed_url(
-                version='v4',
-                expiration=timedelta(minutes=expiration_minutes),
-                method='PUT',
-                content_type=content_type,
+            # Calculate expiration timestamp
+            expiration_time = int(datetime.utcnow().timestamp()) + (expiration_minutes * 60)
+            logger.info(f"[generate_upload_url] URL expires at: {datetime.fromtimestamp(expiration_time)}")
+            
+            # Build the string-to-sign for v4 signature
+            # Format: HTTP_METHOD\n\n\nEXPIRATION\n/CANONICAL_RESOURCE
+            string_to_sign = f"PUT\n\n{content_type}\n{expiration_time}\n/{self.bucket_name}/{file_path}"
+            logger.info(f"[generate_upload_url] String to sign length: {len(string_to_sign)}")
+            
+            # Sign the string using signBlob
+            logger.info(f"[generate_upload_url] Signing blob with IAM service...")
+            response = iam_client.sign_blob(
+                name=f"projects/-/serviceAccounts/{service_account_email}",
+                payload=string_to_sign.encode("utf-8")
             )
-            logger.info(f"[generate_upload_url] ✓ Signed URL generated successfully")
+            
+            # Extract the signature
+            signature = base64.b64encode(response.signed_blob).decode('utf-8')
+            logger.info(f"[generate_upload_url] ✓ Signature generated successfully")
+            
+            # Build the signed URL
+            signed_url = (
+                f"https://storage.googleapis.com/{self.bucket_name}/{file_path}"
+                f"?GoogleAccessId={service_account_email}"
+                f"&Expires={expiration_time}"
+                f"&Signature={urllib.parse.quote(signature)}"
+            )
             
             # GCS URL format
             gcs_url = f"gs://{self.bucket_name}/{file_path}"
