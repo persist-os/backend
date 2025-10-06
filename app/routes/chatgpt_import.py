@@ -8,6 +8,7 @@ Endpoints:
 
 from fastapi import APIRouter, UploadFile, HTTPException, Request, File
 from typing import Optional
+from pydantic import BaseModel
 import os
 import time
 import logging
@@ -39,6 +40,13 @@ logger.info("=" * 60)
 # Configuration
 MAX_FILE_SIZE_MB = 100
 GCS_CHATGPT_PREFIX = "chatgpt_imports"  # GCS folder for imports
+
+
+# Request/Response Models
+class ConfirmUploadRequest(BaseModel):
+    """Request body for confirming a GCS upload."""
+    file_path: str
+    filename: str
 
 
 @router.post("/api/v1/chatgpt/upload-url")
@@ -107,10 +115,15 @@ async def get_upload_url(http_request: Request):
         logger.info(f"[CHATGPT_UPLOAD_URL] ✓ Successfully generated signed URL (user_hash: {user_hash})")
         logger.info(f"[CHATGPT_UPLOAD_URL] URL expires in 30 minutes")
         
-        return {
-            "success": True,
-            **url_data
+        # Return only the fields the frontend expects (upload_url, file_path)
+        response_data = {
+            "upload_url": url_data["upload_url"],
+            "file_path": url_data["file_path"]
         }
+        
+        logger.info(f"[CHATGPT_UPLOAD_URL] ✓ Returning response: {response_data}")
+        
+        return response_data
         
     except HTTPException:
         raise
@@ -124,8 +137,7 @@ async def get_upload_url(http_request: Request):
 
 @router.post("/api/v1/chatgpt/confirm-upload")
 async def confirm_upload(
-    file_path: str,
-    filename: str,
+    request_data: ConfirmUploadRequest,
     http_request: Request
 ):
     """
@@ -133,20 +145,27 @@ async def confirm_upload(
     
     Call this after successfully uploading to the signed URL.
     
-    Args:
-        file_path: The GCS path from get_upload_url response
-        filename: Original filename (e.g., "conversations.json.zip")
+    Request Body:
+        {
+            "file_path": str,  # The GCS path from get_upload_url response
+            "filename": str    # Original filename (e.g., "conversations.json.zip")
+        }
     
     Returns:
         {
+            "success": bool,
             "import_id": str,
             "status": "queued",
-            "message": str
+            "message": str,
+            "file_size_mb": float
         }
     """
     logger.info(f"[CHATGPT_CONFIRM] ===== CONFIRMATION ENDPOINT HIT =====")
-    logger.info(f"[CHATGPT_CONFIRM] File path: {file_path}")
-    logger.info(f"[CHATGPT_CONFIRM] Filename: {filename}")
+    logger.info(f"[CHATGPT_CONFIRM] File path: {request_data.file_path}")
+    logger.info(f"[CHATGPT_CONFIRM] Filename: {request_data.filename}")
+    
+    file_path = request_data.file_path
+    filename = request_data.filename
     
     try:
         # 1. Authenticate user

@@ -112,31 +112,53 @@ class BackgroundFormationService:
                 limit=self.max_users_per_batch
             )
             
-            if not response.get("success"):
-                logger.error(f"❌ [BACKGROUND FORMATION] Failed to get candidates: {response.get('error', 'Unknown error')}")
+            # Validate response is a dict (defensive check against type errors)
+            if not isinstance(response, dict):
+                logger.error(f"❌ [BACKGROUND FORMATION] Invalid response type: expected dict, got {type(response).__name__}")
+                logger.debug(f"Response value: {response}")
                 return []
             
-            candidates = response.get("data", [])
+            if not response.get("success"):
+                error_msg = response.get('error', 'Unknown error')
+                logger.error(f"❌ [BACKGROUND FORMATION] Failed to get candidates: {error_msg}")
+                return []
             
-            # Extract user IDs from eligible candidates only
-            eligible_user_ids = [
-                candidate["userId"] 
-                for candidate in candidates 
-                if candidate.get("eligible", False)
-            ]
+            data = response.get("data")
+            
+            # Validate data is a list (defensive check against incorrect unwrapping)
+            if not isinstance(data, list):
+                logger.error(f"❌ [BACKGROUND FORMATION] Invalid data type: expected list, got {type(data).__name__}")
+                logger.debug(f"Data value: {data}")
+                return []
+            
+            candidates = data
+            
+            # Extract user IDs from eligible candidates only with validation
+            eligible_user_ids = []
+            for candidate in candidates:
+                if not isinstance(candidate, dict):
+                    logger.warning(f"⚠️ [BACKGROUND FORMATION] Skipping invalid candidate: {type(candidate).__name__}")
+                    continue
+                
+                if candidate.get("eligible", False):
+                    user_id = candidate.get("userId")
+                    if user_id:
+                        eligible_user_ids.append(user_id)
+                    else:
+                        logger.warning(f"⚠️ [BACKGROUND FORMATION] Eligible candidate missing userId: {candidate}")
             
             logger.info(f"📊 [BACKGROUND FORMATION] Found {len(eligible_user_ids)} eligible candidates out of {len(candidates)} total")
             
             # Log some stats for debugging
             if candidates:
                 eligible_count = len(eligible_user_ids)
-                avg_shards = sum(c.get("shardCount", 0) for c in candidates) / len(candidates)
+                avg_shards = sum(c.get("shardCount", 0) for c in candidates if isinstance(c, dict)) / len(candidates)
                 logger.info(f"📈 [BACKGROUND FORMATION] Candidates stats: {eligible_count} eligible, avg {avg_shards:.1f} shards")
             
             return eligible_user_ids
             
         except Exception as e:
-            logger.error(f"❌ [BACKGROUND FORMATION] Error getting candidate users: {str(e)}")
+            logger.error(f"❌ [BACKGROUND FORMATION] Error getting candidate users: {str(e)}", exc_info=True)
             return []
 
     async def process_users_in_batches(self, user_ids: List[str]) -> Dict[str, any]:
@@ -204,18 +226,38 @@ class BackgroundFormationService:
                 limit=min(self.max_users_per_batch, 25)  # Smaller batch for active users
             )
             
+            # Validate response is a dict (defensive check against type errors)
+            if not isinstance(response, dict):
+                logger.error(f"❌ [BACKGROUND FORMATION] Invalid response type: expected dict, got {type(response).__name__}")
+                return {"success": False, "error": "Invalid response type from query"}
+            
             if not response.get("success"):
-                logger.error(f"❌ [BACKGROUND FORMATION] Failed to get active candidates: {response.get('error', 'Unknown error')}")
-                return {"success": False, "error": response.get("error", "Unknown error")}
+                error_msg = response.get('error', 'Unknown error')
+                logger.error(f"❌ [BACKGROUND FORMATION] Failed to get active candidates: {error_msg}")
+                return {"success": False, "error": error_msg}
             
-            active_candidates = response.get("data", [])
+            data = response.get("data")
             
-            # Extract user IDs from eligible active candidates
-            active_user_ids = [
-                candidate["userId"] 
-                for candidate in active_candidates 
-                if candidate.get("eligible", False)
-            ]
+            # Validate data is a list (defensive check against incorrect unwrapping)
+            if not isinstance(data, list):
+                logger.error(f"❌ [BACKGROUND FORMATION] Invalid data type: expected list, got {type(data).__name__}")
+                return {"success": False, "error": "Invalid data format from query"}
+            
+            active_candidates = data
+            
+            # Extract user IDs from eligible active candidates with validation
+            active_user_ids = []
+            for candidate in active_candidates:
+                if not isinstance(candidate, dict):
+                    logger.warning(f"⚠️ [BACKGROUND FORMATION] Skipping invalid active candidate: {type(candidate).__name__}")
+                    continue
+                
+                if candidate.get("eligible", False):
+                    user_id = candidate.get("userId")
+                    if user_id:
+                        active_user_ids.append(user_id)
+                    else:
+                        logger.warning(f"⚠️ [BACKGROUND FORMATION] Eligible active candidate missing userId: {candidate}")
             
             logger.info(f"📊 [BACKGROUND FORMATION] Found {len(active_user_ids)} eligible active users out of {len(active_candidates)} total")
             
