@@ -40,29 +40,24 @@ async def execute_widget(
     try:
         logger.info(f"[WIDGET_EXEC] Starting - widget: {widget_id}, user: {user_id}")
         
-        # 1. Enrich context with user info and relevant content (vector + shards)
+        # 1. Enrich context with ONLY project-specific content (no general user content)
         widget_description = widget_config.get("description", widget_config.get("title", ""))
         enrichment_result = await context_enrichment_service.enrich_context(
             user_id=user_id,
             user_message=widget_description,
-            use_vector_search=True,
-            vector_search_limit=3,  # Smaller limit for widget context
-            include_user_info=True,
-            shard_params={
-                "limit": 8,  # Get 8 related shards
-                "dimensions": None,
-                "min_confidence": "medium"  # Medium+ confidence
-            }
+            use_vector_search=False,  # Disabled - widgets should only use project content
+            vector_search_limit=0,
+            include_user_info=True,  # Disabled - widgets should focus on project context only
+            shard_params=True,  # Disabled - no general shards, only project items
+            project_id=project_id  # ONLY project items for widget context
         )
         
         # Safely access metadata
         metadata = enrichment_result.get('enrichment_metadata', {}) if isinstance(enrichment_result, dict) else {}
         logger.info(
-            f"[WIDGET_EXEC] Context enriched - "
-            f"user_info: {metadata.get('user_info_fetched', False)}, "
-            f"crystals: {metadata.get('crystal_count', 0)}, "
-            f"vector_results: {metadata.get('relevant_content_count', 0)}, "
-            f"shard_results: {metadata.get('relevant_shard_count', 0)}"
+            f"[WIDGET_EXEC] Project-focused context enriched - "
+            f"project_items: {metadata.get('project_items_count', 0)} "
+            f"(user_info: disabled, vector_search: disabled, shards: disabled)"
         )
         
         # 2. Create agent using existing factory
@@ -169,15 +164,16 @@ def _build_execution_prompt(
     description = widget_config.get("description", "No description provided")
     widget_type = widget_config.get("widget_type", "default")
     
-    # Build context using centralized formatting (no per-use truncation)
+    # Build context using ONLY project items (no general user content)
     from app.agents.shared.context_enrichment_service import ContextEnrichmentService
     context_block = ContextEnrichmentService.format_enriched_context(
         enrichment_result,
-        include_vector_context=True,
-        include_shard_context=True
+        include_vector_context=False,  # Disabled - no general content
+        include_shard_context=False,   # Disabled - no general shards
+        include_project_items=True     # ONLY project items for widget context
     )
     
-    prompt = f"""Generate content for this widget with awareness of the user's context:
+    prompt = f"""Generate content for this widget based ONLY on the project's attached items:
 
 {context_block}
 
@@ -191,7 +187,7 @@ Create:
 1. A comprehensive note with useful content related to the widget's purpose
 2. 3-5 conversation prompts to help the user explore this topic further
 
-IMPORTANT: Use the user's context, interests, and existing knowledge to make the content personalized and relevant. Reference their crystals, past content, or specific interests when appropriate.
+IMPORTANT: Use ONLY the project's attached items (notes, conversations, crystals, shards) shown above to make the content relevant. Do not reference any general user information, personal data, or content outside this project. Focus specifically on the project's context and attached materials.
 
 Format your response as:
 # Note Content
@@ -207,9 +203,10 @@ Format your response as:
 Guidelines:
 - Make the note content practical and immediately useful
 - Ensure conversation prompts are engaging and thought-provoking
-- Tailor content to the widget type, description, AND user's context
+- Tailor content to the widget type, description, AND the project's attached items
 - Be specific rather than generic
-- Reference the user's interests, crystals, or past content when relevant
+- Reference ONLY the project's attached items (notes, conversations, crystals, shards) when relevant
+- Do not make assumptions about the user's general interests or personal information
 """
     
     return prompt

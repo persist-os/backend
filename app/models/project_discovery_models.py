@@ -216,6 +216,7 @@ class DiscoveryAgentContext(BaseModel):
     """Context passed to discovery agent."""
     user_id: str
     session_id: str
+    project_id: Optional[str] = None
     project_name: Optional[str] = None
     project_description: Optional[str] = None
     current_fingerprint: Optional[ProjectFingerprint] = None

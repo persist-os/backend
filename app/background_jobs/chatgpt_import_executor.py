@@ -79,15 +79,15 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
     filename = payload.get("filename", "unknown.zip")
     job_id = payload.get("job_id")  # Get job ID for status tracking
     
-    logger.info(f"[CHATGPT_IMPORT] Starting import for user {user_id}, file: {filename}")
+    logger.info(f"[CHATGPT_IMPORT] Starting import for user {user_id}, file: {filename}, job_id: {job_id}")
     
-    # Update status: running - initial parsing
+    # Update status: running - initializing
     try:
         await update_import_status(
             user_id=user_id,
             job_id=job_id,
             status="running",
-            progress="Parsing conversations...",
+            progress="Initializing import...",
             progress_details={
                 "percentComplete": 0,
             }
@@ -96,19 +96,89 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
         logger.warning(f"[CHATGPT_IMPORT] Failed to update status: {e}")
     
     try:
-        # 1. Unzip and parse conversations.json
-        # Download file from GCS and parse
-        logger.info(f"[CHATGPT_IMPORT] Downloading file from GCS: {gcs_url}")
+        # 1. Download file from GCS
         from app.services.file_service import file_service
         
-        # Run blocking I/O in thread pool to avoid blocking event loop
-        # Critical for large files (e.g., 43 MB) which can take several seconds
-        file_content = await asyncio.to_thread(file_service.download_file, gcs_url)
-        logger.info(f"[CHATGPT_IMPORT] Downloaded {len(file_content)} bytes from GCS")
+        # Update status: downloading
+        try:
+            await update_import_status(
+                user_id=user_id,
+                job_id=job_id,
+                status="running",
+                progress="Downloading file from GCS...",
+                progress_details={"percentComplete": 5}
+            )
+        except Exception as e:
+            logger.warning(f"[CHATGPT_IMPORT] Failed to update status: {e}")
         
-        conversations = parse_conversations_from_bytes(file_content)
-        total_conversations = len(conversations)
-        logger.info(f"[CHATGPT_IMPORT] Found {total_conversations} conversations for user {user_id}")
+        # Download file (run blocking I/O in thread pool)
+        # Critical for large files (e.g., 45 MB) which can take 10-20 seconds
+        try:
+            logger.info(f"[CHATGPT_IMPORT] Downloading file from GCS: {gcs_url}")
+            file_content = await asyncio.to_thread(file_service.download_file, gcs_url)
+            logger.info(f"[CHATGPT_IMPORT] Downloaded {len(file_content)} bytes from GCS")
+        except FileNotFoundError as e:
+            error_msg = f"File not found in GCS: {gcs_url}"
+            logger.error(f"[CHATGPT_IMPORT] {error_msg}", exc_info=True)
+            try:
+                await update_import_status(
+                    user_id=user_id,
+                    job_id=job_id,
+                    status="failed",
+                    progress="File not found in GCS",
+                    error=error_msg
+                )
+            except Exception as status_error:
+                logger.warning(f"[CHATGPT_IMPORT] Failed to update error status: {status_error}")
+            raise
+        except Exception as e:
+            error_msg = f"Failed to download file from GCS: {str(e)}"
+            logger.error(f"[CHATGPT_IMPORT] {error_msg}", exc_info=True)
+            try:
+                await update_import_status(
+                    user_id=user_id,
+                    job_id=job_id,
+                    status="failed",
+                    progress="Failed to download file from GCS",
+                    error=error_msg
+                )
+            except Exception as status_error:
+                logger.warning(f"[CHATGPT_IMPORT] Failed to update error status: {status_error}")
+            raise
+        
+        # Update status: extracting zip
+        try:
+            await update_import_status(
+                user_id=user_id,
+                job_id=job_id,
+                status="running",
+                progress="Extracting conversations from zip file...",
+                progress_details={"percentComplete": 10}
+            )
+        except Exception as e:
+            logger.warning(f"[CHATGPT_IMPORT] Failed to update status: {e}")
+        
+        # 2. Extract and parse conversations.json from zip
+        # Run blocking I/O in thread pool (zip extraction can take 5-10 seconds for large files)
+        try:
+            logger.info(f"[CHATGPT_IMPORT] Parsing zip file ({len(file_content)} bytes)")
+            conversations = await asyncio.to_thread(parse_conversations_from_bytes, file_content)
+            total_conversations = len(conversations)
+            logger.info(f"[CHATGPT_IMPORT] Found {total_conversations} conversations for user {user_id}")
+        except Exception as e:
+            error_msg = f"Failed to extract conversations from zip: {str(e)}"
+            logger.error(f"[CHATGPT_IMPORT] {error_msg}", exc_info=True)
+            try:
+                await update_import_status(
+                    user_id=user_id,
+                    job_id=job_id,
+                    status="failed",
+                    progress="Failed to extract conversations from zip",
+                    error=error_msg
+                )
+            except Exception as status_error:
+                logger.warning(f"[CHATGPT_IMPORT] Failed to update error status: {status_error}")
+            raise
         
         if total_conversations == 0:
             logger.warning(f"[CHATGPT_IMPORT] No conversations found in file for user {user_id}")
@@ -162,7 +232,7 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
                     logger.debug(f"[CHATGPT_IMPORT] Skipping empty conversation {conv.get('conversation_id', 'unknown')}")
             except Exception as e:
                 error_count += 1
-                logger.error(f"[CHATGPT_IMPORT] Error flattening conversation: {e}")
+                logger.error(f"[CHATGPT_IMPORT] Error flattening conversation: {e}", exc_info=True)
         
         logger.info(f"[CHATGPT_IMPORT] Flattened {len(flattened_convs)} valid conversations")
         
@@ -428,7 +498,8 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
                 logger.info(f"[CHATGPT_IMPORT] Cleaned up GCS file after failure: {gcs_url}")
             except Exception as cleanup_error:
                 logger.warning(f"[CHATGPT_IMPORT] Failed to cleanup GCS file: {cleanup_error}")
-        except:
+        except Exception:
+            # Suppress all cleanup errors (shouldn't happen, but defensive)
             pass
         
         raise

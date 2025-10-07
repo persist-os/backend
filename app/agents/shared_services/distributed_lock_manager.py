@@ -430,17 +430,23 @@ class DistributedLockManager:
             resource_key: Unique identifier for the resource to lock
             timeout_seconds: Lock timeout (default: 10 minutes for AI jobs)
             owner_id: Optional owner identifier
+            
+        Raises:
+            RuntimeError: If lock acquisition fails after all retries
         """
         lock_info = None
+        acquired = False
         try:
             lock_info = await self.acquire_lock(resource_key, timeout_seconds, owner_id)
             if not lock_info:
                 raise RuntimeError(f"Failed to acquire lock for resource: {resource_key}")
             
+            acquired = True
             yield lock_info
             
         finally:
-            if lock_info:
+            # Only attempt to release if we successfully acquired the lock
+            if acquired and lock_info:
                 await self.release_lock(lock_info)
 
     @asynccontextmanager

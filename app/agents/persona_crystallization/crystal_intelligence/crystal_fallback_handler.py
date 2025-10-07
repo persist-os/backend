@@ -56,7 +56,8 @@ class CrystalFallbackHandler:
     async def simple_text_matching_fallback(self, user_id: str, new_crystal: Crystal) -> List:
         """Simple text-based matching as fallback when vector search fails."""
         try:
-            existing_crystals = await crystal_db_ops.get_existing_crystals_with_fallback(user_id)
+            # Only match against persona crystals (exclude project seeds)
+            existing_crystals = await crystal_db_ops.get_existing_persona_crystals(user_id)
             if not existing_crystals:
                 return []
             
@@ -95,9 +96,11 @@ class CrystalFallbackHandler:
         """
         Find an existing crystal in the same dimension that can be updated.
         Used as fallback when at crystal limit and no vector matches found.
+        Only matches against persona crystals (excludes project seeds).
         """
         try:
-            existing_crystals = await crystal_db_ops.get_existing_crystals(user_id)
+            # Only match against persona crystals (exclude project seeds)
+            existing_crystals = await crystal_db_ops.get_existing_persona_crystals(user_id)
             
             # Look for crystals in the same dimension
             dimension_matches = [

@@ -23,6 +23,49 @@ def is_valid_convex_id(id_value):
 
 logger = logging.getLogger(__name__)
 
+def filter_crystals_by_type(
+    crystals: List[Crystal], 
+    include_types: Optional[List[str]] = None,
+    exclude_types: Optional[List[str]] = None
+) -> List[Crystal]:
+    """
+    Filter crystals by type for domain separation.
+    
+    Critical for maintaining separation between persona crystals and project seeds.
+    Persona crystals are subject to the 15 crystal limit, project seeds are not.
+    
+    Args:
+        crystals: List of crystals to filter
+        include_types: Only include these types (None = all types)
+        exclude_types: Exclude these types (None = exclude none)
+    
+    Returns:
+        Filtered list of crystals
+    
+    Examples:
+        # Get only persona crystals (exclude seeds)
+        persona_crystals = filter_crystals_by_type(all_crystals, exclude_types=["project_seed"])
+        
+        # Get only project seeds
+        seeds = filter_crystals_by_type(all_crystals, include_types=["project_seed"])
+    """
+    filtered = crystals
+    
+    if include_types is not None:
+        filtered = [
+            c for c in filtered 
+            if c.crystal_type in include_types
+        ]
+    
+    if exclude_types is not None:
+        filtered = [
+            c for c in filtered 
+            if c.crystal_type not in exclude_types
+        ]
+    
+    return filtered
+
+
 class CrystalDatabaseOperations:
     """Handles all crystal database operations."""
     
@@ -52,6 +95,49 @@ class CrystalDatabaseOperations:
             return await self.get_existing_crystals(user_id)
         except Exception as e:
             logger.warning(f"⚠️ [CRYSTAL DB] Failed to get existing crystals, using empty list fallback: {str(e)}")
+            return []
+    
+    async def get_existing_persona_crystals(self, user_id: str) -> List[Crystal]:
+        """
+        Get only persona crystals (exclude project seeds).
+        
+        Persona crystals are subject to the 15 crystal limit and lifecycle management.
+        Project seeds are excluded from this count and have their own lifecycle.
+        
+        Returns:
+            List of persona crystals (crystal_type != "project_seed")
+        """
+        try:
+            all_crystals = await self.get_existing_crystals(user_id)
+            persona_crystals = filter_crystals_by_type(all_crystals, exclude_types=["project_seed"])
+            
+            logger.debug(f"📊 [CRYSTAL DB] User {user_id}: {len(persona_crystals)} persona crystals, "
+                        f"{len(all_crystals) - len(persona_crystals)} project seeds")
+            
+            return persona_crystals
+        except Exception as e:
+            logger.error(f"Error fetching persona crystals: {str(e)}")
+            return []
+    
+    async def get_existing_project_seeds(self, user_id: str) -> List[Crystal]:
+        """
+        Get only project seed crystals.
+        
+        Project seeds are emergent project opportunities that are NOT subject to
+        the 15 crystal persona limit.
+        
+        Returns:
+            List of project seed crystals (crystal_type == "project_seed")
+        """
+        try:
+            all_crystals = await self.get_existing_crystals(user_id)
+            project_seeds = filter_crystals_by_type(all_crystals, include_types=["project_seed"])
+            
+            logger.debug(f"🌱 [CRYSTAL DB] User {user_id}: {len(project_seeds)} project seeds")
+            
+            return project_seeds
+        except Exception as e:
+            logger.error(f"Error fetching project seeds: {str(e)}")
             return []
 
     async def find_crystal_by_id(self, user_id: str, crystal_id: str) -> Optional[Crystal]:

@@ -79,16 +79,17 @@ async def run_discovery_conversation(
         # Format current fingerprint state
         fingerprint_str = _format_fingerprint_for_context(context.current_fingerprint)
         
-        # Enrich context with user info and crystals (fast, no vector search by default)
+        # Enrich context with user info, crystals, and project items
         enrichment_result = None
         try:
-            logger.info(f"[run_discovery_conversation] Enriching context with user info and crystals")
+            logger.info(f"[run_discovery_conversation] Enriching context with user info, crystals, and project items")
             enrichment_result = await context_enrichment_service.enrich_context(
                 user_id=user_id,
                 user_message=user_message,
                 use_vector_search=False,  # Disabled for speed - discovery focuses on conversation
                 vector_search_limit=0,
-                include_user_info=True
+                include_user_info=True,
+                project_id=context.project_id  # Include project items
             )
             
             metadata = enrichment_result.get("enrichment_metadata", {})
@@ -96,7 +97,8 @@ async def run_discovery_conversation(
                 f"[run_discovery_conversation] Context enriched - "
                 f"user_info: {metadata.get('user_info_fetched', False)}, "
                 f"crystals: {metadata.get('crystal_count', 0)}, "
-                f"shards: {metadata.get('shard_count', 0)}"
+                f"shards: {metadata.get('shard_count', 0)}, "
+                f"project_items: {metadata.get('project_items_count', 0)}"
             )
         except Exception as enrich_error:
             logger.warning(f"[run_discovery_conversation] Context enrichment failed (non-fatal): {str(enrich_error)}")
@@ -108,18 +110,31 @@ async def run_discovery_conversation(
         # Create the discovery agent
         agent = create_discovery_agent(user_id, session_id)
         
-        # Build enriched prompt with ALL context (matching chat flow)
-        enriched_prompt_parts = []
-        
-        # Add user info and crystals (like chat does)
-        if enrichment_result and enrichment_result.get("user_info_formatted"):
-            enriched_prompt_parts.append(enrichment_result["user_info_formatted"])
-        
-        # Vector search disabled by default for discovery (keeps it fast and focused)
-        # Could be enabled in the future if needed for specific discovery scenarios
-        
-        # Add project-specific context
-        project_context = f"""=== PROJECT DISCOVERY CONTEXT ===
+        # Build enriched prompt with ALL context (including project items)
+        if enrichment_result:
+            # Use the proper context enrichment method that includes project items
+            enriched_prompt = context_enrichment_service.build_enriched_agent_input(
+                user_message=user_message,
+                enrichment_result=enrichment_result,
+                conversation_history=conversation_history_str,
+                additional_context=f"""=== PROJECT DISCOVERY CONTEXT ===
+**Project:** {context.project_name or "Unnamed Project"}
+**First message:** {context.is_first_message}
+
+## CURRENT FINGERPRINT STATE
+{fingerprint_str}
+
+---
+
+Respond to the user's message while building understanding of their project and working style.
+Use the context provided (user info, crystals, project items, relevant content) to personalize your questions and responses.""",
+                include_vector_context=False,  # Disabled for speed
+                include_shard_context=True,    # Include shards for discovery
+                include_project_items=True     # Include project items
+            )
+        else:
+            # Fallback if enrichment failed
+            enriched_prompt = f"""=== PROJECT DISCOVERY CONTEXT ===
 **Project:** {context.project_name or "Unnamed Project"}
 **First message:** {context.is_first_message}
 
@@ -127,20 +142,14 @@ async def run_discovery_conversation(
 {fingerprint_str}
 
 ## CONVERSATION HISTORY
-{conversation_history_str}"""
-        
-        enriched_prompt_parts.append(project_context)
-        
-        # Add user message
-        enriched_prompt_parts.append(f"=== USER MESSAGE ===\n{user_message}")
-        
-        # Add instructions
-        enriched_prompt_parts.append("""---
+{conversation_history_str}
 
-Respond to the user's message while building understanding of their project and working style.
-Use the context provided (user info, crystals, relevant content) to personalize your questions and responses.""")
-        
-        enriched_prompt = "\n\n".join(enriched_prompt_parts)
+=== USER MESSAGE ===
+{user_message}
+
+---
+
+Respond to the user's message while building understanding of their project and working style."""
 
         response = agent.run(
             input=enriched_prompt,
