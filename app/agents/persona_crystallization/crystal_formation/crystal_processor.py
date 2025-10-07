@@ -417,7 +417,19 @@ def create_crystal_from_response(
         usage_count=0,
         usage_frequency=0.0,
         last_used=None,
-        review_priority=llm_response.review_priority or "medium"
+        review_priority=llm_response.review_priority or "medium",
+        
+        # 🌱 Project seed specific fields (only populated for project_seed crystal_type)
+        suggested_project_name=llm_response.suggested_project_name if hasattr(llm_response, 'suggested_project_name') else None,
+        suggested_project_description=llm_response.suggested_project_description if hasattr(llm_response, 'suggested_project_description') else None,
+        suggested_domain=llm_response.suggested_domain if hasattr(llm_response, 'suggested_domain') else None,
+        suggested_complexity=llm_response.suggested_complexity if hasattr(llm_response, 'suggested_complexity') else None,
+        suggested_time_horizon=llm_response.suggested_time_horizon if hasattr(llm_response, 'suggested_time_horizon') else None,
+        related_note_ids=llm_response.related_note_ids if hasattr(llm_response, 'related_note_ids') else [],
+        related_conversation_ids=llm_response.related_conversation_ids if hasattr(llm_response, 'related_conversation_ids') else [],
+        auto_promoted=False,  # Not yet promoted
+        promoted_to_project_id=None,  # Will be set when promoted
+        confidence_at_promotion=None  # Will be set when promoted
     )
     
     return crystal
@@ -656,6 +668,19 @@ async def form_crystals_from_clusters(
                 crystal.project_id = shard_context["project_id"]
                 crystal.widget_id = shard_context["widget_id"]
                 
+                # 🌱 LOG PROJECT SEED DETECTION
+                if crystal.crystal_type == "project_seed":
+                    logger.info(f"🌱 [SEED DETECTION] PROJECT SEED DETECTED!")
+                    logger.info(f"   • Name: '{crystal.name}'")
+                    logger.info(f"   • Confidence: {crystal.confidence_score}")
+                    logger.info(f"   • Suggested Project: {crystal.suggested_project_name}")
+                    logger.info(f"   • Domain: {crystal.suggested_domain}")
+                    logger.info(f"   • Time Horizon: {crystal.suggested_time_horizon}")
+                    logger.info(f"   • Complexity: {crystal.suggested_complexity}")
+                    logger.info(f"   • Cluster: '{cluster_name}' ({len(cluster_shards)} shards)")
+                else:
+                    logger.debug(f"📊 [CRYSTAL TYPE] Persona crystal: '{crystal.name}' (type={crystal.crystal_type or 'standard'})")
+                
                 # Add to crystals list for management system processing
                 crystals.append(crystal)
                 stats["raw_crystals_generated"] += 1
@@ -673,7 +698,21 @@ async def form_crystals_from_clusters(
             stats["crystals_failed"] += 1
             stats["errors"].append(f"Cluster '{cluster_name}' error: {str(e)}")
     
-    logger.info(f"🔮 [CRYSTAL SYNTHESIS] Complete: {len(crystals)} crystals created")
+    # 🌱 LOG SEED DETECTION SUMMARY
+    project_seeds = [c for c in crystals if c.crystal_type == "project_seed"]
+    persona_crystals = [c for c in crystals if c.crystal_type != "project_seed"]
+    
+    logger.info(f"🔮 [CRYSTAL SYNTHESIS] Complete: {len(crystals)} total crystals created")
+    logger.info(f"   • Project Seeds: {len(project_seeds)}")
+    logger.info(f"   • Persona Crystals: {len(persona_crystals)}")
+    
+    if len(project_seeds) > 0:
+        logger.info(f"🌱 [SEED DETECTION] Seeds detected:")
+        for seed in project_seeds:
+            logger.info(f"      - '{seed.name}' (suggested project: {seed.suggested_project_name})")
+    else:
+        logger.info(f"🌱 [SEED DETECTION] No project seeds detected in this formation run")
+    
     return crystals, stats
 
 

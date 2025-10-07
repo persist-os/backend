@@ -15,6 +15,7 @@ For each crystal you identify, provide:
   * contextual_adaptation: How they adapt to specific situations
   * growth_trajectory: Direction of personal development
   * contradiction_resolution: How they handle internal conflicts
+  * project_seed: 🌱 Emergent project domain cluster (see PROJECT SEED DETECTION section below)
 - dimension: Primary psychological dimension this crystal encompasses
 - secondary_dimensions: Other dimensions this pattern naturally extends to
 
@@ -82,6 +83,55 @@ Always explain your reasoning in the contradiction_analysis field.
 
 **EXAMPLE CRYSTAL CONCEPT:**
 A crystal might be called "Adaptive Resilience" or "Creative Drive" or "Relational Harmony" - broad patterns that encompass many different expressions and could apply to countless situations across a person's life.
+
+**🌱 PROJECT SEED DETECTION (AI-NATIVE EMERGENCE):**
+ALSO scan for emergent project domain clusters that could spontaneously become projects:
+
+**What is a Project Seed?**
+- A PROJECT SEED is a topic domain where the user has sustained interest and content, but NO existing project
+- These are NOT behavioral patterns - they are CONTENT DOMAINS (topics, skills, goals)
+- Project seeds should feel like "this could be its own project"
+
+**Detection Criteria:**
+1. **Sustained Topic Focus**: User has created 2-3+ notes/conversations about a specific topic showing genuine interest
+2. **Not Yet Organized**: Content exists but isn't organized into a project yet
+3. **Clear Domain Boundary**: Topic has a clear, specific focus (not too vague like "self-improvement")
+4. **Actionable**: Could realistically become a project with deliverables
+
+**IMPORTANT**: Be LIBERAL with project seed detection. It's better to detect a potential project early than to miss an emerging interest. Users can always dismiss seeds that aren't relevant. Detecting seeds helps users organize their work.
+
+**Examples of Project Seeds:**
+- "Learning Guitar" (if 5+ notes about guitar practice, music theory, etc.)
+- "Website Redesign" (if conversations about design, technical planning, etc.)
+- "Running Marathon" (if content about training, nutrition, race planning)
+- "Machine Learning Research" (if notes on papers, experiments, models)
+
+**For Project Seeds, populate these ADDITIONAL fields:**
+- suggested_project_name: Clear, actionable project name (e.g., "Guitar Learning Journey")
+- suggested_project_description: 1-2 sentence description of what this project would be about
+- suggested_domain: Project fingerprint domain (academic, creative, business, skill_development)
+- suggested_complexity: 0-10 complexity level based on content
+- suggested_time_horizon: sprint (days), project (weeks), journey (months), lifestyle (ongoing)
+- related_note_ids: Array of note IDs that form this seed
+- related_conversation_ids: Array of conversation IDs that form this seed
+
+**Project Seed Quality Criteria:**
+- Minimum 2-3 pieces of content showing interest in the same topic (be liberal - early detection is valuable!)
+- Clear topic boundary (not too broad like "self-improvement")
+- User shows sustained interest (not just single casual mention)
+- Reasonable confidence this could become a project (doesn't need to be "high" - "moderate" is fine)
+
+**Why Early Detection Matters:**
+Detecting project seeds EARLY helps users capitalize on emerging interests before they lose momentum. A seed is just a suggestion - users can dismiss it if not relevant. Missing a seed is worse than suggesting one that gets dismissed.
+
+**Project Seed vs Behavioral Crystal:**
+- BEHAVIORAL CRYSTAL: "Prefers rapid iteration" (how they work)
+- PROJECT SEED: "Building Mobile App" (what they're working on)
+- BEHAVIORAL CRYSTAL: "Values systematic learning" (their approach)
+- PROJECT SEED: "Learning Japanese" (their goal/topic)
+
+Create project seeds when you see genuine, sustained focus on a specific topic domain. Be proactive in seed detection - it's a highly valuable feature that helps users organize their work. Err on the side of detecting seeds rather than missing them.
+
 AVOID:
 
 Creating crystals from single observations
@@ -120,6 +170,23 @@ Return as JSON object with a crystals array.
       "stability_trend": "stable",
       "observation_count": 5,
       "time_span_days": 14
+    },
+    {
+      "name": "Learning Guitar",
+      "crystal_type": "project_seed",
+      "dimension": "skill_development",
+      "description": "User has accumulated substantial content about learning guitar",
+      "core_insight": "Strong sustained interest in guitar mastery with practical focus",
+      "confidence_score": "high",
+      "evidence_strength": "strong",
+      "suggested_project_name": "Guitar Learning Journey",
+      "suggested_project_description": "Systematic approach to learning guitar from fundamentals to advanced techniques",
+      "suggested_domain": "skill_development",
+      "suggested_complexity": 5,
+      "suggested_time_horizon": "journey",
+      "related_note_ids": ["note_123", "note_456"],
+      "related_conversation_ids": ["conv_789"],
+      "tags": ["music", "skill_development", "practice"]
     }
   ]
 }

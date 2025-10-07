@@ -231,16 +231,26 @@ class CrystalManagementSystem:
             
             # CRITICAL: Phase 3 - Ruthless merging with EXISTING database crystals based on shard overlap
             # This prevents the EXACT SAME SHARDS from forming multiple separate crystals
-            logger.info(f"🔄 [SHARD DEDUP] Checking for shard overlap with existing crystals")
+            # NOTE: Only check against PERSONA crystals, not project seeds
+            logger.info(f"🔄 [SHARD DEDUP] Checking for shard overlap with existing persona crystals")
             
             try:
-                # Get ALL existing crystals for this user
-                from app.convex_toolkit.api.crystal_convex import get_all_crystals
-                existing_crystals_response = await get_all_crystals(user_id)
+                # Get ONLY persona crystals (exclude project seeds from deduplication)
+                from app.agents.persona_crystallization.crystal_intelligence.crystal_database_operations import crystal_db_ops
+                existing_crystals_raw = await crystal_db_ops.get_existing_persona_crystals(user_id)
                 
-                if existing_crystals_response.success and existing_crystals_response.data:
-                    existing_crystals = existing_crystals_response.data
-                    logger.info(f"🔄 [SHARD DEDUP] Found {len(existing_crystals)} existing crystals to check against")
+                # Convert Crystal objects to dicts for processing
+                if existing_crystals_raw:
+                    existing_crystals = [
+                        {
+                            '_id': c.convex_id,
+                            'convex_id': c.convex_id,
+                            'name': c.name,
+                            'shardIds': c.shardIds or []
+                        }
+                        for c in existing_crystals_raw
+                    ]
+                    logger.info(f"🔄 [SHARD DEDUP] Found {len(existing_crystals)} existing persona crystals to check against")
                     
                     crystals_to_keep = []
                     crystals_to_merge = []
@@ -290,9 +300,9 @@ class CrystalManagementSystem:
                         # For now, we'll keep only truly new crystals and let the evolution system handle merges
                         # In the future, we could implement direct crystal merging here
                         new_crystals = crystals_to_keep
-                    
                 else:
-                    logger.info(f"🔄 [SHARD DEDUP] No existing crystals found or failed to fetch, skipping overlap check")
+                    existing_crystals = []
+                    logger.info(f"🔄 [SHARD DEDUP] No existing persona crystals found, skipping overlap check")
                     
             except Exception as shard_dedup_error:
                 logger.error(f"❌ [SHARD DEDUP] Shard overlap check failed: {str(shard_dedup_error)}")

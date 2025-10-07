@@ -21,7 +21,7 @@ class NoteMetadata(BaseModel):
 
     class Config:
         use_enum_values = True
-        allow_population_by_field_name = True
+        populate_by_name = True
         
 class NoteMetadataRequest(BaseModel):
     """Request model for the metadata generation endpoint."""
