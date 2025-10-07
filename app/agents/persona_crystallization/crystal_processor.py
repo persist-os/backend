@@ -48,12 +48,13 @@ class CrystalProcessor:
         fallback_level = "advanced"
         
         try:
-            # STEP 1: Get existing crystals with fallback
-            existing_crystals = await crystal_db_ops.get_existing_crystals_with_fallback(user_id)
+            # STEP 1: Get ONLY persona crystals (exclude project seeds from limit)
+            existing_crystals = await crystal_db_ops.get_existing_persona_crystals(user_id)
             at_crystal_limit = len(existing_crystals) >= self.max_crystals_per_user
             
             if at_crystal_limit:
-                logger.info(f"🚨 [PROCESSOR] User at crystal limit ({len(existing_crystals)}/{self.max_crystals_per_user}) - PRIORITIZING UPDATES")
+                logger.info(f"🚨 [PROCESSOR] User at PERSONA crystal limit ({len(existing_crystals)}/{self.max_crystals_per_user}) - PRIORITIZING UPDATES")
+                logger.info(f"   (Project seeds excluded from this count)")
             
             # STEP 2: Try agent recommendation (ADVANCED)
             try:

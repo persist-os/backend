@@ -71,6 +71,7 @@ async def run_project_discovery(
         discovery_context = DiscoveryAgentContext(
             user_id=request.user_id,
             session_id=session_id,
+            project_id=project_id,
             project_name=request.project_name,
             project_description=request.project_description,
             current_fingerprint=fingerprint_data,

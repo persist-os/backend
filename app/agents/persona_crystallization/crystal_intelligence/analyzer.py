@@ -85,17 +85,26 @@ class CrystalIntelligenceAnalyzer:
                 )
             
             # get_crystals already flattens the response, so data is directly accessible
-            crystals = crystals_response.get("data", [])
+            all_crystals = crystals_response.get("data", [])
+            
+            # CRITICAL: Filter out project seeds from intelligence analysis
+            # Project seeds have their own lifecycle and should not be analyzed with persona crystals
+            crystals = [c for c in all_crystals if c.get("crystal_type") != "project_seed"]
+            seeds_excluded = len(all_crystals) - len(crystals)
+            
+            logger.info(f"[ANALYZER] Analyzing {len(crystals)} PERSONA crystals for user {user_id}")
+            if seeds_excluded > 0:
+                logger.info(f"   (Excluded {seeds_excluded} project seeds from analysis)")
             
             if not crystals:
-                logger.info(f"[ANALYZER] No crystals found for user {user_id}")
+                logger.info(f"[ANALYZER] No persona crystals found for user {user_id}")
                 return IntelligenceAnalysisResult(
                     crystals_analyzed=0,
                     relationships_found=0,
                     contradictions_found=0,
                     health_scores_updated=0,
                     success=True,
-                    details={"message": "No crystals to analyze"}
+                    details={"message": "No persona crystals to analyze", "seeds_excluded": seeds_excluded}
                 )
             
             # Step 1.5: Cleanup emergency crystals (legacy artifacts)

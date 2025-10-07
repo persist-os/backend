@@ -15,6 +15,8 @@ import logging
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
 from app.convex_toolkit.api.vector_search_convex import search_similar_content
 from app.convex_toolkit.api.crystal_convex import search_shards_for_inline_writing
+from app.convex_toolkit.api.projects import get_project_by_id
+from app.convex_toolkit.api.base import call_convex_api
 
 logger = logging.getLogger(__name__)
 
@@ -36,14 +38,16 @@ class ContextEnrichmentService:
         vector_search_threshold: float = 0.35,
         content_types: Optional[List[str]] = None,
         include_user_info: bool = True,
-        shard_params: Optional[Dict[str, Any]] = None
+        shard_params: Optional[Dict[str, Any]] = None,
+        project_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Enrich conversation context with user information and relevant content.
         
-        Uses two separate search strategies:
+        Uses three separate search strategies:
         1. Vector search for crystals, notes, conversations (semantic similarity)
         2. Convex search for shards (keyword/dimension/tag matching)
+        3. Project items fetch (if project_id provided)
         
         Args:
             user_id: The user's ID
@@ -59,12 +63,14 @@ class ContextEnrichmentService:
                 - tags: List[str] or None (tag filters)
                 - keywords: List[str] or None (keyword filters)
                 - min_confidence: str or None ("low", "medium", "high")
+            project_id: Optional project ID to fetch attached items for
             
         Returns:
             Dictionary containing:
             - user_info_formatted: Formatted user info + crystals (empty string if not available)
             - vector_search_results: List of relevant content items (empty list if not used)
             - shard_results: List of shards from Convex search (empty list if not used)
+            - project_items: List of project items (empty list if not used)
             - user_data_raw: Raw user data for custom formatting
             - enrichment_metadata: Metadata about what was fetched (includes strategy params)
         """
@@ -72,21 +78,25 @@ class ContextEnrichmentService:
             "user_info_formatted": "",
             "vector_search_results": [],
             "shard_results": [],
+            "project_items": [],
             "user_data_raw": None,
             "enrichment_metadata": {
                 "user_info_fetched": False,
                 "vector_search_performed": False,
                 "shard_search_performed": False,
+                "project_items_fetched": False,
                 "crystal_count": 0,
                 "shard_count": 0,
                 "relevant_content_count": 0,
                 "relevant_shard_count": 0,
+                "project_items_count": 0,
                 # MAB strategy params (populated if MAB selection used)
                 "strategy_params": {
                     "threshold": vector_search_threshold,
                     "limit": vector_search_limit,
                     "content_types": content_types or ["note", "crystal", "conversation"],
-                    "shard_params": shard_params
+                    "shard_params": shard_params,
+                    "project_id": project_id
                 }
             }
         }
@@ -280,14 +290,190 @@ class ContextEnrichmentService:
         elif not shard_params or shard_params.get("limit", 0) == 0:
             logger.info(f"[ContextEnrichment] SHARD SEARCH DISABLED - user: {user_id}")
         
+        # === PROJECT ITEMS FETCH (isolated - failure won't affect other searches) ===
+        if project_id:
+            try:
+                logger.info(f"[ContextEnrichment] PROJECT ITEMS START - user: {user_id} | project: {project_id}")
+                
+                project_items = await ContextEnrichmentService._fetch_project_items(user_id, project_id)
+                if project_items:
+                    result["project_items"] = project_items
+                    result["enrichment_metadata"]["project_items_fetched"] = True
+                    result["enrichment_metadata"]["project_items_count"] = len(project_items)
+                    
+                    logger.info(
+                        f"[ContextEnrichment] PROJECT ITEMS SUCCESS - user: {user_id} | "
+                        f"Found {len(project_items)} items"
+                    )
+                else:
+                    logger.info(f"[ContextEnrichment] PROJECT ITEMS EMPTY - user: {user_id} | No items found")
+                    
+            except Exception as e:
+                logger.error(
+                    f"[ContextEnrichment] PROJECT ITEMS FAILED - user: {user_id} | "
+                    f"Error: {str(e)}",
+                    exc_info=True
+                )
+                # Continue without project items rather than failing the whole enrichment
+        else:
+            logger.info(f"[ContextEnrichment] PROJECT ITEMS DISABLED - user: {user_id} | No project_id provided")
+        
         # === RETURN RESULTS (whatever succeeded) ===
         logger.info(
             f"[ContextEnrichment] COMPLETE - user: {user_id} | "
             f"user_info: {result['enrichment_metadata']['user_info_fetched']}, "
             f"vector: {result['enrichment_metadata']['vector_search_performed']}, "
-            f"shards: {result['enrichment_metadata']['shard_search_performed']}"
+            f"shards: {result['enrichment_metadata']['shard_search_performed']}, "
+            f"project_items: {result['enrichment_metadata']['project_items_fetched']}"
         )
         return result
+    
+    @staticmethod
+    async def _fetch_project_items(user_id: str, project_id: str) -> List[Dict[str, Any]]:
+        """
+        Fetch all items attached to a project with intelligent truncation.
+        
+        Args:
+            user_id: The user's ID
+            project_id: The project ID
+            
+        Returns:
+            List of formatted project items with recent items first
+        """
+        try:
+            # Get project data to extract item IDs
+            project = await get_project_by_id(project_id, user_id)
+            if not project:
+                logger.warning(f"[_fetch_project_items] Project not found: {project_id}")
+                return []
+            
+            # Extract item IDs from project
+            note_ids = project.get('noteIds', [])[:50]  # Limit to 50 most recent
+            conversation_ids = project.get('conversationIds', [])[:50]
+            crystal_ids = project.get('crystalIds', [])[:50]
+            shard_ids = project.get('shardIds', [])[:50]
+            
+            logger.info(
+                f"[_fetch_project_items] Project {project_id} has "
+                f"{len(note_ids)} notes, {len(conversation_ids)} conversations, "
+                f"{len(crystal_ids)} crystals, {len(shard_ids)} shards"
+            )
+            
+            # Fetch items in parallel
+            items = []
+            
+            # Fetch notes
+            if note_ids:
+                try:
+                    notes_result = await call_convex_api(
+                        path="api/notes/getMultiple",
+                        method="POST",
+                        args={"noteIds": note_ids, "userId": user_id}
+                    )
+                    if notes_result and notes_result.get("success") and notes_result.get("data"):
+                        for note in notes_result["data"]:
+                            items.append({
+                                "type": "note",
+                                "id": note.get("_id"),
+                                "title": note.get("title", "Untitled Note"),
+                                "content": note.get("content", "")[:500] + "..." if len(note.get("content", "")) > 500 else note.get("content", ""),
+                                "createdAt": note.get("_creationTime", 0),
+                                "updatedAt": note.get("updatedAt", 0)
+                            })
+                except Exception as e:
+                    logger.warning(f"[_fetch_project_items] Failed to fetch notes: {str(e)}")
+            
+            # Fetch conversations
+            if conversation_ids:
+                try:
+                    conversations_result = await call_convex_api(
+                        path="api/chat/getMultiple",
+                        method="POST",
+                        args={"conversationIds": conversation_ids, "userId": user_id}
+                    )
+                    if conversations_result and conversations_result.get("success") and conversations_result.get("data"):
+                        for conv in conversations_result["data"]:
+                            # Get last 3 messages for context
+                            messages = conv.get("messages", [])
+                            recent_messages = messages[-3:] if len(messages) > 3 else messages
+                            messages_preview = "\n".join([
+                                f"{msg.get('role', 'unknown')}: {msg.get('content', '')[:200]}"
+                                for msg in recent_messages
+                            ])
+                            
+                            items.append({
+                                "type": "conversation",
+                                "id": conv.get("_id"),
+                                "title": conv.get("title", "Untitled Conversation"),
+                                "content": messages_preview,
+                                "createdAt": conv.get("_creationTime", 0),
+                                "updatedAt": conv.get("updatedAt", 0)
+                            })
+                except Exception as e:
+                    logger.warning(f"[_fetch_project_items] Failed to fetch conversations: {str(e)}")
+            
+            # Fetch crystals
+            if crystal_ids:
+                try:
+                    crystals_result = await call_convex_api(
+                        path="api/crystal/query",
+                        method="POST",
+                        args={
+                            "userId": user_id,
+                            "table": "crystals",
+                            "crystalIds": crystal_ids
+                        }
+                    )
+                    if crystals_result and crystals_result.get("success") and crystals_result.get("data"):
+                        for crystal in crystals_result["data"]:
+                            items.append({
+                                "type": "crystal",
+                                "id": crystal.get("_id"),
+                                "title": crystal.get("name", "Unnamed Crystal"),
+                                "content": f"Type: {crystal.get('crystal_type', 'unknown')}\nDimension: {crystal.get('dimension', 'unknown')}\nDescription: {crystal.get('description', 'No description')}",
+                                "createdAt": crystal.get("_creationTime", 0),
+                                "updatedAt": crystal.get("updatedAt", 0)
+                            })
+                except Exception as e:
+                    logger.warning(f"[_fetch_project_items] Failed to fetch crystals: {str(e)}")
+            
+            # Fetch shards
+            if shard_ids:
+                try:
+                    shards_result = await call_convex_api(
+                        path="api/crystal/query",
+                        method="POST",
+                        args={
+                            "userId": user_id,
+                            "table": "crystal_shards",
+                            "shardIds": shard_ids
+                        }
+                    )
+                    if shards_result and shards_result.get("success") and shards_result.get("data"):
+                        for shard in shards_result["data"]:
+                            quote = shard.get("exact_quote", "")[:300] + "..." if len(shard.get("exact_quote", "")) > 300 else shard.get("exact_quote", "")
+                            reveals = shard.get("what_it_reveals", "")[:200] + "..." if len(shard.get("what_it_reveals", "")) > 200 else shard.get("what_it_reveals", "")
+                            
+                            items.append({
+                                "type": "shard",
+                                "id": shard.get("_id"),
+                                "title": f"Shard - {shard.get('dimension', 'Unknown Dimension')}",
+                                "content": f"Quote: {quote}\nReveals: {reveals}",
+                                "createdAt": shard.get("_creationTime", 0),
+                                "updatedAt": shard.get("updatedAt", 0)
+                            })
+                except Exception as e:
+                    logger.warning(f"[_fetch_project_items] Failed to fetch shards: {str(e)}")
+            
+            # Sort by most recent first
+            items.sort(key=lambda x: x.get("updatedAt", 0), reverse=True)
+            
+            logger.info(f"[_fetch_project_items] Successfully fetched {len(items)} project items")
+            return items
+            
+        except Exception as e:
+            logger.error(f"[_fetch_project_items] Error fetching project items: {str(e)}", exc_info=True)
+            return []
     
     @staticmethod
     def format_crystals_for_context(crystals: List[Dict[str, Any]], max_items: Optional[int] = None) -> str:
@@ -587,10 +773,66 @@ class ContextEnrichmentService:
         return "\n".join(context_parts)
     
     @staticmethod
+    def format_project_items_context(
+        project_items: List[Dict[str, Any]], 
+        max_items: Optional[int] = None,
+        max_length_per_item: Optional[int] = None
+    ) -> str:
+        """
+        Format project items into readable context for agents.
+        
+        Args:
+            project_items: List of project items with type, title, content, etc.
+            max_items: Maximum number of items (None = all items)
+            max_length_per_item: Max chars per item (None = 2000 default)
+            
+        Returns:
+            Formatted string with project items context
+        """
+        if not project_items:
+            return ""
+        
+        # Use generous defaults - preserve most content
+        effective_max_items = max_items if max_items is not None else len(project_items)
+        effective_max_length = max_length_per_item if max_length_per_item is not None else 2000
+        
+        context_parts = ["=== 📁 PROJECT ITEMS (Attached Content) ==="]
+        context_parts.append("These are items attached to this project:\n")
+        
+        for idx, item in enumerate(project_items[:effective_max_items], 1):
+            item_type = item.get("type", "unknown")
+            title = item.get("title", "Untitled")
+            content = item.get("content", "")
+            
+            # Truncate content if needed
+            if len(content) > effective_max_length:
+                content = content[:effective_max_length] + "... [truncated]"
+            
+            # Format based on type
+            if item_type == "note":
+                context_parts.append(f"{idx}. 📝 [NOTE] {title}")
+            elif item_type == "conversation":
+                context_parts.append(f"{idx}. 💬 [CONVERSATION] {title}")
+            elif item_type == "crystal":
+                context_parts.append(f"{idx}. 💎 [CRYSTAL] {title}")
+            elif item_type == "shard":
+                context_parts.append(f"{idx}. ✨ [SHARD] {title}")
+            else:
+                context_parts.append(f"{idx}. 📄 [{item_type.upper()}] {title}")
+            
+            if content:
+                context_parts.append(f"   {content}")
+            
+            context_parts.append("")  # Spacing between items
+        
+        return "\n".join(context_parts)
+    
+    @staticmethod
     def format_enriched_context(
         enrichment_result: Dict[str, Any],
         include_vector_context: bool = True,
         include_shard_context: bool = True,
+        include_project_items: bool = True,
         max_total_chars: Optional[int] = None
     ) -> str:
         """
@@ -598,18 +840,20 @@ class ContextEnrichmentService:
         
         PRIORITY ORDER (high to low):
         1. User info + Crystals (established behavioral patterns) - ALWAYS INCLUDED
-        2. Shards (fresh insights with raw quotes) - HIGH PRIORITY
-        3. Vector search: Crystals from search - MEDIUM PRIORITY
-        4. Vector search: Notes - LOW PRIORITY (truncated if needed)
-        5. Vector search: Conversations - LOW PRIORITY (truncated if needed)
+        2. Project Items (attached content) - HIGH PRIORITY
+        3. Shards (fresh insights with raw quotes) - HIGH PRIORITY
+        4. Vector search: Crystals from search - MEDIUM PRIORITY
+        5. Vector search: Notes - LOW PRIORITY (truncated if needed)
+        6. Vector search: Conversations - LOW PRIORITY (truncated if needed)
         
         Gemini 2.0 Flash has 1M token context (~4M chars). This method ensures
-        shards and crystals are never cut off by deprioritizing notes/conversations.
+        project items, shards and crystals are never cut off by deprioritizing notes/conversations.
         
         Args:
             enrichment_result: Result from enrich_context()
             include_vector_context: Whether to include vector search results
             include_shard_context: Whether to include shard search results
+            include_project_items: Whether to include project items
             max_total_chars: Maximum total characters (None = 500k, very generous)
             
         Returns:
@@ -626,20 +870,32 @@ class ContextEnrichmentService:
         priority_1_text = "\n\n".join(priority_1_parts)
         priority_1_size = len(priority_1_text)
         
-        # PRIORITY 2: Shard search results (HIGH PRIORITY - preserve full shard details)
+        # PRIORITY 2: Project items (HIGH PRIORITY - attached content)
         priority_2_parts = []
+        if include_project_items and enrichment_result.get("project_items"):
+            project_items_context = ContextEnrichmentService.format_project_items_context(
+                enrichment_result["project_items"]
+            )
+            if project_items_context:
+                priority_2_parts.append(project_items_context)
+        
+        priority_2_text = "\n\n".join(priority_2_parts)
+        priority_2_size = len(priority_2_text)
+        
+        # PRIORITY 3: Shard search results (HIGH PRIORITY - preserve full shard details)
+        priority_3_parts = []
         if include_shard_context and enrichment_result.get("shard_results"):
             shard_context = ContextEnrichmentService.format_shard_context(
                 enrichment_result["shard_results"]
             )
             if shard_context:
-                priority_2_parts.append(shard_context)
+                priority_3_parts.append(shard_context)
         
-        priority_2_text = "\n\n".join(priority_2_parts)
-        priority_2_size = len(priority_2_text)
+        priority_3_text = "\n\n".join(priority_3_parts)
+        priority_3_size = len(priority_3_text)
         
         # Calculate remaining budget for vector search results
-        used_budget = priority_1_size + priority_2_size
+        used_budget = priority_1_size + priority_2_size + priority_3_size
         remaining_budget = max(0, effective_max_chars - used_budget)
         
         # PRIORITY 3-5: Vector search results (notes, conversations, crystals)
@@ -711,6 +967,8 @@ class ContextEnrichmentService:
             final_parts.append(priority_1_text)
         if priority_2_text:
             final_parts.append(priority_2_text)
+        if priority_3_text:
+            final_parts.append(priority_3_text)
         if vector_context:
             final_parts.append(vector_context)
         
@@ -721,7 +979,8 @@ class ContextEnrichmentService:
             f"[ContextEnrichment] Context assembly complete | "
             f"Total: {len(full_context)} chars | "
             f"User+Crystals: {priority_1_size} chars | "
-            f"Shards: {priority_2_size} chars | "
+            f"Project Items: {priority_2_size} chars | "
+            f"Shards: {priority_3_size} chars | "
             f"Vector: {len(vector_context)} chars | "
             f"Budget: {effective_max_chars} chars"
         )
@@ -743,7 +1002,8 @@ class ContextEnrichmentService:
         conversation_history: Optional[str] = None,
         additional_context: Optional[str] = None,
         include_vector_context: bool = True,
-        include_shard_context: bool = True
+        include_shard_context: bool = True,
+        include_project_items: bool = True
     ) -> str:
         """
         Build a complete agent input with all enriched context.
@@ -755,17 +1015,19 @@ class ContextEnrichmentService:
             additional_context: Any additional context specific to the agent
             include_vector_context: Whether to include vector search results
             include_shard_context: Whether to include shard search results
+            include_project_items: Whether to include project items
             
         Returns:
             Formatted input string with all context for the agent
         """
         context_parts = []
         
-        # Add enriched context (user info, vector search, shards)
+        # Add enriched context (user info, vector search, shards, project items)
         enriched_context = ContextEnrichmentService.format_enriched_context(
             enrichment_result,
             include_vector_context=include_vector_context,
-            include_shard_context=include_shard_context
+            include_shard_context=include_shard_context,
+            include_project_items=include_project_items
         )
         if enriched_context:
             context_parts.append(enriched_context)
