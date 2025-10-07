@@ -146,11 +146,35 @@ The server will be available at `http://127.0.0.1:8000` (or `http://<your-local-
 
 * Refer to specific test file comments or documentation for detailed instructions (e.g., setting up test data for `test_request.py`).
 
-* **Stripe Webhook:**
+* **Stripe Webhook System:**
+    Production-ready webhook handling with complete event tracking in Convex. All 20 critical webhook events are handled with automatic error logging, processing metrics, and retry capabilities.
+    
     To test Stripe webhooks locally, use the following command:
     ```bash
     stripe listen --forward-to localhost:8000/api/v1/subscription/webhook
     ```
+    
+    **Supported Events (20 total):**
+    - **Subscription**: created, updated, deleted, paused, resumed, trial_will_end
+    - **Invoice**: created, finalized, payment_succeeded, payment_failed, payment_action_required
+    - **Payment**: payment_method attached/detached, payment_intent succeeded/failed
+    - **Customer**: updated, deleted
+    - **Checkout**: async_payment_succeeded/failed
+    
+    **Features:**
+    - Complete webhook event tracking in Convex `webhook_events` table
+    - Automatic error logging with full stack traces
+    - Processing duration metrics and monitoring
+    - Failed webhook retry capability
+    - Privacy-aware logging (redacts sensitive data)
+    - Request metadata tracking (IP, user agent)
+    
+    **Configuration:**
+    - Set `STRIPE_WEBHOOK_SECRET` environment variable for signature verification
+    - Webhook endpoint: `/api/v1/subscription/webhook`
+    - All events are processed asynchronously and synced to Convex database
+    
+    See `/.cursor/STRIPE_WEBHOOK_IMPLEMENTATION_COMPLETE.md` for full documentation.
 
 ## Development Practices
 

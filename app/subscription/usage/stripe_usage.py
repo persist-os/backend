@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 import logging
 from app.convex_toolkit.api.stripe_convex import (
-    get_subscription_item_id, get_subscription_from_db, get_async_client
+    get_subscription_item_id, get_subscription_from_db
 )
 from app.subscription.utility.stripe_utils import log_and_raise
 from app.convex_toolkit.api.stripe_convex_usage import (
@@ -82,16 +82,15 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
             "success": False,
             "error": "Missing plan_id or interval, cannot determine included_requests."
         }
-    # 1. Get total usage for the current period from Convex
-    client = get_async_client()
-    usage_summary = await convex_get_usage_summary(user_id, client)
+    # 1. Get total usage for the current period from Convex (client=None will use managed_http_client internally)
+    usage_summary = await convex_get_usage_summary(user_id, None)
     current_period_usage = usage_summary.get("total", 0)
     logger.info(f"User {user_id} usage: {current_period_usage}, included_requests: {included_requests}")
     # 2. Calculate overage
     overage = max(0, current_period_usage - included_requests)
     logger.info(f"User {user_id} overage calculation: usage={current_period_usage}, included={included_requests}, overage={overage}")
     # 3. Track last reported overage to avoid double-reporting
-    last_reported = await get_last_reported_overage(user_id, meter_name, client)
+    last_reported = await get_last_reported_overage(user_id, meter_name, None)
     delta = overage - (last_reported or 0)
     logger.info(f"User {user_id} last_reported={last_reported}, delta={delta}")
     # 4. Only report to Stripe if usage-based billing is enabled and there is new overage
@@ -240,9 +239,8 @@ async def get_usage_summary(user_id: str, meter_name: str = "api_requests"):
             logger.warning(f"[get_usage_summary] Overriding included_requests from DB ({db_included_requests}) with config value ({included_requests}) for plan_id={plan_key}, interval={interval_key}")
     else:
         included_requests = 0
-    client = get_async_client()
-    # Fetch usage summary from Convex
-    usage_summary = await convex_get_usage_summary(user_id, client)
+    # Fetch usage summary from Convex (client=None will use managed_http_client internally)
+    usage_summary = await convex_get_usage_summary(user_id, None)
     usage = usage_summary.get("total", 0)
     overage = max(0, usage - included_requests)
     return {

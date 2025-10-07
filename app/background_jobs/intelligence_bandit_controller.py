@@ -563,18 +563,12 @@ async def update_arm_reward(
             f"contras={analysis_result.get('contradictions_found', 0)}"
         )
         
-        # Update arm's Beta distribution in Convex with optimistic locking
-        # Get current arm state for version tracking
-        arms = await intelligence_bandit_convex.get_user_arms(user_id)
-        arm = next((a for a in arms if a["armId"] == decision_id), None)
-
-        version = arm.get("updatedAt") if arm else None
-
+        # Update arm's Beta distribution in Convex
+        # The Convex mutation will look up the decision record and get the arm ID
         result = await intelligence_bandit_convex.update_arm_performance(
             user_id=user_id,
             decision_id=decision_id,
-            value_score=value_score,
-            version=version
+            value_score=value_score
         )
         
         if result.get("success"):

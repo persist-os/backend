@@ -2,6 +2,7 @@ import httpx
 import logging
 from app.config import CONVEX_HTTP_URL
 from datetime import datetime
+from app.utility.async_resource_manager import managed_http_client
 
 logger = logging.getLogger("stripe_convex_usage")
 
@@ -75,12 +76,19 @@ async def log_usage_event(
         if close_client:
             await client.aclose()
 
-async def get_usage_summary(user_id: str, client: httpx.AsyncClient) -> dict:
+async def get_usage_summary(user_id: str, client: httpx.AsyncClient = None) -> dict:
+    """Get usage summary from Convex. If client is None, uses managed_http_client context manager."""
     url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/usage/summary"
     try:
-        response = await client.get(url)
-        response.raise_for_status()
-        return response.json()
+        if client is None:
+            async with managed_http_client("stripe_convex_usage", timeout=10.0) as client:
+                response = await client.get(url)
+                response.raise_for_status()
+                return response.json()
+        else:
+            response = await client.get(url)
+            response.raise_for_status()
+            return response.json()
     except Exception as e:
         logger.error(f"Error getting usage summary: {e}")
         raise
@@ -153,39 +161,62 @@ async def update_user_usage(
         logger.error(f"Error updating user usage: {e}. Payload: {payload}. Response: {getattr(e, 'response', None) and getattr(e.response, 'text', None)}")
         raise
 
-async def get_last_reported_overage(user_id: str, meter_name: str, client: httpx.AsyncClient) -> int | None:
+async def get_last_reported_overage(user_id: str, meter_name: str, client: httpx.AsyncClient = None) -> int | None:
     """
     Get the last reported overage for a user and meter from Convex.
     Returns the last overage value (int) or None if not set.
+    If client is None, uses managed_http_client context manager.
     """
     url = f"{CONVEX_HTTP_URL}/api/users/{user_id}"
     try:
-        response = await client.get(url)
-        response.raise_for_status()
-        user = response.json()
-        overages = user.get("lastReportedOverages", {})
-        return overages.get(meter_name)
+        if client is None:
+            async with managed_http_client("stripe_convex_usage", timeout=10.0) as client:
+                response = await client.get(url)
+                response.raise_for_status()
+                user = response.json()
+                overages = user.get("lastReportedOverages", {})
+                return overages.get(meter_name)
+        else:
+            response = await client.get(url)
+            response.raise_for_status()
+            user = response.json()
+            overages = user.get("lastReportedOverages", {})
+            return overages.get(meter_name)
     except Exception as e:
         logger.error(f"Error getting last reported overage: {e}")
         return None
 
-async def set_last_reported_overage(user_id: str, meter_name: str, overage: int, client: httpx.AsyncClient) -> bool:
+async def set_last_reported_overage(user_id: str, meter_name: str, overage: int, client: httpx.AsyncClient = None) -> bool:
     """
     Set the last reported overage for a user and meter in Convex.
     Returns True if successful, False otherwise.
+    If client is None, uses managed_http_client context manager.
     """
     url = f"{CONVEX_HTTP_URL}/api/users/{user_id}"
     try:
-        # Fetch current lastReportedOverages
-        response = await client.get(url)
-        response.raise_for_status()
-        user = response.json()
-        overages = user.get("lastReportedOverages", {})
-        overages[meter_name] = overage
-        patch = {"lastReportedOverages": overages}
-        response = await client.patch(url, json=patch)
-        response.raise_for_status()
-        return True
+        if client is None:
+            async with managed_http_client("stripe_convex_usage", timeout=10.0) as client:
+                # Fetch current lastReportedOverages
+                response = await client.get(url)
+                response.raise_for_status()
+                user = response.json()
+                overages = user.get("lastReportedOverages", {})
+                overages[meter_name] = overage
+                patch = {"lastReportedOverages": overages}
+                response = await client.patch(url, json=patch)
+                response.raise_for_status()
+                return True
+        else:
+            # Fetch current lastReportedOverages
+            response = await client.get(url)
+            response.raise_for_status()
+            user = response.json()
+            overages = user.get("lastReportedOverages", {})
+            overages[meter_name] = overage
+            patch = {"lastReportedOverages": overages}
+            response = await client.patch(url, json=patch)
+            response.raise_for_status()
+            return True
     except Exception as e:
         logger.error(f"Error setting last reported overage: {e}")
         return False
