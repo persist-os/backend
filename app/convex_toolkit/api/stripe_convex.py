@@ -110,8 +110,8 @@ async def save_customer(user_id: str, stripe_customer_id: str) -> Dict[str, Any]
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/customer"
         payload = {"stripeCustomerId": stripe_customer_id}
         logger.info(f"Saving Stripe customer {stripe_customer_id} for user {user_id} to Convex (URL: {url})")
-        client = get_async_client()
-        response = await client.post(url, json=payload)
+        async with managed_http_client("stripe_convex", timeout=10.0) as client:
+            response = await client.post(url, json=payload)
         if response.status_code != 200:
             logger.error(f"Failed to save customer: {response.text}")
             return {"success": False, "error": f"HTTP error {response.status_code}"}
@@ -139,8 +139,8 @@ async def get_customer_id_from_db(user_id: str) -> Optional[str]:
         # Use the canonical Convex HTTP endpoint for getting customer
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/customer"
         logger.info(f"Getting Stripe customer for user {user_id} from Convex (URL: {url})")
-        client = get_async_client()
-        response = await client.get(url)
+        async with managed_http_client("stripe_convex", timeout=10.0) as client:
+            response = await client.get(url)
         logger.info(f"Convex API response status: {response.status_code}")
         if response.status_code == 404:
             logger.info(f"No Stripe customer found for user {user_id}")
@@ -330,8 +330,8 @@ async def save_subscription_to_db(
         # Log the payload being sent
         logger.info(f"Saving subscription to Convex with payload: {json.dumps(payload)}")
         
-        client = get_async_client()
-        response = await client.post(url, json=payload)
+        async with managed_http_client("stripe_convex", timeout=10.0) as client:
+            response = await client.post(url, json=payload)
         
         if response.status_code != 200:
             logger.error(f"Failed to save subscription: {response.text}")
@@ -411,8 +411,8 @@ async def update_subscription_in_db(subscription_id: str, data: Dict[str, Any]) 
         
         logger.info(f"Formatted payload for Convex: {json.dumps(payload)}")
         
-        client = get_async_client()
-        response = await client.patch(url, json=payload)
+        async with managed_http_client("stripe_convex", timeout=10.0) as client:
+            response = await client.patch(url, json=payload)
         
         if response.status_code != 200:
             logger.error(f"Failed to update subscription: {response.text}")
@@ -437,8 +437,8 @@ async def get_user_id_from_subscription(subscription_id: str) -> Optional[str]:
     try:
         url = f"{CONVEX_HTTP_URL}/api/users/lookup/subscription/{subscription_id}"
         logger.info(f"Attempting to get user ID from subscription {subscription_id} via URL: {url}")
-        client = get_async_client()
-        response = await client.get(url)
+        async with managed_http_client("stripe_convex", timeout=10.0) as client:
+            response = await client.get(url)
         
         if response.status_code != 200:
             logger.error(f"Failed to get user from subscription {subscription_id}. Status: {response.status_code}, Response: {response.text}")
@@ -470,8 +470,8 @@ async def get_user_id_from_customer(customer_id: str) -> Optional[str]:
     try:
         url = f"{CONVEX_HTTP_URL}/api/users/lookup/customer/{customer_id}"
         logger.info(f"Looking up user by customer ID: {customer_id} via URL: {url}")
-        client = get_async_client()
-        response = await client.get(url)
+        async with managed_http_client("stripe_convex", timeout=10.0) as client:
+            response = await client.get(url)
         
         if response.status_code != 200:
             logger.error(f"Failed to get user from customer ID: {response.text}")
@@ -502,8 +502,8 @@ async def get_subscription_id_from_db(user_id: str) -> Optional[str]:
     """
     try:
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/subscription"
-        client = get_async_client()
-        response = await client.get(url)
+        async with managed_http_client("stripe_convex", timeout=10.0) as client:
+            response = await client.get(url)
         
         if response.status_code != 200:
             logger.error(f"Failed to get subscription: {response.text}")
@@ -530,8 +530,8 @@ async def get_subscription_from_db(user_id: str) -> Optional[Dict[str, Any]]:
     """
     try:
         url = f"{CONVEX_HTTP_URL}/api/users/{user_id}/stripe/subscription"
-        client = get_async_client()
-        response = await client.get(url)
+        async with managed_http_client("stripe_convex", timeout=10.0) as client:
+            response = await client.get(url)
         
         if response.status_code != 200:
             logger.error(f"Failed to get subscription data: {response.text}")
@@ -559,8 +559,8 @@ async def update_customer_in_db(user_id: str, data: Dict[str, Any]) -> Dict[str,
         # Prepare payload with only non-None values
         payload = {k: v for k, v in data.items() if v is not None}
         
-        client = get_async_client()
-        response = await client.post(url, json=payload)
+        async with managed_http_client("stripe_convex", timeout=10.0) as client:
+            response = await client.post(url, json=payload)
         
         if response.status_code != 200:
             logger.error(f"Failed to update customer: {response.text}")
@@ -630,3 +630,52 @@ async def get_subscription_item_id(user_id: str, meter_name: str) -> Optional[st
     except Exception as e:
         logger.error(f"Error getting subscription item: {str(e)}")
         return None
+
+
+async def sync_subscription_to_convex(subscription_id: str) -> Dict[str, Any]:
+    """
+    Sync a subscription from Stripe to Convex
+    
+    This function retrieves the latest subscription data from Stripe and
+    saves it to Convex, ensuring data consistency.
+    
+    Args:
+        subscription_id: Stripe subscription ID to sync
+        
+    Returns:
+        Dict with operation result
+    """
+    try:
+        logger.info(f"Syncing subscription {subscription_id} from Stripe to Convex")
+        
+        # Get subscription from Stripe
+        loop = asyncio.get_running_loop()
+        subscription = await loop.run_in_executor(None, stripe.Subscription.retrieve, subscription_id)
+        
+        if not subscription:
+            logger.error(f"Subscription {subscription_id} not found in Stripe")
+            return {"success": False, "error": "Subscription not found in Stripe"}
+        
+        # Get user ID from subscription
+        user_id = await get_user_id_from_subscription(subscription_id)
+        if not user_id:
+            logger.error(f"No user found for subscription {subscription_id}")
+            return {"success": False, "error": "No user found for subscription"}
+        
+        # Save subscription to Convex
+        from app.subscription.utility.subscription_utils import save_or_update_subscription
+        result = await save_or_update_subscription(user_id, subscription.to_dict())
+        
+        if result.get("success"):
+            logger.info(f"Successfully synced subscription {subscription_id} to Convex for user {user_id}")
+        else:
+            logger.error(f"Failed to sync subscription {subscription_id}: {result.get('error')}")
+        
+        return result
+        
+    except stripe.error.StripeError as e:
+        logger.error(f"Stripe error syncing subscription {subscription_id}: {str(e)}")
+        return {"success": False, "error": f"Stripe error: {str(e)}"}
+    except Exception as e:
+        logger.error(f"Error syncing subscription {subscription_id}: {str(e)}")
+        return {"success": False, "error": str(e)}
