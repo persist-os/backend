@@ -17,7 +17,15 @@ logger = logging.getLogger(__name__)
 # CORE PROJECT OPERATIONS
 # ============================================================================
 
-async def create_project(user_id: str, name: str, description: Optional[str] = None) -> Dict[str, Any]:
+async def create_project(
+    user_id: str, 
+    name: str, 
+    description: Optional[str] = None,
+    note_ids: Optional[List[str]] = None,
+    conversation_ids: Optional[List[str]] = None,
+    crystal_ids: Optional[List[str]] = None,
+    shard_ids: Optional[List[str]] = None
+) -> Dict[str, Any]:
     """
     Create a new project.
     
@@ -25,6 +33,10 @@ async def create_project(user_id: str, name: str, description: Optional[str] = N
         user_id: The user's ID
         name: Project name
         description: Optional project description
+        note_ids: Optional list of note IDs to attach
+        conversation_ids: Optional list of conversation IDs to attach
+        crystal_ids: Optional list of crystal IDs to attach
+        shard_ids: Optional list of shard IDs to attach
         
     Returns:
         Dict containing success status and project_id
@@ -38,9 +50,17 @@ async def create_project(user_id: str, name: str, description: Optional[str] = N
             "name": name,
         }
         
-        # Only include description if it's not None (Convex expects optional fields to be omitted, not null)
+        # Only include optional fields if they're not None (Convex expects optional fields to be omitted, not null)
         if description is not None:
             args["description"] = description
+        if note_ids is not None and len(note_ids) > 0:
+            args["noteIds"] = note_ids
+        if conversation_ids is not None and len(conversation_ids) > 0:
+            args["conversationIds"] = conversation_ids
+        if crystal_ids is not None and len(crystal_ids) > 0:
+            args["crystalIds"] = crystal_ids
+        if shard_ids is not None and len(shard_ids) > 0:
+            args["shardIds"] = shard_ids
 
         result = await call_convex_api(
             path="api/projects/create",
@@ -79,12 +99,13 @@ async def create_project(user_id: str, name: str, description: Optional[str] = N
         return format_api_response(success=False, error=f"Failed to create project: {str(e)}")
 
 
-async def get_project_by_id(project_id: str) -> Optional[Dict[str, Any]]:
+async def get_project_by_id(project_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """
     Get project by ID.
     
     Args:
         project_id: The project ID
+        user_id: User ID for ownership validation (optional for backward compatibility)
         
     Returns:
         Project data or None if not found
@@ -92,10 +113,22 @@ async def get_project_by_id(project_id: str) -> Optional[Dict[str, Any]]:
     try:
         logger.info(f"[get_project_by_id] Getting project {project_id}")
         
+        # Validate required parameters
+        if not project_id:
+            logger.error("[get_project_by_id] project_id is required")
+            return None
+        
+        # Build args with required parameters
+        args = {"projectId": project_id}
+        if user_id:
+            args["userId"] = user_id
+        else:
+            logger.warning(f"[get_project_by_id] No user_id provided for project {project_id} - may fail validation")
+        
         result = await call_convex_api(
             path="api/projects/getById",
             method="POST",
-            args={"projectId": project_id}
+            args=args
         )
         
         # Use the centralized response handler to unwrap the nested data properly
@@ -430,7 +463,7 @@ async def get_or_create_project_for_discovery(
             project_id = create_result['data']['project_id']
             
             # Get the full project data
-            project_data = await get_project_by_id(project_id)
+            project_data = await get_project_by_id(project_id, user_id)
             
             return format_api_response(
                 success=True,
@@ -466,7 +499,7 @@ async def ensure_project_has_fingerprint(
         logger.info(f"[ensure_project_has_fingerprint] Checking fingerprint for project {project_id}")
         
         # Get project to check if it already has fingerprint
-        project = await get_project_by_id(project_id)
+        project = await get_project_by_id(project_id, user_id)
         
         if not project:
             logger.error(f"[ensure_project_has_fingerprint] Project not found: {project_id}")

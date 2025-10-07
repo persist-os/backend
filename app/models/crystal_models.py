@@ -67,6 +67,7 @@ class CrystalType(str, Enum):
     contextual_adaptation = "contextual_adaptation"
     growth_trajectory = "growth_trajectory"
     contradiction_resolution = "contradiction_resolution"
+    project_seed = "project_seed"  # 🌱 AI-native emergent project domain cluster
 
 
 class CrystalConfidenceScore(str, Enum):
@@ -391,6 +392,19 @@ class Crystal(ConvexBaseModel):
     # === ARCHIVAL FIELDS (FOR CAPACITY MANAGEMENT) ===
     archived: Optional[bool] = Field(default=None, description="Whether this crystal has been archived")
     archived_at: Optional[float] = Field(default=None, description="Unix timestamp when this crystal was archived")
+    
+    # === PROJECT SEED SPECIFIC FIELDS (AI-NATIVE EMERGENCE) ===
+    # These fields only apply when crystal_type="project_seed"
+    suggested_project_name: Optional[str] = Field(default=None, description="AI-suggested name for potential project")
+    suggested_project_description: Optional[str] = Field(default=None, description="AI-generated project description")
+    suggested_domain: Optional[str] = Field(default=None, description="Pre-populated fingerprint domain")
+    suggested_complexity: Optional[float] = Field(default=None, description="Pre-populated complexity_level (0-10)")
+    suggested_time_horizon: Optional[str] = Field(default=None, description="Pre-populated time_horizon")
+    related_note_ids: Optional[List[str]] = Field(default_factory=list, description="Notes that form this seed")
+    related_conversation_ids: Optional[List[str]] = Field(default_factory=list, description="Conversations that form this seed")
+    auto_promoted: Optional[bool] = Field(default=None, description="Did this auto-create a project?")
+    promoted_to_project_id: Optional[str] = Field(default=None, alias="promotedToProjectId", description="Project created from this seed")
+    confidence_at_promotion: Optional[float] = Field(default=None, description="Confidence when auto-promoted (for MAB learning)")
     
     @field_validator('core_insight')
     @classmethod

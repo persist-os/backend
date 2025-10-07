@@ -627,22 +627,8 @@ async def stripe_webhook_route(request: Request, response: Response):
             response.status_code = status.HTTP_400_BAD_REQUEST
             return {"success": False, "error": "Invalid webhook payload"}
         
-        # Extract request metadata for tracking
-        client_ip = request.client.host if request.client else None
-        user_agent = request.headers.get("user-agent")
-        
-        # Track webhook event processing with automatic status updates
-        from app.convex_toolkit.api.webhook_events import track_webhook_processing
-        
-        async def handle_event_wrapper(event_data):
-            return await handle_webhook_event(event)
-        
-        result = await track_webhook_processing(
-            event=event,
-            handler_func=handle_event_wrapper,
-            ip_address=client_ip,
-            user_agent=user_agent,
-        )
+        # Handle webhook event directly
+        result = await handle_webhook_event(event)
         
         # Log the result of handling the webhook
         if result.get("success"):
