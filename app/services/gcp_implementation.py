@@ -126,7 +126,8 @@ class GCPImplementation:
         if not blob.exists():
             raise FileNotFoundError(f"File not found in GCS: {gcs_url}")
         
-        return blob.download_as_bytes()
+        # Add 5-minute timeout for large files (100MB at 1MB/s = 100s, with buffer)
+        return blob.download_as_bytes(timeout=300)
     
     def download_to_file(self, gcs_url: str, local_path: str) -> str:
         """
@@ -146,7 +147,8 @@ class GCPImplementation:
         if not blob.exists():
             raise FileNotFoundError(f"File not found in GCS: {gcs_url}")
         
-        blob.download_to_filename(local_path)
+        # Add 5-minute timeout for large files
+        blob.download_to_filename(local_path, timeout=300)
         return local_path
     
     def list_blobs(self, prefix: str) -> List[storage.Blob]:

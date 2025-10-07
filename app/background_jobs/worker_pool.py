@@ -248,11 +248,12 @@ class AsyncWorker:
                     async with self.lock_manager.lock(hook_lock_key, timeout_seconds=5):
                         await hook(user_id, result)
                         
-                except asyncio.TimeoutError:
-                    # Lock acquisition timed out - another hook is running
+                except RuntimeError as lock_error:
+                    # Lock acquisition failed - another hook is running
+                    # RuntimeError is raised by lock() context manager when acquisition fails
                     logger.info(
                         f"[WORKER-{self.worker_id}] Post-hook already running for "
-                        f"{job_type}/{user_id}, skipping (prevents duplicate cascade)"
+                        f"{job_type}/{user_id}, skipping (prevents duplicate cascade): {lock_error}"
                     )
                 except Exception as hook_error:
                     logger.error(
