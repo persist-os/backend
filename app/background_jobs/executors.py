@@ -328,3 +328,129 @@ async def intelligence_analysis_hook(user_id: str, result: Dict[str, Any]):
     else:
         logger.debug(f"[HOOK:INTELLIGENCE] No decision_id, skipping MAB update")
 
+
+# === EVOLUTION MAB REWARD EXECUTOR ===
+
+async def execute_evolution_mab_reward(user_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Execute MAB reward tracking for crystal evolution.
+    
+    Called 5 minutes after evolution to compute and record reward based on
+    crystal health and usage metrics.
+    
+    Args:
+        user_id: User ID
+        payload: {
+            decision_id: str,
+            crystal_id: str
+        }
+    
+    Returns:
+        {success: bool, reward_recorded: bool, reward_value: float}
+    """
+    from app.background_jobs.crystal_thresholds_mab import record_evolution_outcome
+    
+    decision_id = payload.get("decision_id")
+    crystal_id = payload.get("crystal_id")
+    
+    if not decision_id or not crystal_id:
+        logger.error(
+            f"[EXECUTOR:EVOLUTION_MAB] Missing required payload fields: "
+            f"decision_id={decision_id}, crystal_id={crystal_id}"
+        )
+        return {"success": False, "reward_recorded": False, "error": "Missing required fields"}
+    
+    logger.info(
+        f"[EXECUTOR:EVOLUTION_MAB] Recording reward for user {user_id}, "
+        f"decision={decision_id}, crystal={crystal_id}"
+    )
+    
+    try:
+        # Call the reward recording function (it handles wait + computation)
+        await record_evolution_outcome(user_id, decision_id, crystal_id)
+        
+        logger.info(
+            f"[EXECUTOR:EVOLUTION_MAB] Successfully recorded reward for user {user_id}"
+        )
+        
+        return {
+            "success": True,
+            "reward_recorded": True,
+            "decision_id": decision_id,
+            "crystal_id": crystal_id
+        }
+        
+    except Exception as e:
+        logger.error(
+            f"[EXECUTOR:EVOLUTION_MAB] Failed to record reward: {e}",
+            exc_info=True
+        )
+        return {
+            "success": False,
+            "reward_recorded": False,
+            "error": str(e)
+        }
+
+
+# === FORMATION MAB REWARD EXECUTOR ===
+
+async def execute_formation_mab_reward(user_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Execute MAB reward tracking for crystal formation.
+    
+    Called 5 minutes after formation to compute and record reward based on
+    formation success rate and crystal quality metrics.
+    
+    Args:
+        user_id: User ID
+        payload: {
+            decision_id: str,
+            formation_run_id: str
+        }
+    
+    Returns:
+        {success: bool, reward_recorded: bool, reward_value: float}
+    """
+    from app.background_jobs.crystal_thresholds_mab import record_formation_outcome
+    
+    decision_id = payload.get("decision_id")
+    formation_run_id = payload.get("formation_run_id")
+    
+    if not decision_id or not formation_run_id:
+        logger.error(
+            f"[EXECUTOR:FORMATION_MAB] Missing required payload fields: "
+            f"decision_id={decision_id}, formation_run_id={formation_run_id}"
+        )
+        return {"success": False, "reward_recorded": False, "error": "Missing required fields"}
+    
+    logger.info(
+        f"[EXECUTOR:FORMATION_MAB] Recording reward for user {user_id}, "
+        f"decision={decision_id}, formation={formation_run_id}"
+    )
+    
+    try:
+        # Call the reward recording function (it handles wait + computation)
+        await record_formation_outcome(user_id, decision_id, formation_run_id)
+        
+        logger.info(
+            f"[EXECUTOR:FORMATION_MAB] Successfully recorded reward for user {user_id}"
+        )
+        
+        return {
+            "success": True,
+            "reward_recorded": True,
+            "decision_id": decision_id,
+            "formation_run_id": formation_run_id
+        }
+        
+    except Exception as e:
+        logger.error(
+            f"[EXECUTOR:FORMATION_MAB] Failed to record reward: {e}",
+            exc_info=True
+        )
+        return {
+            "success": False,
+            "reward_recorded": False,
+            "error": str(e)
+        }
+

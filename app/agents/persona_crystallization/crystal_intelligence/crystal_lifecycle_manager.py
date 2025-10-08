@@ -19,7 +19,7 @@ from app.models.crystal_models import Crystal
 from app.agents.persona_crystallization.crystal_intelligence.crystal_database_operations import crystal_db_ops
 from app.agents.persona_crystallization.crystal_intelligence.crystal_calculator import crystal_calculator
 from app.agents.persona_crystallization.crystal_formation.crystal_formation_tracker import formation_tracker
-from app.convex_toolkit.api.project_seed_convex import get_seeds_ready_for_promotion
+from app.convex_toolkit.api.project_seeds import get_seeds_ready_for_promotion
 
 logger = logging.getLogger(__name__)
 
@@ -244,16 +244,16 @@ class CrystalLifecycleManager:
             
             for seed_data in seeds_ready:
                 try:
-                    # Convert dict to Crystal model (seed_data is raw Convex data)
-                    seed = Crystal(**seed_data)
+                    # seed_data is dict from projectSeeds table
+                    seed_name = seed_data.get("name", "Unknown")
                     
-                    logger.info(f"🌱→🌳 [SEED PROMOTION] Promoting seed: {seed.name}")
-                    promotion_result = await create_project_from_seed(user_id, seed)
+                    logger.info(f"🌱→🌳 [SEED PROMOTION] Promoting seed: {seed_name}")
+                    promotion_result = await create_project_from_seed(user_id, seed_data)
                     
                     if promotion_result.get('success'):
                         promotions_successful += 1
                         promoted_projects.append({
-                            "seed_name": seed.name,
+                            "seed_name": seed_name,
                             "project_id": promotion_result.get('project_id'),
                             "project_name": promotion_result.get('project_name'),
                             "confidence": promotion_result.get('seed_confidence'),
@@ -262,12 +262,12 @@ class CrystalLifecycleManager:
                         # Track for MAB reward calculation (done async)
                         await self._track_seed_promotion_for_mab(
                             user_id=user_id,
-                            seed=seed,
+                            seed_data=seed_data,
                             project_id=promotion_result.get('project_id'),
                             threshold=threshold
                         )
                         
-                        logger.info(f"✅ [SEED PROMOTION] Success: '{seed.name}' → '{promotion_result.get('project_name')}'")
+                        logger.info(f"✅ [SEED PROMOTION] Success: '{seed_name}' → '{promotion_result.get('project_name')}'")
                     else:
                         promotions_failed += 1
                         logger.error(f"❌ [SEED PROMOTION] Failed: {promotion_result.get('error')}")
@@ -322,7 +322,7 @@ class CrystalLifecycleManager:
     async def _track_seed_promotion_for_mab(
         self, 
         user_id: str, 
-        seed: Crystal, 
+        seed_data: Dict, 
         project_id: str,
         threshold: float
     ):
@@ -334,7 +334,7 @@ class CrystalLifecycleManager:
         
         Args:
             user_id: User ID
-            seed: Promoted seed
+            seed_data: Promoted seed dict
             project_id: Created project ID
             threshold: Threshold that was used for this promotion
         """
@@ -344,10 +344,10 @@ class CrystalLifecycleManager:
             
             await track_seed_promotion_event(
                 user_id=user_id,
-                seed_id=seed.crystal_id,
+                seed_id=seed_data.get("_id") or seed_data.get("seedId"),
                 project_id=project_id,
                 threshold_used=threshold,
-                seed_confidence=seed.confidence_score
+                seed_confidence=seed_data.get("confidence", 0.5)
             )
             
             logger.debug(f"📊 [SEED PROMOTION] Tracked promotion event for MAB learning")

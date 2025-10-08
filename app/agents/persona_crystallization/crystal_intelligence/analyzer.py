@@ -120,7 +120,13 @@ class CrystalIntelligenceAnalyzer:
             if duplicates_found > 0:
                 # Refresh crystals list after deduplication
                 crystals_response = await get_crystals(user_id, limit=100)
-                crystals = crystals_response.get("data", [])
+                all_crystals_refreshed = crystals_response.get("data", [])
+                
+                # CRITICAL: Reapply filters after refresh (project seeds, emergency crystals)
+                crystals = [c for c in all_crystals_refreshed if c.get("crystal_type") != "project_seed"]
+                crystals = [c for c in crystals if not c.get("crystal_id", "").startswith("emergency_")]
+                
+                logger.info(f"[ANALYZER] Refreshed: {len(crystals)} persona crystals after dedup")
             
             # Filter to specific crystals if provided
             if crystal_ids:
@@ -585,14 +591,21 @@ class CrystalIntelligenceAnalyzer:
         
         for crystal in emergency_crystals:
             try:
-                crystal_id = crystal.get("crystal_id", "")
+                # CRITICAL: Use _id for Convex operations, crystal_id is just for logging
+                convex_id = crystal.get("_id")
+                crystal_id_string = crystal.get("crystal_id", "")  # For logging only
                 shard_count = len(crystal.get("shardIds", []))
                 evidence = crystal.get("evidence_strength", "weak")
+                
+                # Validate Convex ID before operations
+                if not convex_id:
+                    logger.error(f"[CLEANUP] Cannot process emergency crystal '{crystal.get('name')}': missing Convex ID (_id)")
+                    continue
                 
                 # Delete if very low quality
                 if shard_count < 3 and evidence == "weak":
                     logger.info(f"🗑️  [CLEANUP] Deleting low-quality emergency crystal: '{crystal.get('name')}' ({shard_count} shards)")
-                    result = await delete_crystal_and_release_shards_atomic(crystal_id, release_shards=True)
+                    result = await delete_crystal_and_release_shards_atomic(convex_id, release_shards=True)
                     if result.get("success"):
                         deleted += 1
                 else:
@@ -600,12 +613,12 @@ class CrystalIntelligenceAnalyzer:
                     logger.info(f"🔧 [CLEANUP] Converting emergency crystal to normal: '{crystal.get('name')}' ({shard_count} shards)")
                     # Let Convex generate a new ID by clearing the emergency one
                     update_data = {"crystal_id": ""}
-                    result = await update_crystal_with_shards_atomic(crystal_id, updates=update_data)
+                    result = await update_crystal_with_shards_atomic(convex_id, updates=update_data)
                     if result.get("success"):
                         converted += 1
                         
             except Exception as e:
-                logger.error(f"[CLEANUP] Failed to cleanup emergency crystal {crystal.get('crystal_id')}: {e}")
+                logger.error(f"[CLEANUP] Failed to cleanup emergency crystal {crystal_id_string}: {e}")
         
         logger.info(f"✅ [CLEANUP] Emergency crystals: {deleted} deleted, {converted} converted")
     
@@ -634,7 +647,6 @@ class CrystalIntelligenceAnalyzer:
             if crystal_a.get("_id") in crystals_to_skip:
                 continue
                 
-            crystal_a_id = crystal_a.get("crystal_id", "")
             crystal_a_shards = set(crystal_a.get("shardIds", []))
             crystal_a_name = crystal_a.get("name", "").lower().strip()
             crystal_a_dimension = crystal_a.get("dimension", "")
@@ -643,7 +655,6 @@ class CrystalIntelligenceAnalyzer:
                 if crystal_b.get("_id") in crystals_to_skip:
                     continue
                     
-                crystal_b_id = crystal_b.get("crystal_id", "")
                 crystal_b_shards = set(crystal_b.get("shardIds", []))
                 crystal_b_name = crystal_b.get("name", "").lower().strip()
                 crystal_b_dimension = crystal_b.get("dimension", "")
@@ -681,8 +692,15 @@ class CrystalIntelligenceAnalyzer:
                         keep_crystal = crystal_a if len(crystal_a_shards) >= len(crystal_b_shards) else crystal_b
                         delete_crystal_data = crystal_b if keep_crystal == crystal_a else crystal_a
                         
-                        keep_id = keep_crystal.get("crystal_id")
-                        delete_id = delete_crystal_data.get("crystal_id")
+                        # CRITICAL: Use _id (Convex document ID), not crystal_id (string field)
+                        # The atomic functions require v.id("crystals"), not v.string()
+                        keep_id = keep_crystal.get("_id")
+                        delete_id = delete_crystal_data.get("_id")
+                        
+                        # Validate both IDs exist before proceeding
+                        if not keep_id or not delete_id:
+                            logger.error(f"[DEDUP] Cannot merge: missing Convex IDs (keep={keep_id}, delete={delete_id})")
+                            continue
                         
                         # Get shards to merge from the crystal being deleted
                         shards_to_add = list(delete_crystal_data.get("shardIds", []))
@@ -700,7 +718,8 @@ class CrystalIntelligenceAnalyzer:
                         # Delete the duplicate (release shards so they can be added to keeper)
                         await delete_crystal_and_release_shards_atomic(delete_id, release_shards=True)
                         
-                        crystals_to_skip.add(delete_crystal_data.get("_id"))
+                        # Track deleted crystal to skip in future iterations
+                        crystals_to_skip.add(delete_id)
                         merged_count += 1
                         
                     except Exception as e:
