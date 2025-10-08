@@ -284,7 +284,7 @@ def enqueue_welcome_email_task(user_id: str, user_name: str, user_email: str) ->
     Returns:
         dict: Task creation result
     """
-    logger.info(f"[enqueue_welcome_email_task] Called for user {user_id} ({user_email})")
+    logger.info(f"[enqueue_welcome_email_task] Called for user {user_id} (email length: {len(user_email)} chars)")
     
     try:
         client = tasks_v2.CloudTasksClient()
@@ -313,7 +313,7 @@ def enqueue_welcome_email_task(user_id: str, user_name: str, user_email: str) ->
         
         # Validate required parameters
         if not user_id or not user_name or not user_email:
-            logger.error(f"[enqueue_welcome_email_task] Missing required parameters: user_id={user_id}, user_name={user_name}, user_email={user_email}")
+            logger.error(f"[enqueue_welcome_email_task] Missing required parameters: user_id={user_id}, user_name_length={len(user_name) if user_name else 0}, user_email_length={len(user_email) if user_email else 0}")
             return {
                 "success": False,
                 "error": "Missing required parameters",
@@ -391,7 +391,7 @@ def enqueue_persona_welcome_email_task(user_id: str, user_name: str, user_email:
     
     @deprecated Use crystal system for user onboarding emails
     """
-    logger.info(f"[enqueue_persona_welcome_email_task] Called for user {user_id} ({user_email})")
+    logger.info(f"[enqueue_persona_welcome_email_task] Called for user {user_id} (email length: {len(user_email)} chars)")
     
     try:
         client = tasks_v2.CloudTasksClient()
@@ -424,7 +424,7 @@ def enqueue_persona_welcome_email_task(user_id: str, user_name: str, user_email:
         
         # Validate required parameters
         if not user_id or not user_name or not user_email:
-            logger.error(f"[enqueue_persona_welcome_email_task] Missing required parameters: user_id={user_id}, user_name={user_name}, user_email={user_email}")
+            logger.error(f"[enqueue_persona_welcome_email_task] Missing required parameters: user_id={user_id}, user_name_length={len(user_name) if user_name else 0}, user_email_length={len(user_email) if user_email else 0}")
             return {
                 "success": False,
                 "error": "Missing required parameters",

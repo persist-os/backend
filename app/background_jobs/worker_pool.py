@@ -33,6 +33,9 @@ JOB_TIMEOUTS = {
     # Import Jobs (process potentially large datasets)
     JobType.CHATGPT_IMPORT.value: 300,        # 5 minutes (streaming, no large batches)
     
+    # Feedback Jobs (lightweight metric computation)
+    JobType.CONTEXT_ENRICHMENT_FEEDBACK.value: 60,  # 1 minute (engagement scoring + Convex update)
+    
     # Widget Jobs (long-running AI agents)
     "widget_execution": 1200,                  # 20 minutes (research, analysis)
     "widget_research": 900,                    # 15 minutes

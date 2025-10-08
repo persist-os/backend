@@ -506,6 +506,16 @@ async def trigger_context_enrichment_feedback(
         return None
     
     # STEP 2: Enqueue to Redis with Convex-generated job_id + delay
+    import time
+    process_after_timestamp = time.time() + delay_seconds
+    
+    logger.info(
+        f"[TRIGGER:ContextFeedback:DEBUG] Enqueueing job | "
+        f"job_id: {job_id} | delay: {delay_seconds}s | "
+        f"process_after: {process_after_timestamp} | "
+        f"decision: {decision_id}"
+    )
+    
     redis_success = await queue.enqueue_job(
         job_type=JobType.CONTEXT_ENRICHMENT_FEEDBACK,
         user_id=user_id,
@@ -517,13 +527,13 @@ async def trigger_context_enrichment_feedback(
     
     if not redis_success:
         logger.error(
-            f"[TRIGGER:ContextFeedback] Failed to enqueue to Redis for job {job_id}"
+            f"[TRIGGER:ContextFeedback] ❌ Failed to enqueue to Redis for job {job_id}"
         )
         return None
     
     logger.info(
         f"[TRIGGER:ContextFeedback] ✅ Atomically created feedback job {job_id} for user {user_id}, "
-        f"decision {decision_id}, delay {delay_seconds}s"
+        f"decision {decision_id}, delay {delay_seconds}s (process_after: {process_after_timestamp})"
     )
     return job_id
 

@@ -27,11 +27,11 @@ async def trigger_welcome_email_for_new_user(user_id: str, user_name: str, user_
         Dict containing the result of the email task enqueuing
     """
     try:
-        logger.info(f"Triggering welcome email for new user {user_id} ({user_email})")
+        logger.info(f"Triggering welcome email for new user {user_id} (email length: {len(user_email)} chars)")
         
         # Validate inputs
         if not user_id or not user_name or not user_email:
-            logger.error(f"Invalid user data for welcome email: user_id={user_id}, user_name={user_name}, user_email={user_email}")
+            logger.error(f"Invalid user data for welcome email: user_id={user_id}, user_name_length={len(user_name) if user_name else 0}, user_email_length={len(user_email) if user_email else 0}")
             return {
                 "success": False,
                 "error": "Invalid user data - missing required fields"

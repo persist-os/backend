@@ -560,7 +560,7 @@ async def form_crystals_from_clusters(
     # Build a search query from all cluster names and themes
     cluster_themes = list(shard_clusters.keys())
     search_query = " ".join(cluster_themes[:5])  # Use first 5 cluster names as search query
-    logger.info(f"🔍 [CRYSTAL PROCESSOR] Context search query: '{search_query[:100]}...'")
+    logger.info(f"🔍 [CRYSTAL PROCESSOR] Context search query length: {len(search_query)} chars")
     
     # Get rich context: vector search + shard search for maximum context
     user_context_result = await ContextEnrichmentService.enrich_context(

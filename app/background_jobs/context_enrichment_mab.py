@@ -271,6 +271,11 @@ async def select_enrichment_strategy(
             } for a in sampled_arms]
         )
         
+        logger.info(
+            f"[ContextMAB:DEBUG] Decision record created | "
+            f"decision_id: {decision_id} | user: {user_id} | arm: {arm_id} | agent: {agent_type}"
+        )
+        
         return {
             "arm_id": arm_id,
             "decision_id": decision_id,

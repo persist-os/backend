@@ -368,7 +368,7 @@ class EmbeddingService:
         Returns:
             ConvexResponse with operation result
         """
-        logger.info(f"💾 GENERATE & STORE | User: {user_id[:8]}... | Type: {content_type} | Content ID: {content_id} | Title: {title[:50]}...")
+        logger.info(f"💾 GENERATE & STORE | User: {user_id[:8]}... | Type: {content_type} | Content ID: {content_id} | Title Length: {len(title)} chars")
         
         try:
             # Generate embedding
