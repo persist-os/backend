@@ -38,9 +38,6 @@ JOB_TIMEOUTS = {
     JobType.EVOLUTION_MAB_REWARD.value: 360,  # 6 minutes (5 min wait + computation)
     JobType.FORMATION_MAB_REWARD.value: 360,  # 6 minutes (5 min wait + computation)
     
-    # 🌟 Stardust Detection (fast, code-based pattern matching)
-    JobType.STARDUST_STREAM_DETECTION.value: 30,  # 30 seconds (code-based, <5ms per shard)
-    
     # Widget Jobs (long-running AI agents)
     "widget_execution": 1200,                  # 20 minutes (research, analysis)
     "widget_research": 900,                    # 15 minutes

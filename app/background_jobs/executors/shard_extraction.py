@@ -82,29 +82,6 @@ async def shard_extraction_hook(user_id: str, result: Dict[str, Any]):
     from app.background_jobs.job_trigger import trigger_background_job
     from app.background_jobs.types.job_types import JobPriority
     
-    # 🌟 Trigger stream-based stardust detection (always, low priority)
-    # Real-time embryonic stardust detection from newly created shards
-    shard_ids = result.get("shard_ids", [])
-    if shard_ids:
-        try:
-            stardust_job_id = await trigger_background_job(
-                job_type=JobType.STARDUST_STREAM_DETECTION,
-                user_id=user_id,
-                payload={
-                    "shard_ids": shard_ids,
-                    "trigger_source": "shard_extraction"
-                },
-                priority=JobPriority.LOW
-            )
-            
-            if stardust_job_id:
-                logger.info(
-                    f"🌟 [HOOK:SHARD] Enqueued stardust detection job {stardust_job_id} "
-                    f"for {len(shard_ids)} shards"
-                )
-        except Exception as e:
-            logger.warning(f"⚠️ [HOOK:SHARD] Failed to trigger stardust detection: {e}")
-    
     # Trigger formation if threshold met
     if result.get("should_trigger_formation", False):
         try:
