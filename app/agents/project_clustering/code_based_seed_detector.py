@@ -31,10 +31,10 @@ class CodeBasedSeedDetector:
     """
     
     def __init__(self):
-        # Detection thresholds
-        self.min_shards_for_seed = 3  # Minimum evidence
-        self.recency_window_days = 30  # Recent activity
-        self.keyword_min_frequency = 2  # Topic consistency
+        # Detection thresholds (relaxed for better detection)
+        self.min_shards_for_seed = 2  # Minimum evidence (was 3)
+        self.recency_window_days = 60  # Recent activity (was 30 days)
+        self.keyword_min_frequency = 1  # Topic consistency (was 2)
         
         # Stopwords for keyword extraction
         self.stopwords = {
@@ -72,8 +72,11 @@ class CodeBasedSeedDetector:
         seed_candidates = []
         
         for cluster_name, cluster_shards in shard_clusters.items():
+            logger.info(f"🌱 [SEED DETECTOR] Checking cluster '{cluster_name}' with {len(cluster_shards)} shards")
+            
             # Quick checks (code operations)
             if not self._is_potential_seed(cluster_shards):
+                logger.info(f"🌱 [SEED DETECTOR] Cluster '{cluster_name}' failed seed criteria")
                 continue
             
             # Extract seed metadata programmatically
@@ -101,18 +104,21 @@ class CodeBasedSeedDetector:
         """
         # Criterion 1: Minimum shards
         if len(shards) < self.min_shards_for_seed:
+            logger.debug(f"🌱 [SEED DETECTOR] Failed criterion 1: {len(shards)} < {self.min_shards_for_seed} shards")
             return False
         
-        # Criterion 2: Recent activity
+        # Criterion 2: Recent activity (relaxed)
         now = datetime.now().timestamp()
         recent_cutoff = now - (self.recency_window_days * 86400)
         recent_shards = [s for s in shards if (s.created_at or 0) > recent_cutoff]
-        if len(recent_shards) < 2:
+        if len(recent_shards) < 1:  # Relaxed from 2 to 1
+            logger.debug(f"🌱 [SEED DETECTOR] Failed criterion 2: {len(recent_shards)} < 1 recent shards (cutoff: {self.recency_window_days} days)")
             return False
         
-        # Criterion 3: Content references
+        # Criterion 3: Content references (relaxed)
         total_sources = sum(len(s.source_ids or []) for s in shards)
-        if total_sources < 2:
+        if total_sources < 1:  # Relaxed from 2 to 1
+            logger.debug(f"🌱 [SEED DETECTOR] Failed criterion 3: {total_sources} < 1 content references")
             return False
         
         # Criterion 4: Has concrete keywords (not too abstract)
@@ -120,12 +126,20 @@ class CodeBasedSeedDetector:
             s.exact_quote or "",
             s.what_it_reveals or "",
             s.why_significant or ""
-        ] for s in shards)
+        ]).lower()
         
-        words = all_text.lower().split()
-        if len(set(words)) < 10:  # Too generic
+        # Count concrete keywords
+        concrete_keywords = []
+        for domain, keywords in self.domain_keywords.items():
+            for keyword in keywords:
+                if keyword in all_text:
+                    concrete_keywords.append(keyword)
+        
+        if len(concrete_keywords) < self.keyword_min_frequency:
+            logger.debug(f"🌱 [SEED DETECTOR] Failed criterion 4: {len(concrete_keywords)} < {self.keyword_min_frequency} concrete keywords")
             return False
         
+        logger.debug(f"🌱 [SEED DETECTOR] ✅ All criteria passed: {len(shards)} shards, {len(recent_shards)} recent, {total_sources} sources, {len(concrete_keywords)} keywords")
         return True
     
     async def _extract_seed_metadata(

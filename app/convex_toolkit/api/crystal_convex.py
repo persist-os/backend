@@ -469,3 +469,41 @@ async def validate_shard_allocation(user_id: str, shard_ids: list) -> dict:
     })
     
     return response
+
+async def get_batch_crystal_data(
+    user_id: str, 
+    crystal_ids: list, 
+    include_shards: bool = False,
+    include_related: bool = False
+) -> ConvexResponse[dict]:
+    """
+    Batch fetch multiple crystals by their IDs.
+    
+    Args:
+        user_id: User ID for authorization
+        crystal_ids: List of crystal IDs to fetch
+        include_shards: Whether to include associated shards
+        include_related: Whether to include related crystals
+    
+    Returns:
+        ConvexResponse with batch crystal data containing:
+        - crystals: Dict mapping crystal_id to crystal data
+        - shards: Optional dict mapping crystal_id to shard list
+        - notFound: List of crystal IDs that weren't found
+    """
+    from ..convex_response_handler import unwrap_convex_response
+    
+    path = "api/crystal/getBatch"
+    
+    args = {
+        "userId": user_id,
+        "crystalIds": crystal_ids
+    }
+    
+    if include_shards is not None:
+        args["includeShards"] = include_shards
+    if include_related is not None:
+        args["includeRelated"] = include_related
+    
+    raw_response = await call_convex_api(path, method="POST", args=args, timeout=10)
+    return unwrap_convex_response(raw_response, context="get_batch_crystal_data")
