@@ -110,9 +110,16 @@ async def get_upload_url(http_request: Request):
         logger.info(f"[CHATGPT_UPLOAD_URL] Generated upload ID: {upload_id}")
         
         # 4. Generate upload URL (our own backend)
-        # Get the backend URL from the request
-        backend_url = f"{http_request.url.scheme}://{http_request.url.netloc}"
-        upload_url = f"{backend_url}/api/v1/chatgpt/upload/{upload_id}"
+        # Force HTTPS in production (load balancer terminates SSL, so scheme might be http)
+        host = http_request.url.netloc
+        
+        # Always use HTTPS for external URLs (load balancer handles SSL termination)
+        if "localhost" in host or "127.0.0.1" in host:
+            scheme = "http"  # Local development
+        else:
+            scheme = "https"  # Production (force HTTPS)
+        
+        upload_url = f"{scheme}://{host}/api/v1/chatgpt/upload/{upload_id}"
         
         logger.info(f"[CHATGPT_UPLOAD_URL] ✓ Upload URL: {upload_url}")
         
