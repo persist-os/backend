@@ -31,7 +31,7 @@ JOB_TIMEOUTS = {
     JobType.CRYSTAL_FORMATION.value: 600,     # 10 minutes (LLM synthesis)
     
     # Import Jobs (process potentially large datasets)
-    JobType.CHATGPT_IMPORT.value: 1200,       # 20 minutes (bulk import + dam processing)
+    JobType.CHATGPT_IMPORT.value: 300,        # 5 minutes (streaming, no large batches)
     
     # Widget Jobs (long-running AI agents)
     "widget_execution": 1200,                  # 20 minutes (research, analysis)

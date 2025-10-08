@@ -40,24 +40,26 @@ async def execute_widget(
     try:
         logger.info(f"[WIDGET_EXEC] Starting - widget: {widget_id}, user: {user_id}")
         
-        # 1. Enrich context with ONLY project-specific content (no general user content)
+        # 1. Enrich context with user info, shards, and project-specific content
         widget_description = widget_config.get("description", widget_config.get("title", ""))
         enrichment_result = await context_enrichment_service.enrich_context(
             user_id=user_id,
             user_message=widget_description,
-            use_vector_search=False,  # Disabled - widgets should only use project content
+            use_vector_search=False,  # Disabled - vector search not needed for widgets
             vector_search_limit=0,
-            include_user_info=True,  # Disabled - widgets should focus on project context only
-            shard_params=True,  # Disabled - no general shards, only project items
-            project_id=project_id  # ONLY project items for widget context
+            include_user_info=True,  # Include user crystals and behavioral patterns
+            shard_params={"limit": 10, "dimensions": None, "min_confidence": "medium"},  # Include relevant shards
+            project_id=project_id  # Include project-attached items
         )
         
         # Safely access metadata
         metadata = enrichment_result.get('enrichment_metadata', {}) if isinstance(enrichment_result, dict) else {}
         logger.info(
-            f"[WIDGET_EXEC] Project-focused context enriched - "
-            f"project_items: {metadata.get('project_items_count', 0)} "
-            f"(user_info: disabled, vector_search: disabled, shards: disabled)"
+            f"[WIDGET_EXEC] Context enriched - "
+            f"user_info: {metadata.get('user_info_fetched', False)}, "
+            f"crystals: {metadata.get('crystal_count', 0)}, "
+            f"shards: {metadata.get('relevant_shard_count', 0)}, "
+            f"project_items: {metadata.get('project_items_count', 0)}"
         )
         
         # 2. Create agent using existing factory
@@ -164,16 +166,16 @@ def _build_execution_prompt(
     description = widget_config.get("description", "No description provided")
     widget_type = widget_config.get("widget_type", "default")
     
-    # Build context using ONLY project items (no general user content)
+    # Build context with user info, shards, and project items
     from app.agents.shared.context_enrichment_service import ContextEnrichmentService
     context_block = ContextEnrichmentService.format_enriched_context(
         enrichment_result,
-        include_vector_context=False,  # Disabled - no general content
-        include_shard_context=False,   # Disabled - no general shards
-        include_project_items=True     # ONLY project items for widget context
+        include_vector_context=False,  # Disabled - vector search not used
+        include_shard_context=True,    # Include shards for fresh insights
+        include_project_items=True     # Include project-attached items
     )
     
-    prompt = f"""Generate content for this widget based ONLY on the project's attached items:
+    prompt = f"""Generate content for this widget using the enriched context provided:
 
 {context_block}
 
@@ -187,7 +189,7 @@ Create:
 1. A comprehensive note with useful content related to the widget's purpose
 2. 3-5 conversation prompts to help the user explore this topic further
 
-IMPORTANT: Use ONLY the project's attached items (notes, conversations, crystals, shards) shown above to make the content relevant. Do not reference any general user information, personal data, or content outside this project. Focus specifically on the project's context and attached materials.
+Use the context above (user behavioral patterns, crystals, shards, and project items) to make the content highly personalized and relevant.
 
 Format your response as:
 # Note Content
@@ -203,10 +205,10 @@ Format your response as:
 Guidelines:
 - Make the note content practical and immediately useful
 - Ensure conversation prompts are engaging and thought-provoking
-- Tailor content to the widget type, description, AND the project's attached items
+- Tailor content to the widget type, description, and enriched user context
 - Be specific rather than generic
-- Reference ONLY the project's attached items (notes, conversations, crystals, shards) when relevant
-- Do not make assumptions about the user's general interests or personal information
+- Draw from user behavioral patterns, shards, and project items when relevant
+- Personalize based on the user's crystals and interaction patterns
 """
     
     return prompt
