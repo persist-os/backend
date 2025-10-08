@@ -105,7 +105,23 @@ async def execute_widget(
         
         logger.info(f"[WIDGET_EXEC] Note created: {note_id}")
         
-        # 5.5. Add widget note content to crystal dam with context
+        # 5.5. Add note to project (this triggers fingerprint signals!)
+        try:
+            from app.convex_toolkit.api.projects import add_content_to_project
+            add_result = await add_content_to_project(
+                project_id=project_id,
+                user_id=user_id,
+                content_type="note",
+                content_id=note_id
+            )
+            if add_result.get("success"):
+                logger.info(f"[WIDGET_EXEC] Note added to project (signals incremented)")
+            else:
+                logger.warning(f"[WIDGET_EXEC] Failed to add note to project: {add_result.get('error')}")
+        except Exception as e:
+            logger.warning(f"[WIDGET_EXEC] Exception adding note to project: {e}")
+        
+        # 5.6. Add widget note content to crystal dam with context
         try:
             from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_note_content
             await add_note_content(
@@ -135,6 +151,24 @@ async def execute_widget(
             raise Exception(f"Failed to create widget output: {output_result.error}")
         
         logger.info(f"[WIDGET_EXEC] Success - output: {output_id}, note: {note_id}")
+        
+        # 7. Update widget execution status (triggers fingerprint signals!)
+        try:
+            from app.convex_toolkit.api.base import call_convex_api
+            execution_result = await call_convex_api(
+                path=f"api/widgets/{widget_id}/execution",
+                method="PATCH",
+                args={
+                    "userId": user_id,
+                    "status": "success"
+                }
+            )
+            if execution_result.get("success"):
+                logger.info(f"[WIDGET_EXEC] Widget execution status updated (signals incremented)")
+            else:
+                logger.warning(f"[WIDGET_EXEC] Failed to update execution status: {execution_result.get('error')}")
+        except Exception as e:
+            logger.warning(f"[WIDGET_EXEC] Exception updating execution status: {e}")
         
         return {
             "output_id": output_id,

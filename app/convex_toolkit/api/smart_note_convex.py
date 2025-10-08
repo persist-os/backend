@@ -357,4 +357,47 @@ async def update_note(note_id: Optional[str], updates: Dict[str, Any], user_id: 
             logger.error(f"[update_note UPDATE] Failed to update note: {error_msg}")
             return format_api_response(False, error=error_msg)
     except Exception as e:
-        return format_api_response(False, error=f"Error updating note: {str(e)}") 
+        return format_api_response(False, error=f"Error updating note: {str(e)}")
+
+async def get_multiple_notes(note_ids: list, user_id: str) -> Dict[str, Any]:
+    """
+    Batch fetch multiple notes by their IDs.
+    
+    Args:
+        note_ids: List of note IDs to fetch
+        user_id: User ID for authorization
+    
+    Returns:
+        Dict containing success status and list of notes
+    """
+    from ..convex_response_handler import unwrap_convex_response
+    
+    if not CONVEX_HTTP_URL:
+        return format_api_response(False, error="CONVEX_HTTP_URL environment variable not set")
+    
+    if not note_ids or not isinstance(note_ids, list):
+        return format_api_response(False, error="note_ids must be a non-empty list")
+    
+    if not is_valid_convex_id(user_id, expected_length=20):
+        return format_api_response(False, error=f"Invalid user_id format: {user_id}")
+    
+    try:
+        raw_response = await call_convex_api(
+            "api/notes/getMultiple",
+            method="POST",
+            args={"noteIds": note_ids, "userId": user_id}
+        )
+        
+        # Use response handler to unwrap the response
+        wrapped = unwrap_convex_response(raw_response, context="get_multiple_notes")
+        
+        if wrapped.success:
+            return {
+                "success": True,
+                "notes": wrapped.data if isinstance(wrapped.data, list) else []
+            }
+        else:
+            return format_api_response(False, error=wrapped.error or "Failed to fetch multiple notes")
+    except Exception as e:
+        logger.error(f"[get_multiple_notes] Exception: {str(e)}")
+        return format_api_response(False, error=f"Error fetching multiple notes: {str(e)}") 

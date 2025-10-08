@@ -455,3 +455,51 @@ async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> D
         import traceback
         traceback.print_exc()
         return {"success": False, "error": error_msg}
+
+async def get_multiple_conversations(conversation_ids: list, user_id: str) -> Dict[str, Any]:
+    """
+    Batch fetch multiple conversations by their IDs.
+    
+    Args:
+        conversation_ids: List of conversation IDs to fetch
+        user_id: User ID for authorization
+    
+    Returns:
+        Dict containing success status and list of conversations
+    """
+    from ..convex_response_handler import unwrap_convex_response
+    
+    try:
+        logger.info(f"[get_multiple_conversations] Fetching {len(conversation_ids)} conversations for user {user_id}")
+        
+        if not conversation_ids or not isinstance(conversation_ids, list):
+            return {"success": False, "error": "conversation_ids must be a non-empty list"}
+        
+        # Call the Convex API asynchronously
+        raw_response = await call_convex_api(
+            path="api/chat/getMultiple",
+            method="POST",
+            args={"conversationIds": conversation_ids, "userId": user_id}
+        )
+        
+        # Use response handler to unwrap the response
+        wrapped = unwrap_convex_response(raw_response, context="get_multiple_conversations")
+        
+        if wrapped.success:
+            conversations = wrapped.data if isinstance(wrapped.data, list) else []
+            logger.info(f"[get_multiple_conversations] Successfully fetched {len(conversations)} conversations")
+            return {
+                "success": True,
+                "conversations": conversations
+            }
+        else:
+            error_msg = wrapped.error or "Failed to fetch multiple conversations"
+            logger.error(f"[get_multiple_conversations] Error: {error_msg}")
+            return {"success": False, "error": error_msg}
+            
+    except Exception as e:
+        error_msg = f"[get_multiple_conversations] Exception: {str(e)}"
+        logger.error(error_msg)
+        import traceback
+        traceback.print_exc()
+        return {"success": False, "error": error_msg}
