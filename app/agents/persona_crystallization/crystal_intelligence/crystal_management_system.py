@@ -151,23 +151,34 @@ class CrystalManagementSystem:
                     # Batch generate embeddings
                     embedding_results = await embedding_service.batch_generate_embeddings(embedding_requests, max_concurrent=3)
                     
+                    # PRODUCTION FIX: Build mapping between crystals and their embeddings
+                    # This prevents index misalignment when comparing crystals
+                    crystal_embeddings = {}
+                    for i, crystal in enumerate(unique_crystals):
+                        if embedding_results[i].success:
+                            crystal_embeddings[crystal.name] = embedding_results[i].embedding
+                        else:
+                            logger.warning(f"⚠️ [SEMANTIC DEDUP] Embedding failed for '{crystal.name}'")
+                    
                     # Calculate semantic similarities
                     dedup_crystals = []
                     for i, crystal in enumerate(unique_crystals):
-                        if not embedding_results[i].success:
-                            logger.warning(f"⚠️ [SEMANTIC DEDUP] Embedding failed for '{crystal.name}', keeping crystal")
+                        # Skip crystals without embeddings
+                        if crystal.name not in crystal_embeddings:
+                            logger.warning(f"⚠️ [SEMANTIC DEDUP] No embedding for '{crystal.name}', keeping crystal")
                             dedup_crystals.append(crystal)
                             continue
                         
-                        crystal_embedding = embedding_results[i].embedding
+                        crystal_embedding = crystal_embeddings[crystal.name]
                         is_semantic_duplicate = False
                         
                         # Compare with already deduplicated crystals
-                        for j, existing in enumerate(dedup_crystals):
-                            if j >= len(embedding_results) or not embedding_results[j].success:
+                        for existing in dedup_crystals:
+                            # Skip if existing crystal doesn't have an embedding
+                            if existing.name not in crystal_embeddings:
                                 continue
                             
-                            existing_embedding = embedding_results[j].embedding
+                            existing_embedding = crystal_embeddings[existing.name]
                             
                             # Calculate cosine similarity
                             similarity = self._cosine_similarity(crystal_embedding, existing_embedding)

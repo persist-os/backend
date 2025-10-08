@@ -44,7 +44,7 @@ class SuggestionHelper:
             for i, msg in enumerate(conversation_history):
                 role = msg.get("role", "unknown")
                 content = msg.get("content", "").strip()
-                logger.debug(f"  {i+1}. {role.upper()}: {content[:100]}{'...' if len(content) > 100 else ''}")
+                logger.debug(f"  {i+1}. {role.upper()}: length {len(content)} chars")
         
         try:
             # Get raw suggestions based on type
@@ -98,7 +98,7 @@ class SuggestionHelper:
             if s and s.strip():
                 # Just return the cleaned string, no dict wrapping
                 formatted.append(s.strip().strip('"\''))
-                logger.debug(f"  {i+1}. {s[:100]}{'...' if len(s) > 100 else ''}")
+                logger.debug(f"  {i+1}. Length: {len(s)} chars")
             else:
                 logger.warning(f"[SuggestionHelper] Empty or whitespace-only suggestion at index {i}")
                 

@@ -96,7 +96,7 @@ class MemoryManager:
             self.convex_conversation_ids[mem_key] = conversation_id
             
             logger.info(f"[MemoryManager] Successfully loaded {len(messages)} messages from conversation {conversation_id}")
-            logger.debug(f"[MemoryManager] Transcript preview: {self.memory[mem_key][:200]}...")
+            logger.debug(f"[MemoryManager] Transcript length: {len(self.memory[mem_key])} chars")
             
             return True
             
@@ -142,8 +142,8 @@ class MemoryManager:
         new_entry = f"{speaker}: {message}\n"
         self.memory[key] = transcript + new_entry
         
-        # Log for debugging
-        logger.info(f"[MemoryManager] Added {speaker} message to key {key}: {message[:100]}...")
+        # Log for debugging (metadata only for privacy)
+        logger.info(f"[MemoryManager] Added {speaker} message to key {key}: length {len(message)} chars")
         
         # Convex integration is now handled in ChatOrchestrator
         return None

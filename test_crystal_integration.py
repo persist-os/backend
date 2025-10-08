@@ -128,7 +128,7 @@ async def test_mock_data():
         
         # Print sample output (first 500 chars)
         logger.info(f"\n=== Sample Formatted Output ===")
-        logger.info(formatted_user[:500] + "..." if len(formatted_user) > 500 else formatted_user)
+        logger.info(f"Formatted user output length: {len(formatted_user)} chars")
         
     except Exception as e:
         logger.error(f"❌ Error testing with mock data: {e}")

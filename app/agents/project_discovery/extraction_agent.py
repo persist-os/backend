@@ -211,7 +211,7 @@ def _parse_extraction_response(response_content: str) -> List[FingerprintFieldUp
         List of parsed field updates
     """
     try:
-        logger.debug(f"[_parse_extraction_response] Parsing response: {response_content[:200]}...")
+        logger.debug(f"[_parse_extraction_response] Parsing response: length {len(response_content)} chars")
         
         # Try to find JSON in the response
         import json
@@ -249,7 +249,7 @@ def _parse_extraction_response(response_content: str) -> List[FingerprintFieldUp
                             )
                             field_updates.append(field_update)
             except json.JSONDecodeError:
-                logger.warning(f"[_parse_extraction_response] Failed to parse JSON block: {json_block[:100]}...")
+                logger.warning(f"[_parse_extraction_response] Failed to parse JSON block: length {len(json_block)} chars")
                 continue
         
         logger.info(f"[_parse_extraction_response] Successfully parsed {len(field_updates)} field updates")

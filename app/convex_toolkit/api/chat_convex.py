@@ -98,7 +98,7 @@ async def add_message_to_conversation(
     """
     try:
         logger.info(f"[add_message_to_conversation] Adding message to conversation {conversation_id} for user {user_id}")
-        logger.info(f"[add_message_to_conversation] Message: {message}")
+        logger.info(f"[add_message_to_conversation] Message type: {message.get('role', 'unknown')}, length: {len(message.get('content', ''))} chars")
         
         # Call the Convex API asynchronously
         result = await call_convex_api(
@@ -162,7 +162,7 @@ async def get_conversation_by_id(user_id: str, conversation_id: str) -> Dict[str
         # Debug: Check the type of conversations data
         logger.info(f"[get_conversation_by_id] Type of first conversation: {type(conversations[0]) if conversations else 'No conversations'}")
         if conversations:
-            logger.info(f"[get_conversation_by_id] First conversation sample: {str(conversations[0])[:200]}...")
+            logger.info(f"[get_conversation_by_id] First conversation type: {type(conversations[0])}, size: {len(str(conversations[0]))} chars")
         
         # Handle different response formats from Convex
         target_conversation = None
@@ -386,8 +386,7 @@ async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> D
             method="GET"
         )
         
-        logger.info(f"[get_user_conversations] Raw Convex response type: {type(result)}")
-        logger.info(f"[get_user_conversations] Raw Convex response preview: {str(result)[:500]}...")
+        logger.info(f"[get_user_conversations] Raw Convex response type: {type(result)}, size: {len(str(result))} chars")
         
         if not result:
             logger.warning(f"[get_user_conversations] No conversations found for user {user_id}")
@@ -421,7 +420,7 @@ async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> D
                     logger.info(f"[get_user_conversations] Found conversations in 'data.conversations' field: {len(conversations)} items")
                 else:
                     logger.warning(f"[get_user_conversations] Unexpected data structure in 'data' field: {type(data)}")
-                    logger.info(f"[get_user_conversations] Data content: {str(data)[:300]}...")
+                    logger.info(f"[get_user_conversations] Data type: {type(data)}, size: {len(str(data))} chars")
             elif result.get("success") and not result.get("conversations") and not result.get("data"):
                 # Empty successful response
                 conversations = []

@@ -40,7 +40,7 @@ class SuggestionManager:
                     transcript = self.memory.memory.get(key, "")
                     new_entry = f"{role}: {content}\n"
                     self.memory.memory[key] = transcript + new_entry
-                    logger.debug(f"[SuggestionManager] Added message {i+1}/{len(conversation_history)}: {role}: {content[:50]}...")
+                    logger.debug(f"[SuggestionManager] Added message {i+1}/{len(conversation_history)}: {role}: length {len(content)} chars")
         
         # Get the transcript from memory
         transcript = self.memory.get_transcript(key)
@@ -48,7 +48,7 @@ class SuggestionManager:
             logger.warning(f"[SuggestionManager] No conversation transcript found for key={key}")
             return []
 
-        logger.debug(f"[SuggestionManager] Current transcript: {transcript[:200]}...")
+        logger.debug(f"[SuggestionManager] Current transcript length: {len(transcript)} chars")
 
         # Summarize the conversation if it's too long
         summarized = self.memory.summarize_if_needed(transcript)
@@ -112,7 +112,7 @@ class SuggestionManager:
                     transcript = self.memory.memory.get(key, "")
                     new_entry = f"{role}: {content}\n"
                     self.memory.memory[key] = transcript + new_entry
-                    logger.debug(f"[SuggestionManager] Added message {i+1}/{len(conversation_history)}: {role}: {content[:50]}...")
+                    logger.debug(f"[SuggestionManager] Added message {i+1}/{len(conversation_history)}: {role}: length {len(content)} chars")
         
         # Get the transcript from memory
         transcript = self.memory.get_transcript(key)
@@ -120,7 +120,7 @@ class SuggestionManager:
             logger.warning(f"[SuggestionManager] No conversation transcript found for key={key}")
             return []
             
-        logger.debug(f"[SuggestionManager] Current transcript for answers: {transcript[:200]}...")
+        logger.debug(f"[SuggestionManager] Current transcript for answers length: {len(transcript)} chars")
         
         # Summarize the conversation if it's too long
         summarized = self.memory.summarize_if_needed(transcript)

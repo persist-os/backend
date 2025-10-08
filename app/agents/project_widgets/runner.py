@@ -182,9 +182,9 @@ class ProjectWidgetsRunner:
         # Debug: Log the fingerprint data being processed
         logger.info(f"[WIDGET CONTEXT DEBUG] Project ID: {project_id}")
         logger.info(f"[WIDGET CONTEXT DEBUG] Fingerprint ID: {fingerprint_id}")
-        logger.info(f"[WIDGET CONTEXT DEBUG] Project name: {project_fingerprint.get('name', 'Unknown')}")
-        logger.info(f"[WIDGET CONTEXT DEBUG] Project domain: {project_fingerprint.get('domain', 'Unknown')}")
-        logger.info(f"[WIDGET CONTEXT DEBUG] Project description: {project_fingerprint.get('description', 'No description')}")
+        logger.info(f"[WIDGET CONTEXT DEBUG] Project name length: {len(project_fingerprint.get('name', ''))} chars")
+        logger.info(f"[WIDGET CONTEXT DEBUG] Project domain length: {len(project_fingerprint.get('domain', ''))} chars")
+        logger.info(f"[WIDGET CONTEXT DEBUG] Project description length: {len(project_fingerprint.get('description', ''))} chars")
         
         context_parts = []
         

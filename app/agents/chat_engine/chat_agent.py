@@ -297,7 +297,14 @@ class ChatAgent:
             )
             
             # ENQUEUE FEEDBACK JOB for MAB learning (runs 5 min after response sent)
+            logger.info(
+                f"[ChatAgent:MAB:DEBUG] Checking feedback trigger | "
+                f"has_enrichment_metadata: {bool(enrichment_metadata)} | "
+                f"decision_id: {enrichment_metadata.get('decision_id') if enrichment_metadata else None}"
+            )
+            
             if enrichment_metadata and enrichment_metadata.get("decision_id"):
+                logger.info(f"[ChatAgent:MAB:DEBUG] ✅ TRIGGERING FEEDBACK JOB")
                 try:
                     from app.background_jobs.job_triggers import trigger_context_enrichment_feedback
                     from app.convex_toolkit.api.chat_convex import get_conversation_by_id
@@ -332,7 +339,7 @@ class ChatAgent:
                             )
                         
                         # Enqueue feedback job (5 minute delay)
-                        await trigger_context_enrichment_feedback(
+                        feedback_job_id = await trigger_context_enrichment_feedback(
                             user_id=safe_user_id,
                             decision_id=enrichment_metadata["decision_id"],
                             conversation_id=final_session_id,
@@ -341,14 +348,29 @@ class ChatAgent:
                             delay_seconds=300  # 5 minutes
                         )
                         
-                        logger.info(
-                            f"[ChatAgent:MAB] Enqueued feedback job | "
-                            f"decision: {enrichment_metadata['decision_id']} | "
-                            f"conversation: {final_session_id}"
-                        )
+                        if feedback_job_id:
+                            logger.info(
+                                f"[ChatAgent:MAB] ✅ Enqueued feedback job {feedback_job_id} | "
+                                f"decision: {enrichment_metadata['decision_id']} | "
+                                f"conversation: {final_session_id}"
+                            )
+                        else:
+                            logger.error(
+                                f"[ChatAgent:MAB] ❌ Failed to enqueue feedback job | "
+                                f"decision: {enrichment_metadata['decision_id']}"
+                            )
                 except Exception as e:
                     # Non-fatal - don't fail the response if feedback job fails
-                    logger.warning(f"[ChatAgent:MAB] Failed to enqueue feedback job: {str(e)}")
+                    logger.error(
+                        f"[ChatAgent:MAB] Exception enqueueing feedback job: {str(e)}",
+                        exc_info=True
+                    )
+            else:
+                logger.debug(
+                    f"[ChatAgent:MAB] Skipping feedback job | "
+                    f"has_metadata: {bool(enrichment_metadata)} | "
+                    f"has_decision_id: {bool(enrichment_metadata.get('decision_id') if enrichment_metadata else False)}"
+                )
             
             # Generate conversation suggestions
             suggestions = await self._generate_suggestions(

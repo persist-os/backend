@@ -266,6 +266,7 @@ class RedisJobQueue:
                 'payload': json.loads(decoded_data['payload']),
                 'priority': decoded_data.get('priority', 'normal'),
                 'enqueued_at': float(decoded_data.get('enqueued_at', 0)),
+                'process_after': decoded_data.get('process_after'),  # For delayed execution
             }
             
         except asyncio.TimeoutError:

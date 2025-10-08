@@ -40,7 +40,7 @@ async def generate_embedding(request: GenerateEmbeddingRequest):
     logger.info(f"📨 [EMBEDDING ENDPOINT] Received request")
     logger.info(f"   🆔 Content ID: {request.content_id}")
     logger.info(f"   📦 Content Type: {request.content_type}")
-    logger.info(f"   📄 Title: {request.title[:50]}...")
+    logger.info(f"   📄 Title Length: {len(request.title)} chars")
     logger.info(f"   📏 Content Length: {len(request.content)} chars")
     logger.info(f"   👤 User: {request.user_id[:8]}...")
     
