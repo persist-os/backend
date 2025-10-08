@@ -161,10 +161,16 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
         # 2. Extract and parse conversations.json from zip
         # Run blocking I/O in thread pool (zip extraction can take 5-10 seconds for large files)
         try:
-            logger.info(f"[CHATGPT_IMPORT] Parsing zip file ({len(file_content)} bytes)")
+            import time
+            extraction_start = time.time()
+            logger.info(f"[CHATGPT_IMPORT] ⏱️ Starting zip extraction ({len(file_content)} bytes)...")
             conversations = await asyncio.to_thread(parse_conversations_from_bytes, file_content)
+            extraction_duration = time.time() - extraction_start
             total_conversations = len(conversations)
-            logger.info(f"[CHATGPT_IMPORT] Found {total_conversations} conversations for user {user_id}")
+            logger.info(
+                f"[CHATGPT_IMPORT] ✅ Zip extraction complete in {extraction_duration:.1f}s: "
+                f"Found {total_conversations} conversations for user {user_id}"
+            )
         except Exception as e:
             error_msg = f"Failed to extract conversations from zip: {str(e)}"
             logger.error(f"[CHATGPT_IMPORT] {error_msg}", exc_info=True)
@@ -204,7 +210,8 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
         error_count = 0
         
         # Pre-flatten all conversations
-        logger.info(f"[CHATGPT_IMPORT] Flattening {total_conversations} conversations...")
+        flatten_start = time.time()
+        logger.info(f"[CHATGPT_IMPORT] ⏱️ Starting flattening of {total_conversations} conversations...")
         
         # Update status: flattening
         try:
@@ -216,14 +223,15 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
                 progress_details={
                     "totalConversations": total_conversations,
                     "processedConversations": 0,
-                    "percentComplete": 5,
+                    "percentComplete": 15,
                 }
             )
         except Exception as e:
             logger.warning(f"[CHATGPT_IMPORT] Failed to update status: {e}")
         
         flattened_convs = []
-        for conv in conversations:
+        log_interval = max(100, total_conversations // 10)  # Log every 10% or every 100 convs
+        for idx, conv in enumerate(conversations, 1):
             try:
                 flattened = flatten_conversation_simple(conv)
                 if flattened["content"]:
@@ -233,8 +241,16 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
             except Exception as e:
                 error_count += 1
                 logger.error(f"[CHATGPT_IMPORT] Error flattening conversation: {e}", exc_info=True)
+            
+            # Log progress periodically
+            if idx % log_interval == 0:
+                logger.info(f"[CHATGPT_IMPORT] 📊 Flattening progress: {idx}/{total_conversations} ({idx*100//total_conversations}%)")
         
-        logger.info(f"[CHATGPT_IMPORT] Flattened {len(flattened_convs)} valid conversations")
+        flatten_duration = time.time() - flatten_start
+        logger.info(
+            f"[CHATGPT_IMPORT] ✅ Flattening complete in {flatten_duration:.1f}s: "
+            f"{len(flattened_convs)} valid conversations, {error_count} errors"
+        )
         
         # Calculate total messages for progress tracking
         total_messages_discovered = sum(c.get("message_count", 0) for c in flattened_convs)
@@ -595,7 +611,12 @@ async def _add_combined_batch_to_dam(
 
 def parse_conversations_from_bytes(file_content: bytes) -> List[Dict]:
     """
-    Parse conversations.json from zip file bytes (downloaded from GCS).
+    Parse conversations.json from zip file bytes using streaming JSON parser.
+    
+    Uses ijson for streaming JSON parsing to handle large files efficiently:
+    - Memory-efficient (doesn't load entire JSON at once)
+    - Progress logging during parse
+    - Faster for large files (100MB+ JSON)
     
     Args:
         file_content: Zip file content as bytes
@@ -603,16 +624,79 @@ def parse_conversations_from_bytes(file_content: bytes) -> List[Dict]:
     Returns:
         List of conversation dictionaries
     """
-    logger.debug(f"[CHATGPT_IMPORT] Parsing zip file from bytes ({len(file_content)} bytes)")
+    logger.info(f"[CHATGPT_IMPORT] Parsing zip file from bytes ({len(file_content)} bytes)")
     
     import io
+    try:
+        import ijson
+        use_streaming = True
+        logger.info(f"[CHATGPT_IMPORT] Using streaming JSON parser (ijson)")
+    except ImportError:
+        use_streaming = False
+        logger.warning(f"[CHATGPT_IMPORT] ijson not available, using standard json.load (slower for large files)")
+    
     with zipfile.ZipFile(io.BytesIO(file_content), 'r') as z:
         # Find conversations.json (should be at root)
         if 'conversations.json' not in z.namelist():
             raise ValueError("conversations.json not found in zip file")
         
+        # Get uncompressed size for progress estimation
+        json_info = z.getinfo('conversations.json')
+        uncompressed_size_mb = json_info.file_size / (1024 * 1024)
+        logger.info(
+            f"[CHATGPT_IMPORT] Found conversations.json in zip "
+            f"(compressed: {json_info.compress_size / (1024*1024):.1f}MB, "
+            f"uncompressed: {uncompressed_size_mb:.1f}MB)"
+        )
+        
         with z.open('conversations.json') as f:
-            conversations = json.load(f)
+            if use_streaming:
+                # Stream parse JSON array - memory efficient for large files
+                import psutil
+                import os
+                process = psutil.Process(os.getpid())
+                mem_before_mb = process.memory_info().rss / (1024 * 1024)
+                logger.info(
+                    f"[CHATGPT_IMPORT] Streaming JSON parse started... "
+                    f"(current memory: {mem_before_mb:.1f}MB)"
+                )
+                
+                conversations = []
+                parse_start = time.time()
+                
+                try:
+                    # Parse array items one by one with error handling
+                    parser = ijson.items(f, 'item')
+                    for idx, conv in enumerate(parser, 1):
+                        conversations.append(conv)
+                        
+                        # Log progress every 50 conversations for better feedback
+                        if idx % 50 == 0:
+                            elapsed = time.time() - parse_start
+                            rate = idx / elapsed if elapsed > 0 else 0
+                            logger.info(
+                                f"[CHATGPT_IMPORT] 📊 Parsed {idx} conversations "
+                                f"({rate:.1f} convs/sec, {elapsed:.1f}s elapsed)"
+                            )
+                    
+                    mem_after_mb = process.memory_info().rss / (1024 * 1024)
+                    mem_used_mb = mem_after_mb - mem_before_mb
+                    parse_duration = time.time() - parse_start
+                    logger.info(
+                        f"[CHATGPT_IMPORT] ✅ Streaming JSON parse complete: "
+                        f"{len(conversations)} conversations in {parse_duration:.1f}s "
+                        f"(memory used: {mem_used_mb:.1f}MB, total: {mem_after_mb:.1f}MB)"
+                    )
+                    
+                except ijson.JSONError as e:
+                    raise ValueError(f"Malformed JSON in conversations.json: {str(e)}")
+                except Exception as e:
+                    raise ValueError(f"Failed to parse JSON: {str(e)}")
+            else:
+                # Fallback to standard json.load (slower for large files)
+                logger.info(f"[CHATGPT_IMPORT] Loading JSON (this may take 5-10 minutes for large files)...")
+                conversations = json.load(f)
+                logger.info(f"[CHATGPT_IMPORT] ✅ JSON loaded: {len(conversations)} conversations")
             
             if not isinstance(conversations, list):
                 raise ValueError("conversations.json is not a list")
