@@ -42,6 +42,7 @@ async def execute_stardust_stream_detection(user_id: str, payload: Dict[str, Any
     from app.convex_toolkit.api.crystal_convex import get_shards_by_ids
     from app.convex_toolkit.api.stardust_convex import create_stardust
     from app.models.crystal_models import CrystalShard
+    from app.convex_toolkit.convex_response_handler import unwrap_convex_list
     
     shard_ids = payload.get("shard_ids", [])
     trigger_source = payload.get("trigger_source", "shard_creation")
@@ -60,22 +61,10 @@ async def execute_stardust_stream_detection(user_id: str, payload: Dict[str, Any
     )
     
     try:
-        # Fetch shards from Convex
+        # Fetch shards from Convex using proper response handler
         shards_response = await get_shards_by_ids(user_id, shard_ids)
-        if not shards_response.get("success"):
-            logger.warning(
-                f"⚠️ [EXECUTOR:STARDUST_STREAM] Failed to fetch shards: "
-                f"{shards_response.get('error')}"
-            )
-            return {
-                "stardust_detected": 0,
-                "stardust_ids": [],
-                "shard_count": len(shard_ids),
-                "error": "Failed to fetch shards"
-            }
+        shards_data = unwrap_convex_list(shards_response, context="get_shards_by_ids")
         
-        # Parse shards into models
-        shards_data = shards_response.get("data", [])
         if not shards_data:
             logger.info(f"[EXECUTOR:STARDUST_STREAM] No shards found for user {user_id}")
             return {
@@ -84,6 +73,9 @@ async def execute_stardust_stream_detection(user_id: str, payload: Dict[str, Any
                 "shard_count": len(shard_ids)
             }
         
+        logger.info(f"[EXECUTOR:STARDUST_STREAM] Fetched {len(shards_data)} shards, types: {[type(s).__name__ for s in shards_data[:3]]}")
+        
+        # Parse shards into models
         shards = [CrystalShard(**shard) for shard in shards_data]
         
         # Run stream detector (fast, code-based)
