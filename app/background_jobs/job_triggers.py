@@ -324,23 +324,24 @@ async def trigger_intelligence_analysis(
 
 async def trigger_chatgpt_import(
     user_id: str,
-    gcs_url: str,
+    file_content: bytes,
     filename: str,
     file_size_mb: float,
     priority: JobPriority = JobPriority.NORMAL
 ) -> Optional[str]:
     """
-    Trigger ChatGPT import job using atomic creation pattern.
+    Trigger ChatGPT import job (STREAMING VERSION - NO GCS).
     
     ATOMIC PATTERN:
     1. Create Convex record first (get Convex-generated job ID)
     2. Enqueue to Redis with that job_id (worker-safe)
     
-    Production-ready: Uses GCS for file storage across Cloud Run instances.
+    SIMPLIFIED: Passes file content directly in payload (no GCS storage).
+    Works because files are <150MB and Redis can handle it.
     
     Args:
         user_id: User ID
-        gcs_url: Google Cloud Storage URL (gs://bucket/path)
+        file_content: Raw file bytes (ZIP file)
         filename: Original filename
         file_size_mb: File size in MB
         priority: Job priority
@@ -353,8 +354,17 @@ async def trigger_chatgpt_import(
     # STEP 1: Create Convex record FIRST to get job_id
     try:
         # Create initial payload (without job_id yet)
+        # Encode file content as base64 for JSON serialization
+        import base64
+        file_content_base64 = base64.b64encode(file_content).decode('utf-8')
+        
+        logger.info(
+            f"[TRIGGER] Encoded file content: {file_size_mb:.1f}MB → "
+            f"{len(file_content_base64) / (1024*1024):.1f}MB base64"
+        )
+        
         initial_payload = ChatGPTImportPayload(
-            gcs_url=gcs_url, 
+            file_content_base64=file_content_base64,
             filename=filename,
             file_size_mb=file_size_mb
         )
@@ -496,6 +506,16 @@ async def trigger_context_enrichment_feedback(
         return None
     
     # STEP 2: Enqueue to Redis with Convex-generated job_id + delay
+    import time
+    process_after_timestamp = time.time() + delay_seconds
+    
+    logger.info(
+        f"[TRIGGER:ContextFeedback:DEBUG] Enqueueing job | "
+        f"job_id: {job_id} | delay: {delay_seconds}s | "
+        f"process_after: {process_after_timestamp} | "
+        f"decision: {decision_id}"
+    )
+    
     redis_success = await queue.enqueue_job(
         job_type=JobType.CONTEXT_ENRICHMENT_FEEDBACK,
         user_id=user_id,
@@ -507,13 +527,13 @@ async def trigger_context_enrichment_feedback(
     
     if not redis_success:
         logger.error(
-            f"[TRIGGER:ContextFeedback] Failed to enqueue to Redis for job {job_id}"
+            f"[TRIGGER:ContextFeedback] ❌ Failed to enqueue to Redis for job {job_id}"
         )
         return None
     
     logger.info(
         f"[TRIGGER:ContextFeedback] ✅ Atomically created feedback job {job_id} for user {user_id}, "
-        f"decision {decision_id}, delay {delay_seconds}s"
+        f"decision {decision_id}, delay {delay_seconds}s (process_after: {process_after_timestamp})"
     )
     return job_id
 

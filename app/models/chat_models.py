@@ -103,6 +103,12 @@ class ChatRequest(BaseModel):
         if self.is_first_message and self.session_id is not None:
             raise ValueError("session_id must be None for first messages")
         if not self.is_first_message and self.session_id is None:
-            raise ValueError("session_id is required for non-first messages")
+            # Widget prompts are technically first messages even if flagged as non-first
+            # Allow this case - the system will create a new conversation atomically
+            if self.conversation_type == "widget_prompt":
+                # Auto-correct: widget prompts without session_id are first messages
+                self.is_first_message = True
+            else:
+                raise ValueError("session_id is required for non-first messages")
         return True
     

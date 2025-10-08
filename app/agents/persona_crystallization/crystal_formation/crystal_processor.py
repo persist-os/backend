@@ -28,6 +28,46 @@ def filter_valid_ids(ids, table_name=None):
     """Filter to non-empty IDs - Convex will validate them"""
     return [id_val for id_val in ids if id_val and isinstance(id_val, str) and id_val.strip()]
 
+def extract_dimension_from_cluster_name(cluster_name: str) -> str:
+    """
+    Extract the primary dimension from a cluster name for proper crystal isolation.
+    
+    Cluster naming patterns:
+    - 'creativity_broad_pattern' -> 'creativity'
+    - 'learning_pattern_0' -> 'learning'
+    - 'work_style_emergency_fallback_cluster' -> 'work_style'
+    - 'decision_making_pattern_2' -> 'decision_making'
+    
+    Args:
+        cluster_name: The cluster name to extract dimension from
+        
+    Returns:
+        The primary dimension string
+    """
+    if not cluster_name:
+        return "unknown"
+    
+    # Handle common patterns
+    if "_broad_pattern" in cluster_name:
+        return cluster_name.replace("_broad_pattern", "")
+    elif "_pattern_" in cluster_name:
+        return cluster_name.split("_pattern_")[0]
+    elif "_emergency_fallback_cluster" in cluster_name:
+        return cluster_name.replace("_emergency_fallback_cluster", "")
+    elif "_fallback_cluster" in cluster_name:
+        return cluster_name.replace("_fallback_cluster", "")
+    
+    # For other patterns, take the first part before any underscore + number
+    parts = cluster_name.split("_")
+    if len(parts) >= 2:
+        # Check if last part is a number (like pattern_0, pattern_1)
+        if parts[-1].isdigit():
+            return "_".join(parts[:-1])
+        else:
+            return parts[0]
+    
+    return cluster_name
+
 logger = logging.getLogger(__name__)
 
 
@@ -560,7 +600,7 @@ async def form_crystals_from_clusters(
     # Build a search query from all cluster names and themes
     cluster_themes = list(shard_clusters.keys())
     search_query = " ".join(cluster_themes[:5])  # Use first 5 cluster names as search query
-    logger.info(f"🔍 [CRYSTAL PROCESSOR] Context search query: '{search_query[:100]}...'")
+    logger.info(f"🔍 [CRYSTAL PROCESSOR] Context search query length: {len(search_query)} chars")
     
     # Get rich context: vector search + shard search for maximum context
     user_context_result = await ContextEnrichmentService.enrich_context(
@@ -615,8 +655,9 @@ async def form_crystals_from_clusters(
     batch_manager = BatchOperationsManager(user_id)
     cluster_contexts = await batch_manager.optimize_crystal_formation_context(shard_clusters)
     
-    # Track crystals created in THIS formation run to show to LLM
-    formation_run_crystals = []
+    # PRODUCTION FIX: Track crystals created in THIS formation run PER DIMENSION
+    # This prevents context pollution across different dimensions
+    formation_run_crystals_by_dimension = {}
     
     # Process each cluster
     for cluster_name, cluster_shards in shard_clusters.items():
@@ -624,11 +665,17 @@ async def form_crystals_from_clusters(
             # Get context for this specific cluster (existing crystals from DB)
             existing_crystals_from_db = cluster_contexts.get(cluster_name, [])
             
-            # CRITICAL: Combine DB crystals + crystals created in THIS run
-            # This prevents LLM from creating duplicates of crystals it just made
-            all_context_crystals = existing_crystals_from_db + formation_run_crystals
+            # Extract dimension from cluster name for proper isolation
+            cluster_dimension = extract_dimension_from_cluster_name(cluster_name)
             
-            logger.info(f"🔮 [CRYSTAL PROCESSOR] Cluster '{cluster_name}': {len(existing_crystals_from_db)} DB crystals + {len(formation_run_crystals)} formation run crystals")
+            # Get formation run crystals ONLY for this dimension
+            dimension_formation_crystals = formation_run_crystals_by_dimension.get(cluster_dimension, [])
+            
+            # CRITICAL: Combine DB crystals + crystals created in THIS run for SAME DIMENSION ONLY
+            # This prevents LLM from creating duplicates while avoiding context pollution
+            all_context_crystals = existing_crystals_from_db + dimension_formation_crystals
+            
+            logger.info(f"🔮 [CRYSTAL PROCESSOR] Cluster '{cluster_name}' (dimension: '{cluster_dimension}'): {len(existing_crystals_from_db)} DB crystals + {len(dimension_formation_crystals)} formation run crystals")
             
             # Extract project/widget context from source shards
             shard_context = extract_context_from_shards(cluster_shards)
@@ -685,8 +732,11 @@ async def form_crystals_from_clusters(
                 crystals.append(crystal)
                 stats["raw_crystals_generated"] += 1
                 
-                # CRITICAL: Add to formation run crystals so next LLM call sees it
-                formation_run_crystals.append(crystal)
+                # PRODUCTION FIX: Add to formation run crystals for THIS DIMENSION ONLY
+                # This prevents context pollution across different dimensions
+                if cluster_dimension not in formation_run_crystals_by_dimension:
+                    formation_run_crystals_by_dimension[cluster_dimension] = []
+                formation_run_crystals_by_dimension[cluster_dimension].append(crystal)
                 
                 logger.info(f"✅ [CRYSTAL PROCESSOR] Created RAW crystal '{crystal.name}' (will be shown to subsequent LLM calls)")
             else:

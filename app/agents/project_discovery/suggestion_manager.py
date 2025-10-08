@@ -56,14 +56,14 @@ class DiscoverySuggestionManager:
                     transcript = self.memory.memory.get(key, "")
                     new_entry = f"{role}: {content}\n"
                     self.memory.memory[key] = transcript + new_entry
-                    logger.debug(f"[DiscoverySuggestionManager] Added message {i+1}/{len(conversation_history)}: {role}: {content[:50]}...")
+                    logger.debug(f"[DiscoverySuggestionManager] Added message {i+1}/{len(conversation_history)}: {role}: length {len(content)} chars")
 
         transcript = self.memory.get_transcript(key)
         if not transcript or len(transcript.strip()) < 20:
             logger.warning(f"[DiscoverySuggestionManager] No valid conversation transcript for key={key}")
             return self._get_default_discovery_answers()
             
-        logger.info(f"[DiscoverySuggestionManager] Transcript length: {len(transcript)} chars, preview: {transcript[:100]}...")
+        logger.info(f"[DiscoverySuggestionManager] Transcript length: {len(transcript)} chars")
         
         # Summarize the conversation if it's too long
         summarized = self.memory.summarize_if_needed(transcript)
@@ -96,7 +96,7 @@ class DiscoverySuggestionManager:
             
             if response:
                 response_text = response.get_content_as_string()
-                logger.info(f"[DiscoverySuggestionManager] Agent response length: {len(response_text)}, preview: {response_text[:150]}...")
+                logger.info(f"[DiscoverySuggestionManager] Agent response length: {len(response_text)} chars")
                 
                 # Split the response into lines and clean up
                 suggestions = [
@@ -162,14 +162,14 @@ class DiscoverySuggestionManager:
                     transcript = self.memory.memory.get(key, "")
                     new_entry = f"{role}: {content}\n"
                     self.memory.memory[key] = transcript + new_entry
-                    logger.debug(f"[DiscoverySuggestionManager] Added message {i+1}/{len(conversation_history)}: {role}: {content[:50]}...")
+                    logger.debug(f"[DiscoverySuggestionManager] Added message {i+1}/{len(conversation_history)}: {role}: length {len(content)} chars")
 
         transcript = self.memory.get_transcript(key)
         if not transcript or len(transcript.strip()) < 20:
             logger.warning(f"[DiscoverySuggestionManager] No valid conversation transcript for key={key}")
             return self._get_default_discovery_questions()
             
-        logger.info(f"[DiscoverySuggestionManager] Transcript length: {len(transcript)} chars, preview: {transcript[:100]}...")
+        logger.info(f"[DiscoverySuggestionManager] Transcript length: {len(transcript)} chars")
         
         # Summarize the conversation if it's too long
         summarized = self.memory.summarize_if_needed(transcript)
@@ -202,7 +202,7 @@ class DiscoverySuggestionManager:
             
             if response:
                 response_text = response.get_content_as_string()
-                logger.info(f"[DiscoverySuggestionManager] Agent response length: {len(response_text)}, preview: {response_text[:150]}...")
+                logger.info(f"[DiscoverySuggestionManager] Agent response length: {len(response_text)} chars")
                 
                 # Split the response into lines and clean up
                 suggestions = [

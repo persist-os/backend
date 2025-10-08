@@ -236,7 +236,7 @@ async def get_existing_crystals_for_context(user_id: str, context_query: str = "
         
         # Use vector search to get most relevant crystals
         if context_query:
-            logger.info(f"🔍 [CRYSTAL CONTEXT] Getting relevant crystals for context query: '{context_query[:100]}...'")
+            logger.info(f"🔍 [CRYSTAL CONTEXT] Getting relevant crystals for context query length: {len(context_query)} chars")
             response = await get_relevant_crystals_for_context(user_id, context_query, limit)
         else:
             # Fallback to recent crystals if no context query

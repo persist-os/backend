@@ -254,8 +254,8 @@ async def ask_ai_anything(
                 
                 logger.info(f"👤 USER INFO:")
                 logger.info(f"   - User ID: {user_data.get('userId', 'N/A')}")
-                logger.info(f"   - Name: {user_data.get('name', 'N/A')}")
-                logger.info(f"   - Email: {user_data.get('email', 'N/A')}")
+                logger.info(f"   - Name Length: {len(user_data.get('name', ''))} chars")
+                logger.info(f"   - Email Length: {len(user_data.get('email', ''))} chars")
                 
                 logger.info(f"🔮 CRYSTAL DATA:")
                 logger.info(f"   - Crystals: {len(crystal_data.get('crystals', []))}")
@@ -268,7 +268,7 @@ async def ask_ai_anything(
                     for idx, shard in enumerate(shards[:3], 1):
                         logger.info(f"   Shard {idx}:")
                         logger.info(f"      - Dimension: {shard.get('dimension', 'N/A')}")
-                        logger.info(f"      - Quote: {shard.get('exact_quote', 'N/A')[:100]}...")
+                        logger.info(f"      - Quote Length: {len(shard.get('exact_quote', ''))} chars")
                         logger.info(f"      - Confidence: {shard.get('confidence_level', 'N/A')}")
                         logger.info(f"      - Tags: {shard.get('tags', [])}")
             else:
@@ -280,15 +280,10 @@ async def ask_ai_anything(
             logger.info(f"   - Platform: {body.platform or 'N/A'}")
             logger.info(f"   - Tags: {body.tags or []}")
             logger.info(f"   - Content Length: {len(body.noteContent)} chars")
-            logger.info(f"   - User Prompt: {body.userPrompt[:100]}...")
+            logger.info(f"   - User Prompt Length: {len(body.userPrompt)} chars")
             
-            # Log the COMPLETE compiled message (truncated for readability)
-            logger.info(f"📨 COMPLETE COMPILED MESSAGE (first 1000 chars):")
-            logger.info("-" * 80)
-            logger.info(user_message[:1000])
-            if len(user_message) > 1000:
-                logger.info(f"... (truncated, total length: {len(user_message)} chars)")
-            logger.info("-" * 80)
+            # Log message metadata only (no actual content for privacy)
+            logger.info(f"📨 COMPLETE COMPILED MESSAGE - Length: {len(user_message)} chars")
             
             logger.info("=" * 80)
             logger.info("END DEBUG CONTEXT")
