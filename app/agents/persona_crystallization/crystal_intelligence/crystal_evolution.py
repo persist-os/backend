@@ -54,6 +54,7 @@ class EvolutionDecision:
     triggers: List[EvolutionTrigger]
     confidence_score: float
     reason: str
+    mab_decision_id: Optional[str] = None  # NEW - track MAB decision for reward feedback
 
 class CrystalEvolutionTracker:
     """Handles intelligent crystal evolution with sophisticated decision-making and content merging."""
@@ -71,7 +72,7 @@ class CrystalEvolutionTracker:
         }
         
         # Evolution decision thresholds (tuned for optimal performance)
-        self.similarity_threshold = 0.55  # Semantic similarity threshold
+        # NOTE: similarity_threshold is now dynamic via MAB (get_evolution_threshold)
         self.dimension_overlap_threshold = 0.65  # Dimension overlap threshold
         self.evidence_accumulation_threshold = 3  # Minimum new shards for evolution
         self.confidence_boost_threshold = 1  # Confidence level improvement
@@ -82,22 +83,37 @@ class CrystalEvolutionTracker:
         self.max_detailed_analysis_length = 5000  # characters
         self.max_supporting_quotes = 25
     
-    def should_evolve_crystal(
+    async def should_evolve_crystal(
         self,
         existing_crystal: Crystal,
         new_crystal: Crystal,
         source_shards: List[CrystalShard],
-        similarity_score: float = 0.0
+        similarity_score: float = 0.0,
+        user_id: Optional[str] = None
     ) -> EvolutionDecision:
         """Intelligent decision-making for crystal evolution."""
         triggers = []
+        mab_decision_id = None
         
         try:
+            # Get personalized similarity threshold via MAB (if user_id provided)
+            if user_id:
+                from app.background_jobs.crystal_thresholds_mab import get_evolution_threshold
+                similarity_threshold, mab_decision_id = await get_evolution_threshold(user_id)
+                logger.info(
+                    f"[EVOLUTION_MAB] Selected threshold={similarity_threshold} "
+                    f"(decision_id={mab_decision_id})"
+                )
+            else:
+                # Fallback to default if no user_id
+                similarity_threshold = 0.55
+                logger.warning("[EVOLUTION_MAB] No user_id provided, using default threshold=0.55")
+            
             # 1. High Similarity Trigger
-            if similarity_score >= self.similarity_threshold:
+            if similarity_score >= similarity_threshold:
                 triggers.append(EvolutionTrigger(
                     trigger_type=EvolutionTriggerType.HIGH_SIMILARITY,
-                    threshold_value=self.similarity_threshold,
+                    threshold_value=similarity_threshold,
                     actual_value=similarity_score,
                     description=f"This new insight is very similar to an existing one (similarity: {similarity_score:.1%})"
                 ))
@@ -164,7 +180,8 @@ class CrystalEvolutionTracker:
                 should_evolve=should_evolve,
                 triggers=triggers,
                 confidence_score=confidence_score,
-                reason=reason
+                reason=reason,
+                mab_decision_id=mab_decision_id
             )
             
         except Exception as e:
@@ -179,7 +196,8 @@ class CrystalEvolutionTracker:
                     description="This insight was updated as a safety measure to preserve your information"
                 )],
                 confidence_score=0.5,
-                reason="This insight was updated to ensure your information is safely preserved"
+                reason="This insight was updated to ensure your information is safely preserved",
+                mab_decision_id=None  # No MAB decision on error
             )
     
     async def evolve_crystal(
@@ -213,8 +231,12 @@ class CrystalEvolutionTracker:
             logger.info(f"🔄 [CRYSTAL EVOLUTION] Analyzing evolution for crystal '{existing_crystal.name}' ({evolution_type})")
             
             # Step 1: Intelligent evolution decision (unless forced)
+            mab_decision_id = None
             if not force_evolution:
-                decision = self.should_evolve_crystal(existing_crystal, new_crystal, source_shards, similarity_score)
+                decision = await self.should_evolve_crystal(
+                    existing_crystal, new_crystal, source_shards, similarity_score, user_id
+                )
+                mab_decision_id = decision.mab_decision_id
                 logger.info(f"🧠 [EVOLUTION DECISION] {decision.reason} (confidence: {decision.confidence_score:.3f})")
                 
                 if not decision.should_evolve:
@@ -258,6 +280,28 @@ class CrystalEvolutionTracker:
                     # Don't fail the whole operation if tracking fails
             
             logger.info(f"✅ [CRYSTAL EVOLUTION] Successfully evolved crystal '{evolved_crystal.name}'")
+            
+            # Schedule reward feedback job (background task) if we have a decision_id
+            if mab_decision_id:
+                try:
+                    from app.background_jobs.redis_job_queue import enqueue_job
+                    await enqueue_job(
+                        job_type="evolution_mab_reward",
+                        user_id=user_id,
+                        job_data={
+                            "decision_id": mab_decision_id,
+                            "crystal_id": evolved_crystal.crystal_id
+                        },
+                        delay_seconds=300  # 5 minutes delay for intelligence computation
+                    )
+                    logger.info(
+                        f"📅 [EVOLUTION_MAB] Scheduled reward job | "
+                        f"decision_id={mab_decision_id} | crystal={evolved_crystal.crystal_id}"
+                    )
+                except Exception as job_error:
+                    logger.warning(f"⚠️ [EVOLUTION_MAB] Failed to schedule reward job: {str(job_error)}")
+                    # Don't fail evolution if job scheduling fails
+            
             return evolved_crystal
             
         except Exception as e:

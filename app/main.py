@@ -103,6 +103,8 @@ async def lifespan(app: FastAPI):
             execute_crystal_formation,
             execute_intelligence_analysis,
             execute_chatgpt_import,
+            execute_evolution_mab_reward,
+            execute_formation_mab_reward,
             shard_extraction_hook,
             crystal_formation_hook,
             intelligence_analysis_hook
@@ -128,6 +130,8 @@ async def lifespan(app: FastAPI):
             worker.register_executor(JobType.INTELLIGENCE_ANALYSIS.value, execute_intelligence_analysis)
             worker.register_executor(JobType.CHATGPT_IMPORT.value, execute_chatgpt_import)
             worker.register_executor(JobType.CONTEXT_ENRICHMENT_FEEDBACK.value, execute_context_enrichment_feedback)
+            worker.register_executor(JobType.EVOLUTION_MAB_REWARD.value, execute_evolution_mab_reward)
+            worker.register_executor(JobType.FORMATION_MAB_REWARD.value, execute_formation_mab_reward)
             
             # Register post-execution hooks
             worker.register_hook(JobType.SHARD_EXTRACTION.value, shard_extraction_hook)
