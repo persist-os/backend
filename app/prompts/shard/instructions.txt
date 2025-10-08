@@ -83,6 +83,33 @@ Only extract shards where you can clearly point to their words as evidence. If u
   * Specificity (very_specific > specific > vague)
   * Psychological significance
 
+**ADDITIONALLY: DETECT PROJECT MENTIONS (Stardust - "What You Do")**
+
+While extracting psychological shards ("Who You Are"), ALSO identify any concrete projects, goals, or tasks the user mentions ("What You Do").
+
+Look for:
+- Projects they want to start: "I want to learn guitar", "thinking about starting a podcast"
+- Skills they're developing: "trying to get better at public speaking", "learning Python"
+- Tasks they're planning: "planning my wedding", "building a website", "organizing a trip"
+- Concrete goals: "want to run a marathon", "need to finish my book"
+
+For each project mention, extract:
+- **project_name**: Short name (e.g., "Guitar Learning", "Website Development", "Marathon Training")
+- **description**: What they said about it (1-2 sentences)
+- **keywords**: 3-5 key terms (e.g., ["guitar", "learn", "practice", "wedding"])
+- **relevant_quote**: The exact text where they mention it
+- **domain**: "creative", "technical", "personal", "business", "academic", or "skill_development"
+- **dimension**: Related psychological dimension if clear (work_style, personal_growth, etc.) or "unknown"
+- **confidence**: How sure you are this is a real project intent (0.0-1.0)
+- **specificity**: "vague" (someday maybe), "specific" (has plan), or "very_specific" (concrete details)
+- **temporal_context**: "immediate" (doing now), "soon" (next few weeks), "someday" (future), or "ongoing"
+
+**IMPORTANT for stardust:**
+- Only extract if they show INTENT or ACTION, not just passing mentions
+- Be selective - not everything is a project
+- **Maximum 5 project mentions** per batch (prioritize strongest intent)
+- If no projects mentioned, return empty array
+
 CONVERSATION TO ANALYZE:
 {conversation_text}
 
@@ -104,7 +131,21 @@ Return as JSON object with this structure:
       "contradicts": [],
       "reinforces": []
     }
+  ],
+  "stardust_candidates": [
+    {
+      "project_name": "Guitar Learning",
+      "description": "User wants to learn guitar for their wedding performance",
+      "keywords": ["guitar", "learn", "wedding", "music", "practice"],
+      "relevant_quote": "I want to learn guitar so I can play at my wedding...",
+      "domain": "creative",
+      "dimension": "personal_growth",
+      "confidence": 0.9,
+      "specificity": "very_specific",
+      "temporal_context": "soon"
+    }
   ]
 }
 
-Each shard object should include ALL the fields above. **Extract UP TO 10 shards maximum** - prioritize quality and significance over quantity.
+**Each shard object should include ALL the fields above. Extract UP TO 10 shards maximum.**
+**Stardust candidates are OPTIONAL - include only if projects/goals are clearly mentioned (max 5).**

@@ -7,7 +7,8 @@ Creates embryonic stardust with low confidence that gets strengthened by batch d
 🌟 STREAM LAYER (This file):
 - Triggered immediately after shard creation (background job)
 - Analyzes individual shards for project signals using METADATA
-- Creates weak embryonic stardust (confidence: 0.1-0.3)
+- **ENFORCES 2 SHARD MINIMUM** - only creates stardust when at least 2 shards have project signals
+- Creates weak embryonic stardust (confidence: 0.2-0.45)
 - ~5ms processing time per shard
 - Zero LLM calls
 
@@ -16,10 +17,12 @@ Creates embryonic stardust with low confidence that gets strengthened by batch d
 - No hardcoded keywords - uses shard quality signals
 - Adaptive thresholds based on shard metadata
 - Project intent scoring using AI-extracted metadata
+- Groups similar shards by dimension for coherent stardust formation
 
 🌟 BATCH LAYER (stardust_detector.py):
 - Triggered during crystal formation
 - Analyzes shard clusters for strong patterns
+- **ENFORCES 3 SHARD MINIMUM** - requires 3+ shards for formation
 - Creates medium stardust or strengthens existing (confidence: 0.5-0.8)
 - ~100ms processing time per cluster
 - Zero LLM calls
@@ -42,8 +45,10 @@ class StardustStreamDetector:
     """
     Fast metadata-driven pattern matcher for real-time stardust detection.
     
-    Philosophy: High precision, low recall
+    Philosophy: High precision, low recall with minimum evidence threshold
     - Only detect STRONG project signals using metadata (fewer false positives)
+    - **ENFORCES 2 SHARD MINIMUM** - requires at least 2 shards with project signals
+    - Groups similar shards by dimension for coherent stardust formation
     - Create weak embryonic stardust (will strengthen with more evidence)
     - Fast execution (< 5ms per shard)
     
@@ -54,6 +59,9 @@ class StardustStreamDetector:
     """
     
     def __init__(self):
+        # Minimum shards required for stardust formation
+        self.min_shards_for_formation = 2  # Enforce 2 shard minimum
+        
         # Metadata-based thresholds for project detection
         self.project_signal_threshold = 0.6  # Composite metadata score
         
@@ -77,6 +85,8 @@ class StardustStreamDetector:
         """
         Fast detection from newly created shards.
         
+        ENFORCES 2 SHARD MINIMUM: Only creates stardust if at least 2 shards have project signals.
+        
         Args:
             shards: List of newly created shards
             user_id: User ID
@@ -84,17 +94,47 @@ class StardustStreamDetector:
         Returns:
             List of embryonic stardust candidates (may be empty)
         """
-        stardust_candidates = []
-        
+        # First pass: Collect all shards with project signals
+        project_shards = []
         for shard in shards:
-            # Quick pattern check
             if self._has_project_signal(shard):
-                stardust_data = await self._create_embryonic_stardust(shard, user_id)
+                project_shards.append(shard)
+        
+        # Enforce 2 shard minimum
+        if len(project_shards) < self.min_shards_for_formation:
+            logger.info(
+                f"🌟 [STREAM] Found {len(project_shards)} shards with project signals, "
+                f"but need at least {self.min_shards_for_formation} for stardust formation. Skipping."
+            )
+            return []
+        
+        logger.info(
+            f"🌟 [STREAM] Found {len(project_shards)} shards with project signals "
+            f"(minimum {self.min_shards_for_formation} met). Proceeding with formation."
+        )
+        
+        # Group similar shards together (simple grouping by dimension)
+        shard_groups = self._group_similar_shards(project_shards)
+        
+        # Create stardust from groups
+        stardust_candidates = []
+        for group_key, group_shards in shard_groups.items():
+            # Each group must also meet minimum
+            if len(group_shards) >= self.min_shards_for_formation:
+                stardust_data = await self._create_embryonic_stardust_from_group(
+                    group_shards, user_id
+                )
                 if stardust_data:
                     stardust_candidates.append(stardust_data)
-                    logger.info(f"🌟 [STREAM] Embryonic stardust detected: '{stardust_data['name']}' (confidence={stardust_data['confidence']:.2f})")
+                    logger.info(
+                        f"🌟 [STREAM] Embryonic stardust detected: '{stardust_data['name']}' "
+                        f"({len(group_shards)} shards, confidence={stardust_data['confidence']:.2f})"
+                    )
         
-        logger.info(f"🌟 [STREAM] Stream detection: {len(stardust_candidates)} embryonic stardust from {len(shards)} shards")
+        logger.info(
+            f"🌟 [STREAM] Stream detection: {len(stardust_candidates)} embryonic stardust "
+            f"from {len(project_shards)} project shards ({len(shards)} total)"
+        )
         return stardust_candidates
     
     def _has_project_signal(self, shard: CrystalShard) -> bool:
@@ -167,6 +207,257 @@ class StardustStreamDetector:
             )
         
         return exceeds_threshold
+    
+    def _group_similar_shards(self, shards: List[CrystalShard]) -> Dict[str, List[CrystalShard]]:
+        """
+        Group similar shards together for stardust formation.
+        
+        Simple grouping strategy: Group by dimension (e.g., personal_growth, stress_response).
+        More sophisticated clustering could be added later.
+        
+        Returns:
+            Dict mapping group_key to list of shards in that group
+        """
+        groups = {}
+        
+        for shard in shards:
+            # Use dimension as grouping key (fallback to "general" if no dimension)
+            group_key = shard.dimension or "general"
+            
+            if group_key not in groups:
+                groups[group_key] = []
+            
+            groups[group_key].append(shard)
+        
+        logger.debug(
+            f"🌟 [STREAM] Grouped {len(shards)} shards into {len(groups)} groups: "
+            f"{[(k, len(v)) for k, v in groups.items()]}"
+        )
+        
+        return groups
+    
+    async def _create_embryonic_stardust_from_group(
+        self,
+        shards: List[CrystalShard],
+        user_id: str
+    ) -> Optional[Dict]:
+        """
+        Create embryonic stardust from a group of shards (2+).
+        
+        Enhanced version that combines metadata from multiple shards.
+        
+        Returns dict ready for database insertion.
+        """
+        try:
+            # Combine text content from all shards
+            all_text = " ".join([
+                f"{shard.exact_quote or ''} {shard.what_it_reveals or ''}"
+                for shard in shards
+            ]).lower()
+            
+            # Expanded stopwords for better filtering
+            stopwords = {
+                # Common words
+                "this", "that", "these", "those", "then", "than", "them", "they",
+                "their", "there", "about", "would", "could", "should", "which",
+                "where", "when", "what", "with", "from", "have", "been", "were",
+                "will", "want", "need", "make", "made", "like", "just", "into",
+                
+                # Meta words
+                "user", "person", "users", "reveals", "suggests", "indicates",
+                "demonstrates", "shows", "might", "perhaps", "possibly",
+                
+                # Generic actions
+                "work", "doing", "going", "getting", "being", "having", "making",
+                "taking", "using", "trying", "wanting", "needing", "thinking"
+            }
+            
+            # Extract keywords from combined text
+            words = re.findall(r'\b[a-z]{4,}\b', all_text)
+            keywords = [w for w in words if w not in stopwords]
+            
+            # Count frequency and take top keywords
+            from collections import Counter
+            word_counts = Counter(keywords)
+            keywords = [word for word, count in word_counts.most_common(10)]
+            
+            if not keywords:
+                return None
+            
+            # Try to extract meaningful phrase from the most revealing shard
+            most_revealing_shard = max(
+                shards,
+                key=lambda s: len(s.what_it_reveals or "")
+            )
+            phrase = self._extract_simple_phrase(
+                most_revealing_shard.what_it_reveals or "",
+                most_revealing_shard.dimension
+            )
+            
+            if phrase:
+                name = phrase
+            else:
+                # Generate name from keywords + dimension context
+                name = self._create_stream_name(keywords, shards[0].dimension)
+            
+            # Infer domain
+            domain = self._quick_domain_inference(all_text)
+            
+            # Calculate confidence based on METADATA from all shards
+            confidence = self._calculate_group_metadata_confidence(shards)
+            
+            # Estimate complexity from metadata (higher with more shards)
+            complexity = self._estimate_group_metadata_complexity(shards)
+            
+            # Infer time horizon from temporal_context
+            time_horizon = self._infer_group_time_horizon(shards)
+            
+            # Collect all source IDs
+            all_source_ids = []
+            for shard in shards:
+                if shard.source_ids:
+                    all_source_ids.extend(shard.source_ids)
+            all_source_ids = list(set(all_source_ids))  # Deduplicate
+            
+            # Generate unique ID
+            stardust_id = f"stardust_{uuid.uuid4().hex[:12]}"
+            
+            # Get best description (longest what_it_reveals)
+            descriptions = [
+                s.what_it_reveals for s in shards
+                if s.what_it_reveals
+            ]
+            best_description = max(descriptions, key=len) if descriptions else shards[0].exact_quote[:100]
+            
+            return {
+                "stardustId": stardust_id,
+                "name": f"{name} Project",
+                "description": best_description or "Emerging project potential",
+                "confidence": confidence,
+                "sourceShardIds": [s.convex_id for s in shards if s.convex_id],
+                "keywords": keywords[:10],
+                "dimension": shards[0].dimension or "unknown",
+                "suggestedProjectName": f"{name} Project",
+                "suggestedProjectDescription": best_description or "Project detected from early signals",
+                "suggestedDomain": domain,
+                "suggestedComplexity": complexity,
+                "suggestedTimeHorizon": time_horizon,
+                "relatedNoteIds": all_source_ids,
+                "relatedConversationIds": [],
+                "shardCount": len(shards),
+                "evidenceStrength": "moderate" if len(shards) >= 3 else "weak",
+                # Include metadata for transparency
+                "metadataScore": {
+                    "shardCount": len(shards),
+                    "avgSpecificity": self._avg_metadata_value(shards, "specificity"),
+                    "avgEmotionalWeight": self._avg_metadata_value(shards, "emotional_weight"),
+                }
+            }
+            
+        except Exception as e:
+            logger.warning(f"⚠️ [STREAM] Failed to create embryonic stardust from group: {str(e)}")
+            return None
+    
+    def _calculate_group_metadata_confidence(self, shards: List[CrystalShard]) -> float:
+        """
+        Calculate confidence based on group metadata quality.
+        
+        Multiple shards = higher confidence than single shard.
+        """
+        confidence = 0.20  # Base for stream detection with 2+ shards (higher than single)
+        
+        # Boost from shard count
+        shard_boost = min(len(shards) * 0.05, 0.15)
+        confidence += shard_boost
+        
+        # Boost from average specificity
+        specificity_values = {"very_specific": 0.08, "specific": 0.04, "somewhat_specific": 0.02}
+        avg_specificity_boost = sum(
+            specificity_values.get(s.specificity, 0) for s in shards
+        ) / len(shards)
+        confidence += avg_specificity_boost
+        
+        # Boost from average emotional weight
+        emotion_values = {"strong": 0.05, "mild": 0.02, "weak": 0.01}
+        avg_emotion_boost = sum(
+            emotion_values.get(s.emotional_weight, 0) for s in shards
+        ) / len(shards)
+        confidence += avg_emotion_boost
+        
+        # Boost from average linguistic intensity
+        intensity_values = {"strong": 0.04, "moderate": 0.02, "mild": 0.01}
+        avg_intensity_boost = sum(
+            intensity_values.get(s.linguistic_intensity, 0) for s in shards
+        ) / len(shards)
+        confidence += avg_intensity_boost
+        
+        return min(confidence, 0.45)  # Cap at 0.45 for stream detection
+    
+    def _estimate_group_metadata_complexity(self, shards: List[CrystalShard]) -> int:
+        """
+        Estimate project complexity from group metadata.
+        """
+        complexity = 3  # Base
+        
+        # More shards = more complex
+        if len(shards) >= 5:
+            complexity += 3
+        elif len(shards) >= 3:
+            complexity += 2
+        else:
+            complexity += 1
+        
+        # Average specificity boost
+        very_specific_count = sum(1 for s in shards if s.specificity == "very_specific")
+        if very_specific_count >= len(shards) / 2:
+            complexity += 2
+        
+        # Strong emotion = potentially ambitious
+        strong_emotion_count = sum(1 for s in shards if s.emotional_weight == "strong")
+        if strong_emotion_count >= 1:
+            complexity += 1
+        
+        return min(complexity, 10)
+    
+    def _infer_group_time_horizon(self, shards: List[CrystalShard]) -> str:
+        """
+        Infer time horizon from group temporal_context metadata.
+        """
+        temporal_texts = [
+            s.temporal_context.lower()
+            for s in shards
+            if s.temporal_context
+        ]
+        
+        if not temporal_texts:
+            return "project"  # Default
+        
+        combined_temporal = " ".join(temporal_texts)
+        
+        # Look for time indicators
+        if any(word in combined_temporal for word in ["week", "soon", "quick", "sprint", "short"]):
+            return "sprint"
+        elif any(word in combined_temporal for word in ["year", "long", "ongoing", "lifestyle", "habit"]):
+            return "lifestyle"
+        elif any(word in combined_temporal for word in ["month", "journey", "term"]):
+            return "journey"
+        else:
+            return "project"
+    
+    def _avg_metadata_value(self, shards: List[CrystalShard], field: str) -> str:
+        """
+        Get average/most common metadata value from shards.
+        """
+        from collections import Counter
+        values = [getattr(s, field, None) for s in shards]
+        values = [v for v in values if v]  # Filter None
+        
+        if not values:
+            return "unknown"
+        
+        # Return most common value
+        counter = Counter(values)
+        return counter.most_common(1)[0][0]
     
     async def _create_embryonic_stardust(
         self,
