@@ -220,6 +220,36 @@ app.add_middleware(
     max_age=3600
 )
 
+# Add middleware to handle CORS on error responses (like 413)
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response as StarletteResponse
+
+class CORSErrorMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        try:
+            response = await call_next(request)
+            # If it's an error status, ensure CORS headers are present
+            if response.status_code >= 400:
+                origin = request.headers.get("origin")
+                if origin and origin in origins:
+                    response.headers["Access-Control-Allow-Origin"] = origin
+                    response.headers["Access-Control-Allow-Credentials"] = "true"
+            return response
+        except Exception as e:
+            # If an exception occurs, return error with CORS headers
+            origin = request.headers.get("origin", "")
+            headers = {}
+            if origin in origins:
+                headers["Access-Control-Allow-Origin"] = origin
+                headers["Access-Control-Allow-Credentials"] = "true"
+            return StarletteResponse(
+                content=str(e),
+                status_code=500,
+                headers=headers
+            )
+
+app.add_middleware(CORSErrorMiddleware)
+
 # --- Security Headers Middleware ---
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
