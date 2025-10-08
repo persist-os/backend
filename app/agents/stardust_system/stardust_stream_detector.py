@@ -182,16 +182,37 @@ class StardustStreamDetector:
             # Extract text content
             text = f"{shard.exact_quote or ''} {shard.what_it_reveals or ''}".lower()
             
-            # Simple keyword extraction (top 3 words)
+            # Expanded stopwords for better filtering
+            stopwords = {
+                # Common words
+                "this", "that", "these", "those", "then", "than", "them", "they",
+                "their", "there", "about", "would", "could", "should", "which",
+                "where", "when", "what", "with", "from", "have", "been", "were",
+                "will", "want", "need", "make", "made", "like", "just", "into",
+                
+                # Meta words
+                "user", "person", "users", "reveals", "suggests", "indicates",
+                "demonstrates", "shows", "might", "perhaps", "possibly",
+                
+                # Generic actions
+                "work", "doing", "going", "getting", "being", "having", "making",
+                "taking", "using", "trying", "wanting", "needing", "thinking"
+            }
+            
+            # Simple keyword extraction
             words = re.findall(r'\b[a-z]{4,}\b', text)
-            stopwords = {"this", "that", "with", "from", "have", "will", "what", "when", "about"}
             keywords = [w for w in words if w not in stopwords][:5]
             
             if not keywords:
                 return None
             
-            # Generate simple name
-            name = " ".join(word.capitalize() for word in keywords[:2])
+            # Try to extract meaningful phrase from what_it_reveals
+            phrase = self._extract_simple_phrase(shard.what_it_reveals or "", shard.dimension)
+            if phrase:
+                name = phrase
+            else:
+                # Generate name from keywords + dimension context
+                name = self._create_stream_name(keywords, shard.dimension)
             
             # Infer domain
             domain = self._quick_domain_inference(text)
@@ -306,6 +327,74 @@ class StardustStreamDetector:
             return "journey"
         else:
             return "project"
+    
+    def _extract_simple_phrase(self, text: str, dimension: Optional[str]) -> Optional[str]:
+        """
+        Extract meaningful phrase from shard text.
+        
+        Looks for action patterns like "building X", "learning X", etc.
+        """
+        if not text or len(text) < 15:
+            return None
+        
+        text = text.lower()
+        
+        # Simple patterns for single shard
+        patterns = [
+            (r'building\s+(?:a\s+)?([a-z\s]{8,30})', "Building {}"),
+            (r'creating\s+(?:a\s+)?([a-z\s]{8,30})', "Creating {}"),
+            (r'learning\s+(?:about\s+)?([a-z\s]{8,30})', "Learning {}"),
+            (r'addressing\s+([a-z\s]{8,30})', "Addressing {}"),
+            (r'overcoming\s+([a-z\s]{8,30})', "Overcoming {}"),
+            (r'working\s+on\s+([a-z\s]{8,30})', "Working on {}"),
+        ]
+        
+        for pattern, template in patterns:
+            match = re.search(pattern, text)
+            if match:
+                concept = match.group(1).strip()
+                # Clean and truncate
+                concept = re.sub(r'\s+', ' ', concept)
+                concept_words = concept.split()[:3]
+                concept = ' '.join(w.capitalize() for w in concept_words)
+                return template.format(concept)
+        
+        return None
+    
+    def _create_stream_name(self, keywords: List[str], dimension: Optional[str]) -> str:
+        """
+        Create name from keywords for stream detection.
+        """
+        if not keywords:
+            return "Emerging Project"
+        
+        k1 = keywords[0].capitalize()
+        k2 = keywords[1].capitalize() if len(keywords) > 1 else None
+        
+        # Check for emotion words
+        emotion_words = {"fear", "anxiety", "guilt", "shame", "anger", "stress"}
+        
+        if keywords[0].lower() in emotion_words:
+            if dimension == "stress_response":
+                return f"Managing {k1}"
+            elif dimension == "relationships":
+                return f"{k1} in Relationships"
+            else:
+                return f"Overcoming {k1}"
+        
+        # Default: combine keywords or use first + dimension
+        if k2:
+            return f"{k1} & {k2}"
+        else:
+            # Add dimension context
+            if dimension == "stress_response":
+                return f"{k1} Management"
+            elif dimension == "relationships":
+                return f"{k1} in Relationships"
+            elif dimension == "personal_growth":
+                return f"{k1} Growth"
+            else:
+                return f"{k1} Initiative"
     
     def _quick_domain_inference(self, text: str) -> str:
         """Fast domain detection from text."""

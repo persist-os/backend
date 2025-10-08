@@ -402,6 +402,25 @@ class StardustIntelligence:
         
         Keywords from high-specificity, high-confidence shards count MORE.
         """
+        # Expanded stopwords list
+        stopwords = {
+            # Common words
+            "this", "that", "these", "those", "then", "than", "them", "they",
+            "their", "there", "about", "would", "could", "should", "which",
+            "where", "when", "what", "with", "from", "have", "been", "were",
+            "will", "want", "need", "make", "made", "like", "just", "into",
+            "also", "more", "some", "such", "very", "much", "many", "most",
+            
+            # Meta words that appear in AI analysis
+            "user", "person", "individual", "people", "users", "reveals",
+            "suggests", "indicates", "demonstrates", "shows", "suggests",
+            "might", "perhaps", "possibly", "potentially", "likely",
+            
+            # Action words that are too generic
+            "work", "doing", "going", "getting", "being", "having", "making",
+            "taking", "using", "trying", "wanting", "needing", "thinking"
+        }
+        
         weighted_keywords = Counter()
         
         for shard in shards:
@@ -430,9 +449,9 @@ class StardustIntelligence:
             
             words = re.findall(r'\b[a-z]{4,}\b', text.lower())
             
-            # Add with weight
+            # Add with weight, filtering stopwords
             for word in words:
-                if len(word) > 3:  # Skip very short words
+                if len(word) > 3 and word not in stopwords:
                     weighted_keywords[word] += weight
         
         # Return top keywords by weighted frequency
@@ -440,35 +459,186 @@ class StardustIntelligence:
     
     def _generate_intelligent_name(self, keywords: List[str], shards: List[CrystalShard]) -> str:
         """
-        Generate name prioritizing keywords from high-specificity shards.
+        Generate intelligent, human-readable project name.
+        
+        NEW STRATEGY: Use the AI-generated natural language directly!
+        Don't extract keywords - use what_it_reveals which is already meaningful.
         """
-        # Find the most specific shard
-        specific_shards = [
-            s for s in shards 
-            if s.specificity in ["very_specific", "specific"]
+        # Get dimension for context
+        dimension = shards[0].dimension if shards and shards[0].dimension else None
+        
+        # Strategy 1: Find the best what_it_reveals and extract the core concept
+        high_quality_shards = sorted(
+            [s for s in shards if s.what_it_reveals and len(s.what_it_reveals) > 20],
+            key=lambda s: (
+                (2 if s.specificity == "very_specific" else 1 if s.specificity == "specific" else 0) +
+                (2 if s.confidence_level == "high" else 1 if s.confidence_level == "medium" else 0)
+            ),
+            reverse=True
+        )
+        
+        if high_quality_shards:
+            # Get the best shard's what_it_reveals
+            best_text = high_quality_shards[0].what_it_reveals
+            
+            # Extract the core concept using NLP-style approach
+            name = self._extract_core_concept(best_text, dimension)
+            if name:
+                return name
+        
+        # Strategy 2: Use dimension + detected themes
+        if dimension:
+            theme = self._detect_theme_from_shards(shards)
+            if theme:
+                return self._create_dimension_based_name(dimension, theme)
+        
+        # Fallback: Clean dimension-based names
+        return self._get_dimension_fallback_name(dimension)
+    
+    def _extract_core_concept(self, text: str, dimension: Optional[str]) -> Optional[str]:
+        """
+        Extract the core concept from AI-generated what_it_reveals text.
+        
+        Instead of keywords, identify the MAIN THING the text is about.
+        """
+        if not text or len(text) < 20:
+            return None
+        
+        text_lower = text.lower()
+        
+        # Look for direct action patterns (building, learning, etc.)
+        action_patterns = {
+            r'building\s+(?:a\s+)?([a-z][a-z\s]{8,35})': "Building {}",
+            r'creating\s+(?:a\s+)?([a-z][a-z\s]{8,35})': "Creating {}",
+            r'developing\s+(?:a\s+)?([a-z][a-z\s]{8,35})': "Developing {}",
+            r'learning\s+(?:about\s+)?([a-z][a-z\s]{8,35})': "Learning {}",
+            r'working\s+on\s+([a-z][a-z\s]{8,35})': "Working on {}",
+            r'mastering\s+([a-z][a-z\s]{8,35})': "Mastering {}",
+        }
+        
+        for pattern, template in action_patterns.items():
+            match = re.search(pattern, text_lower)
+            if match:
+                concept = match.group(1).strip()
+                # Clean: remove meta words, keep the actual concept
+                concept = self._clean_concept_text(concept)
+                if concept and len(concept) > 5:
+                    return template.format(concept.title())
+        
+        # Look for emotional/psychological themes
+        emotional_patterns = {
+            r'struggling with ([a-z\s]{5,30})': ("Managing", "Overcoming"),
+            r'overcoming ([a-z\s]{5,30})': ("Overcoming", "Overcoming"),
+            r'addressing ([a-z\s]{5,30})': ("Addressing", "Working on"),
+            r'dealing with ([a-z\s]{5,30})': ("Managing", "Handling"),
+            r'fear of ([a-z\s]{5,30})': ("Overcoming Fear of", "Addressing Fear of"),
+        }
+        
+        for pattern, (verb1, verb2) in emotional_patterns.items():
+            match = re.search(pattern, text_lower)
+            if match:
+                concept = match.group(1).strip()
+                concept = self._clean_concept_text(concept)
+                if concept:
+                    # Use dimension to pick the verb
+                    if dimension == "stress_response":
+                        return f"Managing {concept.title()}"
+                    elif dimension == "relationships":
+                        return f"{verb1} {concept.title()}"
+                    else:
+                        return f"{verb2} {concept.title()}"
+        
+        return None
+    
+    def _clean_concept_text(self, text: str) -> str:
+        """
+        Clean extracted concept text by removing meta/filler words.
+        """
+        # Remove common fillers and meta words
+        removals = [
+            r'\buser is\b', r'\buser\b', r'\btheir\b', r'\bthem\b', r'\bthey\b',
+            r'\bperson\b', r'\bindividual\b', r'\bpeople\b',
+            r'\bdemonstrates\b', r'\bsuggests\b', r'\bindicates\b', r'\bshows\b',
+            r'\bthat\b', r'\bthis\b', r'\bwhich\b', r'\bwith\b'
         ]
         
-        if specific_shards:
-            # Extract keywords from most specific shard
-            specific_text = " ".join([
-                specific_shards[0].exact_quote or "",
-                specific_shards[0].what_it_reveals or ""
-            ])
-            
-            specific_words = [
-                w for w in re.findall(r'\b[a-z]{4,}\b', specific_text.lower())
-                if w in keywords[:10]
-            ]
-            
-            if specific_words:
-                top_words = specific_words[:3]
-                name = " ".join(word.capitalize() for word in top_words)
-                return f"{name} Project"
+        cleaned = text
+        for pattern in removals:
+            cleaned = re.sub(pattern, '', cleaned, flags=re.IGNORECASE)
         
-        # Fallback to top keywords
-        top_keywords = keywords[:3]
-        name = " ".join(word.capitalize() for word in top_keywords)
-        return f"{name} Project" if name else "Emerging Project"
+        # Clean up extra spaces
+        cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+        
+        # Remove leading/trailing punctuation and articles
+        cleaned = re.sub(r'^[a-z\s]*?(a|an|the)\s+', '', cleaned, flags=re.IGNORECASE)
+        
+        return cleaned
+    
+    def _detect_theme_from_shards(self, shards: List[CrystalShard]) -> Optional[str]:
+        """
+        Detect the main theme across multiple shards by analyzing what_it_reveals.
+        """
+        all_reveals = " ".join([
+            s.what_it_reveals.lower() 
+            for s in shards 
+            if s.what_it_reveals
+        ])
+        
+        if not all_reveals:
+            return None
+        
+        # Theme categories with their indicators
+        themes = {
+            "fear_anxiety": (["fear", "anxiety", "worried", "nervous", "scared"], "Fear & Anxiety"),
+            "perfectionism": (["perfect", "criticism", "critical", "high standard"], "Perfectionism"),
+            "confidence": (["confidence", "self-doubt", "insecure", "uncertain"], "Building Confidence"),
+            "communication": (["communicat", "express", "conversation", "talk"], "Communication"),
+            "boundaries": (["boundary", "boundaries", "saying no", "assert"], "Setting Boundaries"),
+            "time_management": (["time", "schedule", "productivity", "organize"], "Time Management"),
+            "stress": (["stress", "overwhelm", "pressure", "burden"], "Stress Management"),
+            "relationships": (["relationship", "connection", "bond", "intimacy"], "Relationships"),
+        }
+        
+        # Count mentions of each theme
+        theme_scores = {}
+        for theme_key, (indicators, theme_name) in themes.items():
+            score = sum(1 for ind in indicators if ind in all_reveals)
+            if score > 0:
+                theme_scores[theme_name] = score
+        
+        # Return highest scoring theme
+        if theme_scores:
+            return max(theme_scores.items(), key=lambda x: x[1])[0]
+        
+        return None
+    
+    def _create_dimension_based_name(self, dimension: str, theme: str) -> str:
+        """
+        Create a name combining dimension context with detected theme.
+        """
+        # Just use the theme directly - it's already meaningful
+        return theme
+    
+    def _get_dimension_fallback_name(self, dimension: Optional[str]) -> str:
+        """
+        Get a clean, dimension-appropriate fallback name.
+        """
+        dimension_names = {
+            "career": "Professional Development",
+            "creativity": "Creative Project",
+            "relationships": "Relationship Growth",
+            "personal_growth": "Personal Development",
+            "health": "Health & Wellness",
+            "learning": "Learning Journey",
+            "skill_development": "Skill Building",
+            "stress_response": "Stress Management",
+            "productivity": "Productivity System",
+        }
+        
+        if dimension and dimension in dimension_names:
+            return dimension_names[dimension]
+        
+        return "Personal Project"
     
     def _generate_intelligent_description(
         self,
