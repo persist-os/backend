@@ -35,6 +35,8 @@ JOB_TIMEOUTS = {
     
     # Feedback Jobs (lightweight metric computation)
     JobType.CONTEXT_ENRICHMENT_FEEDBACK.value: 60,  # 1 minute (engagement scoring + Convex update)
+    JobType.EVOLUTION_MAB_REWARD.value: 360,  # 6 minutes (5 min wait + computation)
+    JobType.FORMATION_MAB_REWARD.value: 360,  # 6 minutes (5 min wait + computation)
     
     # Widget Jobs (long-running AI agents)
     "widget_execution": 1200,                  # 20 minutes (research, analysis)
