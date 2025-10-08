@@ -15,7 +15,7 @@ Key Features:
 import asyncio
 import logging
 import time
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 from datetime import datetime
 
 from app.convex_toolkit.api.formation_convex import (
@@ -49,7 +49,7 @@ class CrystalFormationOrchestrator:
     
     def __init__(self):
         self.formation_version = "v2.0"
-        self.default_min_shards = 10 
+        self.default_min_shards = 10  # Fallback only - now using MAB for personalized thresholds 
         # Reduced cooldown for testing - prevents formation spam while allowing frequent iteration
         self.default_cooldown_days = 0.25  # 6 hours instead of 3 days for frequent testing
         
@@ -81,14 +81,15 @@ class CrystalFormationOrchestrator:
             # Get unprocessed shards count - these are the raw materials for formation
             unprocessed_shards = await shard_utils.get_unprocessed_shards(user_id, limit=20)
             
-            # Apply loose threshold to balance formation frequency with data quality
-            # Lower than strict 15 to allow more frequent formations during development
-            min_shards_required = 12  # Loose threshold
+            # Get personalized min_shards threshold via MAB
+            from app.background_jobs.crystal_thresholds_mab import get_formation_threshold
+            min_shards_required, formation_decision_id = await get_formation_threshold(user_id)
             
             logger.info(
                 f"📊 [FORMATION ORCHESTRATOR] ELIGIBILITY CHECK - user: {user_id} | "
-                f"Unprocessed shards: {len(unprocessed_shards)} | Required: {min_shards_required} | "
-                f"Decision: {'ELIGIBLE ✅' if len(unprocessed_shards) >= min_shards_required else 'NOT ELIGIBLE ⏳'}"
+                f"Unprocessed shards: {len(unprocessed_shards)} | Required: {min_shards_required} (MAB) | "
+                f"Decision: {'ELIGIBLE ✅' if len(unprocessed_shards) >= min_shards_required else 'NOT ELIGIBLE ⏳'} | "
+                f"decision_id: {formation_decision_id}"
             )
             
             if len(unprocessed_shards) < min_shards_required:
@@ -97,23 +98,32 @@ class CrystalFormationOrchestrator:
                     "triggered": False,
                     "reason": "insufficient_shards",
                     "shard_count": len(unprocessed_shards),
-                    "required": min_shards_required
+                    "required": min_shards_required,
+                    "mab_decision_id": formation_decision_id  # Store for potential future use
                 }
             
             # If we have enough shards, proceed with formation
-            return await self.trigger_formation_directly(user_id)
+            return await self.trigger_formation_directly(user_id, formation_decision_id)
             
         except Exception as e:
             logger.error(f"❌ [FORMATION ORCHESTRATOR] Eligibility check failed: {str(e)}")
             return {"success": False, "error": str(e)}
     
-    async def trigger_formation_directly(self, user_id: str) -> Dict[str, Any]:
+    async def trigger_formation_directly(
+        self, 
+        user_id: str, 
+        mab_decision_id: Optional[str] = None
+    ) -> Dict[str, Any]:
         """
         Trigger crystal formation directly without eligibility checks.
         
         Main entry point for direct formation triggering. Performs lightweight
         validation to ensure user has shards before starting the full formation
         pipeline. This bypasses threshold checks for manual/admin triggers.
+        
+        Args:
+            user_id: User ID
+            mab_decision_id: Optional MAB decision ID for reward tracking
         """
         formation_start_time = time.time()  # Initialize at method start to avoid scope issues
         
@@ -148,7 +158,11 @@ class CrystalFormationOrchestrator:
             # Start formation with full pipeline execution
             logger.info(f"🚀 [FORMATION ORCHESTRATOR] FORMATION TRIGGER: Starting formation run")
             
-            formation_result = await self.start_formation_run(user_id, len(wrapped_response.data or []))
+            formation_result = await self.start_formation_run(
+                user_id, 
+                len(wrapped_response.data or []),
+                mab_decision_id
+            )
             
             formation_trigger_duration = time.time() - formation_start_time
             logger.info(f"🚀 [FORMATION ORCHESTRATOR] Formation trigger completed in {formation_trigger_duration:.2f}s")
@@ -157,7 +171,8 @@ class CrystalFormationOrchestrator:
                 "success": True,
                 "triggered": True,
                 "formation_result": formation_result,
-                "formation_trigger_duration": formation_trigger_duration
+                "formation_trigger_duration": formation_trigger_duration,
+                "mab_decision_id": mab_decision_id
             }
             
         except Exception as e:
@@ -167,7 +182,12 @@ class CrystalFormationOrchestrator:
             logger.error(f"  • Duration before error: {total_duration:.2f}s")
             return {"success": False, "error": str(e), "duration_before_error": total_duration}
 
-    async def start_formation_run(self, user_id: str, shard_count: int) -> Dict[str, Any]:
+    async def start_formation_run(
+        self, 
+        user_id: str, 
+        shard_count: int,
+        mab_decision_id: Optional[str] = None
+    ) -> Dict[str, Any]:
         """
         Start a new formation run with full Convex tracking.
         
@@ -176,6 +196,11 @@ class CrystalFormationOrchestrator:
         then executes the formation pipeline with comprehensive error handling.
         
         CRITICAL: Prevents concurrent formation runs via distributed locking.
+        
+        Args:
+            user_id: User ID
+            shard_count: Number of shards to process
+            mab_decision_id: Optional MAB decision ID for reward tracking
         """
         run_id = None
         formation_run_start_time = time.time()
@@ -249,6 +274,28 @@ class CrystalFormationOrchestrator:
                 formation_result["convex_setup_duration"] = convex_duration
                 formation_result["pipeline_duration"] = pipeline_duration
                 formation_result["total_duration"] = total_duration
+                formation_result["mab_decision_id"] = mab_decision_id
+                
+                # Schedule MAB reward job if decision_id provided and formation succeeded
+                if mab_decision_id and formation_result.get("success"):
+                    try:
+                        from app.background_jobs.redis_job_queue import enqueue_job
+                        await enqueue_job(
+                            job_type="formation_mab_reward",
+                            user_id=user_id,
+                            job_data={
+                                "decision_id": mab_decision_id,
+                                "formation_run_id": run_id
+                            },
+                            delay_seconds=300  # 5 minutes delay for intelligence computation
+                        )
+                        logger.info(
+                            f"📅 [FORMATION_MAB] Scheduled reward job | "
+                            f"decision_id={mab_decision_id} | run_id={run_id}"
+                        )
+                    except Exception as job_error:
+                        logger.warning(f"⚠️ [FORMATION_MAB] Failed to schedule reward job: {str(job_error)}")
+                        # Don't fail formation if job scheduling fails
                 
                 return formation_result
             
