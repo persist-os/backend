@@ -98,21 +98,10 @@ async def lifespan(app: FastAPI):
     try:
         from app.background_jobs.redis_job_queue import get_redis_job_queue
         from app.background_jobs.worker_pool import get_worker_pool
-        from app.background_jobs.executors import (
-            execute_shard_extraction,
-            execute_crystal_formation,
-            execute_intelligence_analysis,
-            execute_chatgpt_import,
-            execute_evolution_mab_reward,
-            execute_formation_mab_reward,
-            shard_extraction_hook,
-            crystal_formation_hook,
-            intelligence_analysis_hook
-        )
-        from app.background_jobs.context_enrichment_feedback_executor import (
-            execute_context_enrichment_feedback
-        )
-        from app.background_jobs.types.job_types import JobType
+        
+        # 🚀 Auto-discovery: Import executors package to trigger decorator registration
+        # All executors in executors/ directory are automatically discovered and registered!
+        from app.background_jobs.executors import EXECUTORS, HOOKS
         
         # 1. Initialize Redis Stream
         queue = get_redis_job_queue()
@@ -123,20 +112,15 @@ async def lifespan(app: FastAPI):
         worker_pool = get_worker_pool()
         workers = worker_pool.create_workers()
         
+        # 3. Auto-register ALL executors and hooks (no manual imports needed!)
         for worker in workers:
-            # Register executors
-            worker.register_executor(JobType.SHARD_EXTRACTION.value, execute_shard_extraction)
-            worker.register_executor(JobType.CRYSTAL_FORMATION.value, execute_crystal_formation)
-            worker.register_executor(JobType.INTELLIGENCE_ANALYSIS.value, execute_intelligence_analysis)
-            worker.register_executor(JobType.CHATGPT_IMPORT.value, execute_chatgpt_import)
-            worker.register_executor(JobType.CONTEXT_ENRICHMENT_FEEDBACK.value, execute_context_enrichment_feedback)
-            worker.register_executor(JobType.EVOLUTION_MAB_REWARD.value, execute_evolution_mab_reward)
-            worker.register_executor(JobType.FORMATION_MAB_REWARD.value, execute_formation_mab_reward)
+            # Register all executors from registry
+            for job_type, executor_fn in EXECUTORS.items():
+                worker.register_executor(job_type, executor_fn)
             
-            # Register post-execution hooks
-            worker.register_hook(JobType.SHARD_EXTRACTION.value, shard_extraction_hook)
-            worker.register_hook(JobType.CRYSTAL_FORMATION.value, crystal_formation_hook)
-            worker.register_hook(JobType.INTELLIGENCE_ANALYSIS.value, intelligence_analysis_hook)
+            # Register all hooks from registry
+            for job_type, hook_fn in HOOKS.items():
+                worker.register_hook(job_type, hook_fn)
         
         # 3. Start worker pool
         await worker_pool.start()

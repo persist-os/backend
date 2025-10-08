@@ -1,14 +1,26 @@
 """
-Code-Based Project Seed Detector
+Stardust Detector - Parallel Species Detection System
 
-Detects project seeds using programmatic analysis of shard metadata.
-Zero LLM calls - pure code operations for cost optimization.
+Detects stardust (embryonic star organisms) using intelligent analysis of shard metadata.
+Zero LLM calls - pure code operations leveraging rich existing metadata.
 
-Uses existing data from shard clustering:
-- Keyword frequency analysis
-- Temporal patterns
-- Content relationship analysis
-- Statistical confidence calculation
+🌟 STARDUST PHILOSOPHY:
+- Stardust flows through the crystal dam alongside shards
+- Born from shard patterns, not LLM generation
+- Represents concrete project potentials ("What You Do")
+- Parallel to crystals ("Who You Are")
+
+🧠 INTELLIGENCE UPGRADE:
+- Multi-signal scoring (10+ metadata dimensions)
+- Graph-based relationship analysis
+- Crystal-informed detection (personality context)
+- Statistical anomaly detection
+- Temporal momentum tracking
+
+INTEGRATION POINTS:
+- Called during crystal formation (batch detection)
+- Can be called event-driven on content creation
+- Feeds into stardust_promoter for star organism birth
 """
 
 import logging
@@ -16,23 +28,27 @@ from typing import List, Dict, Optional, Set, Tuple
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 import re
+import uuid
 
-from app.models.crystal_models import CrystalShard
+from app.models.crystal_models import CrystalShard, Crystal
+from app.agents.stardust_system.stardust_intelligence import stardust_intelligence
 
 logger = logging.getLogger(__name__)
 
 
-class CodeBasedSeedDetector:
+class StardustDetector:
     """
-    Detect project seeds using code operations only.
+    Detect stardust using code operations only.
     
     Key innovation: Reuses shard clusters from crystal formation.
     No additional LLM calls = Zero marginal cost.
+    
+    Philosophy: Stardust is to Stars as Shards are to Crystals
     """
     
     def __init__(self):
         # Detection thresholds
-        self.min_shards_for_seed = 3  # Minimum evidence
+        self.min_shards_for_stardust = 3  # Minimum evidence
         self.recency_window_days = 30  # Recent activity
         self.keyword_min_frequency = 2  # Topic consistency
         
@@ -56,42 +72,75 @@ class CodeBasedSeedDetector:
             "technical": {"code", "programming", "development", "software", "algorithm", "data", "system", "api"}
         }
     
-    async def detect_seeds_from_clusters(
+    async def detect_stardust_from_clusters(
+        self, 
+        shard_clusters: Dict[str, List[CrystalShard]],
+        user_id: str,
+        user_crystals: Optional[List[Crystal]] = None,
+        use_intelligent_detection: bool = True
+    ) -> List[Dict]:
+        """
+        Detect stardust from shard clusters using intelligent analysis.
+        
+        Called after crystal formation - reuses existing clusters.
+        NO LLM CALLS - uses rich metadata intelligence.
+        
+        Args:
+            shard_clusters: Dict mapping cluster names to lists of shards
+            user_id: User ID
+            user_crystals: Optional user crystals for personality-informed detection
+            use_intelligent_detection: Use new intelligent engine (default True)
+            
+        Returns:
+            List of stardust candidates for saving to database
+        """
+        if use_intelligent_detection:
+            # NEW: Use intelligent detection engine
+            logger.info("🧠 [STARDUST DETECTOR] Using intelligent detection engine")
+            return await stardust_intelligence.detect_intelligent_stardust(
+                shard_clusters,
+                user_id,
+                user_crystals
+            )
+        else:
+            # FALLBACK: Use legacy keyword-based detection
+            logger.info("🔧 [STARDUST DETECTOR] Using legacy keyword detection")
+            return await self._legacy_detect_stardust_from_clusters(
+                shard_clusters,
+                user_id
+            )
+    
+    async def _legacy_detect_stardust_from_clusters(
         self, 
         shard_clusters: Dict[str, List[CrystalShard]],
         user_id: str
     ) -> List[Dict]:
         """
-        Detect seeds from shard clusters using pure code logic.
-        
-        Called after crystal formation - reuses existing clusters.
-        NO LLM CALLS.
-        
-        Returns seed candidates for saving to database.
+        LEGACY: Original keyword-based detection (kept as fallback).
         """
-        seed_candidates = []
+        stardust_candidates = []
         
         for cluster_name, cluster_shards in shard_clusters.items():
             # Quick checks (code operations)
-            if not self._is_potential_seed(cluster_shards):
+            if not self._is_potential_stardust(cluster_shards):
                 continue
             
-            # Extract seed metadata programmatically
-            seed_data = await self._extract_seed_metadata(
+            # Extract stardust metadata programmatically
+            stardust_data = await self._extract_stardust_metadata(
                 cluster_name, cluster_shards, user_id
             )
             
-            if seed_data:
-                seed_candidates.append(seed_data)
-                logger.info(f"🌱 [SEED DETECTOR] Detected: '{seed_data['name']}' "
-                           f"({len(cluster_shards)} shards, confidence={seed_data['confidence']:.2f})")
+            if stardust_data:
+                stardust_candidates.append(stardust_data)
+                logger.info(f"🌟 [LEGACY DETECTOR] Detected: '{stardust_data['name']}' "
+                           f"({len(cluster_shards)} shards, confidence={stardust_data['confidence']:.2f})")
         
-        logger.info(f"🌱 [SEED DETECTOR] Found {len(seed_candidates)} potential seeds from {len(shard_clusters)} clusters")
-        return seed_candidates
+        logger.info(f"🌟 [LEGACY DETECTOR] Found {len(stardust_candidates)} potential stardust from {len(shard_clusters)} clusters")
+        return stardust_candidates
     
-    def _is_potential_seed(self, shards: List[CrystalShard]) -> bool:
+    def _is_potential_stardust(self, shards: List[CrystalShard]) -> bool:
         """
-        Fast code-based check: Is this cluster a potential seed?
+        Fast code-based check: Is this cluster potential stardust?
         
         Criteria (all code operations):
         1. Has minimum shards (3+)
@@ -100,7 +149,7 @@ class CodeBasedSeedDetector:
         4. Not too abstract (has concrete keywords)
         """
         # Criterion 1: Minimum shards
-        if len(shards) < self.min_shards_for_seed:
+        if len(shards) < self.min_shards_for_stardust:
             return False
         
         # Criterion 2: Recent activity
@@ -128,14 +177,14 @@ class CodeBasedSeedDetector:
         
         return True
     
-    async def _extract_seed_metadata(
+    async def _extract_stardust_metadata(
         self,
         cluster_name: str,
         shards: List[CrystalShard],
         user_id: str
     ) -> Optional[Dict]:
         """
-        Extract seed metadata using code operations only.
+        Extract stardust metadata using code operations only.
         
         NO LLM CALLS - all programmatic extraction.
         """
@@ -146,10 +195,10 @@ class CodeBasedSeedDetector:
             return None
         
         # Generate name from keywords (code-based)
-        seed_name = self._generate_seed_name(keywords, shards)
+        stardust_name = self._generate_stardust_name(keywords, shards)
         
         # Generate description from most significant shard
-        seed_description = self._generate_description(shards, keywords)
+        stardust_description = self._generate_description(shards, keywords)
         
         # Infer domain from keywords (code-based)
         domain = self._infer_domain(keywords, shards)
@@ -166,20 +215,19 @@ class CodeBasedSeedDetector:
         # Estimate time horizon (code-based)
         time_horizon = self._estimate_time_horizon(shards)
         
-        # Generate unique seed ID
-        import uuid
-        seed_id = f"seed_{uuid.uuid4().hex[:12]}"
+        # Generate unique stardust ID
+        stardust_id = f"stardust_{uuid.uuid4().hex[:12]}"
         
         return {
-            "seedId": seed_id,
-            "name": seed_name,
-            "description": seed_description,
+            "stardustId": stardust_id,
+            "name": stardust_name,
+            "description": stardust_description,
             "confidence": confidence,  # Numeric 0-1
             "sourceShardIds": [s.convex_id for s in shards if s.convex_id],
             "keywords": keywords[:10],  # Top 10 keywords
             "dimension": shards[0].dimension if shards and shards[0].dimension else "unknown",
-            "suggestedProjectName": seed_name,
-            "suggestedProjectDescription": seed_description,
+            "suggestedProjectName": stardust_name,
+            "suggestedProjectDescription": stardust_description,
             "suggestedDomain": domain,
             "suggestedComplexity": complexity,
             "suggestedTimeHorizon": time_horizon,
@@ -210,8 +258,8 @@ class CodeBasedSeedDetector:
         # Return top keywords by frequency
         return [word for word, count in word_counts.most_common(20) if count >= self.keyword_min_frequency]
     
-    def _generate_seed_name(self, keywords: List[str], shards: List[CrystalShard]) -> str:
-        """Generate seed name from keywords (no LLM)."""
+    def _generate_stardust_name(self, keywords: List[str], shards: List[CrystalShard]) -> str:
+        """Generate stardust name from keywords (no LLM)."""
         # Take top 2-3 keywords
         top_keywords = keywords[:3]
         
@@ -225,7 +273,7 @@ class CodeBasedSeedDetector:
             if dimension.lower() not in name.lower():
                 name = f"{name} Project"
         
-        return name or "Emerging Topic"
+        return name or "Emerging Stardust"
     
     def _generate_description(self, shards: List[CrystalShard], keywords: List[str]) -> str:
         """Generate description from shard content."""
@@ -380,18 +428,8 @@ class CodeBasedSeedDetector:
         # Standard project: 7-30 days
         else:
             return "project"
-    
-    def _float_to_confidence_str(self, value: float) -> str:
-        """Convert numeric confidence to string enum."""
-        if value >= 0.8:
-            return "very_high"
-        elif value >= 0.6:
-            return "high"
-        elif value >= 0.4:
-            return "moderate"
-        else:
-            return "developing"
 
 
 # Global instance
-code_based_seed_detector = CodeBasedSeedDetector()
+stardust_detector = StardustDetector()
+

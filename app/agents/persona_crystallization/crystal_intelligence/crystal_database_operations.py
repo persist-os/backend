@@ -118,32 +118,6 @@ class CrystalDatabaseOperations:
         except Exception as e:
             logger.error(f"Error fetching persona crystals: {str(e)}")
             return []
-    
-    async def get_existing_project_seeds(self, user_id: str) -> List:
-        """
-        Get only project seeds from dedicated projectSeeds table.
-        
-        Project seeds are emergent project opportunities that are NOT subject to
-        the 15 crystal persona limit.
-        
-        Returns:
-            List of project seed dicts from projectSeeds table
-        """
-        try:
-            from app.convex_toolkit.api.project_seeds import list_project_seeds
-            
-            result = await list_project_seeds(user_id, include_promoted=True)
-            if result.get("success"):
-                project_seeds = result.get("data", [])
-                logger.debug(f"🌱 [CRYSTAL DB] User {user_id}: {len(project_seeds)} project seeds")
-                return project_seeds
-            else:
-                logger.error(f"Error fetching project seeds: {result.get('error')}")
-                return []
-        except Exception as e:
-            logger.error(f"Error fetching project seeds: {str(e)}")
-            return []
-
     async def find_crystal_by_id(self, user_id: str, crystal_id: str) -> Optional[Crystal]:
         """Find a specific crystal by ID."""
         try:

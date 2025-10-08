@@ -94,6 +94,33 @@ async def get_shards(user_id: str, limit: int = 10):
     return response
 
 
+async def get_shards_by_ids(user_id: str, shard_ids: list) -> Dict[str, Any]:
+    """
+    Get specific shards by their IDs.
+    
+    Args:
+        user_id: User ID
+        shard_ids: List of shard Convex IDs
+    
+    Returns:
+        Formatted response with list of shards
+    """
+    from app.convex_toolkit.api.base import call_convex_api
+    
+    if not shard_ids:
+        return {"success": True, "data": []}
+    
+    return await call_convex_api(
+        path="api/crystals/getShardsByIds",
+        method="POST",
+        args={
+            "userId": user_id,
+            "shardIds": shard_ids
+        },
+        timeout=10
+    )
+
+
 async def search_shards_for_inline_writing(
     user_id: str,
     dimensions: Optional[List[str]] = None,

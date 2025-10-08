@@ -19,7 +19,6 @@ from app.models.crystal_models import Crystal
 from app.agents.persona_crystallization.crystal_intelligence.crystal_database_operations import crystal_db_ops
 from app.agents.persona_crystallization.crystal_intelligence.crystal_calculator import crystal_calculator
 from app.agents.persona_crystallization.crystal_formation.crystal_formation_tracker import formation_tracker
-from app.convex_toolkit.api.project_seeds import get_seeds_ready_for_promotion
 
 logger = logging.getLogger(__name__)
 
@@ -187,173 +186,17 @@ class CrystalLifecycleManager:
             logger.error(f"Error analyzing crystal health: {str(e)}")
             return {"health_status": "unknown", "error": str(e)}
 
-    async def check_seed_promotion(self, user_id: str):
-        """
-        Check project seeds for auto-promotion.
-        
-        Called during crystal lifecycle management to promote seeds that meet
-        the confidence threshold (learned via MAB). This is how projects
-        spontaneously emerge from accumulated user intelligence.
-        
-        Args:
-            user_id: User ID to check seeds for
-        
-        Returns:
-            Dict with promotion results and stats
-        """
-        if not self.seed_promotion_enabled:
-            logger.debug(f"[SEED PROMOTION] Feature disabled, skipping check for user {user_id}")
-            return {"enabled": False, "promotions": 0}
-        
-        try:
-            logger.info(f"🌱 [SEED PROMOTION] Checking seeds for user {user_id}")
-            
-            # Get user's MAB-learned threshold (default 0.7 if not yet learned)
-            threshold = await self._get_user_seed_threshold(user_id)
-            logger.info(f"🎯 [SEED PROMOTION] Using threshold: {threshold:.2f}")
-            
-            # Get seeds ready for promotion (above threshold, unpromoted, recent activity)
-            result = await get_seeds_ready_for_promotion(
-                user_id=user_id,
-                confidence_threshold=threshold
-            )
-            
-            if not result.get('success'):
-                logger.warning(f"⚠️ [SEED PROMOTION] Failed to fetch seeds: {result.get('error')}")
-                return {"success": False, "error": result.get('error')}
-            
-            seeds_ready = result.get('data', [])
-            logger.info(f"🌱 [SEED PROMOTION] Found {len(seeds_ready)} seeds ready for promotion")
-            
-            if not seeds_ready:
-                return {
-                    "success": True,
-                    "promotions": 0,
-                    "threshold": threshold,
-                    "message": "No seeds ready for promotion"
-                }
-            
-            # Import here to avoid circular dependency
-            from app.agents.project_clustering.seed_promoter import create_project_from_seed
-            from app.agents.project_clustering.seed_promoter import promotion_stats
-            
-            # Promote each seed
-            promotions_successful = 0
-            promotions_failed = 0
-            promoted_projects = []
-            
-            for seed_data in seeds_ready:
-                try:
-                    # seed_data is dict from projectSeeds table
-                    seed_name = seed_data.get("name", "Unknown")
-                    
-                    logger.info(f"🌱→🌳 [SEED PROMOTION] Promoting seed: {seed_name}")
-                    promotion_result = await create_project_from_seed(user_id, seed_data)
-                    
-                    if promotion_result.get('success'):
-                        promotions_successful += 1
-                        promoted_projects.append({
-                            "seed_name": seed_name,
-                            "project_id": promotion_result.get('project_id'),
-                            "project_name": promotion_result.get('project_name'),
-                            "confidence": promotion_result.get('seed_confidence'),
-                        })
-                        
-                        # Track for MAB reward calculation (done async)
-                        await self._track_seed_promotion_for_mab(
-                            user_id=user_id,
-                            seed_data=seed_data,
-                            project_id=promotion_result.get('project_id'),
-                            threshold=threshold
-                        )
-                        
-                        logger.info(f"✅ [SEED PROMOTION] Success: '{seed_name}' → '{promotion_result.get('project_name')}'")
-                    else:
-                        promotions_failed += 1
-                        logger.error(f"❌ [SEED PROMOTION] Failed: {promotion_result.get('error')}")
-                        
-                except Exception as e:
-                    promotions_failed += 1
-                    logger.error(f"❌ [SEED PROMOTION] Exception promoting seed: {str(e)}")
-            
-            # Update global stats
-            promotion_stats["total_promotions"] += len(seeds_ready)
-            promotion_stats["successful_promotions"] += promotions_successful
-            promotion_stats["failed_promotions"] += promotions_failed
-            promotion_stats["last_promotion_time"] = datetime.now().timestamp()
-            
-            logger.info(f"🎉 [SEED PROMOTION] Complete: {promotions_successful} succeeded, {promotions_failed} failed")
-            
-            return {
-                "success": True,
-                "promotions": promotions_successful,
-                "failed": promotions_failed,
-                "threshold": threshold,
-                "promoted_projects": promoted_projects
-            }
-            
-        except Exception as e:
-            logger.error(f"❌ [SEED PROMOTION] Exception in check_seed_promotion: {str(e)}")
-            return {"success": False, "error": str(e)}
-
-    async def _get_user_seed_threshold(self, user_id: str) -> float:
-        """
-        Get user's MAB-learned seed promotion threshold.
-        
-        Falls back to default if MAB not yet initialized for this user.
-        
-        Args:
-            user_id: User ID
-        
-        Returns:
-            Confidence threshold (0-1)
-        """
-        try:
-            # Import here to avoid circular dependency
-            from app.background_jobs.project_seed_mab import get_seed_threshold_for_user
-            
-            threshold = await get_seed_threshold_for_user(user_id)
-            return threshold
-            
-        except Exception as e:
-            logger.warning(f"⚠️ [SEED PROMOTION] Failed to get MAB threshold: {str(e)}, using default 0.7")
-            return 0.7  # Default: "high" confidence seeds only
-
-    async def _track_seed_promotion_for_mab(
-        self, 
-        user_id: str, 
-        seed_data: Dict, 
-        project_id: str,
-        threshold: float
-    ):
-        """
-        Track seed promotion event for MAB learning.
-        
-        The MAB will later compute reward based on project quality/activity
-        and update the arm's Beta distribution.
-        
-        Args:
-            user_id: User ID
-            seed_data: Promoted seed dict
-            project_id: Created project ID
-            threshold: Threshold that was used for this promotion
-        """
-        try:
-            # Import here to avoid circular dependency
-            from app.background_jobs.project_seed_mab import track_seed_promotion_event
-            
-            await track_seed_promotion_event(
-                user_id=user_id,
-                seed_id=seed_data.get("_id") or seed_data.get("seedId"),
-                project_id=project_id,
-                threshold_used=threshold,
-                seed_confidence=seed_data.get("confidence", 0.5)
-            )
-            
-            logger.debug(f"📊 [SEED PROMOTION] Tracked promotion event for MAB learning")
-            
-        except Exception as e:
-            logger.warning(f"⚠️ [SEED PROMOTION] Failed to track for MAB: {str(e)}")
+    # =========================================================================
+    # 🌟 STARDUST LIFECYCLE MANAGEMENT MOVED TO SEPARATE SYSTEM
+    # =========================================================================
+    # Stardust promotion logic has been moved to maintain clean species separation:
+    #   - Crystal Lifecycle Manager: Manages consciousness crystals ("Who You Are")
+    #   - Stardust Lifecycle Manager: Manages star organisms ("What You Do")
+    #
+    # For stardust promotion, use:
+    #   from app.agents.stardust_system.stardust_lifecycle_manager import stardust_lifecycle_manager
+    #   await stardust_lifecycle_manager.check_stardust_promotion(user_id)
+    # =========================================================================
 
 
 # Global instance
