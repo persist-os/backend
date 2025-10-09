@@ -85,6 +85,26 @@ async def shard_extraction_hook(user_id: str, result: Dict[str, Any]):
     # Trigger formation if threshold met
     if result.get("should_trigger_formation", False):
         try:
+            # Publish briefing event for dam overflow/threshold reached
+            try:
+                from app.convex_toolkit.api import briefing_room_convex
+                
+                await briefing_room_convex.publish_system_intelligence_briefing(
+                    user_id=user_id,
+                    alert_type="dam_threshold_reached",
+                    title="Crystal Dam Ready for Formation",
+                    description=f"Your crystal dam has accumulated {result.get('shards_created', 0)} new shards and is ready to form new patterns. Formation process starting automatically.",
+                    priority="high",
+                    metadata={
+                        "shards_created": result.get('shards_created', 0),
+                        "shard_ids": result.get('shard_ids', [])[:10],  # First 10 IDs only
+                        "trigger_source": "shard_extraction",
+                    }
+                )
+                logger.info(f"📢 [BRIEFING] Published dam threshold briefing for user {user_id}")
+            except Exception as briefing_error:
+                logger.warning(f"⚠️ [BRIEFING] Failed to publish dam briefing (non-critical): {briefing_error}")
+            
             formation_job_id = await trigger_background_job(
                 job_type=JobType.CRYSTAL_FORMATION,
                 user_id=user_id,

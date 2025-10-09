@@ -152,6 +152,31 @@ async def execute_widget(
         
         logger.info(f"[WIDGET_EXEC] Success - output: {output_id}, note: {note_id}")
         
+        # 6.5. Publish briefing event for widget completion
+        try:
+            from app.convex_toolkit.api import briefing_room_convex
+            
+            widget_title = widget_config.get("title", "Widget")
+            widget_type = widget_config.get("widget_type", widget_config.get("type", "unknown"))
+            
+            # Create completion summary from generated note
+            summary = f"Widget '{widget_title}' completed successfully. Generated insights and conversation prompts."
+            if note_id:
+                summary += f" Note created for review."
+            
+            await briefing_room_convex.publish_widget_completion_briefing(
+                user_id=user_id,
+                widget_id=widget_id,
+                widget_title=widget_title,
+                widget_type=widget_type,
+                completed_at=int(enrichment_result.get('timestamp', 0) * 1000) if isinstance(enrichment_result.get('timestamp'), (int, float)) else 0,
+                summary=summary,
+                project_id=project_id
+            )
+            logger.info(f"📢 [BRIEFING] Published widget completion briefing for widget {widget_id}")
+        except Exception as briefing_error:
+            logger.warning(f"⚠️ [BRIEFING] Failed to publish widget briefing (non-critical): {briefing_error}")
+        
         # 7. Update widget execution status (triggers fingerprint signals!)
         try:
             from app.convex_toolkit.api.base import call_convex_api
