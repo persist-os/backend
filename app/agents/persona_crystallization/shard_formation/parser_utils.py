@@ -9,7 +9,7 @@ import json
 import logging
 from typing import List, Any
 
-from app.models.crystal_models import CrystalShardAI, ShardResponseAI
+from app.models.crystal_models import CrystalShardAI, ShardResponseAI, DualSpeciesResponseAI
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,12 @@ def extract_ai_shards_from_response(result: Any) -> List[CrystalShardAI]:
     
     # Handle different content types
     shards = []
-    if isinstance(content, ShardResponseAI):
+    if isinstance(content, DualSpeciesResponseAI):
+        # New dual-species model (shards + stardust)
+        shards = content.shards
+        logger.debug(f"📦 [PARSER] Extracted {len(shards)} shards from DualSpeciesResponseAI")
+    elif isinstance(content, ShardResponseAI):
+        # Legacy shards-only model
         shards = content.shards
     elif isinstance(content, CrystalShardAI):
         shards = [content]
@@ -76,10 +81,14 @@ def _parse_shard_list(content: List[Any]) -> List[CrystalShardAI]:
 
 
 def _parse_shard_dict(content: dict) -> List[CrystalShardAI]:
-    """Parse a dictionary that might contain shards."""
+    """Parse a dictionary that might contain shards (handles both single and dual-species)."""
     if 'shards' in content:
         shard_data = content['shards']
         if isinstance(shard_data, list):
+            # Could be dual-species format with both shards and stardust_candidates
+            # or legacy format with just shards
+            if 'stardust_candidates' in content:
+                logger.debug(f"📦 [PARSER] Dict contains both shards and stardust (dual-species format)")
             return [CrystalShardAI(**item) for item in shard_data]
         else:
             raise ValueError(f"Expected 'shards' to be a list, got: {type(shard_data)}")

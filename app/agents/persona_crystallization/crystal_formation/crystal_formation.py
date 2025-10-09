@@ -89,17 +89,6 @@ async def complete_crystal_formation_pipeline(
             formation_stats["clustering_fallback_used"] = True
             formation_stats["clustering_error"] = str(clustering_error)
         
-        # Step 1.5: Detect project seeds from clusters (code-based, zero LLM cost)
-        seed_candidates = []
-        try:
-            from app.agents.project_clustering.code_based_seed_detector import code_based_seed_detector
-            seed_candidates = await code_based_seed_detector.detect_seeds_from_clusters(shard_clusters, user_id)
-            formation_stats["seeds_detected"] = len(seed_candidates)
-            logger.info(f"🌱 [SEED DETECTION] Detected {len(seed_candidates)} potential project seeds (code-based, zero LLM cost)")
-        except Exception as seed_error:
-            logger.warning(f"⚠️ [SEED DETECTION] Seed detection failed: {str(seed_error)}")
-            formation_stats["seed_detection_error"] = str(seed_error)
-        
         if not shard_clusters:
             logger.warning(f"🔮 [CRYSTAL FORMATION] No clusters formed from {len(working_shards)} shards")
             formation_stats["end_time"] = time.time()
@@ -129,33 +118,6 @@ async def complete_crystal_formation_pipeline(
         # Step 4: Shards are now automatically marked as consumed during atomic crystal save
         # No separate marking step needed - this eliminates the "already consumed" bug
         logger.info(f"✅ [CRYSTAL FORMATION] Shards automatically marked during atomic crystal creation")
-        
-        # Step 4.5: Save detected seeds to database (code-based detection → projectSeeds table)
-        saved_seeds = []
-        if seed_candidates:
-            try:
-                from app.convex_toolkit.api.project_seeds import create_project_seed
-                for seed_data in seed_candidates:
-                    try:
-                        result = await create_project_seed(user_id, seed_data)
-                        if result.get("success"):
-                            # Data IS the seedId string, not a dict
-                            seed_id = result.get("data")
-                            if seed_id:
-                                saved_seeds.append(seed_id)
-                                logger.info(f"✅ [SEED SAVE] Saved seed: '{seed_data.get('name')}' (ID: {seed_id})")
-                            else:
-                                logger.warning(f"⚠️ [SEED SAVE] No seedId returned for '{seed_data.get('name')}'")
-                        else:
-                            logger.warning(f"⚠️ [SEED SAVE] Failed to save seed '{seed_data.get('name')}': {result.get('error')}")
-                    except Exception as seed_save_error:
-                        logger.warning(f"⚠️ [SEED SAVE] Exception saving seed: {str(seed_save_error)}")
-                
-                formation_stats["seeds_saved"] = len(saved_seeds)
-                logger.info(f"✅ [SEED SAVE] Saved {len(saved_seeds)}/{len(seed_candidates)} seeds to projectSeeds table")
-            except Exception as save_error:
-                logger.error(f"❌ [SEED SAVE] Error saving seeds: {str(save_error)}")
-                formation_stats["seed_save_error"] = str(save_error)
         
         # Step 5: Finalize and return results
         formation_stats = finalize_formation_stats(formation_stats, crystals, cluster_stats, management_stats)

@@ -67,7 +67,7 @@ class CrystalType(str, Enum):
     contextual_adaptation = "contextual_adaptation"
     growth_trajectory = "growth_trajectory"
     contradiction_resolution = "contradiction_resolution"
-    project_seed = "project_seed"  # 🌱 AI-native emergent project domain cluster
+    # 🌟 Note: project_seed removed - stardust is now a separate parallel species
 
 
 class CrystalConfidenceScore(str, Enum):
@@ -393,18 +393,7 @@ class Crystal(ConvexBaseModel):
     archived: Optional[bool] = Field(default=None, description="Whether this crystal has been archived")
     archived_at: Optional[float] = Field(default=None, description="Unix timestamp when this crystal was archived")
     
-    # === PROJECT SEED SPECIFIC FIELDS (AI-NATIVE EMERGENCE) ===
-    # These fields only apply when crystal_type="project_seed"
-    suggested_project_name: Optional[str] = Field(default=None, description="AI-suggested name for potential project")
-    suggested_project_description: Optional[str] = Field(default=None, description="AI-generated project description")
-    suggested_domain: Optional[str] = Field(default=None, description="Pre-populated fingerprint domain")
-    suggested_complexity: Optional[float] = Field(default=None, description="Pre-populated complexity_level (0-10)")
-    suggested_time_horizon: Optional[str] = Field(default=None, description="Pre-populated time_horizon")
-    related_note_ids: Optional[List[str]] = Field(default_factory=list, description="Notes that form this seed")
-    related_conversation_ids: Optional[List[str]] = Field(default_factory=list, description="Conversations that form this seed")
-    auto_promoted: Optional[bool] = Field(default=None, description="Did this auto-create a project?")
-    promoted_to_project_id: Optional[str] = Field(default=None, alias="promotedToProjectId", description="Project created from this seed")
-    confidence_at_promotion: Optional[float] = Field(default=None, description="Confidence when auto-promoted (for MAB learning)")
+    # 🌟 Note: project_seed fields removed - stardust is now a separate parallel species model
     
     @field_validator('core_insight')
     @classmethod
@@ -536,6 +525,52 @@ class ShardResponseAI(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
 
+class StardustCandidateAI(BaseModel):
+    """
+    AI-generated stardust candidate - detected project/goal/task from content.
+    
+    This represents the "What You Do" parallel species to shards ("Who You Are").
+    Lightweight detection from same LLM call that extracts shards.
+    """
+    
+    model_config = ConfigDict(use_enum_values=True)
+    
+    # === PROJECT IDENTIFICATION (AI-generated) ===
+    project_name: str = Field(..., description="Short, clear project name (e.g., 'Guitar Learning', 'Website Development')")
+    description: str = Field(..., description="What they said about this project/goal")
+    keywords: List[str] = Field(..., description="3-5 key terms defining this project")
+    relevant_quote: str = Field(..., description="The exact text where they mention this project")
+    
+    # === CLASSIFICATION (AI-generated) ===
+    domain: str = Field(..., description="Project domain: creative|technical|personal|business|academic|skill_development")
+    dimension: str = Field(default="unknown", description="Related dimension (work_style, personal_growth, etc.)")
+    
+    # === QUALITY INDICATORS (AI-generated) ===
+    confidence: float = Field(..., description="How sure we are this is a real project intent (0.0-1.0)")
+    specificity: str = Field(default="specific", description="How concrete: vague|specific|very_specific")
+    temporal_context: str = Field(default="future", description="When: immediate|soon|someday|ongoing")
+
+
+class DualSpeciesResponseAI(BaseModel):
+    """
+    Dual-species response model containing BOTH psychological shards AND project candidates.
+    
+    This allows ONE LLM call to extract:
+    - Shards: "Who You Are" (crystals) - psychological insights
+    - Stardust Candidates: "What You Do" (stars) - concrete projects/goals
+    
+    Supports the dual-species cosmic civilization architecture.
+    """
+    
+    shards: List[CrystalShardAI] = Field(..., description="Psychological insights for crystals")
+    stardust_candidates: List[StardustCandidateAI] = Field(
+        default_factory=list, 
+        description="Project/goal mentions for stardust (can be empty if none detected)"
+    )
+    
+    model_config = ConfigDict(use_enum_values=True)
+
+
 class ShardResponse(BaseModel):
     """Response model for multiple crystal shards from the shard agent."""
     shards: List[CrystalShard] = Field(..., description="List of extracted crystal shards")
@@ -566,3 +601,7 @@ class CrystalUpdate(BaseModel):
     review_priority: Optional[ReviewPriority] = None
     
     model_config = ConfigDict(use_enum_values=True)
+
+
+# 🌟 Note: Stardust models moved to app/models/stardust_models.py
+# This keeps the parallel species cleanly separated
