@@ -1,12 +1,14 @@
 """
-Project Seed MAB (Multi-Armed Bandit)
+Stardust MAB (Multi-Armed Bandit)
 
-Uses Thompson Sampling to learn optimal project seed promotion thresholds per user.
+Uses Thompson Sampling to learn optimal stardust promotion thresholds per user.
 This allows the system to personalize - some users like exploratory auto-projects,
 others prefer only high-confidence promotions.
 
-MAB Arms represent different promotion strategies (threshold levels).
-The system learns which strategy works best for each user based on project quality.
+🌟 STARDUST SYSTEM:
+- MAB Arms represent different promotion strategies (threshold levels)
+- The system learns which strategy works best for each user based on project quality
+- Adapts to user preferences: exploratory vs. confident promotions
 
 Part of the AI-Native Living Intelligence architecture - self-learning emergence.
 """
@@ -29,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 # === MAB ARM DEFINITIONS ===
 
-SEED_PROMOTION_ARMS = [
+STARDUST_PROMOTION_ARMS = [
     {
         "arm_id": "confident_only",
         "description": "High confidence only (0.8+ threshold)",
@@ -53,14 +55,14 @@ SEED_PROMOTION_ARMS = [
     },
 ]
 
-DECISION_TYPE = "project_seed_promotion"
+DECISION_TYPE = "stardust_promotion"
 
 
 # === THOMPSON SAMPLING FUNCTIONS ===
 
-async def get_seed_threshold_for_user(user_id: str) -> float:
+async def get_stardust_threshold_for_user(user_id: str) -> float:
     """
-    Get optimal seed promotion threshold for user via Thompson Sampling.
+    Get optimal stardust promotion threshold for user via Thompson Sampling.
     
     Uses the MAB system to select the best arm (strategy) based on past
     performance. Returns the threshold parameter from the winning arm.
@@ -72,14 +74,14 @@ async def get_seed_threshold_for_user(user_id: str) -> float:
         Confidence threshold for promotion (0-1)
     """
     try:
-        logger.info(f"🎯 [SEED MAB] Getting threshold for user {user_id}")
+        logger.info(f"🎯 [STARDUST MAB] Getting threshold for user {user_id}")
         
         # Get or initialize arms for this user
         arm_states = await _get_or_initialize_arms(user_id)
         
         # Thompson Sampling: sample from each arm's Beta distribution
         arm_samples = []
-        for arm in SEED_PROMOTION_ARMS:
+        for arm in STARDUST_PROMOTION_ARMS:
             arm_id = arm["arm_id"]
             state = arm_states.get(arm_id, {"alpha": 1.0, "beta": 1.0})
             
@@ -99,7 +101,7 @@ async def get_seed_threshold_for_user(user_id: str) -> float:
         # Select arm with highest sample
         winner = max(arm_samples, key=lambda x: x["sample"])
         
-        logger.info(f"🎲 [SEED MAB] Thompson Sampling selected: {winner['arm_id']} (threshold={winner['threshold']:.2f})")
+        logger.info(f"🎲 [STARDUST MAB] Thompson Sampling selected: {winner['arm_id']} (threshold={winner['threshold']:.2f})")
         arm_samples_str = [(a['arm_id'], f"{a['sample']:.3f}") for a in arm_samples]
         logger.debug(f"   - Arm samples: {arm_samples_str}")
         
@@ -109,88 +111,88 @@ async def get_seed_threshold_for_user(user_id: str) -> float:
         return winner["threshold"]
         
     except Exception as e:
-        logger.error(f"❌ [SEED MAB] Error getting threshold: {str(e)}", exc_info=True)
+        logger.error(f"❌ [STARDUST MAB] Error getting threshold: {str(e)}", exc_info=True)
         return 0.7  # Default fallback
 
 
-async def track_seed_promotion_event(
+async def track_stardust_promotion_event(
     user_id: str,
-    seed_id: str,
+    stardust_id: str,
     project_id: str,
     threshold_used: float,
-    seed_confidence: str
+    stardust_confidence: str
 ):
     """
-    Track a seed promotion event for later reward calculation.
+    Track a stardust promotion event for later reward calculation.
     
     Creates a decision record that will be updated with reward after 7 days.
     
     Args:
         user_id: User ID
-        seed_id: Promoted seed ID
+        stardust_id: Promoted stardust ID
         project_id: Created project ID
         threshold_used: Threshold that triggered promotion
-        seed_confidence: Seed confidence at promotion
+        stardust_confidence: Stardust confidence at promotion
     """
     try:
-        logger.info(f"📊 [SEED MAB] Tracking promotion event: seed={seed_id}, project={project_id}")
+        logger.info(f"📊 [STARDUST MAB] Tracking promotion event: stardust={stardust_id}, project={project_id}")
         
         # Find which arm made this decision based on threshold
         arm_id = _get_arm_for_threshold(threshold_used)
         
         if not arm_id:
-            logger.warning(f"⚠️ [SEED MAB] Could not find arm for threshold={threshold_used}")
+            logger.warning(f"⚠️ [STARDUST MAB] Could not find arm for threshold={threshold_used}")
             return
         
         # Get current arms state for snapshot
         arms = await get_user_arms(user_id)
-        seed_arms = [arm for arm in arms if arm.get("armId", "").startswith("seed_")]
+        stardust_arms = [arm for arm in arms if arm.get("armId", "").startswith("stardust_")]
         
         # Create decision record with promotion metadata
         decision_id = await create_decision_record(
             user_id=user_id,
-            arm_pulled=f"seed_{arm_id}",
+            arm_pulled=f"stardust_{arm_id}",
             triggered=True,  # Promotion was triggered
             state_snapshot={
-                "seed_id": seed_id,
+                "stardust_id": stardust_id,
                 "project_id": project_id,
                 "threshold_used": threshold_used,
-                "seed_confidence": seed_confidence,
+                "stardust_confidence": stardust_confidence,
                 "promotion_time": datetime.now().timestamp(),
                 "decision_type": DECISION_TYPE,
             },
-            arms_state=seed_arms,
+            arms_state=stardust_arms,
             job_id=project_id  # Use project_id as job_id for tracking
         )
         
         if decision_id:
-            logger.debug(f"✅ [SEED MAB] Promotion tracked as decision {decision_id}")
+            logger.debug(f"✅ [STARDUST MAB] Promotion tracked as decision {decision_id}")
         else:
-            logger.warning(f"⚠️ [SEED MAB] Failed to create decision record")
+            logger.warning(f"⚠️ [STARDUST MAB] Failed to create decision record")
         
     except Exception as e:
-        logger.warning(f"⚠️ [SEED MAB] Failed to track event: {str(e)}")
+        logger.warning(f"⚠️ [STARDUST MAB] Failed to track event: {str(e)}")
 
 
-async def record_seed_promotion_outcome(
+async def record_stardust_promotion_outcome(
     user_id: str,
-    seed_id: str,
+    stardust_id: str,
     project_id: str,
     project_quality: float
 ):
     """
-    Record the outcome of a seed promotion after observing project quality.
+    Record the outcome of a stardust promotion after observing project quality.
     
     Finds the decision record (using project_id as job_id) and updates it with reward.
     
     Args:
         user_id: User ID
-        seed_id: Seed that was promoted
+        stardust_id: Stardust that was promoted
         project_id: Project that was created
         project_quality: Quality score (0-1) based on activity
     """
     try:
-        logger.info(f"🎯 [SEED MAB] Recording outcome: project={project_id}, quality={project_quality:.2f}")
+        logger.info(f"🎯 [STARDUST MAB] Recording outcome: project={project_id}, quality={project_quality:.2f}")
         
         # Get recent decisions and find the one for this project
         decisions = await get_recent_decisions(user_id, limit=100)
@@ -203,7 +205,7 @@ async def record_seed_promotion_outcome(
                 break
         
         if not decision_id:
-            logger.warning(f"⚠️ [SEED MAB] Could not find decision for project={project_id}")
+            logger.warning(f"⚠️ [STARDUST MAB] Could not find decision for project={project_id}")
             return
         
         # Update arm performance with quality as reward (0-1 scale)
@@ -214,15 +216,12 @@ async def record_seed_promotion_outcome(
         )
         
         if result.get("success"):
-            logger.info(f"✅ [SEED MAB] Outcome recorded, MAB learning updated (quality={project_quality:.2f})")
+            logger.info(f"✅ [STARDUST MAB] Outcome recorded, MAB learning updated (quality={project_quality:.2f})")
         else:
-            logger.error(f"❌ [SEED MAB] Failed to update arm: {result.get('message')}", exc_info=True)
+            logger.error(f"❌ [STARDUST MAB] Failed to update arm: {result.get('message')}", exc_info=True)
         
     except Exception as e:
-        logger.error(f"❌ [SEED MAB] Error recording outcome: {str(e)}", exc_info=True)
-
-
-# Note: update_seed_arm_outcome is no longer needed - we use update_arm_performance directly
+        logger.error(f"❌ [STARDUST MAB] Error recording outcome: {str(e)}", exc_info=True)
 
 
 # === HELPER FUNCTIONS ===
@@ -233,37 +232,37 @@ async def _get_or_initialize_arms(user_id: str) -> Dict[str, Dict[str, float]]:
         # Get all user arms
         arms = await get_user_arms(user_id)
         
-        # Filter to seed promotion arms
-        seed_arms = [arm for arm in arms if arm.get("armId", "").startswith("seed_")]
+        # Filter to stardust promotion arms
+        stardust_arms = [arm for arm in arms if arm.get("armId", "").startswith("stardust_")]
         
-        # If no seed arms exist, initialize them
-        if not seed_arms:
-            logger.info(f"🎲 [SEED MAB] Initializing seed promotion arms for user {user_id}")
+        # If no stardust arms exist, initialize them
+        if not stardust_arms:
+            logger.info(f"🎲 [STARDUST MAB] Initializing stardust promotion arms for user {user_id}")
             
             # Convert to expected format for initialization
             arms_config = [
                 {
-                    "armId": f"seed_{arm['arm_id']}",  # Prefix to avoid collision
+                    "armId": f"stardust_{arm['arm_id']}",  # Prefix to avoid collision
                     "armName": arm["description"],
                     "description": arm["description"],
                 }
-                for arm in SEED_PROMOTION_ARMS
+                for arm in STARDUST_PROMOTION_ARMS
             ]
             
             result = await initialize_user_arms(user_id, arms_config)
             
             if not result.get("success"):
-                logger.error(f"❌ [SEED MAB] Failed to initialize arms: {result.get('message')}", exc_info=True)
+                logger.error(f"❌ [STARDUST MAB] Failed to initialize arms: {result.get('message')}", exc_info=True)
                 return {}
             
             # Fetch newly created arms
             arms = await get_user_arms(user_id)
-            seed_arms = [arm for arm in arms if arm.get("armId", "").startswith("seed_")]
+            stardust_arms = [arm for arm in arms if arm.get("armId", "").startswith("stardust_")]
         
-        # Convert to dict keyed by original arm_id (without seed_ prefix)
+        # Convert to dict keyed by original arm_id (without stardust_ prefix)
         arm_states = {}
-        for arm in seed_arms:
-            arm_id = arm.get("armId", "").replace("seed_", "")  # Remove prefix
+        for arm in stardust_arms:
+            arm_id = arm.get("armId", "").replace("stardust_", "")  # Remove prefix
             arm_states[arm_id] = {
                 "alpha": arm.get("alpha", 1.0),
                 "beta": arm.get("beta", 1.0),
@@ -275,7 +274,7 @@ async def _get_or_initialize_arms(user_id: str) -> Dict[str, Dict[str, float]]:
         return arm_states
         
     except Exception as e:
-        logger.error(f"❌ [SEED MAB] Error initializing arms: {str(e)}", exc_info=True)
+        logger.error(f"❌ [STARDUST MAB] Error initializing arms: {str(e)}", exc_info=True)
         return {}
 
 
@@ -284,26 +283,26 @@ async def _record_decision(user_id: str, arm_id: str, threshold: float) -> Optio
     try:
         # Get current arms state for snapshot
         arms = await get_user_arms(user_id)
-        seed_arms = [arm for arm in arms if arm.get("armId", "").startswith("seed_")]
+        stardust_arms = [arm for arm in arms if arm.get("armId", "").startswith("stardust_")]
         
         decision_id = await create_decision_record(
             user_id=user_id,
-            arm_pulled=f"seed_{arm_id}",  # Add prefix
+            arm_pulled=f"stardust_{arm_id}",  # Add prefix
             triggered=False,  # No immediate trigger, promotion happens later
             state_snapshot={"threshold": threshold, "decision_type": DECISION_TYPE},
-            arms_state=seed_arms,
+            arms_state=stardust_arms,
             job_id=None
         )
         
         return decision_id
     except Exception as e:
-        logger.debug(f"⚠️ [SEED MAB] Could not record decision: {str(e)}")
+        logger.debug(f"⚠️ [STARDUST MAB] Could not record decision: {str(e)}")
         return None
 
 
 def _get_arm_for_threshold(threshold: float) -> Optional[str]:
     """Find which arm corresponds to a given threshold."""
-    for arm in SEED_PROMOTION_ARMS:
+    for arm in STARDUST_PROMOTION_ARMS:
         if abs(arm["params"]["threshold"] - threshold) < 0.01:
             return arm["arm_id"]
     return None
@@ -311,7 +310,7 @@ def _get_arm_for_threshold(threshold: float) -> Optional[str]:
 
 # === MONITORING ===
 
-async def get_seed_mab_stats(user_id: str) -> Dict[str, Any]:
+async def get_stardust_mab_stats(user_id: str) -> Dict[str, Any]:
     """Get MAB statistics for monitoring and debugging."""
     try:
         arm_states = await _get_or_initialize_arms(user_id)
@@ -321,7 +320,7 @@ async def get_seed_mab_stats(user_id: str) -> Dict[str, Any]:
             "arms": []
         }
         
-        for arm in SEED_PROMOTION_ARMS:
+        for arm in STARDUST_PROMOTION_ARMS:
             arm_id = arm["arm_id"]
             state = arm_states.get(arm_id, {})
             
@@ -344,5 +343,6 @@ async def get_seed_mab_stats(user_id: str) -> Dict[str, Any]:
         return stats
         
     except Exception as e:
-        logger.error(f"❌ [SEED MAB] Error getting stats: {str(e)}")
+        logger.error(f"❌ [STARDUST MAB] Error getting stats: {str(e)}")
         return {"error": str(e)}
+

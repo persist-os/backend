@@ -362,16 +362,15 @@ class ContextEnrichmentService:
             # Fetch items in parallel
             items = []
             
-            # Fetch notes
+            # Fetch notes using toolkit function
             if note_ids:
                 try:
-                    notes_result = await call_convex_api(
-                        path="api/notes/getMultiple",
-                        method="POST",
-                        args={"noteIds": note_ids, "userId": user_id}
-                    )
-                    if notes_result and notes_result.get("success") and notes_result.get("data"):
-                        for note in notes_result["data"]:
+                    from app.convex_toolkit.api.smart_note_convex import get_multiple_notes
+                    notes_result = await get_multiple_notes(note_ids, user_id)
+                    
+                    # Ensure notes_result is a dict
+                    if isinstance(notes_result, dict) and notes_result.get("success"):
+                        for note in notes_result.get("notes", []):
                             items.append({
                                 "type": "note",
                                 "id": note.get("_id"),
@@ -380,19 +379,20 @@ class ContextEnrichmentService:
                                 "createdAt": note.get("_creationTime", 0),
                                 "updatedAt": note.get("updatedAt", 0)
                             })
+                    else:
+                        logger.warning(f"[_fetch_project_items] Notes result is not a dict or failed: {type(notes_result)}")
                 except Exception as e:
                     logger.warning(f"[_fetch_project_items] Failed to fetch notes: {str(e)}")
             
-            # Fetch conversations
+            # Fetch conversations using toolkit function
             if conversation_ids:
                 try:
-                    conversations_result = await call_convex_api(
-                        path="api/chat/getMultiple",
-                        method="POST",
-                        args={"conversationIds": conversation_ids, "userId": user_id}
-                    )
-                    if conversations_result and conversations_result.get("success") and conversations_result.get("data"):
-                        for conv in conversations_result["data"]:
+                    from app.convex_toolkit.api.chat_convex import get_multiple_conversations
+                    conversations_result = await get_multiple_conversations(conversation_ids, user_id)
+                    
+                    # Ensure conversations_result is a dict
+                    if isinstance(conversations_result, dict) and conversations_result.get("success"):
+                        for conv in conversations_result.get("conversations", []):
                             # Get last 3 messages for context
                             messages = conv.get("messages", [])
                             recent_messages = messages[-3:] if len(messages) > 3 else messages
@@ -409,48 +409,62 @@ class ContextEnrichmentService:
                                 "createdAt": conv.get("_creationTime", 0),
                                 "updatedAt": conv.get("updatedAt", 0)
                             })
+                    else:
+                        logger.warning(f"[_fetch_project_items] Conversations result is not a dict or failed: {type(conversations_result)}")
                 except Exception as e:
                     logger.warning(f"[_fetch_project_items] Failed to fetch conversations: {str(e)}")
             
-            # Fetch crystals
+            # Fetch crystals using toolkit function
             if crystal_ids:
                 try:
-                    crystals_result = await call_convex_api(
-                        path="api/crystal/query",
-                        method="POST",
-                        args={
-                            "userId": user_id,
-                            "table": "crystals",
-                            "crystalIds": crystal_ids
-                        }
+                    from app.convex_toolkit.api.crystal_convex import get_batch_crystal_data
+                    crystals_result = await get_batch_crystal_data(
+                        user_id=user_id,
+                        crystal_ids=crystal_ids,
+                        include_shards=False,
+                        include_related=False
                     )
-                    if crystals_result and crystals_result.get("success") and crystals_result.get("data"):
-                        for crystal in crystals_result["data"]:
-                            items.append({
-                                "type": "crystal",
-                                "id": crystal.get("_id"),
-                                "title": crystal.get("name", "Unnamed Crystal"),
-                                "content": f"Type: {crystal.get('crystal_type', 'unknown')}\nDimension: {crystal.get('dimension', 'unknown')}\nDescription: {crystal.get('description', 'No description')}",
-                                "createdAt": crystal.get("_creationTime", 0),
-                                "updatedAt": crystal.get("updatedAt", 0)
-                            })
+                    
+                    if crystals_result.success and crystals_result.data:
+                        crystal_data = crystals_result.data.get("crystals", {})
+                        for crystal_id, crystal in crystal_data.items():
+                            if crystal:
+                                items.append({
+                                    "type": "crystal",
+                                    "id": crystal.get("_id"),
+                                    "title": crystal.get("name", "Unnamed Crystal"),
+                                    "content": f"Type: {crystal.get('crystal_type', 'unknown')}\nDimension: {crystal.get('dimension', 'unknown')}\nDescription: {crystal.get('description', 'No description')}",
+                                    "createdAt": crystal.get("_creationTime", 0),
+                                    "updatedAt": crystal.get("updatedAt", 0)
+                                })
                 except Exception as e:
                     logger.warning(f"[_fetch_project_items] Failed to fetch crystals: {str(e)}")
             
-            # Fetch shards
+            # Fetch shards individually (no batch endpoint available yet)
             if shard_ids:
                 try:
-                    shards_result = await call_convex_api(
+                    from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+                    
+                    # Use getCrystalData with filters for shards
+                    raw_shards_result = await call_convex_api(
                         path="api/crystal/query",
                         method="POST",
                         args={
                             "userId": user_id,
                             "table": "crystal_shards",
-                            "shardIds": shard_ids
+                            "limit": len(shard_ids)
                         }
                     )
-                    if shards_result and shards_result.get("success") and shards_result.get("data"):
-                        for shard in shards_result["data"]:
+                    
+                    # Use response handler to unwrap the response
+                    wrapped_shards = unwrap_convex_response(raw_shards_result, context="fetch_project_shards")
+                    
+                    if wrapped_shards.success and wrapped_shards.data:
+                        # Filter to only the shards we want
+                        all_shards = wrapped_shards.data if isinstance(wrapped_shards.data, list) else []
+                        wanted_shards = [s for s in all_shards if s.get("_id") in shard_ids]
+                        
+                        for shard in wanted_shards:
                             quote = shard.get("exact_quote", "")[:300] + "..." if len(shard.get("exact_quote", "")) > 300 else shard.get("exact_quote", "")
                             reveals = shard.get("what_it_reveals", "")[:200] + "..." if len(shard.get("what_it_reveals", "")) > 200 else shard.get("what_it_reveals", "")
                             

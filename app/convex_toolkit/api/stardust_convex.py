@@ -1,8 +1,14 @@
 """
-Project Seeds Convex Toolkit
+Stardust Convex Toolkit
 
-Toolkit functions for accessing project seeds via Convex HTTP API.
-Seeds are detected via code-based analysis and stored in dedicated projectSeeds table.
+Toolkit functions for accessing stardust via Convex HTTP API.
+Stardust are detected via code-based analysis and stored in dedicated stardust table.
+
+🌟 STARDUST SYSTEM:
+- Parallel species to crystals ("What You Do" vs "Who You Are")
+- Code-based detection (zero LLM cost)
+- Flows through crystal dam alongside shards
+- Evolves into star organisms (projects)
 
 Follows standard toolkit pattern:
 - Uses base.call_convex_api() for HTTP calls
@@ -18,25 +24,25 @@ from app.convex_toolkit.convex_response_handler import unwrap_convex_response
 logger = logging.getLogger(__name__)
 
 
-async def list_project_seeds(
+async def list_stardust(
     user_id: str,
     min_confidence: Optional[float] = None,
     include_promoted: bool = False,
     limit: Optional[int] = None
 ) -> Dict[str, Any]:
     """
-    List all project seeds for a user.
+    List all stardust for a user.
     
     Args:
         user_id: User ID
         min_confidence: Optional minimum confidence threshold (0-1)
-        include_promoted: Whether to include already-promoted seeds
-        limit: Optional maximum number of seeds to return
+        include_promoted: Whether to include already-promoted stardust
+        limit: Optional maximum number of stardust to return
     
     Returns:
         Dict with structure: {"success": bool, "data": List[Dict], "error": Optional[str]}
     """
-    path = "api/projectSeeds/list"
+    path = "api/stardust/list"
     
     args = {
         "userId": user_id,
@@ -50,43 +56,43 @@ async def list_project_seeds(
         args["limit"] = limit
     
     response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = unwrap_convex_response(response, context="list_project_seeds")
+    unwrapped = unwrap_convex_response(response, context="list_stardust")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
     else:
-        return {"success": False, "error": unwrapped.error or "Failed to list project seeds"}
+        return {"success": False, "error": unwrapped.error or "Failed to list stardust"}
 
 
-async def get_project_seed(
-    seed_id: str
+async def get_stardust(
+    stardust_id: str
 ) -> Dict[str, Any]:
     """
-    Get a specific project seed by ID.
+    Get a specific stardust by ID.
     
     Args:
-        seed_id: Convex seed ID
+        stardust_id: Convex stardust ID
     
     Returns:
         Dict with structure: {"success": bool, "data": Dict, "error": Optional[str]}
     """
-    path = "api/projectSeeds/get"
+    path = "api/stardust/get"
     
-    response = await call_convex_api(path, method="POST", args={"seedId": seed_id})
-    unwrapped = unwrap_convex_response(response, context="get_project_seed")
+    response = await call_convex_api(path, method="POST", args={"stardustId": stardust_id})
+    unwrapped = unwrap_convex_response(response, context="get_stardust")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
     else:
-        return {"success": False, "error": unwrapped.error or "Failed to get project seed"}
+        return {"success": False, "error": unwrapped.error or "Failed to get stardust"}
 
 
-async def get_seeds_ready_for_promotion(
+async def get_stardust_ready_for_promotion(
     user_id: str,
     confidence_threshold: float
 ) -> Dict[str, Any]:
     """
-    Get seeds ready for promotion (above threshold).
+    Get stardust ready for promotion (above threshold).
     
     Args:
         user_id: User ID
@@ -95,7 +101,7 @@ async def get_seeds_ready_for_promotion(
     Returns:
         Dict with structure: {"success": bool, "data": List[Dict], "error": Optional[str]}
     """
-    path = "api/projectSeeds/readyForPromotion"
+    path = "api/stardust/readyForPromotion"
     
     args = {
         "userId": user_id,
@@ -103,19 +109,19 @@ async def get_seeds_ready_for_promotion(
     }
     
     response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = unwrap_convex_response(response, context="get_seeds_ready_for_promotion")
+    unwrapped = unwrap_convex_response(response, context="get_stardust_ready_for_promotion")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
     else:
-        return {"success": False, "error": unwrapped.error or "Failed to get seeds ready for promotion"}
+        return {"success": False, "error": unwrapped.error or "Failed to get stardust ready for promotion"}
 
 
-async def get_seed_statistics(
+async def get_stardust_statistics(
     user_id: str
 ) -> Dict[str, Any]:
     """
-    Get seed statistics for a user.
+    Get stardust statistics for a user.
     
     Args:
         user_id: User ID
@@ -123,126 +129,127 @@ async def get_seed_statistics(
     Returns:
         Dict with structure: {"success": bool, "data": Dict, "error": Optional[str]}
     """
-    path = "api/projectSeeds/statistics"
+    path = "api/stardust/statistics"
     
     response = await call_convex_api(path, method="POST", args={"userId": user_id})
-    unwrapped = unwrap_convex_response(response, context="get_seed_statistics")
+    unwrapped = unwrap_convex_response(response, context="get_stardust_statistics")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
     else:
-        return {"success": False, "error": unwrapped.error or "Failed to get seed statistics"}
+        return {"success": False, "error": unwrapped.error or "Failed to get stardust statistics"}
 
 
-async def create_project_seed(
+async def create_stardust(
     user_id: str,
-    seed_data: Dict[str, Any]
+    stardust_data: Dict[str, Any]
 ) -> Dict[str, Any]:
     """
-    Create a new project seed.
+    Create a new stardust.
     
     Args:
         user_id: User ID
-        seed_data: Seed data including all required fields
+        stardust_data: Stardust data including all required fields
     
     Returns:
-        Dict with structure: {"success": bool, "data": {"seedId": str}, "error": Optional[str]}
+        Dict with structure: {"success": bool, "data": {"stardustId": str}, "error": Optional[str]}
     """
-    path = "api/projectSeeds/create"
+    path = "api/stardust/create"
     
     # Ensure userId is included
-    args = {**seed_data, "userId": user_id}
+    args = {**stardust_data, "userId": user_id}
     
     response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = unwrap_convex_response(response, context="create_project_seed")
+    unwrapped = unwrap_convex_response(response, context="create_stardust")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
     else:
-        return {"success": False, "error": unwrapped.error or "Failed to create project seed"}
+        return {"success": False, "error": unwrapped.error or "Failed to create stardust"}
 
 
-async def update_project_seed(
-    seed_id: str,
+async def update_stardust(
+    stardust_id: str,
     updates: Dict[str, Any]
 ) -> Dict[str, Any]:
     """
-    Update a project seed.
+    Update a stardust.
     
     Args:
-        seed_id: Convex seed ID
+        stardust_id: Convex stardust ID
         updates: Fields to update
     
     Returns:
-        Dict with structure: {"success": bool, "data": {"seedId": str}, "error": Optional[str]}
+        Dict with structure: {"success": bool, "data": {"stardustId": str}, "error": Optional[str]}
     """
-    path = "api/projectSeeds/update"
+    path = "api/stardust/update"
     
     args = {
-        "seedId": seed_id,
+        "stardustId": stardust_id,
         "updates": updates,
     }
     
     response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = unwrap_convex_response(response, context="update_project_seed")
+    unwrapped = unwrap_convex_response(response, context="update_stardust")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
     else:
-        return {"success": False, "error": unwrapped.error or "Failed to update project seed"}
+        return {"success": False, "error": unwrapped.error or "Failed to update stardust"}
 
 
-async def promote_seed(
-    seed_id: str,
+async def promote_stardust(
+    stardust_id: str,
     project_id: str,
     confidence_at_promotion: float
 ) -> Dict[str, Any]:
     """
-    Mark a seed as promoted to project.
+    Mark a stardust as promoted to project (star organism).
     
     Args:
-        seed_id: Convex seed ID
+        stardust_id: Convex stardust ID
         project_id: Convex project ID
         confidence_at_promotion: Confidence score at promotion
     
     Returns:
-        Dict with structure: {"success": bool, "data": {"seedId": str}, "error": Optional[str]}
+        Dict with structure: {"success": bool, "data": {"stardustId": str}, "error": Optional[str]}
     """
-    path = "api/projectSeeds/promote"
+    path = "api/stardust/promote"
     
     args = {
-        "seedId": seed_id,
+        "stardustId": stardust_id,
         "projectId": project_id,
         "confidenceAtPromotion": confidence_at_promotion,
     }
     
     response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = unwrap_convex_response(response, context="promote_seed")
+    unwrapped = unwrap_convex_response(response, context="promote_stardust")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
     else:
-        return {"success": False, "error": unwrapped.error or "Failed to promote seed"}
+        return {"success": False, "error": unwrapped.error or "Failed to promote stardust"}
 
 
-async def delete_project_seed(
-    seed_id: str
+async def delete_stardust(
+    stardust_id: str
 ) -> Dict[str, Any]:
     """
-    Delete a project seed.
+    Delete a stardust.
     
     Args:
-        seed_id: Convex seed ID
+        stardust_id: Convex stardust ID
     
     Returns:
         Dict with structure: {"success": bool, "error": Optional[str]}
     """
-    path = "api/projectSeeds/delete"
+    path = "api/stardust/delete"
     
-    response = await call_convex_api(path, method="POST", args={"seedId": seed_id})
-    unwrapped = unwrap_convex_response(response, context="delete_project_seed")
+    response = await call_convex_api(path, method="POST", args={"stardustId": stardust_id})
+    unwrapped = unwrap_convex_response(response, context="delete_stardust")
     
     if unwrapped.success:
         return {"success": True}
     else:
-        return {"success": False, "error": unwrapped.error or "Failed to delete project seed"}
+        return {"success": False, "error": unwrapped.error or "Failed to delete stardust"}
+

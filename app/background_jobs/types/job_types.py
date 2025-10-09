@@ -12,7 +12,6 @@ class JobType(str, Enum):
     CONTEXT_ENRICHMENT_FEEDBACK = "context_enrichment_feedback"
     EVOLUTION_MAB_REWARD = "evolution_mab_reward"  # Crystal evolution MAB reward tracking
     FORMATION_MAB_REWARD = "formation_mab_reward"  # Crystal formation MAB reward tracking
-
 class JobStatus(str, Enum):
     """Job execution status"""
     QUEUED = "queued"
@@ -56,6 +55,17 @@ class ChatGPTImportPayload(JobPayload):
     file_content_base64: str  # Base64-encoded file content
     filename: str
     file_size_mb: float = 0.0
+
+@dataclass
+class StardustStreamDetectionPayload(JobPayload):
+    """
+    Payload for stream-based stardust detection (real-time, low-confidence).
+    
+    Triggered after shard creation to detect embryonic stardust early.
+    Complements batch detection which runs during crystal formation.
+    """
+    shard_ids: list  # Newly created shard IDs to analyze
+    trigger_source: str = "shard_creation"  # Where detection was triggered
 
 @dataclass
 class JobResult:
