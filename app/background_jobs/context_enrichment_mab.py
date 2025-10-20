@@ -221,13 +221,13 @@ async def load_enrichment_arms() -> List[Dict[str, Any]]:
                 f"[ContextMAB] Loaded {len(convergence_arms)} Convergence-optimized arms"
             )
             
-            # Convert Convergence params to arm format
+            # Convert Convergence params to proper MAB arm format
             arms = []
             for i, params in enumerate(convergence_arms):
                 arms.append({
                     "arm_id": f"convergence_optimized_{i+1}",
                     "arm_name": f"Convergence Optimized #{i+1}",
-                    "params": params,
+                    "params": params,  # Use params directly - Convergence should generate MAB format
                     "description": f"Optimized by Convergence framework"
                 })
             
@@ -516,6 +516,25 @@ async def record_enrichment_outcome(
         )
         
         logger.info(f"[ContextMAB:Reward] Updated arm performance for user {user_id}")
+        
+        # Record reward for Convergence RL (if config_id available in decision)
+        try:
+            from app.agents.shared_services.convergence_service import convergence_service
+            from app.convex_toolkit.api.context_enrichment_convex import get_decision_by_id
+            
+            decision_result = await get_decision_by_id(user_id, decision_id)
+            if decision_result.get("success"):
+                decision = decision_result.get("decision", {})
+                config_id = decision.get("convergence_config_id")
+                
+                if config_id:
+                    await convergence_service.record_config_usage_with_reward(
+                        config_id=config_id,
+                        reward_score=final_reward
+                    )
+                    logger.info(f"[ContextMAB:Reward] Recorded Convergence RL reward for config {config_id}")
+        except Exception as e:
+            logger.warning(f"[ContextMAB:Reward] Failed to record Convergence reward: {str(e)}")
         
     except Exception as e:
         logger.error(f"[ContextMAB:Reward] Error recording outcome: {str(e)}", exc_info=True)

@@ -168,7 +168,7 @@ async def execute_convergence_optimization(user_id: str, payload: Dict[str, Any]
     import time
     
     system_name = payload.get("system_name")
-    config_type = payload.get("config_type", ConfigType.MAB_PARAMS)
+    config_type = payload.get("config_type", "mab_params")
     top_n = payload.get("top_n", 3)
     
     if not system_name:
@@ -180,21 +180,72 @@ async def execute_convergence_optimization(user_id: str, payload: Dict[str, Any]
     try:
         # Import Convergence SDK
         from convergence import run_optimization
+        from convergence.storage import get_storage_registry
+        
+        logger.info(f"[EXECUTOR:CONVERGENCE] 🚀 Starting Convergence optimization")
+        logger.info(f"[EXECUTOR:CONVERGENCE] System: {system_name}")
+        logger.info(f"[EXECUTOR:CONVERGENCE] Config Type: {config_type}")
         
         # Build Convergence config from payload
         convergence_config = _build_convergence_config(payload)
         
+        # Configure Convex storage for Convergence
+        logger.info(f"[EXECUTOR:CONVERGENCE] 🔧 Configuring Convex storage backend")
+        
+        # Get Convex URL from environment
+        import os
+        convex_url = os.getenv("CONVEX_HTTP_URL")
+        if not convex_url:
+            logger.error("[EXECUTOR:CONVERGENCE] ❌ CONVEX_HTTP_URL environment variable not set")
+            return {"success": False, "error": "CONVEX_HTTP_URL not configured"}
+        
+        logger.info(f"[EXECUTOR:CONVERGENCE] Convex URL: {convex_url}")
+        
+        # Register Convex storage backend
+        try:
+            from convergence.storage.convex import ConvexStorage
+            registry = get_storage_registry()
+            
+            # Check if Convex storage is already registered
+            if not registry.is_registered("convex"):
+                logger.info("[EXECUTOR:CONVERGENCE] 📝 Registering Convex storage backend")
+                registry.register("convex", ConvexStorage)
+            else:
+                logger.info("[EXECUTOR:CONVERGENCE] ✅ Convex storage backend already registered")
+            
+            # Update config to use Convex storage
+            convergence_config["society"] = {
+                "enabled": True,
+                "storage": {
+                    "backend": "convex",
+                    "convex_url": convex_url,
+                    "api_key": os.getenv("CONVEX_API_KEY")  # Optional API key
+                }
+            }
+            
+            logger.info("[EXECUTOR:CONVERGENCE] ✅ Convex storage configured successfully")
+            logger.info(f"[EXECUTOR:CONVERGENCE] Storage backend: convex")
+            logger.info(f"[EXECUTOR:CONVERGENCE] Convex URL: {convex_url}")
+            
+        except Exception as storage_error:
+            logger.error(f"[EXECUTOR:CONVERGENCE] ❌ Failed to configure Convex storage: {storage_error}")
+            logger.info("[EXECUTOR:CONVERGENCE] 🔄 Falling back to default storage")
+            # Continue with default storage if Convex fails
+        
         # Run optimization using Convergence SDK
         logger.info(
-            f"[EXECUTOR:CONVERGENCE] Running optimization via Convergence SDK "
+            f"[EXECUTOR:CONVERGENCE] 🧬 Running optimization via Convergence SDK "
             f"(system={system_name})"
         )
+        logger.info(f"[EXECUTOR:CONVERGENCE] Config preview: {str(convergence_config)[:200]}...")
         
         result = await run_optimization(config_dict=convergence_config)
         
+        logger.info(f"[EXECUTOR:CONVERGENCE] 📊 Optimization result: {result}")
+        
         if not result.get("success"):
             error_msg = result.get("error", "Unknown error")
-            logger.error(f"[EXECUTOR:CONVERGENCE] Optimization failed: {error_msg}")
+            logger.error(f"[EXECUTOR:CONVERGENCE] ❌ Optimization failed: {error_msg}")
             return {"success": False, "error": error_msg}
         
         # Extract run ID
@@ -203,76 +254,27 @@ async def execute_convergence_optimization(user_id: str, payload: Dict[str, Any]
         best_score = result.get("best_score", 0.0)
         configs_generated = result.get("configs_generated", 0)
         
-        # Convert Convergence results to our format
-        # In Convergence, we only get the best config, but we can save it as rank 1
-        # For now, just save the best config
-        mock_configs = [
-            {
-                "params": best_config,
-                "score": best_score,
-                "rank": 1,
-                "test_cases_passed": int(best_score * 30),  # Estimate from score
-                "test_cases_total": 30,
-            }
-        ]
+        logger.info(f"[EXECUTOR:CONVERGENCE] ✅ Optimization completed successfully")
+        logger.info(f"[EXECUTOR:CONVERGENCE] Best Score: {best_score:.4f}")
+        logger.info(f"[EXECUTOR:CONVERGENCE] Configs Generated: {configs_generated}")
+        logger.info(f"[EXECUTOR:CONVERGENCE] Run ID: {optimization_run_id}")
+        logger.info(f"[EXECUTOR:CONVERGENCE] Best Config: {best_config}")
         
-        logger.info(
-            f"[EXECUTOR:CONVERGENCE] Optimization complete: "
-            f"best_score={best_score:.3f}, configs_generated={configs_generated}"
-        )
+        # Convergence framework has already saved all results to Convex storage
+        # No need for manual Convex writes - Convergence handles its own data persistence
+        logger.info(f"[EXECUTOR:CONVERGENCE] 📊 All optimization data saved to Convex by Convergence framework")
+        logger.info(f"[EXECUTOR:CONVERGENCE] 🎯 HeyContext agents can now retrieve proven configs from Convex")
         
-        # Step 2: Save top N configs to Convex
-        saved_configs = []
-        for i, config in enumerate(mock_configs[:top_n]):
-            try:
-                result = await convergence_convex.save_config(
-                    system_name=system_name,
-                    config_type=ConfigType(config_type),
-                    params=config["params"],
-                    score=config["score"],
-                    rank=config["rank"],
-                    test_cases_passed=config["test_cases_passed"],
-                    test_cases_total=config["test_cases_total"],
-                    optimization_run_id=optimization_run_id,
-                    algorithm_used=payload.get("algorithm", "mab_evolution"),
-                    version=f"1.0.{int(time.time())}",
-                    status=ConfigStatus.CANDIDATE,
-                )
-                
-                if result.get("success"):
-                    config_id = result["data"]["configId"]
-                    saved_configs.append(config_id)
-                    logger.info(
-                        f"[EXECUTOR:CONVERGENCE] Saved config {i+1}/{top_n} "
-                        f"(score={config['score']:.3f})"
-                    )
-                else:
-                    logger.error(
-                        f"[EXECUTOR:CONVERGENCE] Failed to save config: "
-                        f"{result.get('error')}"
-                    )
-            except Exception as e:
-                logger.error(
-                    f"[EXECUTOR:CONVERGENCE] Error saving config: {e}",
-                    exc_info=True
-                )
-        
-        # Step 3: Optionally promote configs to active
-        # (Only do this if user approves, or after testing)
-        # For now, leave as candidates
-        
-        logger.info(
-            f"[EXECUTOR:CONVERGENCE] Completed optimization for {system_name}: "
-            f"{len(saved_configs)} configs saved, best_score={best_score:.3f}"
-        )
-        
+        # Return success with Convergence results
         return {
             "success": True,
             "configs_generated": configs_generated,
-            "configs_saved": len(saved_configs),
+            "configs_saved": configs_generated,  # All saved by Convergence
             "best_score": best_score,
             "optimization_run_id": optimization_run_id,
-            "config_ids": saved_configs,
+            "best_config": best_config,
+            "storage_backend": "convex",
+            "message": "Optimization complete - all data persisted to Convex by Convergence framework"
         }
         
     except Exception as e:

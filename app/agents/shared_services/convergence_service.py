@@ -158,14 +158,14 @@ class ConvergenceService:
             response = await convergence_convex.get_top_configs(
                 system_name=system_name,
                 limit=limit,
-                status="active"
+                status="candidate"
             )
             
             if response.get("success") and response.get("data"):
                 configs = response["data"]
                 
                 if not configs:
-                    logger.warning(f"[CONVERGENCE] No active configs for {system_name}")
+                    logger.warning(f"[CONVERGENCE] No candidate configs for {system_name}")
                     logger.info(f"[CONVERGENCE] System needs convergence optimization")
                     return []
                 
@@ -218,6 +218,95 @@ class ConvergenceService:
                 exc_info=True
             )
             return None
+    
+    async def load_contextual_config(
+        self,
+        system_name: str,
+        context_query: str,
+        limit: int = 1
+    ) -> Dict[str, Any]:
+        """
+        Load config using vector similarity to context.
+        
+        Args:
+            system_name: System identifier
+            context_query: Context query text
+            limit: Number of configs to retrieve
+        
+        Returns:
+            Config params dict (empty if no matches)
+        """
+        try:
+            response = await convergence_convex.search_configs_by_context(
+                system_name=system_name,
+                context_query=context_query,
+                limit=limit
+            )
+            
+            if response.get("success") and response.get("data"):
+                configs = response["data"]
+                if configs:
+                    logger.info(
+                        f"[CONVERGENCE] Found {len(configs)} contextual configs for {system_name}"
+                    )
+                    return configs[0].get("params", {}) if limit == 1 else [c.get("params", {}) for c in configs]
+            
+            # Fallback to rank-based if no vector matches
+            logger.info(f"[CONVERGENCE] No contextual match, falling back to rank-based")
+            return await self.load_optimized_config(system_name, rank=1)
+            
+        except Exception as e:
+            logger.error(
+                f"[CONVERGENCE] Error loading contextual config for {system_name}: {e}",
+                exc_info=True
+            )
+            return await self.load_optimized_config(system_name, rank=1)
+    
+    async def record_config_usage_with_reward(
+        self,
+        config_id: str,
+        reward_score: float
+    ):
+        """
+        Record config usage as RL episode.
+        
+        Args:
+            config_id: Config ID
+            reward_score: Reward score (0-1, can be negative)
+        """
+        try:
+            response = await convergence_convex.record_config_usage(
+                config_id=config_id,
+                success=reward_score > 0
+            )
+            
+            if not response.get("success"):
+                logger.error(f"[CONVERGENCE] Failed to record config usage: {response.get('error')}")
+                return
+            
+            logger.info(f"[CONVERGENCE] Recorded usage for config {config_id} with reward {reward_score:.3f}")
+            
+        except Exception as e:
+            logger.error(f"[CONVERGENCE] Error recording config usage: {e}", exc_info=True)
+    
+    def calculate_reward_from_posthog(self, events: List[Dict]) -> float:
+        """
+        Calculate reward score from PostHog events.
+        
+        Args:
+            events: List of PostHog event dicts
+            
+        Returns:
+            Reward score between 0 and 1
+        """
+        WEIGHTS = {
+            "success": 0.3,
+            "error": -0.5,
+            "engagement": 0.2,
+        }
+        
+        reward = sum(WEIGHTS.get(e.get("type", ""), 0.0) for e in events)
+        return max(0.0, min(1.0, reward))
 
 
 # Global instance (singleton pattern)

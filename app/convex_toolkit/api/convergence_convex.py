@@ -6,6 +6,8 @@ Universal interface for MAB parameters, tool workflows, and agent configs.
 """
 
 import logging
+import json
+import hashlib
 from typing import Dict, Any, List, Optional
 
 from app.convex_toolkit.api.base import call_convex_api, format_api_response
@@ -18,8 +20,42 @@ from app.models.convergence import (
     PromoteResult,
     SystemStats,
 )
+from app.agents.shared_services.embedding_service import embedding_service, EmbeddingRequest
 
 logger = logging.getLogger(__name__)
+
+
+def _generate_context_tag(params: Dict[str, Any]) -> str:
+    """
+    Generate hybrid context tag: deterministic hash + semantic label.
+    
+    Args:
+        params: Configuration parameters
+        
+    Returns:
+        Context tag string (e.g., "ctx_abc123_high_confidence")
+    """
+    # Deterministic hash from params
+    param_str = json.dumps(params, sort_keys=True)
+    param_hash = hashlib.md5(param_str.encode()).hexdigest()[:8]
+    
+    # Simple semantic label based on params
+    semantic_label = "config"
+    if isinstance(params, dict):
+        if "threshold" in params:
+            threshold = params.get("threshold", 0.0)
+            if threshold >= 0.4:
+                semantic_label = "high_confidence"
+            elif threshold >= 0.3:
+                semantic_label = "medium_confidence"
+            else:
+                semantic_label = "low_confidence"
+        elif "tools" in params:
+            # Tool workflow
+            tools = params.get("tools", [])
+            semantic_label = f"{len(tools)}_tools" if tools else "workflow"
+    
+    return f"ctx_{param_hash}_{semantic_label}"
 
 
 async def get_top_configs(
@@ -155,7 +191,8 @@ async def save_config(
     generation: Optional[int] = None,
     metrics: Optional[Dict[str, Any]] = None,
     status: str = "candidate",
-    replaces_config_id: Optional[str] = None
+    replaces_config_id: Optional[str] = None,
+    generate_embedding: bool = True
 ) -> Dict[str, Any]:
     """
     Save a new Convergence config to Convex.
@@ -175,30 +212,59 @@ async def save_config(
         metrics: Detailed metrics breakdown
         status: Config status ("candidate", "active", "archived")
         replaces_config_id: ID of config being replaced
+        generate_embedding: Whether to generate embedding for vector search
     
     Returns:
         Dict with success flag and config ID
     """
     try:
+        # Build base args
+        args = {
+            "system_name": system_name,
+            "config_type": config_type,
+            "params": params,
+            "score": score,
+            "rank": rank,
+            "test_cases_passed": test_cases_passed,
+            "test_cases_total": test_cases_total,
+            "optimization_run_id": optimization_run_id,
+            "algorithm_used": algorithm_used,
+            "version": version,
+            **({"generation": generation} if generation is not None else {}),
+            **({"metrics": metrics} if metrics is not None else {}),
+            "status": status,
+            **({"replaces_config_id": replaces_config_id} if replaces_config_id is not None else {}),
+        }
+        
+        # Generate embedding if requested
+        if generate_embedding:
+            try:
+                # Generate context tag
+                context_tag = _generate_context_tag(params)
+                args["contextTag"] = context_tag
+                
+                # Generate embedding
+                param_text = f"{system_name}: {json.dumps(params)}"
+                embedding_result = await embedding_service.generate_embedding(
+                    EmbeddingRequest(
+                        text=param_text,
+                        content_type="convergence_config",
+                        content_id=context_tag
+                    )
+                )
+                
+                if embedding_result.success:
+                    args["embedding"] = embedding_result.embedding
+                    logger.info(f"Generated embedding for config: {context_tag}")
+                else:
+                    logger.warning(f"Failed to generate embedding: {embedding_result.error}")
+            except Exception as e:
+                logger.warning(f"Embedding generation failed, continuing without it: {e}")
+        
         response = await call_convex_api(
             path="api/convergence/configs",
             method="POST",
-            args={
-                "system_name": system_name,
-                "config_type": config_type,
-                "params": params,
-                "score": score,
-                "rank": rank,
-                "test_cases_passed": test_cases_passed,
-                "test_cases_total": test_cases_total,
-                "optimization_run_id": optimization_run_id,
-                "algorithm_used": algorithm_used,
-                "version": version,
-                **({"generation": generation} if generation is not None else {}),
-                **({"metrics": metrics} if metrics is not None else {}),
-                "status": status,
-                **({"replaces_config_id": replaces_config_id} if replaces_config_id is not None else {}),
-            },
+            args=args,
             timeout=15
         )
         
@@ -378,5 +444,64 @@ async def promote_configs(
             
     except Exception as e:
         logger.error(f"Exception promoting configs: {e}", exc_info=True)
+        return format_api_response(False, error=str(e))
+
+
+async def search_configs_by_context(
+    system_name: str,
+    context_query: str,
+    limit: int = 5
+) -> Dict[str, Any]:
+    """
+    Search configs by context using vector similarity.
+    
+    Backend generates embedding from context query, then searches Convex.
+    
+    Args:
+        system_name: System identifier
+        context_query: Context query text
+        limit: Number of results to return
+    
+    Returns:
+        Dict with success flag and matching configs
+    """
+    try:
+        # Generate embedding for context query
+        embedding_result = await embedding_service.generate_embedding(
+            EmbeddingRequest(
+                text=context_query,
+                content_type="query"
+            )
+        )
+        
+        if not embedding_result.success:
+            return format_api_response(False, error=f"Failed to generate embedding: {embedding_result.error}")
+        
+        # Search configs using embedding
+        response = await call_convex_api(
+            path="api/convergence/configs/search-by-embedding",
+            method="POST",
+            args={
+                "system_name": system_name,
+                "embedding": embedding_result.embedding,
+                "limit": limit
+            },
+            timeout=15
+        )
+        
+        if response.get("success"):
+            unwrapped = unwrap_convex_response(response, context="search_configs_by_context")
+            if unwrapped.success:
+                return format_api_response(True, data=unwrapped.data)
+            else:
+                logger.error(f"Failed to unwrap search response: {unwrapped.error}")
+                return format_api_response(False, error=unwrapped.error)
+        else:
+            error_msg = response.get("error", "Unknown error")
+            logger.error(f"Failed to search configs for {system_name}: {error_msg}")
+            return format_api_response(False, error=error_msg)
+            
+    except Exception as e:
+        logger.error(f"Exception searching configs by context: {e}", exc_info=True)
         return format_api_response(False, error=str(e))
 
