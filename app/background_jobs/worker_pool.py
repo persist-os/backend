@@ -38,6 +38,9 @@ JOB_TIMEOUTS = {
     JobType.EVOLUTION_MAB_REWARD.value: 360,  # 6 minutes (5 min wait + computation)
     JobType.FORMATION_MAB_REWARD.value: 360,  # 6 minutes (5 min wait + computation)
     
+    # Convergence Optimization Jobs (parameter optimization with multiple API calls)
+    JobType.CONVERGENCE_OPTIMIZATION.value: 1800,  # 30 minutes (multiple generations, API calls)
+    
     # Widget Jobs (long-running AI agents)
     "widget_execution": 1200,                  # 20 minutes (research, analysis)
     "widget_research": 900,                    # 15 minutes

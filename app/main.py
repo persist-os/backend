@@ -16,6 +16,7 @@ from app.routes.embeddings import router as embeddings_router
 from app.routes.background_jobs import router as background_jobs_router
 from app.routes.chatgpt_import import router as chatgpt_import_router
 from app.routes.content_sharing import router as content_sharing_router
+from app.routes.convergence_testing import router as convergence_testing_router
 from app.services.session_file_manager import session_file_manager
 
 from app.subscription import endpoints as subscription_endpoints
@@ -390,3 +391,6 @@ app.include_router(background_jobs_router, prefix="/api/v1")
 
 # Content Sharing Routes
 app.include_router(content_sharing_router, prefix="/api/v1/content-sharing", tags=["Content Sharing"])
+
+# Convergence Testing Routes (internal, for optimization)
+app.include_router(convergence_testing_router, tags=["Convergence Testing"])
