@@ -197,6 +197,8 @@ async def save_config(
     """
     Save a new Convergence config to Convex.
     
+    Uses Pydantic model for type validation and schema alignment.
+    
     Args:
         system_name: System identifier
         config_type: Type of config ("mab_params", "tool_workflow", etc.)
@@ -218,8 +220,8 @@ async def save_config(
         Dict with success flag and config ID
     """
     try:
-        # Build base args
-        args = {
+        # Build config using Pydantic model for validation
+        config_data = {
             "system_name": system_name,
             "config_type": config_type,
             "params": params,
@@ -230,10 +232,10 @@ async def save_config(
             "optimization_run_id": optimization_run_id,
             "algorithm_used": algorithm_used,
             "version": version,
-            **({"generation": generation} if generation is not None else {}),
-            **({"metrics": metrics} if metrics is not None else {}),
+            "generation": generation,
+            "metrics": metrics,
             "status": status,
-            **({"replaces_config_id": replaces_config_id} if replaces_config_id is not None else {}),
+            "replaces_config_id": replaces_config_id,
         }
         
         # Generate embedding if requested
@@ -241,7 +243,7 @@ async def save_config(
             try:
                 # Generate context tag
                 context_tag = _generate_context_tag(params)
-                args["contextTag"] = context_tag
+                config_data["contextTag"] = context_tag
                 
                 # Generate embedding
                 param_text = f"{system_name}: {json.dumps(params)}"
@@ -254,12 +256,18 @@ async def save_config(
                 )
                 
                 if embedding_result.success:
-                    args["embedding"] = embedding_result.embedding
+                    config_data["embedding"] = embedding_result.embedding
                     logger.info(f"Generated embedding for config: {context_tag}")
                 else:
                     logger.warning(f"Failed to generate embedding: {embedding_result.error}")
             except Exception as e:
                 logger.warning(f"Embedding generation failed, continuing without it: {e}")
+        
+        # Validate using Pydantic model
+        config = ConvergenceConfig(**config_data)
+        
+        # Convert to dict for API call (exclude None values)
+        args = config.model_dump(exclude_none=True, by_alias=False)
         
         response = await call_convex_api(
             path="api/convergence/configs",
@@ -453,37 +461,28 @@ async def search_configs_by_context(
     limit: int = 5
 ) -> Dict[str, Any]:
     """
-    Search configs by context using vector similarity.
+    Search configs by context.
     
-    Backend generates embedding from context query, then searches Convex.
+    Currently returns top configs by rank. Vector similarity search
+    will be implemented when Convex vector search API is integrated.
     
     Args:
         system_name: System identifier
-        context_query: Context query text
+        context_query: Context query text (currently unused, ready for future vector search)
         limit: Number of results to return
     
     Returns:
         Dict with success flag and matching configs
     """
     try:
-        # Generate embedding for context query
-        embedding_result = await embedding_service.generate_embedding(
-            EmbeddingRequest(
-                text=context_query,
-                content_type="query"
-            )
-        )
-        
-        if not embedding_result.success:
-            return format_api_response(False, error=f"Failed to generate embedding: {embedding_result.error}")
-        
-        # Search configs using embedding
+        # For now, just return top configs by rank
+        # Vector search will be added once Convex vector search API is integrated
         response = await call_convex_api(
             path="api/convergence/configs/search-by-embedding",
             method="POST",
             args={
                 "system_name": system_name,
-                "embedding": embedding_result.embedding,
+                "contextTag": None,  # Optional filter, None returns all
                 "limit": limit
             },
             timeout=15

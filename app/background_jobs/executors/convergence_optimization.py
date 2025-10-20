@@ -201,25 +201,23 @@ async def execute_convergence_optimization(user_id: str, payload: Dict[str, Any]
         
         logger.info(f"[EXECUTOR:CONVERGENCE] Convex URL: {convex_url}")
         
-        # Register Convex storage backend
+        # Configure Convex storage backend (auto-registered by The Convergence)
         try:
-            from convergence.storage.convex import ConvexStorage
             registry = get_storage_registry()
             
-            # Check if Convex storage is already registered
+            # Verify Convex storage is registered
             if not registry.is_registered("convex"):
-                logger.info("[EXECUTOR:CONVERGENCE] 📝 Registering Convex storage backend")
-                registry.register("convex", ConvexStorage)
-            else:
-                logger.info("[EXECUTOR:CONVERGENCE] ✅ Convex storage backend already registered")
+                logger.warning("[EXECUTOR:CONVERGENCE] ⚠️ Convex storage not registered - falling back to default")
+                raise RuntimeError("Convex storage backend not available")
+            
+            logger.info("[EXECUTOR:CONVERGENCE] ✅ Convex storage backend available")
             
             # Update config to use Convex storage
             convergence_config["society"] = {
                 "enabled": True,
                 "storage": {
                     "backend": "convex",
-                    "convex_url": convex_url,
-                    "api_key": os.getenv("CONVEX_API_KEY")  # Optional API key
+                    "path": "./data/convergence",  # Not used by Convex but required by config
                 }
             }
             

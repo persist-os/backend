@@ -80,8 +80,13 @@ async def create_test_data():
                     "threshold": 0.40,
                     "limit": 10,
                     "content_types": ["crystal"],
-                    "shard_limit": 3,
-                    "shard_confidence": 0.9
+                    "shard_params": {
+                        "limit": 3,
+                        "dimensions": None,
+                        "min_confidence": "high",
+                        "keywords": None,
+                        "tags": None
+                    }
                 },
                 "score": 0.82,
                 "rank": 2,
@@ -99,8 +104,13 @@ async def create_test_data():
                     "threshold": 0.30,
                     "limit": 20,
                     "content_types": ["crystal", "note", "conversation"],
-                    "shard_limit": 8,
-                    "shard_confidence": 0.7
+                    "shard_params": {
+                        "limit": 8,
+                        "dimensions": None,
+                        "min_confidence": "medium",
+                        "keywords": None,
+                        "tags": None
+                    }
                 },
                 "score": 0.79,
                 "rank": 3,
@@ -165,22 +175,30 @@ async def create_test_data():
         # Test loading optimized config
         config = await convergence_service.load_optimized_config(
             system_name="context_enrichment",
-            rank=1,
-            fallback={"threshold": 0.5, "limit": 10}
+            rank=1
         )
         
-        print(f"✅ Loaded rank 1 config: {config}")
+        if config:
+            score = config.get('score', 0)
+            params = config.get('params', {})
+            print(f"✅ Loaded rank 1 config:")
+            print(f"   Score: {score if isinstance(score, (int, float)) else 'N/A'}")
+            print(f"   Params: {params}")
+        else:
+            print("⚠️  No rank 1 config found")
         
         # Test loading top configs
         top_configs = await convergence_service.load_top_configs(
             system_name="context_enrichment",
-            limit=3,
-            fallback=[{"threshold": 0.5, "limit": 10}]
+            limit=3
         )
         
         print(f"✅ Loaded {len(top_configs)} top configs")
         for i, cfg in enumerate(top_configs, 1):
-            print(f"  {i}. Config: {cfg}")
+            score = cfg.get('score', 0)
+            params = cfg.get('params', {})
+            score_str = f"{score:.3f}" if isinstance(score, (int, float)) else str(score)
+            print(f"  {i}. Score: {score_str}, Params: {params}")
         
     except Exception as e:
         print(f"❌ Error testing service: {e}")

@@ -7,7 +7,7 @@ NOT part of public API - only accessible during optimization.
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 import logging
 import time
 
@@ -21,18 +21,18 @@ class ContextEnrichmentTestRequest(BaseModel):
     Request format for context enrichment testing.
     
     Maps to Convergence optimization parameters from YAML.
+    Uses MAB format with nested shard_params.
     """
     # User context
     user_id: str
     user_message: str
     project_id: Optional[str] = None
     
-    # Parameters from Convergence (being optimized)
+    # MAB format parameters (what Convergence should generate)
     threshold: float
     limit: int
     content_types: List[str]
-    shard_limit: int
-    shard_confidence: Optional[str]
+    shard_params: Dict[str, Any]
 
 
 @router.post("/context-enrichment")
@@ -56,10 +56,10 @@ async def test_context_enrichment(request: ContextEnrichmentTestRequest):
             f"user: {request.user_id} | "
             f"threshold: {request.threshold} | "
             f"limit: {request.limit} | "
-            f"shard_limit: {request.shard_limit}"
+            f"shard_params: {request.shard_params}"
         )
         
-        # Call existing service with Convergence params
+        # Call existing service with MAB format params
         result = await context_enrichment_service.enrich_context(
             user_id=request.user_id,
             user_message=request.user_message,
@@ -68,13 +68,7 @@ async def test_context_enrichment(request: ContextEnrichmentTestRequest):
             vector_search_limit=request.limit,
             vector_search_content_types=request.content_types,
             include_user_info=True,
-            shard_params={
-                "limit": request.shard_limit,
-                "min_confidence": request.shard_confidence,
-                "dimensions": None,
-                "keywords": None,
-                "tags": None
-            },
+            shard_params=request.shard_params,  # Use MAB format directly
             project_id=request.project_id
         )
         
