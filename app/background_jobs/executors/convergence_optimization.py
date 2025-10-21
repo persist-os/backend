@@ -12,6 +12,7 @@ from pathlib import Path
 from app.background_jobs.executors import register_executor
 from app.background_jobs.types.job_types import JobType
 from app.models.convergence import ConfigType, ConfigStatus
+from app.agents.shared_services.distributed_lock_manager import get_distributed_lock_manager
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +178,51 @@ async def execute_convergence_optimization(user_id: str, payload: Dict[str, Any]
     
     logger.info(f"[EXECUTOR:CONVERGENCE] Starting optimization for {system_name}")
     
+    # Acquire distributed lock for this system's optimization
+    # Prevents concurrent optimization runs for the same system (multi-instance safety)
+    lock_manager = get_distributed_lock_manager()
+    lock_key = f"convergence_optimization:{system_name}"
+    
+    try:
+        async with lock_manager.lock(lock_key, timeout_seconds=1200):
+            logger.info(
+                f"[EXECUTOR:CONVERGENCE] 🔒 Lock acquired for {system_name} "
+                f"(timeout: 1200s / 20 minutes)"
+            )
+            
+            return await _execute_optimization_locked(user_id, payload, system_name, config_type, top_n)
+            
+    except RuntimeError as lock_error:
+        # Lock acquisition failed - another optimization is running
+        logger.warning(
+            f"[EXECUTOR:CONVERGENCE] Optimization already in progress for {system_name}, "
+            f"skipping to prevent duplicate optimization runs: {lock_error}"
+        )
+        return {
+            "success": False,
+            "error": f"Optimization already in progress for {system_name}",
+            "reason": "concurrent_optimization_detected",
+        }
+    except Exception as e:
+        logger.error(
+            f"[EXECUTOR:CONVERGENCE] Optimization failed: {e}",
+            exc_info=True
+        )
+        return {
+            "success": False,
+            "error": str(e),
+            "configs_saved": 0,
+        }
+
+
+async def _execute_optimization_locked(
+    user_id: str, 
+    payload: Dict[str, Any],
+    system_name: str,
+    config_type: str,
+    top_n: int
+) -> Dict[str, Any]:
+    """Execute optimization with lock already acquired."""
     try:
         # Import Convergence SDK
         from convergence import run_optimization
@@ -276,13 +322,6 @@ async def execute_convergence_optimization(user_id: str, payload: Dict[str, Any]
         }
         
     except Exception as e:
-        logger.error(
-            f"[EXECUTOR:CONVERGENCE] Optimization failed: {e}",
-            exc_info=True
-        )
-        return {
-            "success": False,
-            "error": str(e),
-            "configs_saved": 0,
-        }
+        # Re-raise to be caught by outer exception handler
+        raise
 

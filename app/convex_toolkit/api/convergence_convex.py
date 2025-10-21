@@ -414,18 +414,28 @@ async def record_config_usage(
 
 async def promote_configs(
     system_name: str,
-    new_config_ids: List[str]
+    new_config_ids: List[str],
+    promotion_id: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Promote new configs to active (archives old active configs).
     
+    IDEMPOTENT: Safe to call multiple times with same promotion_id.
+    
     Args:
         system_name: System identifier
         new_config_ids: List of config IDs to promote
+        promotion_id: Optional idempotency key (auto-generated if not provided)
     
     Returns:
-        Dict with success flag and counts
+        Dict with success flag and counts (includes already_promoted flag)
     """
+    import uuid
+    
+    # Generate promotion_id if not provided
+    if not promotion_id:
+        promotion_id = f"promo_{uuid.uuid4().hex[:12]}"
+    
     try:
         response = await call_convex_api(
             path="api/convergence/configs/promote",
@@ -433,6 +443,7 @@ async def promote_configs(
             args={
                 "system_name": system_name,
                 "new_config_ids": new_config_ids,
+                "promotion_id": promotion_id,
             },
             timeout=15
         )
@@ -441,6 +452,13 @@ async def promote_configs(
             # Use response handler to properly unwrap the data
             unwrapped = unwrap_convex_response(response, context="promote_configs")
             if unwrapped.success:
+                # Log if this was an idempotent call
+                if unwrapped.data and unwrapped.data.get("already_promoted"):
+                    logger.info(
+                        f"[CONVERGENCE] Promotion {promotion_id} already executed for {system_name} "
+                        f"(idempotent - skipped duplicate)"
+                    )
+                
                 return format_api_response(True, data=unwrapped.data)
             else:
                 logger.error(f"Failed to unwrap promote response: {unwrapped.error}")
