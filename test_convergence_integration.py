@@ -141,7 +141,7 @@ async def test_integration():
     
     # Test 5: Test MAB integration
     print("✅ Step 5: Test MAB integration")
-    test_user_id = "test_user_123"
+    test_user_id = "rg8MYRQz7EgbJ9Pjv7T5mrVX9Sy1"
     test_agent_type = "chat"
     
     # This would normally be called by the MAB system
@@ -155,20 +155,58 @@ async def test_integration():
     
     # Test 6: Test feedback loop
     print("✅ Step 6: Test feedback loop")
-    test_decision_id = "decision_xyz789"
-    test_conversation_id = "conv_abc123"
-    test_message_index = 5
     
-    # This would normally be called by the background job
-    await execute_context_enrichment_feedback(
+    # First create a real decision record
+    from app.convex_toolkit.api.context_enrichment_convex import create_decision_record
+    
+    test_conversation_id = "j57dzpq4gqrhv12kqwkt07njfx7sxa6d"
+    test_message_index = 2
+    
+    # Create a real decision record
+    decision_id = await create_decision_record(
         user_id=test_user_id,
-        agent_type=test_agent_type,
-        decision_id=test_decision_id,
+        agent_type="chat",
+        arm_pulled="convergence_optimized_1",
+        strategy_used={
+            "threshold": 0.4,
+            "limit": 10,
+            "content_types": ["crystal", "note"],
+            "shard_params": {
+                "limit": 12,
+                "dimensions": None,
+                "min_confidence": "high",
+                "keywords": None,
+                "tags": None
+            }
+        },
+        arms_state=[{
+            "armId": "convergence_optimized_1",
+            "armName": "Convergence Optimized #1",
+            "alpha": 1.0,
+            "beta": 1.0,
+            "sampled_value": 0.7
+        }],
         conversation_id=test_conversation_id,
         message_index=test_message_index
     )
     
-    print(f"   Decision ID: {test_decision_id}")
+    if decision_id:
+        print(f"   Created decision ID: {decision_id}")
+        
+        # Now test the feedback loop with real decision ID
+        await execute_context_enrichment_feedback(
+            user_id=test_user_id,
+            payload={
+                "decision_id": decision_id,
+                "conversation_id": test_conversation_id,
+                "message_index": test_message_index
+            }
+        )
+    else:
+        print("   ❌ Failed to create decision record")
+        return
+    
+    print(f"   Decision ID: {decision_id}")
     print(f"   Engagement Score: 0.8")
     print(f"   Final Reward: 0.8")
     print(f"   Updated MAB arm performance")

@@ -482,7 +482,7 @@ async def search_configs_by_context(
             method="POST",
             args={
                 "system_name": system_name,
-                "contextTag": None,  # Optional filter, None returns all
+                "contextTag": context_query,  # Use context_query as contextTag for filtering
                 "limit": limit
             },
             timeout=15

@@ -289,3 +289,55 @@ async def update_arm_performance(
     except Exception as e:
         logger.error(f"[ContextEnrichmentConvex] Failed to update performance: {str(e)}", exc_info=True)
         raise
+
+
+async def get_decision_by_id(
+    user_id: str,
+    decision_id: str
+) -> Dict[str, Any]:
+    """
+    Get decision record by ID.
+    
+    Args:
+        user_id: User ID
+        decision_id: Decision record ID
+        
+    Returns:
+        Dict with success flag and decision data
+    """
+    try:
+        raw_response = await call_convex_api(
+            path="api/contextEnrichmentBandit/getDecisionById",
+            method="POST",
+            args={
+                "decisionId": decision_id
+            },
+            timeout=10
+        )
+        
+        response = unwrap_convex_response(raw_response, context="get_decision_by_id")
+        
+        if response.success:
+            if response.data:
+                logger.info(f"[ContextEnrichmentConvex] Retrieved decision {decision_id}")
+                return {
+                    "success": True,
+                    "data": response.data,
+                    "decision": response.data
+                }
+            else:
+                logger.warning(f"[ContextEnrichmentConvex] Decision {decision_id} not found")
+                return {
+                    "success": False,
+                    "error": "Decision not found"
+                }
+        else:
+            logger.error(f"[ContextEnrichmentConvex] Failed to get decision: {response.error}")
+            return {
+                "success": False,
+                "error": response.error or "Unknown error"
+            }
+            
+    except Exception as e:
+        logger.error(f"[ContextEnrichmentConvex] Failed to get decision: {str(e)}", exc_info=True)
+        raise

@@ -48,8 +48,13 @@ async def create_test_data():
                 "threshold": 0.35,
                 "limit": 15,
                 "content_types": ["crystal", "note"],
-                "shard_limit": 5,
-                "shard_confidence": 0.8
+                "shard_params": {
+                    "limit": 5,
+                    "dimensions": None,
+                    "min_confidence": "high",
+                    "keywords": None,
+                    "tags": None
+                }
             },
             score=0.87,
             rank=1,
