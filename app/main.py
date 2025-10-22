@@ -9,13 +9,14 @@ import logging
 from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
-from app.routes import smart_notes_inline, onboarding, project_discovery, migration
+from app.routes import smart_notes_inline, onboarding, project_discovery, user
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.file_upload import router as file_upload_router
 from app.routes.embeddings import router as embeddings_router
 from app.routes.background_jobs import router as background_jobs_router
 from app.routes.chatgpt_import import router as chatgpt_import_router
 from app.routes.content_sharing import router as content_sharing_router
+from app.routes.convergence_testing import router as convergence_testing_router
 from app.services.session_file_manager import session_file_manager
 
 from app.subscription import endpoints as subscription_endpoints
@@ -46,20 +47,8 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 # --- Pass-through authentication dependency ---
-async def get_api_key_or_token(request: Request):
-    """Simple dependency that leverages the authentication from rate limiter middleware."""
-    # Check if user is already authenticated by the rate limiter middleware
-    if hasattr(request.state, "user_id") and request.state.user_id:
-        return {"user_id": request.state.user_id, "from_middleware": True}
-    
-    # For public paths (already verified by middleware)
-    from app.rate_limiter.middleware import _is_public_path
-    if _is_public_path(request.url.path, request.method):
-        return {"public": True}
-    
-    # This should not happen as rate limiter middleware should have authenticated or rejected the request already
-    logger.warning(f"⚠️ Request reached route handler without authentication: {request.url.path}")
-    return {}
+# Moved to app.auth.dependencies to prevent circular imports
+from app.auth.dependencies import get_api_key_or_token
 
 # --- Logging setup ---
 log_queue = queue.Queue()
@@ -333,6 +322,9 @@ app.include_router(markdown.router, prefix="/api/v1", tags=["Markdown"])
 # API
 app.include_router(api_keys.router, prefix="/api/v1", tags=["API Keys"])
 
+# User Management
+app.include_router(user.router, prefix="/api/v1", tags=["User"])
+
 # Subscription
 app.include_router(subscription_endpoints.router, prefix="/api/v1", tags=["Subscription"])
 
@@ -369,9 +361,6 @@ app.include_router(intelligence_router, tags=["Intelligence"])
 from app.routes.background_tasks import router as background_tasks_router
 app.include_router(background_tasks_router, tags=["Background Tasks"])
 
-# Migration routes
-app.include_router(migration.router, tags=["Migration"])
-
 # ChatGPT Import routes
 app.include_router(chatgpt_import_router, tags=["ChatGPT Import"])
 
@@ -390,3 +379,10 @@ app.include_router(background_jobs_router, prefix="/api/v1")
 
 # Content Sharing Routes
 app.include_router(content_sharing_router, prefix="/api/v1/content-sharing", tags=["Content Sharing"])
+
+# Convergence Testing Routes (internal, for optimization)
+app.include_router(convergence_testing_router, tags=["Convergence Testing"])
+
+# Translation routes (AI-powered translation with caching)
+from app.routes.translation import router as translation_router
+app.include_router(translation_router, tags=["Translation"])

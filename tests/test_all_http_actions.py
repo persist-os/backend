@@ -1,8 +1,8 @@
 import pytest
 import httpx
 
-BASE_URL =   # Change to your deployed Convex URL
-REAL_USER_ID = # User ID of the user you want to test with
+BASE_URL = "https://your-convex-url.convex.cloud"  # Change to your deployed Convex URL
+REAL_USER_ID = "test-user-id"  # User ID of the user you want to test with
 TEST_EMAIL = "test@example.com"
 TEST_STRIPE_CUSTOMER_ID = "cus_test"
 TEST_STRIPE_SUBSCRIPTION_ID = "sub_test"

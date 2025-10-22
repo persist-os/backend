@@ -197,6 +197,93 @@ CONTEXT_STRATEGY_ARMS = [
 ]
 
 
+async def load_enrichment_arms() -> List[Dict[str, Any]]:
+    """
+    Load context enrichment arms from Convergence ONLY.
+    
+    NEVER uses hardcoded fallback - forces convergence optimization to run.
+    This ensures the MAB always learns from real optimized configs.
+    
+    Returns:
+        List of arm configs from Convergence (empty if none exist)
+    """
+    from app.agents.shared_services.convergence_service import convergence_service
+    
+    try:
+        # Load top 3 Convergence-optimized configs as arms
+        convergence_arms = await convergence_service.load_top_configs(
+            system_name="context_enrichment",
+            limit=3
+        )
+        
+        if convergence_arms:
+            logger.info(
+                f"[ContextMAB] Loaded {len(convergence_arms)} Convergence-optimized arms"
+            )
+            
+            # Convert Convergence params to proper MAB arm format
+            arms = []
+            for i, params in enumerate(convergence_arms):
+                arms.append({
+                    "arm_id": f"convergence_optimized_{i+1}",
+                    "arm_name": f"Convergence Optimized #{i+1}",
+                    "params": params,  # Use params directly - Convergence should generate MAB format
+                    "description": f"Optimized by Convergence framework"
+                })
+            
+            return arms
+        else:
+            logger.warning("[ContextMAB] No Convergence configs found - system needs optimization")
+            logger.info("[ContextMAB] Triggering convergence optimization to generate initial configs")
+            
+            # Trigger convergence optimization to generate initial configs
+            await _trigger_initial_convergence_optimization()
+            
+            # Return empty list - system will use default behavior until optimization completes
+            return []
+            
+    except Exception as e:
+        logger.error(f"[ContextMAB] Error loading Convergence arms: {e}", exc_info=True)
+        logger.warning("[ContextMAB] System needs convergence optimization")
+        
+        # Trigger convergence optimization even on error
+        await _trigger_initial_convergence_optimization()
+        
+        # Return empty list - no hardcoded fallback
+        return []
+
+
+async def _trigger_initial_convergence_optimization():
+    """
+    Trigger convergence optimization to generate initial configs for context enrichment.
+    
+    This ensures the system always has optimized configs to learn from.
+    """
+    try:
+        from app.background_jobs.job_triggers import trigger_convergence_optimization
+        
+        logger.info("[ContextMAB] Triggering initial convergence optimization for context_enrichment")
+        
+        job_id = await trigger_convergence_optimization(
+            user_id="system_init",  # System-level optimization
+            system_name="context_enrichment",
+            config_type="mab_params",
+            generations=5,  # More generations for initial optimization
+            population_size=20,  # Larger population for better exploration
+            top_n=5,  # Generate more configs initially
+            mock_mode=False,  # Real optimization
+            algorithm="mab_evolution"
+        )
+        
+        if job_id:
+            logger.info(f"[ContextMAB] Initial convergence optimization triggered: {job_id}")
+        else:
+            logger.error("[ContextMAB] Failed to trigger initial convergence optimization")
+            
+    except Exception as e:
+        logger.error(f"[ContextMAB] Error triggering initial optimization: {e}", exc_info=True)
+
+
 async def select_enrichment_strategy(
     user_id: str,
     agent_type: str = "chat"
@@ -227,10 +314,34 @@ async def select_enrichment_strategy(
         arms = await get_user_arms(user_id, agent_type)
         
         if not arms:
-            # Initialize with uniform priors (alpha=1, beta=1)
+            # Load arms (Convergence-optimized if available, triggers optimization if none)
             logger.info(f"[ContextMAB] Initializing arms for user {user_id}, agent {agent_type}")
-            await initialize_user_arms(user_id, agent_type, CONTEXT_STRATEGY_ARMS)
-            arms = await get_user_arms(user_id, agent_type)
+            arms_to_initialize = await load_enrichment_arms()
+            
+            if arms_to_initialize:
+                # We have convergence-optimized arms
+                await initialize_user_arms(user_id, agent_type, arms_to_initialize)
+                arms = await get_user_arms(user_id, agent_type)
+            else:
+                # No convergence configs yet - use minimal default until optimization completes
+                logger.warning(f"[ContextMAB] No convergence configs available for user {user_id}")
+                logger.info("[ContextMAB] Using minimal default strategy until optimization completes")
+                
+                # Return minimal default strategy (no MAB learning until convergence completes)
+                return {
+                    "arm_id": "default_minimal",
+                    "decision_id": None,  # No decision tracking until convergence completes
+                    "threshold": 0.5,
+                    "limit": 5,
+                    "content_types": ["crystal"],
+                    "shard_params": {
+                        "limit": 5,
+                        "dimensions": None,
+                        "min_confidence": "high",
+                        "keywords": None,
+                        "tags": None
+                    }
+                }
         
         # Thompson Sampling: Sample from each arm's Beta distribution
         sampled_arms = []
@@ -405,6 +516,25 @@ async def record_enrichment_outcome(
         )
         
         logger.info(f"[ContextMAB:Reward] Updated arm performance for user {user_id}")
+        
+        # Record reward for Convergence RL (if config_id available in decision)
+        try:
+            from app.agents.shared_services.convergence_service import convergence_service
+            from app.convex_toolkit.api.context_enrichment_convex import get_decision_by_id
+            
+            decision_result = await get_decision_by_id(user_id, decision_id)
+            if decision_result.get("success"):
+                decision = decision_result.get("decision", {})
+                config_id = decision.get("convergence_config_id")
+                
+                if config_id:
+                    await convergence_service.record_config_usage_with_reward(
+                        config_id=config_id,
+                        reward_score=final_reward
+                    )
+                    logger.info(f"[ContextMAB:Reward] Recorded Convergence RL reward for config {config_id}")
+        except Exception as e:
+            logger.warning(f"[ContextMAB:Reward] Failed to record Convergence reward: {str(e)}")
         
     except Exception as e:
         logger.error(f"[ContextMAB:Reward] Error recording outcome: {str(e)}", exc_info=True)

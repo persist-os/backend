@@ -8,7 +8,7 @@ This agent receives the same rich context as chat conversations (user info,
 crystals, and relevant content) to provide personalized discovery experiences.
 """
 
-from app.agents.agent_factory import create_agent
+from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from app.models.project_discovery_models import DiscoveryAgentContext, ProjectFingerprint
 from app.agents.shared.context_enrichment_service import context_enrichment_service
 from typing import Dict, Any, Optional
@@ -32,7 +32,12 @@ def create_discovery_agent(user_id: str, session_id: str) -> Any:
         discovery_agent = create_agent(
             user_id=user_id,
             session_id=session_id,
-            agent_type="project_discovery",
+            agent_config=AgentConfig(
+                agent_type="project_discovery",
+                provider=ModelProvider.AZURE,
+                debug_mode=False,
+                add_datetime_to_context=True
+            ),
             response_model=None,  # Natural text response
             parse_response=False
         )

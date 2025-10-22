@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 class CrystalLifecycleManager:
     """Manages crystal lifecycle including caps, archival, relationships, and seed promotion."""
     
-    def __init__(self, max_crystals_per_user: int = 15):
+    def __init__(self, max_crystals_per_user: int = 20):
         self.max_crystals_per_user = max_crystals_per_user
         self.seed_promotion_enabled = True  # Feature flag for gradual rollout
     

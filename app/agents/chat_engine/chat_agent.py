@@ -234,12 +234,21 @@ class ChatAgent:
             # shared context enrichment service directly. Both approaches provide
             # equivalent enriched context.
             
-            # Create agent with context
+            # Create agent with context using GPT-4o (Azure)
+            from app.agents.agent_factory import AgentConfig, ModelProvider
+            
+            agent_config = AgentConfig(
+                agent_type="chat",
+                provider=ModelProvider.AZURE,
+                debug_mode=False,
+                add_datetime_to_context=True
+            )
+            
             agent = create_agent(
                 user_id=safe_user_id,
                 session_id=safe_session_id,
                 user_info=user_info,
-                agent_type="chat",
+                agent_config=agent_config,
                 notepad_context=notepad_context
             )
             

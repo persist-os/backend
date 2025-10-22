@@ -14,4 +14,5 @@ class AmbientInsight(BaseModel):
 class AmbientInsightsResponse(BaseModel):
     status: str = Field(..., description="Status of the insights generation, e.g., 'success' or 'error'")
     insights: Optional[List[AmbientInsight]] = Field(None, description="List of generated insights")
+    greetings: Optional[List[constr(min_length=1, max_length=100)]] = Field(None, description="List of 3 sophisticated, thought-provoking greetings")
     error: Optional[str] = Field(None, description="Error message if generation failed") 

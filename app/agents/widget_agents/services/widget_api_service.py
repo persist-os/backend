@@ -4,12 +4,14 @@ Handles authentication and delegates to widget executor
 """
 
 import logging
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from fastapi import HTTPException, Request
 
 from app.auth.auth_service import auth_service
 from app.agents.widget_agents.widget_executor import execute_widget
 from app.convex_toolkit.api.project_widgets_convex import get_widget_by_id
+from app.convex_toolkit.api.widget_outputs_convex import get_latest_widget_output
+from app.convex_toolkit.models.base import ConvexResponse
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +19,11 @@ logger = logging.getLogger(__name__)
 class WidgetAPIService:
     """Service layer for widget execution API."""
     
-    async def authenticate_and_authorize(self, http_request: Request, user_id: str) -> str:
+    async def authenticate_and_authorize(
+        self, 
+        http_request: Request, 
+        user_id: str
+    ) -> str:
         """
         Authenticate request and verify user.
         
@@ -39,7 +45,7 @@ class WidgetAPIService:
         
         # Verify user matches
         if authenticated_user_id != user_id:
-            logger.warning(f"Authorization failed: {authenticated_user_id} != {user_id}")
+            logger.warning(f"[WidgetAPI] Authorization failed: {authenticated_user_id} != {user_id}")
             raise HTTPException(status_code=403, detail="User not authorized")
         
         return authenticated_user_id
@@ -84,16 +90,20 @@ class WidgetAPIService:
         authenticated_user_id = await self.authenticate_and_authorize(http_request, user_id)
         
         try:
-            # Get widget configuration from Convex using optimized single-widget query
-            logger.info(f"Fetching widget config: {widget_id} from project: {project_id}")
-            widget_data = await get_widget_by_id(project_id, widget_id, authenticated_user_id)
+            # Get widget configuration from Convex using toolkit function
+            logger.info(f"[WidgetAPI] Fetching widget config: {widget_id} from project: {project_id}")
+            widget_data = await get_widget_by_id(
+                project_id=project_id,
+                widget_id=widget_id,
+                user_id=authenticated_user_id
+            )
             
             if not widget_data:
-                logger.error(f"Widget {widget_id} not found in project {project_id}")
+                logger.error(f"[WidgetAPI] Widget {widget_id} not found in project {project_id}")
                 raise HTTPException(status_code=404, detail="Widget not found")
             
-            # Execute widget
-            logger.info(f"Executing widget: {widget_id} for user: {authenticated_user_id}")
+            # Execute widget using executor
+            logger.info(f"[WidgetAPI] Executing widget: {widget_id} for user: {authenticated_user_id}")
             result = await execute_widget(
                 widget_id=widget_id,
                 widget_config=widget_data,
@@ -101,7 +111,7 @@ class WidgetAPIService:
                 project_id=project_id
             )
             
-            logger.info(f"Widget execution successful: {result.get('output_id')}")
+            logger.info(f"[WidgetAPI] Widget execution successful: {result.get('output_id')}")
             
             return {
                 "success": True,
@@ -114,7 +124,7 @@ class WidgetAPIService:
         except HTTPException:
             raise
         except Exception as e:
-            logger.error(f"Widget execution failed: {str(e)}", exc_info=True)
+            logger.error(f"[WidgetAPI] Widget execution failed: {str(e)}", exc_info=True)
             raise HTTPException(
                 status_code=500,
                 detail=f"Widget execution failed: {str(e)}"
@@ -135,29 +145,39 @@ class WidgetAPIService:
             http_request: FastAPI request for authentication
         
         Returns:
-            Widget status information
+            Widget status information with latest output if available
         """
         # Authenticate
         authenticated_user_id = await self.authenticate_and_authorize(http_request, user_id)
         
         try:
-            from app.convex_toolkit.api.widget_outputs_convex import get_latest_widget_output
-            
-            # Get latest output
-            latest_output = await get_latest_widget_output(
+            # Get latest output using toolkit function (returns ConvexResponse)
+            logger.info(f"[WidgetAPI] Fetching latest output for widget: {widget_id}")
+            latest_output_response: ConvexResponse = await get_latest_widget_output(
                 user_id=authenticated_user_id,
                 widget_id=widget_id
             )
             
+            # Handle ConvexResponse properly
+            latest_output_data: Optional[Dict[str, Any]] = None
+            if latest_output_response.success and latest_output_response.data:
+                latest_output_data = latest_output_response.data
+                logger.info(f"[WidgetAPI] Found latest output for widget {widget_id}")
+            else:
+                logger.warning(
+                    f"[WidgetAPI] No latest output found for widget {widget_id}: "
+                    f"{latest_output_response.error or 'No data'}"
+                )
+            
             return {
                 "success": True,
                 "widget_id": widget_id,
-                "latest_output": latest_output.data if latest_output.success else None,
+                "latest_output": latest_output_data,
                 "user_id": authenticated_user_id
             }
             
         except Exception as e:
-            logger.error(f"Failed to get widget status: {str(e)}", exc_info=True)
+            logger.error(f"[WidgetAPI] Failed to get widget status: {str(e)}", exc_info=True)
             raise HTTPException(
                 status_code=500,
                 detail=f"Failed to get widget status: {str(e)}"

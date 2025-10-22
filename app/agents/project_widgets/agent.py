@@ -6,18 +6,17 @@ that provide value for the specific project type, working style, and user prefer
 """
 
 from agno.agent import Agent
-from app.agents.agent_factory import create_structured_agent
+from app.agents.agent_factory import create_agent
 from app.models.project_widgets import ProjectWidgetsConfig
 
 
 def create_project_widgets_agent() -> Agent:
     """Create and configure the Project Widgets Agent using the agent factory."""
     
-    return create_structured_agent(
-        user_id="system",  # System agent for widget generation
+    return create_agent(
+        user_id="system",
         agent_type="project_widgets",
-        response_model=ProjectWidgetsConfig,
-        name="Project Widgets Agent"
+        response_model=ProjectWidgetsConfig
     )
 
 

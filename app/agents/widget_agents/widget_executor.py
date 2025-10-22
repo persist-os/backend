@@ -7,7 +7,7 @@ import logging
 import uuid
 from typing import Dict, Any, List, Tuple
 
-from app.agents.agent_factory import create_agent
+from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from app.agents.shared.context_enrichment_service import context_enrichment_service
 from app.convex_toolkit.api.smart_note_convex import update_note
 from app.convex_toolkit.api.widget_outputs_convex import create_widget_output
@@ -66,7 +66,12 @@ async def execute_widget(
         # Stage 1: Use default widget agent for all widget types
         agent = create_agent(
             user_id=user_id,
-            agent_type="widget_default",
+            agent_config=AgentConfig(
+                agent_type="widget_default",
+                provider=ModelProvider.AZURE,
+                debug_mode=False,
+                add_datetime_to_context=True
+            )
         )
         
         # 3. Build execution prompt with enriched context
