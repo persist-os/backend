@@ -47,14 +47,24 @@ INSTAGRAM_WEBHOOK_VERIFY_TOKEN = os.getenv("INSTAGRAM_WEBHOOK_VERIFY_TOKEN", "yo
 
 def set_up():
     """Loads environment variables from .env and returns them as a tuple."""
-    load_dotenv()
+    # Load .env and override any exported env vars (source of truth = .env)
+    load_dotenv(override=True)
 
     global STRIPE_API_KEY, RESEND_API_KEY, GROQ_API_KEY, GOOGLE_API_KEY, GOOGLE_EMBEDDING_URL
+    # Azure configuration (loaded from .env, not relying on exported env)
+    global AZURE_API_KEY, AZURE_ENDPOINT, AZURE_API_VERSION, AZURE_DEPLOYMENT_NAME, AZURE_MODEL_NAME
     STRIPE_API_KEY = os.getenv("STRIPE_API_KEY")
     RESEND_API_KEY = os.getenv("RESEND_API_KEY")
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
     GOOGLE_EMBEDDING_URL = os.getenv("GOOGLE_EMBEDDING_URL", "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent")
+
+    # Azure Model settings
+    AZURE_API_KEY = os.getenv("AZURE_API_KEY")
+    AZURE_ENDPOINT = os.getenv("AZURE_ENDPOINT")
+    AZURE_API_VERSION = os.getenv("AZURE_API_VERSION", "2024-12-01-preview")
+    AZURE_DEPLOYMENT_NAME = os.getenv("AZURE_DEPLOYMENT_NAME")
+    AZURE_MODEL_NAME = os.getenv("AZURE_MODEL_NAME", "gpt-4o")
 
     # Detect environment
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
@@ -173,3 +183,11 @@ if REDIS_ENABLED:
     logger.info(f"Redis Connection: {REDIS_HOST}:{REDIS_PORT}")
 else:
     logger.info("Redis disabled - using in-memory rate limiting")
+
+# Log Azure config context (no secrets)
+try:
+    logger.info(
+        f"Azure config: endpoint='{AZURE_ENDPOINT}', deployment='{AZURE_DEPLOYMENT_NAME}', api_version='{AZURE_API_VERSION}'"
+    )
+except Exception:
+    pass

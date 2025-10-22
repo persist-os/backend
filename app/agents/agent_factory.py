@@ -33,12 +33,22 @@ from enum import Enum
 
 from agno.agent import Agent
 from agno.models.google import Gemini
-from agno.models.azure import AzureAIFoundry
+from agno.models.azure import AzureOpenAI
 from pydantic import BaseModel
 
-from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
+from app.config import (
+    GOOGLE_PROJECT_ID,
+    GOOGLE_LOCATION,
+    AZURE_API_KEY,
+    AZURE_ENDPOINT,
+    AZURE_API_VERSION,
+    AZURE_DEPLOYMENT_NAME,
+    AZURE_MODEL_NAME,
+)
 from app.utility import load_prompt
 from app.agents.gemini_flash_utils import get_gemini_flash_client
+import logging
+logger = logging.getLogger(__name__)
 
 
 class ModelProvider(str, Enum):
@@ -61,6 +71,8 @@ class AgentConfig(BaseModel):
     azure_api_key: Optional[str] = None
     azure_endpoint: Optional[str] = None
     azure_api_version: Optional[str] = None
+    # Optional: allow passing an explicit Azure deployment/model
+    azure_deployment: Optional[str] = None
 
 
 def create_agent(
@@ -195,15 +207,41 @@ def _create_google_model(model_id: str):
 
 
 def _create_azure_model(config: AgentConfig):
-    """Create an Azure AI Foundry model instance."""
-    if not config.azure_api_key or not config.azure_endpoint:
-        raise ValueError("Azure provider requires azure_api_key and azure_endpoint")
-    
-    return AzureAIFoundry(
-        id=config.model_id or _MODEL_DEFAULTS[ModelProvider.AZURE],
-        api_key=config.azure_api_key,
-        azure_endpoint=config.azure_endpoint,
-        api_version=config.azure_api_version or "2024-05-01-preview"
+    """Create an Azure OpenAI model instance using .env-backed defaults.
+
+    Prefers AgentConfig values when provided; otherwise falls back to app.config globals
+    loaded from .env. The `id`/`azure_deployment` should match your Azure deployment name
+    per docs: https://docs.agno.com/concepts/models/azure-openai
+    """
+    api_key = config.azure_api_key or AZURE_API_KEY
+    endpoint = config.azure_endpoint or AZURE_ENDPOINT
+    api_version = config.azure_api_version or AZURE_API_VERSION
+
+    # Deployment selection: must be an Azure deployment name
+    # Prefer explicit azure_deployment; fall back to AZURE_DEPLOYMENT_NAME from .env
+    deployment = config.azure_deployment or AZURE_DEPLOYMENT_NAME
+
+    if not api_key or not endpoint:
+        raise ValueError("Azure provider requires AZURE_API_KEY and AZURE_ENDPOINT (loaded from .env)")
+    if not deployment:
+        raise ValueError(
+            "AzureOpenAI requires a deployment name. Set AgentConfig.azure_deployment or AZURE_DEPLOYMENT_NAME in .env."
+        )
+
+    # Log configuration context (no secrets)
+    try:
+        logger.info(
+            f"[AgentFactory] Using Azure OpenAI - endpoint='{endpoint}', deployment='{deployment}', api_version='{api_version}'"
+        )
+    except Exception:
+        pass
+
+    return AzureOpenAI(
+        id=deployment,
+        azure_deployment=deployment,
+        azure_endpoint=endpoint,
+        api_key=api_key,
+        api_version=api_version,
     )
 
 

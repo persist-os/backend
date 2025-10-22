@@ -1,7 +1,7 @@
 """
 Translation API Routes
 
-Provides AI-powered translation for all languages using Gemini 1.5 Flash via agent factory.
+Provides AI-powered translation for all languages using Azure OpenAI via agent factory.
 Translations are cached in Convex for instant reuse.
 """
 
@@ -29,7 +29,7 @@ router = APIRouter(prefix="/api/v1/translate", tags=["Translation"])
 @router.post("/single", response_model=TranslateResponse)
 async def translate_single_route(request: TranslateRequest) -> TranslateResponse:
     """
-    Translate a single text using Gemini 1.5 Flash
+    Translate a single text using Azure OpenAI
     
     Returns the translated text in the target language.
     Called when Convex cache doesn't have the translation.
@@ -46,7 +46,7 @@ async def translate_single_route(request: TranslateRequest) -> TranslateResponse
 @router.post("/batch", response_model=BatchTranslateResponse)
 async def translate_batch_route(request: BatchTranslateRequest) -> BatchTranslateResponse:
     """
-    Translate multiple texts in a single request
+    Translate multiple texts in a single request using Azure OpenAI
     
     More efficient for translating entire pages at once.
     Returns translations in the same order as input.
@@ -84,7 +84,7 @@ async def detect_language_route(request: DetectLanguageRequest) -> DetectLanguag
     """
     Detect the language of given text
     
-    Uses Gemini 1.5 Flash to identify the language.
+    Uses Azure OpenAI to identify the language.
     Useful for auto-detecting source language.
     """
     try:

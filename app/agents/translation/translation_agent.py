@@ -1,7 +1,7 @@
 """
 Translation Agent
 
-Provides AI-powered translation using Gemini 1.5 Flash via agent factory.
+Provides AI-powered translation using Azure OpenAI via agent factory.
 Clean, modular implementation following established patterns.
 """
 
@@ -93,7 +93,7 @@ def _parse_batch_response(response_text: str, expected_count: int) -> List[str]:
 
 async def translate_single(request: TranslateRequest) -> TranslateResponse:
     """
-    Translate a single text using Gemini 1.5 Flash
+    Translate a single text using Azure OpenAI
     
     Args:
         request: Translation request with source/target languages
@@ -113,8 +113,8 @@ async def translate_single(request: TranslateRequest) -> TranslateResponse:
         # Create translation agent
         agent_config = AgentConfig(
             agent_type="translation",
-            provider=ModelProvider.GOOGLE,
-            model_id="gemini-2.5-flash-lite",
+            provider=ModelProvider.AZURE,
+            # model_id is used as deployment name for AzureOpenAI; fallbacks handled in factory
             debug_mode=False,
             add_datetime_to_context=False
         )
@@ -136,7 +136,7 @@ async def translate_single(request: TranslateRequest) -> TranslateResponse:
             translatedText=translated_text,
             sourceLang=request.sourceLang,
             targetLang=request.targetLang,
-            method="gemini-2.5-flash-lite"
+            method="azure-openai"
         )
         
     except Exception as e:
@@ -149,7 +149,7 @@ async def translate_single(request: TranslateRequest) -> TranslateResponse:
 
 async def translate_batch(request: BatchTranslateRequest) -> BatchTranslateResponse:
     """
-    Translate multiple texts in a single request
+    Translate multiple texts in a single request using Azure OpenAI
     
     Args:
         request: Batch translation request with multiple texts
@@ -169,8 +169,7 @@ async def translate_batch(request: BatchTranslateRequest) -> BatchTranslateRespo
         # Create translation agent
         agent_config = AgentConfig(
             agent_type="translation",
-            provider=ModelProvider.GOOGLE,
-            model_id="gemini-2.5-flash-lite",
+            provider=ModelProvider.AZURE,
             debug_mode=False,
             add_datetime_to_context=False
         )
@@ -195,7 +194,7 @@ async def translate_batch(request: BatchTranslateRequest) -> BatchTranslateRespo
             translations=translations,
             sourceLang=request.sourceLang,
             targetLang=request.targetLang,
-            method="gemini-2.5-flash-lite-batch"
+            method="azure-openai-batch"
         )
         
     except Exception as e:
@@ -208,7 +207,7 @@ async def translate_batch(request: BatchTranslateRequest) -> BatchTranslateRespo
 
 async def detect_language(request: DetectLanguageRequest) -> DetectLanguageResponse:
     """
-    Detect the language of given text
+    Detect the language of given text using Azure OpenAI
     
     Args:
         request: Language detection request with text
@@ -223,8 +222,7 @@ async def detect_language(request: DetectLanguageRequest) -> DetectLanguageRespo
         # Create language detection agent
         agent_config = AgentConfig(
             agent_type="translation",
-            provider=ModelProvider.GOOGLE,
-            model_id="gemini-2.5-flash-lite",
+            provider=ModelProvider.AZURE,
             debug_mode=False,
             add_datetime_to_context=False,
             required_prompts=[],  # No prompts needed for detection
