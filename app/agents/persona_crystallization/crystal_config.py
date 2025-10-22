@@ -231,15 +231,22 @@ class CrystalSystemConfig:
     # CAPACITY & LIMITS
     # ==========================================
     
-    max_crystals_per_user: int = 15
+    max_crystals_per_user: int = 20
     """
-    Maximum crystals a user can have (prevents explosion).
+    Maximum crystals a user can have (soft limit with graduated consolidation).
     
-    Purpose: Caps crystal growth to maintain quality and performance.
+    Purpose: Caps crystal growth while allowing flexibility for active users.
+    With graduated consolidation (intelligence analyzer), system becomes more
+    aggressive about merging similar crystals as count approaches this limit.
     
-    Range: 10-100 (higher = more crystals allowed)
-    Default: 15 crystals
-    Impact: Lower = stricter capping | Higher = more crystals but potential quality issues
+    Graduated pressure modes:
+    - 0-10 crystals: Conservative (70% overlap to merge)
+    - 11-16 crystals: Moderate (60% overlap, 0.65+ similarity)  
+    - 17-20 crystals: Aggressive (50% overlap, 0.55+ similarity)
+    
+    Range: 15-30 (higher = more crystals allowed)
+    Default: 20 crystals (raised from 15 due to better consolidation)
+    Impact: Lower = stricter capping | Higher = more crystals but relies on consolidation
     
     ENV: CRYSTAL_MAX_CRYSTALS_PER_USER
     """
@@ -449,7 +456,7 @@ def _load_from_env() -> CrystalSystemConfig:
         management_relationship_threshold=get_float("CRYSTAL_MANAGEMENT_RELATIONSHIP_THRESHOLD", 0.60),
         
         # Capacity limits
-        max_crystals_per_user=get_int("CRYSTAL_MAX_CRYSTALS_PER_USER", 15),
+        max_crystals_per_user=get_int("CRYSTAL_MAX_CRYSTALS_PER_USER", 20),
         max_crystals_per_dimension=get_int("CRYSTAL_MAX_CRYSTALS_PER_DIMENSION", 4),
         max_evolution_history_entries=get_int("CRYSTAL_MAX_EVOLUTION_HISTORY", 50),
         max_supporting_quotes=get_int("CRYSTAL_MAX_SUPPORTING_QUOTES", 25),
