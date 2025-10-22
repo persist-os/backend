@@ -4,7 +4,7 @@ Generic Writing Agent for Smart Notes Inline.
 Handles "Ask AI Anything" functionality - continues writing, expands ideas,
 and generates raw content within the note-taking workflow.
 """
-from app.agents.agent_factory import create_agent, AgentConfig
+from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from typing import Dict, Any
 
 def create_generic_writing_agent(user_id: str, user_info: str = None, notepad_context: Dict[str, Any] = None):
@@ -16,6 +16,7 @@ def create_generic_writing_agent(user_id: str, user_info: str = None, notepad_co
     """
     agent_config = AgentConfig(
         agent_type="smart_notes_inline",
+        provider=ModelProvider.AZURE,
         debug_mode=False,
         add_dependencies_to_context=True,
         add_datetime_to_context=True
