@@ -624,21 +624,48 @@ class CrystalIntelligenceAnalyzer:
     
     async def _detect_and_merge_duplicates(self, user_id: str, crystals: List[Dict[str, Any]]) -> int:
         """
-        Detect and merge duplicate crystals.
+        Detect and merge duplicate crystals with graduated pressure.
+        
+        Graduated pressure based on crystal count:
+        - 0-10 crystals: Only exact duplicates (70% overlap)
+        - 11-13 crystals: Moderate merging (60% overlap, 0.65+ similarity)
+        - 14+ crystals: Aggressive merging (50% overlap, 0.55+ similarity)
         
         Checks for:
         1. Identical shard sets (exact duplicates)
         2. Identical or very similar names
-        3. Same dimension + high semantic similarity
+        3. Same dimension + high semantic/shard similarity (graduated)
         
         Returns: Number of duplicates merged
         """
         from app.convex_toolkit.api.crystal_convex import delete_crystal_and_release_shards_atomic, update_crystal_with_shards_atomic
         from app.agents.persona_crystallization.crystal_intelligence.crystal_evolution import crystal_evolution_tracker
         from app.models.crystal_models import Crystal
+        from app.agents.persona_crystallization.crystal_config import get_config
+        from app.agents.persona_crystallization.crystal_formation.crystal_matching import crystal_matcher
         
         if len(crystals) < 2:
             return 0
+        
+        crystal_count = len(crystals)
+        config = get_config()
+        max_limit = config.max_crystals_per_user
+        
+        # Graduated pressure thresholds
+        if crystal_count >= max_limit - 1:  # 14+ crystals (at or near limit)
+            overlap_threshold = 0.50
+            similarity_threshold = 0.55
+            pressure_mode = "aggressive"
+        elif crystal_count >= max_limit - 4:  # 11-13 crystals (approaching limit)
+            overlap_threshold = 0.60
+            similarity_threshold = 0.65
+            pressure_mode = "moderate"
+        else:  # 0-10 crystals (plenty of room)
+            overlap_threshold = 0.70
+            similarity_threshold = 0.75
+            pressure_mode = "conservative"
+        
+        logger.info(f"🔄 [CONSOLIDATION] Mode: {pressure_mode} | Count: {crystal_count}/{max_limit} | Thresholds: overlap={overlap_threshold:.0%}, similarity={similarity_threshold:.0%}")
         
         merged_count = 0
         crystals_to_skip = set()  # Track crystals we've already processed
@@ -674,16 +701,48 @@ class CrystalIntelligenceAnalyzer:
                     duplicate_reason = "identical names"
                     logger.warning(f"🔍 [DEDUP] Name duplicate found: '{crystal_a.get('name')}' == '{crystal_b.get('name')}'")
                 
-                # Check 3: High shard overlap in same dimension
+                # Check 3: High shard overlap in same dimension (graduated threshold)
                 elif crystal_a_dimension == crystal_b_dimension and crystal_a_shards and crystal_b_shards:
                     overlap = len(crystal_a_shards.intersection(crystal_b_shards))
                     total_unique = len(crystal_a_shards.union(crystal_b_shards))
                     overlap_pct = overlap / total_unique if total_unique > 0 else 0
                     
-                    if overlap_pct > 0.7:  # 70% overlap = duplicate
+                    if overlap_pct > overlap_threshold:  # Graduated threshold based on crystal count
                         is_duplicate = True
-                        duplicate_reason = f"70%+ shard overlap in same dimension ({overlap_pct:.0%})"
-                        logger.warning(f"🔍 [DEDUP] Overlap duplicate: '{crystal_a.get('name')}' ↔ '{crystal_b.get('name')}' ({overlap_pct:.0%} overlap)")
+                        duplicate_reason = f"{overlap_threshold:.0%}+ shard overlap in same dimension ({overlap_pct:.0%})"
+                        logger.warning(f"🔍 [CONSOLIDATION:{pressure_mode.upper()}] Overlap match: '{crystal_a.get('name')}' ↔ '{crystal_b.get('name')}' ({overlap_pct:.0%} overlap)")
+                
+                # Check 4: High semantic similarity in same dimension (only in moderate/aggressive mode)
+                elif pressure_mode != "conservative" and crystal_a_dimension == crystal_b_dimension:
+                    try:
+                        # Convert to Crystal objects for semantic comparison
+                        crystal_a_obj = Crystal(**{
+                            'crystal_id': crystal_a.get('_id', ''),
+                            'name': crystal_a.get('name', ''),
+                            'core_insight': crystal_a.get('core_insight', ''),
+                            'dimension': crystal_a.get('dimension', ''),
+                            'crystal_type': crystal_a.get('crystal_type', 'behavioral_pattern')
+                        })
+                        crystal_b_obj = Crystal(**{
+                            'crystal_id': crystal_b.get('_id', ''),
+                            'name': crystal_b.get('name', ''),
+                            'core_insight': crystal_b.get('core_insight', ''),
+                            'dimension': crystal_b.get('dimension', ''),
+                            'crystal_type': crystal_b.get('crystal_type', 'behavioral_pattern')
+                        })
+                        
+                        # Use crystal_matcher to calculate semantic similarity
+                        similarity_score = crystal_matcher._text_similarity(
+                            crystal_a.get('core_insight', ''), 
+                            crystal_b.get('core_insight', '')
+                        )
+                        
+                        if similarity_score >= similarity_threshold:
+                            is_duplicate = True
+                            duplicate_reason = f"high semantic similarity ({similarity_score:.0%})"
+                            logger.warning(f"🔍 [CONSOLIDATION:{pressure_mode.upper()}] Semantic match: '{crystal_a.get('name')}' ↔ '{crystal_b.get('name')}' ({similarity_score:.0%} similarity)")
+                    except Exception as sem_error:
+                        logger.debug(f"Semantic similarity check failed: {sem_error}")
                 
                 # Merge duplicates intelligently
                 if is_duplicate:
@@ -706,7 +765,7 @@ class CrystalIntelligenceAnalyzer:
                         shards_to_add = list(delete_crystal_data.get("shardIds", []))
                         observation_count = keep_crystal.get("observation_count", 0) + delete_crystal_data.get("observation_count", 0)
                         
-                        logger.info(f"🔀 [DEDUP] Merging '{delete_crystal_data.get('name')}' → '{keep_crystal.get('name')}' ({duplicate_reason})")
+                        logger.info(f"🔀 [CONSOLIDATION:{pressure_mode.upper()}] Merging '{delete_crystal_data.get('name')}' → '{keep_crystal.get('name')}' ({duplicate_reason})")
                         
                         # Atomically update keeper with shards from deleted crystal
                         await update_crystal_with_shards_atomic(
@@ -723,10 +782,12 @@ class CrystalIntelligenceAnalyzer:
                         merged_count += 1
                         
                     except Exception as e:
-                        logger.error(f"[DEDUP] Failed to merge duplicates: {e}")
+                        logger.error(f"[CONSOLIDATION] Failed to merge: {e}")
         
         if merged_count > 0:
-            logger.info(f"✅ [DEDUP] Merged {merged_count} duplicate crystals")
+            logger.info(f"✅ [CONSOLIDATION:{pressure_mode.upper()}] Merged {merged_count} crystals | Final count: {crystal_count - merged_count}/{max_limit}")
+        else:
+            logger.debug(f"[CONSOLIDATION:{pressure_mode.upper()}] No merges needed | Count: {crystal_count}/{max_limit}")
         
         return merged_count
 

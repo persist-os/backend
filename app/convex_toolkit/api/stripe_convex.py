@@ -17,8 +17,13 @@ Production-ready with async/await, error handling, and structured logging.
 import json
 import logging
 import httpx
+import asyncio
 from typing import Dict, Any, Optional, List, Union
 from fastapi import HTTPException
+
+# Import stripe_init first to ensure API key is set
+from app.subscription.utility import stripe_init
+import stripe
 
 from app.config import CONVEX_HTTP_URL
 from app.subscription.utility.price_config import PRICE_CONFIG, get_price_info

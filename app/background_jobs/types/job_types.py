@@ -12,6 +12,7 @@ class JobType(str, Enum):
     CONTEXT_ENRICHMENT_FEEDBACK = "context_enrichment_feedback"
     EVOLUTION_MAB_REWARD = "evolution_mab_reward"  # Crystal evolution MAB reward tracking
     FORMATION_MAB_REWARD = "formation_mab_reward"  # Crystal formation MAB reward tracking
+    CONVERGENCE_OPTIMIZATION = "convergence_optimization"  # Convergence parameter optimization
 class JobStatus(str, Enum):
     """Job execution status"""
     QUEUED = "queued"

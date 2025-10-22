@@ -8,7 +8,7 @@ Follows schema-first architecture with proper response handling.
 import logging
 from typing import Optional, Dict, Any, List
 
-from app.convex_toolkit.convex_client import convex_client, ConvexClientError
+from app.convex_toolkit.api.base import call_convex_api
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_id
 
 logger = logging.getLogger(__name__)
@@ -37,10 +37,11 @@ async def publish_system_intelligence_briefing(
         Event ID if successful, None otherwise
     """
     try:
-        # Use the helper function from briefingRoomHelpers
-        raw_response = await convex_client.mutation(
-            "briefingRoomHelpers:publishSystemIntelligenceBriefing",
-            {
+        # Call Convex API using standard toolkit pattern
+        raw_response = await call_convex_api(
+            path="api/briefing/publishSystemIntelligence",
+            method="POST",
+            args={
                 "userId": user_id,
                 "alertType": alert_type,
                 "title": title,
@@ -64,9 +65,6 @@ async def publish_system_intelligence_briefing(
         logger.info(f"✅ [BRIEFING_CONVEX] Published system intelligence briefing {event_id} for user {user_id}")
         return event_id
         
-    except ConvexClientError as e:
-        logger.error(f"❌ [BRIEFING_CONVEX] Convex client error: {e}")
-        return None
     except Exception as e:
         logger.error(f"❌ [BRIEFING_CONVEX] Unexpected error: {e}", exc_info=True)
         return None
@@ -97,9 +95,11 @@ async def publish_crystal_formation_briefing(
         Event ID if successful, None otherwise
     """
     try:
-        raw_response = await convex_client.mutation(
-            "briefingRoomHelpers:publishCrystalFormationBriefing",
-            {
+        # Call Convex API using standard toolkit pattern
+        raw_response = await call_convex_api(
+            path="api/briefing/publishCrystalFormation",
+            method="POST",
+            args={
                 "userId": user_id,
                 "crystalId": crystal_id,
                 "crystalName": crystal_name,
@@ -124,9 +124,6 @@ async def publish_crystal_formation_briefing(
         logger.info(f"✅ [BRIEFING_CONVEX] Published crystal formation briefing {event_id} for user {user_id}")
         return event_id
         
-    except ConvexClientError as e:
-        logger.error(f"❌ [BRIEFING_CONVEX] Convex client error: {e}")
-        return None
     except Exception as e:
         logger.error(f"❌ [BRIEFING_CONVEX] Unexpected error: {e}", exc_info=True)
         return None
@@ -157,9 +154,11 @@ async def publish_widget_completion_briefing(
         Event ID if successful, None otherwise
     """
     try:
-        raw_response = await convex_client.mutation(
-            "briefingRoomHelpers:publishWidgetCompletionBriefing",
-            {
+        # Call Convex API using standard toolkit pattern
+        raw_response = await call_convex_api(
+            path="api/briefing/publishWidgetCompletion",
+            method="POST",
+            args={
                 "userId": user_id,
                 "widgetId": widget_id,
                 "widgetTitle": widget_title,
@@ -184,9 +183,6 @@ async def publish_widget_completion_briefing(
         logger.info(f"✅ [BRIEFING_CONVEX] Published widget completion briefing {event_id} for user {user_id}")
         return event_id
         
-    except ConvexClientError as e:
-        logger.error(f"❌ [BRIEFING_CONVEX] Convex client error: {e}")
-        return None
     except Exception as e:
         logger.error(f"❌ [BRIEFING_CONVEX] Unexpected error: {e}", exc_info=True)
         return None

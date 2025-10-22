@@ -75,7 +75,7 @@ async def update_user(user_id: str, name: Optional[str] = None, email: Optional[
     path = f"api/users/{user_id}"
     return await call_convex_api(path, method="PATCH", args=args)
 
-async def save_insights(user_id: str, insights: List[Dict[str, str]]) -> Dict[str, Any]:
+async def save_insights(user_id: str, insights: List[Dict[str, str]], greetings: Optional[List[str]] = None) -> Dict[str, Any]:
     """
     Save ambient insights for a user in the Convex backend.
     
@@ -86,12 +86,16 @@ async def save_insights(user_id: str, insights: List[Dict[str, str]]) -> Dict[st
             - content: str
             - category: str
             - recommendation: str
+        greetings: Optional list of 3 sophisticated greetings
     
     Returns:
         Dictionary containing the result of the operation
     """
     path = f"api/users/{user_id}/save_insights"
-    return await call_convex_api(path, method="POST", args={"insights": insights})
+    args = {"insights": insights}
+    if greetings:
+        args["greetings"] = greetings
+    return await call_convex_api(path, method="POST", args=args)
 
 async def get_ambient_data_bundle(user_id: str) -> Dict[str, Any]:
     """

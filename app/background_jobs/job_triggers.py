@@ -428,6 +428,121 @@ async def trigger_chatgpt_import(
     return job_id
 
 
+async def trigger_convergence_optimization(
+    user_id: str,
+    system_name: str,
+    config_type: str = "mab_params",
+    generations: int = 3,
+    population_size: int = 10,
+    top_n: int = 3,
+    mock_mode: bool = False,
+    algorithm: str = "mab_evolution",
+    priority: JobPriority = JobPriority.NORMAL
+) -> Optional[str]:
+    """
+    Trigger convergence optimization job using atomic creation pattern.
+    
+    Args:
+        user_id: User ID
+        system_name: System to optimize (e.g., "context_enrichment")
+        config_type: Type of config to optimize
+        generations: Number of evolution generations
+        population_size: Population size for evolution
+        top_n: Number of top configs to save
+        mock_mode: Whether to run in mock mode
+        algorithm: Optimization algorithm to use
+        priority: Job priority
+    
+    Returns:
+        Job ID if successful, None if failed
+    """
+    from app.convex_toolkit.api import background_jobs_convex
+    from app.background_jobs.redis_job_queue import get_redis_job_queue
+    from app.background_jobs.types.job_types import JobType
+    from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+    
+    queue = get_redis_job_queue()
+    
+    payload = {
+        "system_name": system_name,
+        "config_type": config_type,
+        "generations": generations,
+        "population_size": population_size,
+        "top_n": top_n,
+        "mock_mode": mock_mode,
+        "algorithm": algorithm
+    }
+    
+    logger.info(
+        f"[TRIGGER:Convergence] Creating convergence optimization job | "
+        f"user: {user_id} | system: {system_name} | "
+        f"generations: {generations} | population: {population_size}"
+    )
+    
+    # STEP 1: Create Convex record FIRST to get job_id
+    try:
+        raw_response = await background_jobs_convex.create_job(
+            user_id=user_id,
+            job_type=JobType.CONVERGENCE_OPTIMIZATION.value,
+            payload=payload,
+            priority=priority.value
+        )
+        
+        # Use response handler to properly unwrap nested Convex response
+        response = unwrap_convex_response(raw_response, context="create_job")
+        
+        if not response.success:
+            logger.error(
+                f"[TRIGGER:Convergence] Failed to create Convex job record: "
+                f"{response.error or response.message}"
+            )
+            return None
+        
+        # Extract jobId from unwrapped data
+        data = response.data or {}
+        job_id = data.get("jobId")
+        
+        if not job_id:
+            logger.error(
+                f"[TRIGGER:Convergence] Convex record created but no jobId in response: {data}"
+            )
+            return None
+            
+    except Exception as e:
+        logger.error(
+            f"[TRIGGER:Convergence] Exception creating Convex job record: {e}",
+            exc_info=True
+        )
+        return None
+    
+    # STEP 2: Enqueue to Redis with Convex-generated job_id
+    logger.info(
+        f"[TRIGGER:Convergence:DEBUG] Enqueueing job | "
+        f"job_id: {job_id} | system: {system_name}"
+    )
+    
+    redis_success = await queue.enqueue_job(
+        job_type=JobType.CONVERGENCE_OPTIMIZATION,
+        user_id=user_id,
+        payload=payload,
+        priority=priority,
+        job_id=job_id
+    )
+    
+    if not redis_success:
+        logger.error(
+            f"[TRIGGER:Convergence] Failed to enqueue to Redis | "
+            f"job_id: {job_id} | user: {user_id}"
+        )
+        return None
+    
+    logger.info(
+        f"[TRIGGER:Convergence] ✅ Atomically created convergence optimization job {job_id} "
+        f"for user {user_id}, system: {system_name}"
+    )
+    return job_id
+
+
 async def trigger_context_enrichment_feedback(
     user_id: str,
     decision_id: str,

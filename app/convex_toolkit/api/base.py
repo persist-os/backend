@@ -130,6 +130,14 @@ async def call_convex_api(
             logger.warning(f"Convex API request cancelled: {method} {path}")
             # Don't retry on cancellation - return immediately
             break
+        except RuntimeError as e:
+            if "Event loop is closed" in str(e):
+                last_error = "Event loop is closed - cannot retry"
+                logger.warning(f"Convex API request failed due to closed event loop: {method} {path}")
+                # Don't retry on closed event loop - return immediately
+                break
+            else:
+                last_error = f"Runtime error calling Convex API: {str(e)}"
         except asyncio.TimeoutError:
             last_error = f"Request timed out after {timeout} seconds"
         except httpx.TimeoutException:

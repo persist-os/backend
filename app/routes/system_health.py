@@ -19,7 +19,7 @@ from app.utility.async_resource_manager import (
     get_shutdown_manager
 )
 from app.rate_limiter.redis_client import get_redis_client
-from app.main import get_api_key_or_token
+from app.auth.dependencies import get_api_key_or_token
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
