@@ -45,6 +45,13 @@ INSTAGRAM_CLIENT_SECRET = os.getenv("INSTAGRAM_CLIENT_SECRET")
 INSTAGRAM_APP_SECRET = os.getenv("INSTAGRAM_APP_SECRET")  # For webhook signature verification
 INSTAGRAM_WEBHOOK_VERIFY_TOKEN = os.getenv("INSTAGRAM_WEBHOOK_VERIFY_TOKEN", "your_verify_token_here")
 
+# Azure Configuration (must be declared at module level before set_up())
+AZURE_API_KEY = None
+AZURE_ENDPOINT = None
+AZURE_API_VERSION = None
+AZURE_DEPLOYMENT_NAME = None
+AZURE_MODEL_NAME = None
+
 def set_up():
     """Loads environment variables from .env and returns them as a tuple."""
     # Load .env and override any exported env vars (source of truth = .env)
@@ -58,14 +65,14 @@ def set_up():
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
     GOOGLE_EMBEDDING_URL = os.getenv("GOOGLE_EMBEDDING_URL", "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent")
-
-    # Azure Model settings
+    
     AZURE_API_KEY = os.getenv("AZURE_API_KEY")
+    
     AZURE_ENDPOINT = os.getenv("AZURE_ENDPOINT")
     AZURE_API_VERSION = os.getenv("AZURE_API_VERSION", "2024-12-01-preview")
     AZURE_DEPLOYMENT_NAME = os.getenv("AZURE_DEPLOYMENT_NAME")
     AZURE_MODEL_NAME = os.getenv("AZURE_MODEL_NAME", "gpt-4o")
-
+    
     # Detect environment
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
     IS_CLOUD_RUN = os.getenv("K_SERVICE") is not None  # K_SERVICE is set in Cloud Run
