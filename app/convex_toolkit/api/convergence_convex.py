@@ -473,6 +473,184 @@ async def promote_configs(
         return format_api_response(False, error=str(e))
 
 
+class ConvergenceConvex:
+    """Convergence Convex API client for preset configurations"""
+    
+    async def get_preset_config(self, preset_id: str) -> Optional[Dict[str, Any]]:
+        """Get preset configuration by preset_id."""
+        try:
+            response = await call_convex_api(
+                f"api/convergence/preset-configs/{preset_id}",
+                method="GET"
+            )
+            
+            if response.get("success"):
+                # The HTTP endpoint returns {success: true, data: preset}
+                # call_convex_api wraps it as {success: True, data: {success: true, data: preset}}
+                inner_response = response.get("data", {})
+                if inner_response.get("success"):
+                    return inner_response.get("data")
+                else:
+                    logger.error(f"HTTP endpoint error: {inner_response.get('error')}")
+                    return None
+            else:
+                logger.error(f"Failed to get preset config {preset_id}: {response.get('error')}")
+                return None
+            
+        except Exception as e:
+            logger.error(f"Failed to get preset config {preset_id}: {e}")
+            raise
+
+    async def get_all_preset_configs(self) -> List[Dict[str, Any]]:
+        """Get all available preset configurations."""
+        try:
+            response = await call_convex_api(
+                "api/convergence/preset-configs",
+                method="GET"
+            )
+            
+            if response.get("success"):
+                # The HTTP endpoint returns {success: true, data: [presets]}
+                # call_convex_api wraps it as {success: True, data: {success: true, data: [presets]}}
+                inner_response = response.get("data", {})
+                if inner_response.get("success"):
+                    return inner_response.get("data", [])
+                else:
+                    logger.error(f"HTTP endpoint error: {inner_response.get('error')}")
+                    return []
+            else:
+                logger.error(f"Failed to get all preset configs: {response.get('error')}")
+                return []
+            
+        except Exception as e:
+            logger.error(f"Failed to get all preset configs: {e}")
+            raise
+
+    async def create_preset_config(
+        self,
+        preset_id: str,
+        name: str,
+        description: str,
+        config: Dict[str, Any],
+        test_cases: Dict[str, Any],
+        evaluator_code: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> str:
+        """Create a new preset configuration in Convex."""
+        try:
+            response = await call_convex_api(
+                "api/convergence/preset-configs",
+                method="POST",
+                args={
+                    "preset_id": preset_id,
+                    "name": name,
+                    "description": description,
+                    "config": config,
+                    "test_cases": test_cases,
+                    "evaluator_code": evaluator_code,
+                    "metadata": metadata or {}
+                }
+            )
+            
+            if response.get("success"):
+                return response.get("data")
+            else:
+                logger.error(f"Failed to create preset config {preset_id}: {response.get('error')}")
+                raise Exception(f"Failed to create preset config: {response.get('error')}")
+            
+        except Exception as e:
+            logger.error(f"Failed to create preset config {preset_id}: {e}")
+            raise
+
+    async def set_current_config(
+        self,
+        user_id: str,
+        config_id: str,
+        preset_id: Optional[str],
+        name: str,
+        description: str,
+        config: Dict[str, Any],
+        test_cases: Dict[str, Any],
+        evaluator_code: Optional[str],
+        system_name: str,
+        algorithm: str,
+        status: str
+    ) -> str:
+        """Set the current config for a user (replaces any existing current config)."""
+        try:
+            response = await call_convex_api(
+                "api/convergence/current-config",
+                method="POST",
+                args={
+                    "user_id": user_id,
+                    "config_id": config_id,
+                    "preset_id": preset_id,
+                    "name": name,
+                    "description": description,
+                    "config": config,
+                    "test_cases": test_cases,
+                    "evaluator_code": evaluator_code,
+                    "system_name": system_name,
+                    "algorithm": algorithm,
+                    "status": status
+                }
+            )
+            
+            if response.get("success"):
+                return response.get("data")
+            else:
+                logger.error(f"Failed to set current config for user {user_id}: {response.get('error')}")
+                raise Exception(f"Failed to set current config: {response.get('error')}")
+            
+        except Exception as e:
+            logger.error(f"Failed to set current config for user {user_id}: {e}")
+            raise
+
+    async def get_current_config(self, user_id: str) -> Optional[Dict[str, Any]]:
+        """Get the current config for a user."""
+        try:
+            response = await call_convex_api(
+                f"api/convergence/current-config/{user_id}",
+                method="GET"
+            )
+            
+            if response.get("success"):
+                # Handle double-wrapping like other methods
+                inner_response = response.get("data", {})
+                if inner_response.get("success"):
+                    return inner_response.get("data")
+                else:
+                    logger.error(f"HTTP endpoint error: {inner_response.get('error')}")
+                    return None
+            else:
+                logger.error(f"Failed to get current config for user {user_id}: {response.get('error')}")
+                return None
+            
+        except Exception as e:
+            logger.error(f"Failed to get current config for user {user_id}: {e}")
+            raise
+
+    async def update_current_config_status(self, user_id: str, status: str) -> None:
+        """Update the status of the current config."""
+        try:
+            response = await call_convex_api(
+                "api/convergence/current-config/status",
+                method="PATCH",
+                args={
+                    "user_id": user_id,
+                    "status": status
+                }
+            )
+            
+            if not response.get("success"):
+                logger.error(f"Failed to update current config status: {response.get('error')}")
+                raise Exception(f"Failed to update current config status: {response.get('error')}")
+            
+        except Exception as e:
+            logger.error(f"Failed to update current config status for user {user_id}: {e}")
+            raise
+
+
 async def search_configs_by_context(
     system_name: str,
     context_query: str,
