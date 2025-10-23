@@ -14,6 +14,7 @@ from datetime import datetime
 
 from agno.agent import Agent
 from app.agents.project_widgets.agent import project_widgets_agent
+from app.agents.shared.context_enrichment_service import context_enrichment_service
 from app.models.project_widgets import (
     ProjectWidgetsConfig,
     ProjectWidgetsResponse,
@@ -58,7 +59,11 @@ class ProjectWidgetsRunner:
             # Step 1: Generate widgets using AI agent
             logger.info("Step 1: Generating widgets with AI agent...")
             widgets_config = await self._generate_widgets(
-                project_fingerprint, project_id, fingerprint_id, user_preferences
+                project_fingerprint=project_fingerprint,
+                project_id=project_id,
+                fingerprint_id=fingerprint_id,
+                user_id=user_id,
+                user_preferences=user_preferences
             )
             
             # Step 2: Add user_id and ensure project/fingerprint IDs are correct
@@ -102,45 +107,100 @@ class ProjectWidgetsRunner:
             )
     
     async def _generate_widgets(
-        self,
-        project_fingerprint: Dict[str, Any],
-        project_id: str,
-        fingerprint_id: str,
-        user_preferences: Optional[Dict[str, Any]] = None
-    ) -> ProjectWidgetsConfig:
-        """Generate widgets using the AI agent only."""
-        # Prepare the widget generation context
-        widget_context = self._prepare_widget_context(
+            self,
+            project_fingerprint: Dict[str, Any],
+            project_id: str,
+            fingerprint_id: str,
+            user_id: str,
+            user_preferences: Optional[Dict[str, Any]] = None
+        ) -> ProjectWidgetsConfig:
+        """Generate widgets using the AI agent with enriched context."""
+        # Prepare the fingerprint context
+        fingerprint_context = self._prepare_widget_context(
             project_fingerprint,
             project_id,
             fingerprint_id,
             user_preferences
         )
         
-        # Execute the agent
-        logger.info(f"Agent context: project_id={project_id}, fingerprint_id={fingerprint_id}")
-        logger.info(f"Widget context length: {len(widget_context)} characters")
+        # Use the provided user_id
+        logger.info(f"[WidgetGeneration] START - project: {project_id} | fingerprint: {fingerprint_id} | user: {user_id}")
+        logger.info(f"[WidgetGeneration] Fingerprint context: {len(fingerprint_context)} chars")
         
-        # Execute the agent (handle both sync and async RunOutput)
+        # Enrich context with user info, vector search, and shards
+        try:
+            logger.info(f"[WidgetGeneration] Enriching context for user {user_id}")
+            enrichment_result = await context_enrichment_service.enrich_context(
+                user_id=user_id,
+                user_message=f"Project: {project_fingerprint.get('name', 'Unknown')} - {project_fingerprint.get('description', 'No description')}",
+                use_vector_search=True,
+                vector_search_limit=5,
+                vector_search_threshold=0.3,
+                content_types=["note", "crystal", "conversation"],
+                include_user_info=True,
+                shard_params={
+                    "limit": 10,
+                    "dimensions": None,
+                    "tags": None,
+                    "keywords": None,
+                    "min_confidence": None
+                },
+                project_id=project_id
+            )
+            
+            # Format enriched context using the service's formatting
+            enriched_context = context_enrichment_service.format_enriched_context(
+                enrichment_result,
+                include_vector_context=True,
+                include_shard_context=True,
+                include_project_items=True
+            )
+            
+            logger.info(
+                f"[WidgetGeneration] Context enrichment complete | "
+                f"user_info: {enrichment_result['enrichment_metadata']['user_info_fetched']}, "
+                f"vector: {enrichment_result['enrichment_metadata']['vector_search_performed']}, "
+                f"shards: {enrichment_result['enrichment_metadata']['shard_search_performed']}, "
+                f"project_items: {enrichment_result['enrichment_metadata']['project_items_fetched']}, "
+                f"enriched_size: {len(enriched_context)} chars"
+            )
+        except Exception as e:
+            logger.error(f"[WidgetGeneration] Context enrichment failed: {str(e)}", exc_info=True)
+            enriched_context = ""
+        
+        # Combine fingerprint context with enriched context
+        full_context_parts = []
+        if enriched_context:
+            full_context_parts.append(enriched_context)
+        full_context_parts.append("=== PROJECT FINGERPRINT ===")
+        full_context_parts.append(fingerprint_context)
+        
+        full_context = "\n\n".join(full_context_parts)
+        
+        logger.info(f"[WidgetGeneration] Total context size: {len(full_context)} chars")
+        
+        # Execute the agent
         maybe_result = self.agent.run(
-            input=f"Generate personalized widgets for this project fingerprint:\n\n{widget_context}",
+            input=f"Generate personalized widgets for this project using the enriched context below:\n\n{full_context}",
             context={
                 "project_id": project_id,
-                "fingerprint_id": fingerprint_id
+                "fingerprint_id": fingerprint_id,
+                "user_id": user_id
             }
         )
+        
+        # Handle both sync and async RunOutput
         try:
             import inspect
             result = await maybe_result if inspect.isawaitable(maybe_result) else maybe_result
         except TypeError:
-            # Fallback if library returns non-awaitable RunOutput
             result = maybe_result
         
-        logger.info(f"Agent execution completed. Result type: {type(result)}")
+        logger.info(f"[WidgetGeneration] Agent execution completed. Result type: {type(result)}")
         
         # Process and validate the result
         widgets_config = self._process_agent_result(result)
-        logger.info(f"Number of widgets generated: {len(widgets_config.widgets)}")
+        logger.info(f"[WidgetGeneration] SUCCESS - Generated {len(widgets_config.widgets)} widgets")
         
         return widgets_config
     

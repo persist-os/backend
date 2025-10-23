@@ -168,6 +168,51 @@ async def create_stardust(
         return {"success": False, "error": unwrapped.error or "Failed to create stardust"}
 
 
+async def save_stardust_batch(
+    user_id: str,
+    stardust_list: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """
+    Batch create multiple stardust (efficient bulk operation).
+    
+    Args:
+        user_id: User ID
+        stardust_list: List of stardust data dicts
+    
+    Returns:
+        Dict with structure: {"success": bool, "saved_count": int, "stardust_ids": List[str], "error": Optional[str]}
+    """
+    if not stardust_list:
+        return {"success": True, "saved_count": 0, "stardust_ids": []}
+    
+    path = "api/stardust/batchCreate"
+    
+    # Ensure all stardust have userId
+    stardust_with_user = [
+        {**stardust, "userId": user_id}
+        for stardust in stardust_list
+    ]
+    
+    args = {"stardustList": stardust_with_user}
+    
+    response = await call_convex_api(path, method="POST", args=args)
+    unwrapped = unwrap_convex_response(response, context="save_stardust_batch")
+    
+    if unwrapped.success:
+        stardust_ids = unwrapped.data if isinstance(unwrapped.data, list) else []
+        return {
+            "success": True,
+            "saved_count": len(stardust_ids),
+            "stardust_ids": stardust_ids
+        }
+    else:
+        return {
+            "success": False,
+            "saved_count": 0,
+            "error": unwrapped.error or "Failed to batch create stardust"
+        }
+
+
 async def update_stardust(
     stardust_id: str,
     updates: Dict[str, Any]

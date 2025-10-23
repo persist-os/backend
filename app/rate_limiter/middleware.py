@@ -93,26 +93,20 @@ def _normalize_user_id(possible_user_id: Any) -> Optional[str]:
 # =======================================================================
 METERED_ROUTE_PREFIXES = [
     "/api/v1/chat",                        # AI chat endpoint
-    "/api/v1/instagram/analyze",           # Instagram analysis (AI)
-    "/api/v1/instagram/analytics",         # Instagram user analytics (AI)
-    "/api/v1/instagram/account-insights",  # Instagram account insights (AI)
-    "/api/v1/instagram/refresh",           # Refresh individual Instagram post
-    "/api/v1/instagram/refresh-posts",     # Refresh Instagram posts data
-    "/api/v1/instagram/refresh-tracker",   # Refresh Instagram tracker analysis
-    "/api/v1/instagram/refresh-posts-new", # New optimized Instagram posts refresh
-    "/api/v1/instagram/refresh-demographics", # Refresh Instagram demographics
-    "/api/v1/youtube/analyze",             # YouTube analysis (AI)
-    "/api/v1/youtube/refresh",             # YouTube refresh (AI, metered)
-    "/api/v1/gmail/account-insights",      # Gmail account insights (AI)
-    "/api/v1/gmail/smart-refresh",         # Gmail smart refresh (AI)
-    "/api/v1/gmail/thread-analysis",       # Gmail thread analysis (AI)
     "/api/v1/ambient_insights/generate",   # Ambient insights generation (AI)
-    "/api/v1/content_hub/generate",        # Content hub insights generation
     "/api/v1/smart-notes-inline/generic-writing",
     "/api/v1/smart-notes-inline/smart-note-analysis",
     "/api/v1/smart-notes-inline/note-idea-suggestions",
     "/api/v1/smart-notes/generate-metadata",
-    "/api/v1/smart-notes/refine-text"     # Text refinement (AI)
+    "/api/v1/smart-notes/refine-text",     # Text refinement (AI)
+    "/api/v1/widgets/run",                  # Widget execution (AI-powered)
+    "/api/v1/crystal_intelligence/analyze", # Crystal analysis (AI)
+    "/api/v1/project-discovery",           # Project discovery conversation (AI)
+    "/api/v1/translate",                    # AI-powered translation
+    "/api/v1/crystal-formation/manual",     # Manual crystal formation (AI)
+    "/api/v1/project-widgets/generate",     # Widget generation (AI)
+    "/api/v1/embeddings/generate",          # Embedding generation (AI)
+    "/api/v1/convergence/context-enrichment" # Convergence testing (AI)
 ]
 
 def is_metered_route(path: str) -> bool:

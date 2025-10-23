@@ -1,78 +1,133 @@
 """
 Agent Factory - Multi-provider agent creation with clean abstractions.
 
+This factory uses a registry pattern to support multiple AI providers.
+Adding new providers is as simple as registering them in model_providers.py.
+
 Usage Examples:
 
     # Google (default)
     agent = create_agent(user_id="user123", agent_type="chat")
     
-    # Azure
+    # Azure with enum (backward compatible)
     config = AgentConfig(
         agent_type="chat",
         provider=ModelProvider.AZURE,
-        azure_api_key="your-key",
-        azure_endpoint="https://your-endpoint.azure.com"
+        model_id="gpt-4o"
     )
     agent = create_agent(user_id="user123", agent_config=config)
     
-    # Custom model
+    # Azure with string (new style)
     config = AgentConfig(
         agent_type="chat",
-        provider=ModelProvider.GOOGLE,
-        model_id="gemini-1.5-pro"
+        provider="azure",
+        model_id="gpt-4o"
     )
     agent = create_agent(user_id="user123", agent_config=config)
 
-Defaults:
-    - Google: gemini-2.0-flash
-    - Azure: gpt-4o
+See model_providers.py for available providers and defaults.
 """
 import json
-from typing import Optional, Union, Dict, Any, List
+from typing import Optional, Union, Dict, Any, List, Callable
 from enum import Enum
+from pydantic import BaseModel, field_validator
 
 from agno.agent import Agent
-from agno.models.google import Gemini
-from agno.models.azure import AzureOpenAI
-from pydantic import BaseModel
-
-from app.config import (
-    GOOGLE_PROJECT_ID,
-    GOOGLE_LOCATION,
-    AZURE_API_KEY,
-    AZURE_ENDPOINT,
-    AZURE_API_VERSION,
-    AZURE_DEPLOYMENT_NAME,
-    AZURE_MODEL_NAME,
-)
 from app.utility import load_prompt
-from app.agents.gemini_flash_utils import get_gemini_flash_client
+from app.agents.model_providers import (
+    get_provider,
+    get_default_model,
+    ProviderConfig,
+)
 import logging
+
 logger = logging.getLogger(__name__)
 
 
 class ModelProvider(str, Enum):
-    """Supported model providers."""
+    """Supported model providers (backward compatibility)."""
     GOOGLE = "google"
     AZURE = "azure"
+    GROK = "grok"
+    AWS = "aws"
+
+
+class AIModelConfig(BaseModel):
+    """Configuration for AI model generation parameters."""
+    temperature: Optional[float] = None
+    max_tokens: Optional[int] = None
+    top_p: Optional[float] = None
+    top_k: Optional[int] = None
+    frequency_penalty: Optional[float] = None
+    presence_penalty: Optional[float] = None
+    stop: Optional[Union[str, List[str]]] = None
+    stop_sequences: Optional[List[str]] = None
+    seed: Optional[int] = None
 
 
 class AgentConfig(BaseModel):
-    """Configuration for agent creation."""
+    """Configuration for agent creation.
+    
+    Provider Configuration:
+    - provider: Provider name as string or ModelProvider enum (e.g., "google", ModelProvider.AZURE)
+    - model_id: Specific model to use (defaults to provider's default)
+    - api_key, endpoint, deployment: Provider-specific connection details
+    
+    Tool Configuration:
+    - tools: List of tools to make available to the agent
+    - tool_choice: Controls which tool is called ('none', 'auto', or specific config)
+    - tool_call_limit: Maximum number of tool calls allowed per run
+    - read_tool_call_history: Allow agent to read tool call history
+    - store_tool_messages: Whether to store tool messages in run output
+    - tool_hooks: List of middleware functions to call around tool calls
+    
+    Agent Capabilities:
+    - enable_agentic_memory: Allow agent to manage user memories
+    - enable_agentic_knowledge_filters: Allow agent to choose knowledge filters
+    """
     agent_type: str
-    provider: ModelProvider = ModelProvider.GOOGLE
-    model_id: Optional[str] = None  # Auto-selected based on provider if None
+    provider: Union[str, ModelProvider] = ModelProvider.GOOGLE  # Provider name or enum
+    model_id: Optional[str] = None  # Auto-selected from provider defaults if None
     debug_mode: bool = False
     add_datetime_to_context: bool = True
     required_prompts: List[str] = ["description", "instructions"]
     custom_prompts: Optional[Dict[str, str]] = None
     additional_context: Optional[Dict[str, Any]] = None
-    # Azure-specific configuration
-    azure_api_key: Optional[str] = None
-    azure_endpoint: Optional[str] = None
-    azure_api_version: Optional[str] = None
-    # Optional: allow passing an explicit Azure deployment/model
-    azure_deployment: Optional[str] = None
+    
+    # Tool configuration (all disabled by default)
+    tools: Optional[List[Any]] = None
+    tool_choice: Optional[Union[str, Dict[str, Any]]] = "none"
+    tool_call_limit: Optional[int] = None
+    read_tool_call_history: bool = False
+    store_tool_messages: bool = False
+    tool_hooks: Optional[List[Callable]] = None
+    
+    # Agent capabilities (all disabled by default)
+    enable_agentic_memory: bool = False
+    enable_agentic_knowledge_filters: bool = False
+    
+    # Model generation settings
+    model_settings: Optional[AIModelConfig] = None
+    
+    # Generic provider configuration (works for all providers)
+    api_key: Optional[str] = None
+    endpoint: Optional[str] = None
+    api_version: Optional[str] = None
+    deployment: Optional[str] = None
+    project_id: Optional[str] = None
+    location: Optional[str] = None
+    # AWS-specific configuration
+    aws_access_key: Optional[str] = None
+    aws_secret_key: Optional[str] = None
+    aws_region: Optional[str] = None
+    
+    @field_validator('provider', mode='before')
+    @classmethod
+    def normalize_provider(cls, v):
+        """Convert ModelProvider enum to string for internal consistency."""
+        if isinstance(v, ModelProvider):
+            return v.value
+        return v
 
 
 def create_agent(
@@ -87,21 +142,33 @@ def create_agent(
     **kwargs
 ) -> Agent:
     """
-    Creates a configured agent with the specified provider (Google or Azure).
+    Creates a configured agent with multi-provider support (Google, Azure, Grok, AWS).
     
     Parameters:
-        user_id: User identifier for agent context.
-        session_id: Optional session identifier.
-        user_info: Optional user metadata.
-        agent_type: Agent type for prompt loading (e.g., "chat", "conversation_title").
-        agent_config: Full configuration (takes precedence over agent_type).
-        notepad_context: Current notepad content and title for context.
-        response_model: Optional Pydantic model for structured output.
-        additional_context: Additional context to include in dependencies.
-        **kwargs: Additional parameters passed to Agent constructor.
+        user_id: User identifier for agent context
+        session_id: Optional session identifier
+        user_info: Optional user metadata (dict or JSON string)
+        agent_type: Agent type for prompt loading (e.g., "chat", "conversation_title")
+        agent_config: Full configuration (takes precedence over agent_type)
+        notepad_context: Current notepad content and title for context
+        response_model: Optional Pydantic model for structured output
+        additional_context: Additional context to include in dependencies
+        **kwargs: Additional parameters passed to Agent constructor
+    
+    Tool Configuration:
+        - tools: List of tools to make available to the agent
+        - tool_choice: Controls which tool is called ('none', 'auto', or specific config)
+        - tool_call_limit: Maximum number of tool calls allowed per run
+        - read_tool_call_history: Allow agent to read tool call history
+        - store_tool_messages: Whether to store tool messages in run output
+        - tool_hooks: List of middleware functions to call around tool calls
+    
+    Agent Capabilities:
+        - enable_agentic_memory: Allow agent to manage user memories
+        - enable_agentic_knowledge_filters: Allow agent to choose knowledge filters
 
     Returns:
-        Configured Agno Agent instance.
+        Configured Agno Agent instance
     """
     # Create config from agent_type if not provided
     if agent_config is None:
@@ -123,19 +190,45 @@ def create_agent(
         additional_context=merged_context if merged_context else None
     )
     
-    # Create model and build agent
-    return Agent(
-        model=_create_model(agent_config),
-        user_id=user_id,
-        session_id=session_id,
-        description=prompts.get('description', ''),
-        instructions=prompts.get('instructions', ''),
-        debug_mode=agent_config.debug_mode,
-        add_datetime_to_context=agent_config.add_datetime_to_context,
-        dependencies=dependencies,
-        output_schema=response_model,
-        **kwargs
-    )
+    # Create model using provider registry
+    model = _create_model_from_config(agent_config)
+    
+    agent_kwargs = {
+        'model': model,
+        'user_id': user_id,
+        'session_id': session_id,
+        'dependencies': dependencies,
+        # Tool configuration
+        'tools': agent_config.tools,
+        'tool_choice': agent_config.tool_choice,
+        'tool_call_limit': agent_config.tool_call_limit,
+        'read_tool_call_history': agent_config.read_tool_call_history,
+        'store_tool_messages': agent_config.store_tool_messages,
+        'tool_hooks': agent_config.tool_hooks,
+        # Agent capabilities
+        'enable_agentic_memory': agent_config.enable_agentic_memory,
+        'enable_agentic_knowledge_filters': agent_config.enable_agentic_knowledge_filters,
+        # Add any additional kwargs that match Agent class attributes
+        **{
+            k: v for k, v in kwargs.items() 
+            if k in Agent.__annotations__ and k not in [
+                'model', 'user_id', 'session_id', 'dependencies',
+                'tools', 'tool_choice', 'tool_call_limit', 'read_tool_call_history',
+                'store_tool_messages', 'tool_hooks', 'enable_agentic_memory',
+                'enable_agentic_knowledge_filters'
+            ]
+        }
+    }
+
+    # Map response_model convenience argument to Agno's output_schema + parsing flags
+    if response_model is not None:
+        agent_kwargs['output_schema'] = response_model
+        # Ensure structured parsing stays enabled unless explicitly overridden in kwargs
+        agent_kwargs.setdefault('parse_response', True)
+
+    agent = Agent(**agent_kwargs)
+    
+    return agent
 
 
 def _load_agent_prompts(agent_config: AgentConfig) -> Dict[str, str]:
@@ -166,15 +259,12 @@ def _build_agent_context(
     
     if user_info:
         if isinstance(user_info, str):
-            # Only try to parse JSON if the string is not empty and looks like JSON
             if user_info.strip() and user_info.strip().startswith('{'):
                 try:
                     context["user_info"] = json.loads(user_info)
                 except (json.JSONDecodeError, ValueError):
-                    # If JSON parsing fails, treat as plain text
                     context["user_info"] = {"raw_text": user_info}
             else:
-                # Empty string or non-JSON text, treat as plain text
                 context["user_info"] = {"raw_text": user_info}
         else:
             context["user_info"] = user_info
@@ -188,73 +278,49 @@ def _build_agent_context(
     return context
 
 
-# Model defaults per provider
-_MODEL_DEFAULTS = {
-    ModelProvider.GOOGLE: "gemini-2.5-flash-lite",
-    ModelProvider.AZURE: "gpt-4o"
-}
-
-
-def _create_google_model(model_id: str):
-    """Create a Gemini model instance."""
-    return Gemini(
-        id=model_id,
-        vertexai=True,
-        project_id=GOOGLE_PROJECT_ID,
-        location=GOOGLE_LOCATION,
-        client=get_gemini_flash_client()
-    )
-
-
-def _create_azure_model(config: AgentConfig):
-    """Create an Azure OpenAI model instance using .env-backed defaults.
-
-    Prefers AgentConfig values when provided; otherwise falls back to app.config globals
-    loaded from .env. The `id`/`azure_deployment` should match your Azure deployment name
-    per docs: https://docs.agno.com/concepts/models/azure-openai
-    """
-    api_key = config.azure_api_key or AZURE_API_KEY
-    endpoint = config.azure_endpoint or AZURE_ENDPOINT
-    api_version = config.azure_api_version or AZURE_API_VERSION
-
-    # Deployment selection: must be an Azure deployment name
-    # Prefer explicit azure_deployment; fall back to AZURE_DEPLOYMENT_NAME from .env
-    deployment = config.azure_deployment or AZURE_DEPLOYMENT_NAME
-
-    if not api_key or not endpoint:
-        raise ValueError("Azure provider requires AZURE_API_KEY and AZURE_ENDPOINT (loaded from .env)")
-    if not deployment:
-        raise ValueError(
-            "AzureOpenAI requires a deployment name. Set AgentConfig.azure_deployment or AZURE_DEPLOYMENT_NAME in .env."
-        )
-
-    # Log configuration context (no secrets)
-    try:
-        logger.info(
-            f"[AgentFactory] Using Azure OpenAI - endpoint='{endpoint}', deployment='{deployment}', api_version='{api_version}'"
-        )
-    except Exception:
-        pass
-
-    return AzureOpenAI(
-        id=deployment,
-        azure_deployment=deployment,
-        azure_endpoint=endpoint,
-        api_key=api_key,
-        api_version=api_version,
-    )
-
-
-def _create_model(agent_config: AgentConfig):
-    """Create a model instance based on the configured provider."""
-    model_id = agent_config.model_id or _MODEL_DEFAULTS[agent_config.provider]
+def _create_model_from_config(agent_config: AgentConfig) -> Any:
+    """Create a model instance using the provider registry.
     
-    if agent_config.provider == ModelProvider.GOOGLE:
-        return _create_google_model(model_id)
-    elif agent_config.provider == ModelProvider.AZURE:
-        return _create_azure_model(agent_config)
-    else:
-        raise ValueError(f"Unsupported provider: {agent_config.provider}")
+    This function bridges AgentConfig to ProviderConfig and uses the
+    registry pattern to instantiate the appropriate model.
+    """
+    # Get default model if not specified
+    model_id = agent_config.model_id or get_default_model(agent_config.provider)
+    
+    if not model_id:
+        raise ValueError(
+            f"No model_id specified and no default for provider: {agent_config.provider}"
+        )
+    
+    # Extract model settings
+    settings = agent_config.model_settings or AIModelConfig()
+    
+    # Build provider configuration
+    provider_config = ProviderConfig(
+        model_id=model_id,
+        api_key=agent_config.api_key,
+        endpoint=agent_config.endpoint,
+        api_version=agent_config.api_version,
+        deployment=agent_config.deployment,
+        project_id=agent_config.project_id,
+        location=agent_config.location,
+        aws_access_key=agent_config.aws_access_key,
+        aws_secret_key=agent_config.aws_secret_key,
+        aws_region=agent_config.aws_region,
+        temperature=settings.temperature,
+        max_tokens=settings.max_tokens,
+        top_p=settings.top_p,
+        top_k=settings.top_k,
+        frequency_penalty=settings.frequency_penalty,
+        presence_penalty=settings.presence_penalty,
+        stop=settings.stop,
+        stop_sequences=settings.stop_sequences,
+        seed=settings.seed,
+    )
+    
+    # Get provider factory and create model
+    provider_factory = get_provider(agent_config.provider)
+    return provider_factory(provider_config)
 
 
 # Convenience functions for common agent types
@@ -266,3 +332,24 @@ def create_chat_agent(user_id: str, **kwargs) -> Agent:
 def create_conversation_title_agent(user_id: str, **kwargs) -> Agent:
     """Create a conversation title agent."""
     return create_agent(user_id=user_id, agent_type="conversation_title", **kwargs)
+
+
+def create_grok_chat_agent(user_id: str, **kwargs) -> Agent:
+    """Create a chat agent configured to use the Grok model.
+    
+    Args:
+        user_id: The ID of the user
+        **kwargs: Additional arguments to pass to create_agent
+        
+    Environment Variables:
+        GROK_API_KEY: Your Grok API key
+        GROK_BASE_URL: The base URL for the Grok API endpoint
+        GROK_DEPLOYMENT_NAME: The deployment name for the Grok model (default: grok-4-fast-reasoning)
+    """
+    config = AgentConfig(
+        agent_type="chat",
+        provider="grok",
+        **{k: v for k, v in kwargs.items() if k != 'agent_config'}
+    )
+    
+    return create_agent(user_id=user_id, agent_config=config)

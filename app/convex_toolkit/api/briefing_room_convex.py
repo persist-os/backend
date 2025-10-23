@@ -172,6 +172,11 @@ async def publish_widget_completion_briefing(
         # Unwrap response using standard handler
         response = unwrap_convex_response(raw_response, context="publish_widget_briefing")
         
+        # Add detailed logging of the response
+        logger.info(f"[BRIEFING_CONVEX] Raw response type: {type(raw_response).__name__}")
+        logger.info(f"[BRIEFING_CONVEX] Raw response content: {raw_response}")
+        logger.info(f"[BRIEFING_CONVEX] Unwrapped response: {response}")
+        
         if not response.success:
             logger.error(
                 f"❌ [BRIEFING_CONVEX] Failed to publish widget briefing: "
@@ -179,7 +184,12 @@ async def publish_widget_completion_briefing(
             )
             return None
         
+        # Log the data we're about to unwrap
+        logger.info(f"[BRIEFING_CONVEX] Response data type: {type(response.data).__name__ if response.data is not None else 'None'}")
+        logger.info(f"[BRIEFING_CONVEX] Response data content: {response.data}")
+        
         event_id = unwrap_convex_id(response.data, context="briefing_event_id")
+        logger.info(f"[BRIEFING_CONVEX] Extracted event_id: {event_id}")
         logger.info(f"✅ [BRIEFING_CONVEX] Published widget completion briefing {event_id} for user {user_id}")
         return event_id
         

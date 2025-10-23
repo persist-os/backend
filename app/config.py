@@ -30,6 +30,11 @@ RESEND_API_KEY = os.getenv("RESEND_API_KEY")
 # Groq configuration
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
+# Grok configuration
+GROK_API_KEY = os.getenv("GROK_API_KEY")
+GROK_BASE_URL = os.getenv("GROK_BASE_URL")
+GROK_DEPLOYMENT_NAME = os.getenv("GROK_DEPLOYMENT_NAME", "grok-4-fast-reasoning")
+
 # Google AI configuration
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 GOOGLE_EMBEDDING_URL = os.getenv("GOOGLE_EMBEDDING_URL", "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent")
@@ -57,12 +62,18 @@ def set_up():
     # Load .env and override any exported env vars (source of truth = .env)
     load_dotenv(override=True)
 
-    global STRIPE_API_KEY, RESEND_API_KEY, GROQ_API_KEY, GOOGLE_API_KEY, GOOGLE_EMBEDDING_URL
+    global STRIPE_API_KEY, RESEND_API_KEY, GROQ_API_KEY, GROK_API_KEY, GROK_BASE_URL, GROK_DEPLOYMENT_NAME, GOOGLE_API_KEY, GOOGLE_EMBEDDING_URL
     # Azure configuration (loaded from .env, not relying on exported env)
     global AZURE_API_KEY, AZURE_ENDPOINT, AZURE_API_VERSION, AZURE_DEPLOYMENT_NAME, AZURE_MODEL_NAME
     STRIPE_API_KEY = os.getenv("STRIPE_API_KEY")
     RESEND_API_KEY = os.getenv("RESEND_API_KEY")
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+    
+    # Grok configuration
+    GROK_API_KEY = os.getenv("GROK_API_KEY")
+    GROK_BASE_URL = os.getenv("GROK_BASE_URL")
+    GROK_DEPLOYMENT_NAME = os.getenv("GROK_DEPLOYMENT_NAME", "grok-4-fast-reasoning")
+    
     GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
     GOOGLE_EMBEDDING_URL = os.getenv("GOOGLE_EMBEDDING_URL", "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent")
     

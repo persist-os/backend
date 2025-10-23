@@ -1,6 +1,6 @@
 from enum import Enum
-from typing import Dict, Any, Optional, Literal
-from dataclasses import dataclass
+from typing import Dict, Any, Optional, Literal, List
+from dataclasses import dataclass, field
 from datetime import datetime
 
 class JobType(str, Enum):
@@ -13,6 +13,8 @@ class JobType(str, Enum):
     EVOLUTION_MAB_REWARD = "evolution_mab_reward"  # Crystal evolution MAB reward tracking
     FORMATION_MAB_REWARD = "formation_mab_reward"  # Crystal formation MAB reward tracking
     CONVERGENCE_OPTIMIZATION = "convergence_optimization"  # Convergence parameter optimization
+    STARDUST_PROMOTION = "stardust_promotion"  # Check and promote ready stardust to projects
+    WIDGET_EXECUTION = "widget_execution"  # Background execution of widgets
 class JobStatus(str, Enum):
     """Job execution status"""
     QUEUED = "queued"
@@ -67,6 +69,25 @@ class StardustStreamDetectionPayload(JobPayload):
     """
     shard_ids: list  # Newly created shard IDs to analyze
     trigger_source: str = "shard_creation"  # Where detection was triggered
+
+@dataclass
+class WidgetExecutionPayload(JobPayload):
+    """Payload for widget execution jobs
+    
+    Attributes:
+        widget_id: ID of the widget to execute
+        project_id: ID of the project context
+        user_id: ID of the user who owns the widget
+        scheduled: Whether this is a scheduled execution (vs manual)
+        execution_prompt: Optional custom prompt for this execution
+        metadata: Additional metadata for the execution
+    """
+    widget_id: str
+    project_id: str
+    user_id: str
+    scheduled: bool = False
+    execution_prompt: Optional[str] = None
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
 @dataclass
 class JobResult:

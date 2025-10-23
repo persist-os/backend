@@ -64,7 +64,6 @@ class NoteMetadataAgent(Agent):
                 None,
                 lambda: self.run(note_content)
             )
-            logger.info(f"Successfully generated and validated metadata: {metadata}")
             return metadata
         except Exception as e:
             logger.error(f"Failed to generate or parse metadata for note: {e}", exc_info=True)

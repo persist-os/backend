@@ -96,6 +96,43 @@ async def complete_crystal_formation_pipeline(
         
         logger.info(f"🔮 [CRYSTAL FORMATION] Formed {len(shard_clusters)} clusters")
         
+        # Step 1.5: Detect stardust from same clusters (parallel analysis to crystals)
+        try:
+            from app.agents.stardust_system.stardust_intelligence import stardust_intelligence
+            from app.convex_toolkit.api.stardust_convex import save_stardust_batch
+            
+            logger.info(f"🌟 [STARDUST DETECTION] Analyzing {len(shard_clusters)} clusters for project patterns")
+            
+            # Get existing crystals for personality-informed detection
+            existing_crystals_response = await get_crystals(user_id, limit=10)
+            existing_crystals = unwrap_convex_list(existing_crystals_response, context="existing_crystals_for_stardust")
+            
+            # Detect stardust using same clusters as crystals (zero extra cost)
+            stardust_candidates = await stardust_intelligence.detect_intelligent_stardust(
+                shard_clusters=shard_clusters,
+                user_id=user_id,
+                user_crystals=existing_crystals
+            )
+            
+            if stardust_candidates:
+                # Save detected stardust to Convex
+                save_result = await save_stardust_batch(user_id, stardust_candidates)
+                
+                if save_result.get("success"):
+                    saved_count = save_result.get("saved_count", 0)
+                    logger.info(f"🌟 [STARDUST DETECTION] Saved {saved_count} stardust for user {user_id}")
+                    formation_stats["stardust_detected"] = saved_count
+                else:
+                    logger.warning(f"⚠️ [STARDUST DETECTION] Failed to save: {save_result.get('error')}")
+                    formation_stats["stardust_save_error"] = save_result.get('error')
+            else:
+                logger.info(f"🌟 [STARDUST DETECTION] No project patterns detected")
+                formation_stats["stardust_detected"] = 0
+                
+        except Exception as stardust_error:
+            logger.warning(f"⚠️ [STARDUST DETECTION] Detection failed (non-critical): {str(stardust_error)}")
+            formation_stats["stardust_detection_error"] = str(stardust_error)
+        
         # Step 2: Transform clusters into crystals using LLM
         logger.info(f"🔮 [CRYSTAL FORMATION] Attempting to import form_crystals_from_clusters")
         try:

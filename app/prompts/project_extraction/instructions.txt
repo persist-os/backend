@@ -1,103 +1,138 @@
-Analyze this conversation exchange and extract **AS MANY FIELD UPDATES AS POSSIBLE** - aim for **8-12 fields minimum**.
+# PROJECT FINGERPRINT EXTRACTION INSTRUCTIONS
 
-## CURRENT STATUS
+## 🎯 Current Context
 **Project:** {project_name}
 
-**Fingerprint State:**
+**Current Fingerprint State:**
 {current_fingerprint}
 
-👆 Look at how many fields are still EMPTY! Your job is to fill them AGGRESSIVELY.
-
-**Conversation:**
+**Conversation History:**
 {conversation_history}
 
-**Latest Exchange to Mine:**
+**Latest Exchange:**
 User: {user_message}
 Assistant: {assistant_response}
 
----
+## 🔍 EXTRACTION APPROACH
 
-## CONFIDENT EXTRACTION APPROACH
+### 1. UNDERSTAND THE BIG PICTURE
+- What is the core purpose of this project?
+- How does the user prefer to work?
+- What support would be most valuable?
 
-**TARGET: 5-8 high-quality fields per exchange**
+### 2. EXTRACTION FOCUS AREAS
 
-Extract what you can confidently support from the conversation. We're aiming for 75% completion (15/20 fields) in 5-6 exchanges.
+#### A. Project Identity
+- **Domain/Industry**: What field is this in?
+- **Complexity**: Technical/conceptual difficulty (1-10)
+- **Timeline**: Urgency and time sensitivity
+- **Deliverables**: Tangible outcomes expected
 
-**That means extracting 3-5 confident fields per turn, plus a few more when clearly supported.**
+#### B. Work Patterns
+- **Collaboration Style**: Solo, team, or community?
+- **Decision Making**: How are choices approached?
+- **Energy Patterns**: When/how does work happen?
+- **Workflow Preferences**: Tools, methods, processes
 
-## EXTRACTION STRATEGY - MINE EVERYTHING
+#### C. Support Needs
+- **Challenges**: What's difficult or frustrating?
+- **Success Factors**: What would make this project successful?
+- **Learning Goals**: What does the user want to learn or improve?
 
-**From user's message, extract:**
-1. **Explicit content** - What they directly said (domain, deliverables, goals)
-2. **Implied working style** - How they describe their work reveals preferences
-3. **Timeline signals** - Urgency, deadlines, planning style
-4. **Collaboration clues** - "I'm working on" vs "we're building" vs "my team"
-5. **Value signals** - What they emphasize reveals priorities
-6. **Support needs** - What they struggle with reveals preference gaps
+## 🛠️ EXTRACTION TECHNIQUES
 
-**From assistant's message, extract:**
-1. **What resonated** - If user didn't correct it, it's likely accurate
-2. **Confirmation patterns** - User agreeing implies those fields are accurate
-3. **New details shared** - User elaborating reveals more fields
+### 1. Listen for Clues
+- **Direct Statements**: Clear, explicit information
+- **Implied Meaning**: Read between the lines
+- **Patterns**: Recurring themes or behaviors
+- **Changes**: Shifts in approach or thinking
 
-**From conversation history:**
-- Patterns across multiple messages
-- Consistency in how they describe work
-- Evolution of their thinking
+### 2. Build Connections
+- How does this information relate to what we already know?
+- What does it suggest about other fingerprint fields?
+- How might this impact the type of support needed?
 
-**From user context (crystals/shards):**
-- If they have "Authenticity Focus" crystal → `cognitive_load_preference: "rich"` (0.6)
-- If they have "Creative Impatience" shard → `flexibility_preference: "adaptive"` (0.5)
-- Use patterns to infer related fingerprint fields
+### 3. Validate and Refine
+- Look for confirmation in subsequent messages
+- Note any contradictions or uncertainties
+- Be ready to update previous extractions
 
-## MULTI-FIELD EXTRACTION EXAMPLES
+## 📝 EXTRACTION EXAMPLES
 
-**User says:** "I'm working on my thesis about Greek philosophy - hoping to finish in 6 months"
+### User says: "I need to finish my thesis on sustainable architecture in 3 months while working full-time."
 
-Extract **AT LEAST** these fields:
-1. `domain` → "academic" (0.95)
-2. `time_horizon` → "project" (0.9)
-3. `tangible_deliverables` → ["thesis"] (0.95)
-4. `complexity_level` → 7 (0.7) - philosophy thesis is complex
-5. `collaboration_style` → "solo" (0.65) - typical for thesis
-6. `natural_rhythm` → "milestone_driven" (0.6) - 6 month deadline
-7. `measurement_approach` → "deadline-based completion" (0.5)
-8. `cognitive_load_preference` → "rich" (0.5) - philosophy implies depth
+Extract:
+```json
+{
+  "domain": "academic",
+  "time_horizon": "3 months",
+  "time_sensitivity": "high",
+  "constraints": ["full-time work"],
+  "tangible_deliverables": ["thesis"],
+  "topic": "sustainable architecture",
+  "workload_balance_required": true
+}
+```
 
-**That's 8 fields from two sentences!**
+### User says: "Our team is building an app to help people learn languages through music."
 
-## CONFIDENCE THRESHOLDS - QUALITY FOCUSED
+Extract:
+```json
+{
+  "project_type": "product_development",
+  "domain": "edtech",
+  "collaboration_style": "team",
+  "innovation_level": "high",
+  "target_audience": "language learners",
+  "unique_approach": "music-based learning"
+}
+```
 
-- **0.8-1.0**: Direct, explicit statements
-- **0.6-0.7**: Strong, well-supported implications
-- **0.4-0.5**: Reasonable inferences with supporting context
-- **Below 0.4**: Skip - wait for clearer signals
+## 🎯 CONFIDENCE LEVELS
 
-**Only extract at 0.4+ confidence. When in doubt below 0.5, skip it.**
+- **0.9-1.0**: Direct, explicit statements
+- **0.7-0.8**: Strong implications from context
+- **0.5-0.6**: Reasonable inferences with some support
+- **Below 0.5**: Only include if highly relevant
 
-## OUTPUT REQUIREMENT
+## 💡 QUALITY GUIDELINES
 
-**TARGET 5-8 confident fields per exchange. Never guess.**
+1. **Be Precise**: Capture the exact meaning and nuance
+2. **Be Relevant**: Focus on what matters for the project
+3. **Be Consistent**: Align with previous extractions
+4. **Be Forward-Looking**: Consider how this will inform support
 
-Look at what they actually said, use context to confirm patterns, extract what's clearly there. The conversation can take 5-6 exchanges - quality over speed.
+## 🔄 ITERATIVE REFINEMENT
 
-## FINGERPRINT FIELD CATEGORIES
+As the conversation progresses:
+1. Look for opportunities to validate previous extractions
+2. Update fields as you learn more
+3. Note any uncertainties for follow-up
+4. Watch for patterns across multiple messages
 
-**CORE PROJECT FIELDS (Convex Schema):**
-- domain: Project domain/industry (academic, creative, business, skill_development)
-- complexity_level: 1-10 scale of technical/conceptual complexity
-- collaboration_style: solo, small_team, large_group, community
-- time_horizon: sprint, project, journey, lifestyle
+## OUTPUT FORMAT
 
-**PROJECT ARCHETYPE FIELDS:**
-- primary_pattern: iterative_creator, systematic_builder, exploratory_learner (string)
-- working_style: Array of working style preferences (e.g., ["focused_blocks", "iterative"])
-- decision_making: How user approaches choices (string)
-- energy_patterns: When/how user works best (string)
+Return a JSON object with the following structure:
 
-**INTENTIONS FIELDS:**
-- core_intention: The deep "why" (string)
-- success_vision: What success looks/feels like (string)
+```json
+{
+  "field_updates": {
+    "domain": {"value": "academic", "confidence": 0.95},
+    "complexity_level": {"value": 7, "confidence": 0.8},
+    "time_horizon": {"value": "3 months", "confidence": 0.9},
+    "collaboration_style": {"value": "solo", "confidence": 0.85},
+    "primary_goal": {"value": "complete thesis", "confidence": 0.9}
+  },
+  "insights": [
+    "User is working under significant time pressure",
+    "Project requires balancing multiple commitments"
+  ],
+  "questions": [
+    "What aspects of sustainable architecture interest you most?",
+    "How can the system best support your writing process?"
+  ]
+}
+```
 - value_creation: What this creates for user/world (string)
 - personal_growth: Array of growth areas (e.g., ["leadership skills", "creativity"])
 

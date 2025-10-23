@@ -5,12 +5,18 @@ Executes widgets and generates note + conversation prompts
 
 import logging
 import uuid
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, List, Tuple, Optional
+from enum import Enum
 
 from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from app.agents.shared.context_enrichment_service import context_enrichment_service
 from app.convex_toolkit.api.smart_note_convex import update_note
 from app.convex_toolkit.api.widget_outputs_convex import create_widget_output
+from app.agents.widget_agents.model_selector import ModelSelector
+from app.agents.smart_notes.metadata_agent import NoteMetadataAgent
+
+model_selector = ModelSelector()
+metadata_agent = NoteMetadataAgent()
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +25,8 @@ async def execute_widget(
     widget_id: str,
     widget_config: Dict[str, Any],
     user_id: str,
-    project_id: str
+    project_id: str,
+    execution_prompt: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Execute widget and generate note + conversation prompts.
@@ -29,12 +36,14 @@ async def execute_widget(
         widget_config: Widget configuration dict
         user_id: User ID
         project_id: Project ID
+        execution_prompt: Optional user's custom prompt for widget execution
     
     Returns:
         {
             "output_id": str,
             "note_id": str,
-            "prompts": [{"text": str, "priority": int}]
+            "prompts": [{"text": str, "priority": int}],
+            "opening_message": str
         }
     """
     try:
@@ -62,37 +71,56 @@ async def execute_widget(
             f"project_items: {metadata.get('project_items_count', 0)}"
         )
         
-        # 2. Create agent using existing factory
-        # Stage 1: Use default widget agent for all widget types
+        # 2. Select appropriate model for this widget
+        selected_model = model_selector.select_model(widget_config)
+        reasoning = ModelSelector.get_selection_reasoning(widget_config, selected_model)
+        logger.info(f"[WIDGET_EXEC] {reasoning}")
+        
+        # 3. Create agent using existing factory with selected model
         agent = create_agent(
             user_id=user_id,
             agent_config=AgentConfig(
                 agent_type="widget_default",
-                provider=ModelProvider.AZURE,
+                provider=selected_model,
                 debug_mode=False,
                 add_datetime_to_context=True
             )
         )
         
-        # 3. Build execution prompt with enriched context
-        prompt = _build_execution_prompt(widget_config, enrichment_result)
+        # 4. Build execution prompt with enriched context and user's custom prompt
+        prompt = _build_execution_prompt(widget_config, enrichment_result, execution_prompt)
         
-        # 4. Execute agent
+        # 5. Execute agent
         logger.info(f"[WIDGET_EXEC] Executing agent for widget: {widget_id}")
         result = agent.run(prompt)
         content = result.content if hasattr(result, 'content') else str(result)
         
-        # 4. Parse opening message, note, and prompts
+        # 6. Parse opening message, note, and prompts
         opening_message, note_content, prompts = _parse_agent_output(content)
         logger.info(f"[WIDGET_EXEC] Parsed output - opening_message length: {len(opening_message) if opening_message else 0}, note length: {len(note_content)}, prompts: {len(prompts)}")
         
-        # 5. Create note in Convex
+        # 7. Generate AI metadata for widget note
+        logger.info(f"[WIDGET_EXEC] Generating metadata for widget note")
+        run_response = await metadata_agent.generate_metadata(note_content)
+        metadata = run_response.content
+        
+        # Extract note_type value (handle both enum and string)
+        note_type_value = metadata.note_type.value if isinstance(metadata.note_type, Enum) else metadata.note_type
+        
+        # Add widget-generated tag to AI-generated tags
+        tags = list(metadata.tags) + ["widget-generated"]
+        logger.info(f"[WIDGET_EXEC] Metadata generated - title: {metadata.title}, type: {note_type_value}, tags: {tags}")
+        
+        # 8. Create note in Convex with AI-generated metadata
         note_result = await update_note(
             note_id=None,  # None means create new note
             updates={
-                "title": f"{widget_config.get('title', 'Widget')} - Generated Output",
+                "title": metadata.title,  # AI-generated title
                 "content": note_content,
-                "tags": [],
+                "tags": tags,  # AI-generated tags + widget-generated
+                "type": note_type_value,  # AI-generated type
+                "titleGenerated": True,
+                "typeGenerated": True,
                 "important": False,
                 "widgetId": widget_id,
                 "projectId": project_id,
@@ -110,7 +138,7 @@ async def execute_widget(
         
         logger.info(f"[WIDGET_EXEC] Note created: {note_id}")
         
-        # 5.5. Add note to project (this triggers fingerprint signals!)
+        # 9. Add note to project (this triggers fingerprint signals!)
         try:
             from app.convex_toolkit.api.projects import add_content_to_project
             add_result = await add_content_to_project(
@@ -126,7 +154,7 @@ async def execute_widget(
         except Exception as e:
             logger.warning(f"[WIDGET_EXEC] Exception adding note to project: {e}")
         
-        # 5.6. Add widget note content to crystal dam with context
+        # 10. Add widget note content to crystal dam with context
         try:
             from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_note_content
             await add_note_content(
@@ -140,7 +168,7 @@ async def execute_widget(
         except Exception as e:
             logger.warning(f"[WIDGET_EXEC] Failed to add widget note to crystal dam: {e}")
         
-        # 6. Create widget output in Convex
+        # 11. Create widget output in Convex with model info
         output_id = str(uuid.uuid4())
         output_result = await create_widget_output(
             output_id=output_id,
@@ -149,15 +177,16 @@ async def execute_widget(
             user_id=user_id,
             note_id=note_id,
             prompts=prompts,
-            opening_message=opening_message
+            opening_message=opening_message,
+            execution_prompt=execution_prompt
         )
         
         if not output_result.success:
             raise Exception(f"Failed to create widget output: {output_result.error}")
         
-        logger.info(f"[WIDGET_EXEC] Success - output: {output_id}, note: {note_id}")
+        logger.info(f"[WIDGET_EXEC] Success - output: {output_id}, note: {note_id}, model: {selected_model.value}")
         
-        # 6.5. Publish briefing event for widget completion
+        # 12. Publish briefing event for widget completion
         try:
             from app.convex_toolkit.api import briefing_room_convex
             
@@ -182,7 +211,7 @@ async def execute_widget(
         except Exception as briefing_error:
             logger.warning(f"⚠️ [BRIEFING] Failed to publish widget briefing (non-critical): {briefing_error}")
         
-        # 7. Update widget execution status (triggers fingerprint signals!)
+        # 13. Update widget execution status (triggers fingerprint signals!)
         try:
             from app.convex_toolkit.api.base import call_convex_api
             execution_result = await call_convex_api(
@@ -214,7 +243,8 @@ async def execute_widget(
 
 def _build_execution_prompt(
     widget_config: Dict[str, Any],
-    enrichment_result: Dict[str, Any]
+    enrichment_result: Dict[str, Any],
+    execution_prompt: Optional[str] = None
 ) -> str:
     """
     Build execution prompt for widget agent with enriched user context.
@@ -222,6 +252,7 @@ def _build_execution_prompt(
     Args:
         widget_config: Widget configuration
         enrichment_result: Result from context enrichment service
+        execution_prompt: Optional user's custom prompt to override default behavior
     
     Returns:
         Formatted prompt string with user context
@@ -239,7 +270,40 @@ def _build_execution_prompt(
         include_project_items=True     # Include project-attached items
     )
     
-    prompt = f"""Generate content for this widget using the enriched context provided:
+    # If user provided custom execution prompt, use it as primary directive
+    if execution_prompt:
+        prompt = f"""Execute this widget with the following custom instructions:
+
+{context_block}
+
+=== WIDGET SPECIFICATIONS ===
+Title: {title}
+Description: {description}
+Type: {widget_type}
+
+=== USER'S CUSTOM INSTRUCTIONS ===
+{execution_prompt}
+
+=== YOUR TASK ===
+Follow the user's custom instructions above, using the enriched context to personalize your response.
+
+Generate the output in the standard format:
+# Opening Message
+[A friendly, conversational opening question or statement to start the dialogue with the user - make it engaging and specific to the content]
+
+# Note Content
+[Your response here - tailored to user's instructions]
+
+# Conversation Prompts
+1. [Prompt 1]
+2. [Prompt 2]
+3. [Prompt 3]
+4. [Prompt 4 - optional]
+5. [Prompt 5 - optional]
+"""
+    else:
+        # Default behavior - standard widget execution
+        prompt = f"""Generate content for this widget using the enriched context provided:
 
 {context_block}
 
@@ -250,12 +314,16 @@ Type: {widget_type}
 
 === YOUR TASK ===
 Create:
-1. A comprehensive note with useful content related to the widget's purpose
-2. 3-5 conversation prompts to help the user explore this topic further
+1. An engaging opening message to start a conversation with the user
+2. A comprehensive note with useful content related to the widget's purpose
+3. 3-5 conversation prompts to help the user explore this topic further
 
 Use the context above (user behavioral patterns, crystals, shards, and project items) to make the content highly personalized and relevant.
 
 Format your response as:
+# Opening Message
+[A warm, conversational question or statement that invites the user to engage - make it specific to the widget content and their context, not generic. This will be the first thing the AI says when starting the conversation.]
+
 # Note Content
 [Your detailed content here - be specific and actionable, tailored to this user]
 
@@ -267,6 +335,7 @@ Format your response as:
 5. [Prompt 5 - optional]
 
 Guidelines:
+- The opening message should initiate dialogue, not just describe - make the user want to respond
 - Make the note content practical and immediately useful
 - Ensure conversation prompts are engaging and thought-provoking
 - Tailor content to the widget type, description, and enriched user context

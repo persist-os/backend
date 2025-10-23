@@ -15,7 +15,6 @@ from datetime import datetime
 
 class WidgetConfig(BaseModel):
     """Widget-specific configuration data."""
-    # Common widget configurations
     chart_type: Optional[str] = None
     time_range: Optional[str] = None
     data_filters: Optional[Dict[str, Any]] = None
@@ -46,7 +45,7 @@ class Widget(BaseModel):
     position: int = Field(default=1, ge=1, description="Position in layout (1-based)")
     
     # Configuration
-    config: WidgetConfig = Field(default_factory=WidgetConfig, description="Widget-specific config")
+    config: WidgetConfig = Field(default_factory=WidgetConfig)
     data_sources: List[str] = Field(default_factory=list, description="Data source identifiers")
     update_frequency: str = Field(default="daily", description="Update frequency")
     

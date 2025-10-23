@@ -59,7 +59,7 @@ class WidgetAPIService:
         Execute widget and generate outputs.
         
         Args:
-            request: Widget execution request with user_id, widget_id, project_id
+            request: Widget execution request with user_id, widget_id, project_id, execution_prompt (optional)
             http_request: FastAPI request for authentication
         
         Returns:
@@ -78,6 +78,7 @@ class WidgetAPIService:
         user_id = request.get("user_id")
         widget_id = request.get("widget_id")
         project_id = request.get("project_id")
+        execution_prompt = request.get("execution_prompt")  # Optional custom user prompt
         
         if not user_id:
             raise HTTPException(status_code=400, detail="Missing user_id")
@@ -104,11 +105,15 @@ class WidgetAPIService:
             
             # Execute widget using executor
             logger.info(f"[WidgetAPI] Executing widget: {widget_id} for user: {authenticated_user_id}")
+            if execution_prompt:
+                logger.info(f"[WidgetAPI] Using custom execution prompt (length: {len(execution_prompt)} chars)")
+            
             result = await execute_widget(
                 widget_id=widget_id,
                 widget_config=widget_data,
                 user_id=authenticated_user_id,
-                project_id=project_id
+                project_id=project_id,
+                execution_prompt=execution_prompt
             )
             
             logger.info(f"[WidgetAPI] Widget execution successful: {result.get('output_id')}")
@@ -118,6 +123,7 @@ class WidgetAPIService:
                 "output_id": result["output_id"],
                 "note_id": result["note_id"],
                 "prompts": result["prompts"],
+                "opening_message": result.get("opening_message"),
                 "user_id": authenticated_user_id
             }
             

@@ -55,17 +55,17 @@ async def execute_crystal_formation(user_id: str, payload: Dict[str, Any]) -> Di
 @register_hook(JobType.CRYSTAL_FORMATION)
 async def crystal_formation_hook(user_id: str, result: Dict[str, Any]):
     """
-    After crystal formation: Trigger MAB decision for intelligence analysis.
+    After crystal formation: Trigger MAB decision for intelligence analysis AND stardust promotion check.
     """
     logger.info(
         f"[HOOK:CRYSTAL] Formation complete for user {user_id}, "
         f"created {result.get('crystals_created', 0)} crystals"
     )
     
+    # Trigger MAB intelligence decision
     try:
         from app.background_jobs.intelligence_bandit_controller import decide_intelligence_trigger
         
-        # Let MAB decide if we should trigger intelligence analysis
         decision = await decide_intelligence_trigger(
             user_id=user_id,
             event_type="crystal_formation"
@@ -78,4 +78,23 @@ async def crystal_formation_hook(user_id: str, result: Dict[str, Any]):
         
     except Exception as e:
         logger.error(f"[HOOK:CRYSTAL] MAB decision failed: {e}", exc_info=True)
+    
+    # Trigger stardust promotion check
+    try:
+        from app.background_jobs.job_trigger import trigger_background_job
+        from app.background_jobs.types.job_types import JobPriority
+        
+        stardust_job_id = await trigger_background_job(
+            job_type=JobType.STARDUST_PROMOTION,
+            user_id=user_id,
+            payload={},
+            priority=JobPriority.NORMAL
+        )
+        
+        if stardust_job_id:
+            logger.info(
+                f"[HOOK:CRYSTAL] Enqueued stardust promotion job {stardust_job_id} for user {user_id}"
+            )
+    except Exception as e:
+        logger.error(f"[HOOK:CRYSTAL] Failed to trigger stardust promotion: {e}", exc_info=True)
 

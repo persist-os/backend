@@ -5,7 +5,7 @@ Analyzes conversation exchanges and systematically identifies, extracts,
 and structures insights about users' working styles and project characteristics.
 """
 
-from app.agents.agent_factory import create_agent
+from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from app.models.project_discovery_models import ExtractionAgentContext, FingerprintFieldUpdate, ProjectFingerprint, validate_field_name
 from typing import Dict, Any, List, Optional
 from agno.utils.log import logger
@@ -34,6 +34,7 @@ def create_extraction_agent(user_id: str) -> Any:
         extraction_agent = create_agent(
             user_id=user_id,
             agent_type="project_extraction",
+            provider=ModelProvider.AZURE,
             response_model=None,  # Use natural text response to avoid schema issues
             parse_response=False
         )

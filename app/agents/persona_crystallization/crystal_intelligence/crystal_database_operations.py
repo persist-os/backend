@@ -170,9 +170,10 @@ class CrystalDatabaseOperations:
                 # Unwrap the nested structure to get the actual mutation result
                 result_data = result_data.get("data", {})
             
-            crystal_id = result_data.get("crystalId")
-            shardsMarked = result_data.get("shardsMarked", 0)
-            shardsFailed = result_data.get("shardsFailed", 0)
+            # Handle both camelCase and snake_case field names in the response
+            crystal_id = result_data.get("crystalId") or result_data.get("crystal_id")
+            shardsMarked = result_data.get("shardsMarked") or result_data.get("shards_marked", 0)
+            shardsFailed = result_data.get("shardsFailed") or result_data.get("shards_failed", 0)
             errors = result_data.get("errors", [])
             
             if crystal_id:
