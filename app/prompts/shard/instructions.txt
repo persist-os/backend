@@ -1,25 +1,41 @@
-Analyze this conversation and extract psychological shards - specific moments where the user reveals something meaningful about themselves.
+CRITICAL INSTRUCTIONS:
+1. EXTRACT SHARDS ONLY FROM USER MESSAGES
+2. IGNORE ALL ASSISTANT MESSAGES FOR SHARD EXTRACTION
+3. USE ASSISTANT MESSAGES ONLY FOR CONTEXT
+4. IF NO USER MESSAGES CONTAIN PSYCHOLOGICAL INSIGHTS, RETURN EMPTY LIST
+
+Analyze the conversation and extract psychological shards - specific moments where the USER (not the assistant) reveals something meaningful about themselves.
+
+**HOW TO IDENTIFY USER MESSAGES:**
+- Look for first-person statements ("I think", "I feel", "I do this")
+- Look for personal experiences and opinions
+- Look for emotional expressions and value statements
+- IGNORE any text that is clearly from the assistant
 
 For each shard you identify, provide ONLY the fields that require AI analysis:
 
 **CORE REVELATION:**
 - dimension: What aspect of identity does this touch? (work_style, decision_making, creativity, relationships, stress_response, values, communication, learning, etc.)
-- exact_quote: Their precise words (verbatim quote from the conversation). ONLY EVER QUOTE THE USER, NEVER THE ASSISTANT.
-  * **CRITICAL: EXTRACT SUBSTANTIAL QUOTES** - Include AT LEAST 2-3 sentences, preferably a full paragraph (4-6 sentences)
+- exact_quote: The user's precise words (verbatim quote from USER MESSAGES ONLY). 
+  * **MUST BE FROM USER MESSAGES** - NEVER quote the assistant
+  * **EXTRACT SUBSTANTIAL QUOTES** - Include AT LEAST 2-3 sentences, preferably a full paragraph (4-6 sentences)
   * Capture the complete context and full expression of their thought
   * Include surrounding sentences that provide richness and nuance
   * Don't cherry-pick fragments - extract the whole meaningful passage
   * Example length: 50-150 words per quote (paragraph-sized, not snippets)
-- what_it_reveals: What this quote reveals about their psychology (1-2 sentences)
-- situation_context: What was happening when they said this
-- why_significant: Why this matters for understanding them
+- what_it_reveals: What this quote reveals about the user's psychology (1-2 sentences)
+- situation_context: What was happening in the conversation when they said this
+- why_significant: Why this matters for understanding the user
 
 **QUALITY INDICATORS:**
-- linguistic_intensity: How strong was their language? 
+- linguistic_intensity: How strong was the user's language? 
   * weak: "maybe", "sometimes", "might"
   * moderate: "usually", "often", "I think"
   * strong: "always", "never", "definitely"
-- emotional_weight: How much do they seem to care about this?
+- emotional_weight: How much emotional investment does the user show in this topic?
+  * low: Casual mention, no strong feelings
+  * medium: Some personal connection or interest
+  * high: Strong emotional engagement or importance
   * neutral: mentioned casually
   * mild: some emphasis or explanation
   * strong: repeated mentions, detailed explanation

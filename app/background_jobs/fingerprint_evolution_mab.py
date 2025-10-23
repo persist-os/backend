@@ -194,55 +194,179 @@ async def should_evolve_fingerprint(
         return False, None, None
 
 
-# ===== REWARD FUNCTION (STUB - TO BE IMPLEMENTED) =====
+# ===== REWARD COMPUTATION =====
+
+async def compute_fingerprint_engagement(
+    user_id: str,
+    fingerprint_id: str,
+    project_id: str,
+    wait_minutes: int = 2
+) -> float:
+    """
+    Compute engagement score (0-1) for fingerprint evolution.
+    
+    Waits for user interaction period, then measures engagement signals.
+    Uses pattern-based scoring - NO LLM calls.
+    
+    Engagement signals tracked:
+    - Direct interaction: View/edit fingerprint (weight: 0.4)
+    - Project activity: Notes, widgets, crystals added (weight: 0.3)
+    - Continued use: No rollback, sustained activity (weight: 0.3)
+    
+    Args:
+        user_id: User ID
+        fingerprint_id: Fingerprint ID
+        project_id: Project ID
+        wait_minutes: Minutes to wait for user interaction (default: 2)
+    
+    Returns:
+        float: 0-1 engagement score (higher = better)
+    """
+    from app.convex_toolkit.api.fingerprint_signals_convex import get_signals_by_project
+    
+    try:
+        # Wait for user interaction period
+        await asyncio.sleep(wait_minutes * 60)
+        
+        # Get current signals (tracked since evolution)
+        signals = await get_signals_by_project(project_id)
+        
+        if not signals:
+            logger.warning(
+                f"[FingerprintMAB:Engagement] No signals found for project {project_id}, "
+                f"using neutral score"
+            )
+            return 0.5
+        
+        # Extract signal counters (reset after evolution, so these are post-evolution)
+        manual_edits = signals.get("signals", {}).get("manual_edit", 0)
+        notes_added = signals.get("signals", {}).get("note_added", 0)
+        notes_modified = signals.get("signals", {}).get("note_modified", 0)
+        widgets_executed = signals.get("signals", {}).get("widget_executed", 0)
+        crystals_added = signals.get("signals", {}).get("crystal_added", 0)
+        
+        # Direct interaction score (weight: 0.4)
+        # Manual edits are highest value signal (user refined the fingerprint)
+        direct_score = min(1.0, manual_edits * 0.5)  # 2+ edits = max score
+        
+        # Project activity score (weight: 0.3)
+        # User continued working on the project
+        activity_count = notes_added + notes_modified + widgets_executed + crystals_added
+        activity_score = min(1.0, activity_count * 0.2)  # 5+ activities = max score
+        
+        # Validation score (weight: 0.3)
+        # Evolution didn't break anything (no rollback signal)
+        # If user is still active, evolution was good
+        validation_score = 0.7 if activity_count > 0 or manual_edits > 0 else 0.3
+        
+        # Compute weighted final score
+        engagement_score = (
+            0.4 * direct_score +
+            0.3 * activity_score +
+            0.3 * validation_score
+        )
+        
+        logger.info(
+            f"[FingerprintMAB:Engagement] fingerprint: {fingerprint_id} | "
+            f"manual_edits: {manual_edits} | "
+            f"notes: {notes_added + notes_modified} | "
+            f"widgets: {widgets_executed} | "
+            f"crystals: {crystals_added} | "
+            f"direct_score: {direct_score:.3f} | "
+            f"activity_score: {activity_score:.3f} | "
+            f"validation_score: {validation_score:.3f} | "
+            f"final: {engagement_score:.3f}"
+        )
+        
+        return max(0.0, min(1.0, engagement_score))
+        
+    except Exception as e:
+        logger.error(
+            f"[FingerprintMAB:Engagement] Error computing engagement: {str(e)}",
+            exc_info=True
+        )
+        return 0.5  # Neutral on error
+
 
 async def record_evolution_outcome(
     user_id: str,
     fingerprint_id: str,
-    decision_id: str
+    decision_id: str,
+    project_id: Optional[str] = None
 ):
     """
     Compute reward and update MAB arm after fingerprint evolution.
     
-    STUB - To be implemented in Phase 2.
-    For now, just logs that evolution happened.
+    Process:
+    1. Wait 2 minutes for user to interact with evolved fingerprint
+    2. Compute engagement score based on user behavior
+    3. Update MAB arm's Beta distribution with reward
+    
+    Engagement signals:
+    - Direct interaction: Manual edits to fingerprint fields
+    - Project activity: Notes, widgets, crystals added to project
+    - Validation: Continued use without rollback
     
     Args:
         user_id: User ID
         fingerprint_id: Fingerprint ID
         decision_id: Convex decision record ID
+        project_id: Project ID (optional, fetched if not provided)
     """
-    logger.info(
-        f"[FingerprintMAB:Reward] Evolution completed | "
-        f"fingerprint: {fingerprint_id} | "
-        f"decision: {decision_id} | "
-        f"(Reward computation not yet implemented)"
-    )
-    
-    # TODO: Implement in Phase 2:
-    # 1. Wait 5 minutes for user to interact
-    # 2. Compute engagement score (did user view/edit?)
-    # 3. Compute accuracy score (do fields match reality?)
-    # 4. Compute value score (did evolution improve system?)
-    # 5. Update MAB arm with combined reward
-    
-    # For now, use neutral reward
     from app.convex_toolkit.api.intelligence_bandit_convex import update_arm_performance
+    from app.convex_toolkit.api.fingerprint_signals_convex import get_signals_by_fingerprint
     
     try:
-        await asyncio.sleep(60)  # Wait 1 minute (instead of 5)
+        # Get project ID if not provided
+        if not project_id:
+            signals = await get_signals_by_fingerprint(fingerprint_id)
+            if signals:
+                project_id = signals.get("project_id")
+            
+            if not project_id:
+                logger.warning(
+                    f"[FingerprintMAB:Reward] No project_id for fingerprint {fingerprint_id}, "
+                    f"using neutral reward"
+                )
+                engagement_score = 0.5
+            else:
+                # Compute engagement score
+                engagement_score = await compute_fingerprint_engagement(
+                    user_id=user_id,
+                    fingerprint_id=fingerprint_id,
+                    project_id=project_id,
+                    wait_minutes=2
+                )
+        else:
+            # Compute engagement score
+            engagement_score = await compute_fingerprint_engagement(
+                user_id=user_id,
+                fingerprint_id=fingerprint_id,
+                project_id=project_id,
+                wait_minutes=2
+            )
         
-        # Use neutral reward for now (0.5 = neither good nor bad)
+        logger.info(
+            f"[FingerprintMAB:Reward] Final engagement score: {engagement_score:.3f} | "
+            f"fingerprint: {fingerprint_id} | decision: {decision_id}"
+        )
+        
+        # Update MAB arm with engagement score
         result = await update_arm_performance(
             user_id=user_id,
             decision_id=decision_id,
-            value_score=0.5
+            value_score=engagement_score
         )
         
         if result.get("success"):
             logger.info(
-                f"[FingerprintMAB:Reward] Updated arm with neutral reward | "
-                f"decision: {decision_id}"
+                f"[FingerprintMAB:Reward] Successfully updated arm | "
+                f"decision: {decision_id} | score: {engagement_score:.3f}"
+            )
+        else:
+            logger.error(
+                f"[FingerprintMAB:Reward] Failed to update arm: {result.get('message')}",
+                exc_info=True
             )
         
     except Exception as e:

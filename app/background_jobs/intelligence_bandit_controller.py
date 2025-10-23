@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 # ===== TRIGGER ARM DEFINITIONS =====
 # These are the strategies the MAB learns from
 
-# Default MAB thresholds - can be overridden via configuration
+# Default MAB thresholds - can be overridden via environment variables
 DEFAULT_MAB_THRESHOLDS = {
     "drift_aggressive": 0.3,
     "drift_moderate": 0.5,
@@ -51,21 +51,72 @@ DEFAULT_MAB_THRESHOLDS = {
     "hybrid_formation_threshold": 2,
 }
 
-def get_mab_thresholds() -> Dict[str, float]:
+# Cached thresholds (singleton pattern)
+_cached_thresholds: Optional[Dict[str, float]] = None
+
+def _load_thresholds_from_env() -> Dict[str, float]:
     """
-    Get MAB thresholds from configuration or use defaults.
-
-    In production, these could be loaded from:
-    - Environment variables
-    - Database configuration table
-    - Feature flags service
-
+    Load MAB thresholds from environment variables with fallback to defaults.
+    
+    Environment variable pattern: MAB_INTELLIGENCE_{THRESHOLD_NAME}
+    Example: MAB_INTELLIGENCE_DRIFT_AGGRESSIVE=0.35
+    
     Returns:
         Dict mapping threshold names to values
     """
-    # TODO: Load from actual configuration source
-    # For now, return defaults
-    return DEFAULT_MAB_THRESHOLDS.copy()
+    import os
+    
+    def get_float(key: str, default: float) -> float:
+        """Get float from environment or return default."""
+        env_var = f"MAB_INTELLIGENCE_{key.upper()}"
+        value = os.getenv(env_var)
+        if value is None:
+            return default
+        try:
+            return float(value)
+        except ValueError:
+            logger.warning(f"[MAB] Invalid float for {env_var}: {value}, using default: {default}")
+            return default
+    
+    def get_int(key: str, default: int) -> int:
+        """Get int from environment or return default."""
+        env_var = f"MAB_INTELLIGENCE_{key.upper()}"
+        value = os.getenv(env_var)
+        if value is None:
+            return default
+        try:
+            return int(value)
+        except ValueError:
+            logger.warning(f"[MAB] Invalid int for {env_var}: {value}, using default: {default}")
+            return default
+    
+    loaded = {
+        "drift_aggressive": get_float("drift_aggressive", DEFAULT_MAB_THRESHOLDS["drift_aggressive"]),
+        "drift_moderate": get_float("drift_moderate", DEFAULT_MAB_THRESHOLDS["drift_moderate"]),
+        "drift_conservative": get_float("drift_conservative", DEFAULT_MAB_THRESHOLDS["drift_conservative"]),
+        "formation_immediate": get_int("formation_immediate", DEFAULT_MAB_THRESHOLDS["formation_immediate"]),
+        "time_fallback_hours": get_float("time_fallback_hours", DEFAULT_MAB_THRESHOLDS["time_fallback_hours"]),
+        "hybrid_drift_threshold": get_float("hybrid_drift_threshold", DEFAULT_MAB_THRESHOLDS["hybrid_drift_threshold"]),
+        "hybrid_formation_threshold": get_int("hybrid_formation_threshold", DEFAULT_MAB_THRESHOLDS["hybrid_formation_threshold"]),
+    }
+    
+    logger.info(f"[MAB] Loaded thresholds from environment: {loaded}")
+    return loaded
+
+def get_mab_thresholds() -> Dict[str, float]:
+    """
+    Get MAB thresholds from environment variables (cached singleton).
+    
+    Loads from environment on first call, then caches for performance.
+    Environment variable pattern: MAB_INTELLIGENCE_{THRESHOLD_NAME}
+    
+    Returns:
+        Dict mapping threshold names to values
+    """
+    global _cached_thresholds
+    if _cached_thresholds is None:
+        _cached_thresholds = _load_thresholds_from_env()
+    return _cached_thresholds.copy()
 
 def create_trigger_arms(thresholds: Dict[str, float]) -> List[TriggerArmConfig]:
     """
@@ -119,32 +170,8 @@ def create_trigger_arms(thresholds: Dict[str, float]) -> List[TriggerArmConfig]:
         ),
     ]
 
-# Global trigger arms - initialized with default thresholds
-TRIGGER_ARMS = create_trigger_arms(DEFAULT_MAB_THRESHOLDS)
-
-# Cache for dynamic thresholds (could be replaced with database/config service)
-_dynamic_thresholds: Optional[Dict[str, float]] = None
-
-def set_mab_thresholds(thresholds: Dict[str, float]) -> None:
-    """
-    Set custom MAB thresholds for runtime configuration.
-
-    Args:
-        thresholds: Dict of threshold values to override defaults
-    """
-    global _dynamic_thresholds, TRIGGER_ARMS
-    _dynamic_thresholds = thresholds
-    TRIGGER_ARMS = create_trigger_arms(thresholds)
-    logger.info(f"[MAB] Updated thresholds: {thresholds}")
-
-def get_current_thresholds() -> Dict[str, float]:
-    """
-    Get current MAB thresholds (dynamic if set, otherwise defaults).
-
-    Returns:
-        Current threshold configuration
-    """
-    return _dynamic_thresholds if _dynamic_thresholds is not None else DEFAULT_MAB_THRESHOLDS
+# Global trigger arms - initialized on first use with environment thresholds
+TRIGGER_ARMS = create_trigger_arms(get_mab_thresholds())
 
 
 async def decide_intelligence_trigger(
@@ -219,18 +246,15 @@ async def _execute_mab_decision(user_id: str, event_type: str) -> BanditDecision
         state_dict = state.__dict__ if hasattr(state, '__dict__') else state
         
         # 2. Get user's arms (or initialize)
-        # Use current thresholds for arm initialization
-        current_thresholds = get_current_thresholds()
-        current_arms = create_trigger_arms(current_thresholds)
-
+        # Use loaded thresholds for arm initialization
         arms = await intelligence_bandit_convex.get_user_arms(user_id)
 
         if not arms:
-            logger.info(f"[MAB] Initializing arms for user {user_id} with thresholds: {current_thresholds}")
+            logger.info(f"[MAB] Initializing arms for user {user_id}")
             await intelligence_bandit_convex.initialize_user_arms(
                 user_id,
                 [{"arm_id": a.arm_id, "arm_name": a.arm_name, "description": a.description}
-                 for a in current_arms]
+                 for a in TRIGGER_ARMS]
             )
             arms = await intelligence_bandit_convex.get_user_arms(user_id)
         
@@ -268,7 +292,7 @@ async def _execute_mab_decision(user_id: str, event_type: str) -> BanditDecision
 
         # 5. Check if this arm's strategy says to trigger
         arm_config = next(
-            (a for a in current_arms if a.arm_id == selected_arm.arm_id),
+            (a for a in TRIGGER_ARMS if a.arm_id == selected_arm.arm_id),
             None
         )
 

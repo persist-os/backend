@@ -242,8 +242,8 @@ async def _get_or_initialize_arms(user_id: str) -> Dict[str, Dict[str, float]]:
             # Convert to expected format for initialization
             arms_config = [
                 {
-                    "armId": f"stardust_{arm['arm_id']}",  # Prefix to avoid collision
-                    "armName": arm["description"],
+                    "arm_id": f"stardust_{arm['arm_id']}",  # Prefix to avoid collision
+                    "arm_name": arm["description"],
                     "description": arm["description"],
                 }
                 for arm in STARDUST_PROMOTION_ARMS
@@ -285,12 +285,35 @@ async def _record_decision(user_id: str, arm_id: str, threshold: float) -> Optio
         arms = await get_user_arms(user_id)
         stardust_arms = [arm for arm in arms if arm.get("armId", "").startswith("stardust_")]
         
+        # Convert arms to format expected by banditArmValidator
+        formatted_arms = []
+        for arm in stardust_arms:
+            formatted_arm = {
+                "armId": arm.get("armId", ""),
+                "armName": arm.get("armName", ""),
+                "alpha": arm.get("alpha", 1.0),
+                "beta": arm.get("beta", 1.0),
+                "sampled_value": arm.get("mean_estimate", 0.5)  # Use mean_estimate as sampled_value
+            }
+            formatted_arms.append(formatted_arm)
+        
+        # Create minimal UserState for stardust MAB decisions
+        # Since stardust MAB doesn't need full user state, use minimal values
+        state_snapshot = {
+            "semantic_drift": 0.0,
+            "activity_velocity": 0.0,
+            "hours_since_last": 0.0,
+            "crystal_count": 0,
+            "active_crystals": 0,
+            "formations_since_last": 0
+        }
+        
         decision_id = await create_decision_record(
             user_id=user_id,
             arm_pulled=f"stardust_{arm_id}",  # Add prefix
             triggered=False,  # No immediate trigger, promotion happens later
-            state_snapshot={"threshold": threshold, "decision_type": DECISION_TYPE},
-            arms_state=stardust_arms,
+            state_snapshot=state_snapshot,
+            arms_state=formatted_arms,
             job_id=None
         )
         

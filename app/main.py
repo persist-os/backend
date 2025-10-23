@@ -353,6 +353,9 @@ app.include_router(system_health_router, prefix="/api/v1", tags=["System Health"
 from app.routes.crystal_formation import router as crystal_formation_router
 app.include_router(crystal_formation_router, tags=["Crystal Formation"])
 
+from app.routes.stardust import router as stardust_router
+app.include_router(stardust_router, tags=["Stardust"])
+
 # Intelligence routes (crystal analysis and insights)
 from app.routes.intelligence import router as intelligence_router
 app.include_router(intelligence_router, tags=["Intelligence"])

@@ -12,7 +12,7 @@ import time
 import base64
 import uuid
 from typing import Dict, Any, Optional, List
-from app.agents.agent_factory import create_agent
+from app.agents.agent_factory import create_agent, ModelProvider, AIModelConfig
 from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
 from app.agents.chat_engine.chat_utilities.conversation_title_agent import ConversationTitleAgent
@@ -234,14 +234,22 @@ class ChatAgent:
             # shared context enrichment service directly. Both approaches provide
             # equivalent enriched context.
             
-            # Create agent with context using GPT-4o (Azure)
-            from app.agents.agent_factory import AgentConfig, ModelProvider
+            # Create agent with context using GPT-4.1-Nano
+            from app.agents.agent_factory import AgentConfig
             
             agent_config = AgentConfig(
                 agent_type="chat",
-                provider=ModelProvider.AZURE,
+                provider="azure",  # Using Azure provider
+                model_id="gpt-4.1-mini",  # Using GPT-4.1-Nano model
                 debug_mode=False,
-                add_datetime_to_context=True
+                add_datetime_to_context=True,
+                model_settings=AIModelConfig(
+                    temperature=0.7,  # Default temperature for balanced responses
+                    max_tokens=2048,  # Reasonable default for chat
+                    top_p=0.95,  # Default top_p value
+                    frequency_penalty=0.0,  # Default frequency penalty
+                    presence_penalty=0.0  # Default presence penalty
+                )
             )
             
             agent = create_agent(

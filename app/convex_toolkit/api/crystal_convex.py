@@ -534,3 +534,44 @@ async def get_batch_crystal_data(
     
     raw_response = await call_convex_api(path, method="POST", args=args, timeout=10)
     return unwrap_convex_response(raw_response, context="get_batch_crystal_data")
+
+
+async def evolve_crystal_lifecycle(
+    crystal_id: str,
+    new_stage: str,
+    health_delta: Optional[float] = None,
+    energy_delta: Optional[float] = None
+) -> Dict[str, Any]:
+    """
+    Evolve crystal lifecycle stage.
+    Parallel to stardust lifecycle evolution - crystals now have lifecycle management.
+    
+    Args:
+        crystal_id: Crystal Convex ID
+        new_stage: New lifecycle stage (embryo|juvenile|mature|elder)
+        health_delta: Optional health change (-1 to +1)
+        energy_delta: Optional energy change (-1 to +1)
+    
+    Returns:
+        Dict with structure: {"success": bool, "data": Dict, "error": Optional[str]}
+    """
+    path = "api/crystal/evolveLifecycle"
+    
+    args = {
+        "crystalId": crystal_id,
+        "newStage": new_stage,
+    }
+    
+    if health_delta is not None:
+        args["healthDelta"] = health_delta
+    
+    if energy_delta is not None:
+        args["energyDelta"] = energy_delta
+    
+    response = await call_convex_api(path, method="POST", args=args)
+    unwrapped = unwrap_convex_response(response, context="evolve_crystal_lifecycle")
+    
+    if unwrapped.success:
+        return {"success": True, "data": unwrapped.data}
+    else:
+        return {"success": False, "error": unwrapped.error or "Failed to evolve crystal lifecycle"}

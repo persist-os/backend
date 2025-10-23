@@ -22,6 +22,7 @@ from typing import List, Dict, Optional, Tuple, Any
 
 from .shard_clustering import cluster_shards_for_crystal_formation
 from app.models.crystal_models import Crystal, CrystalShard
+from app.models.stardust_models import StardustCreate
 from app.convex_toolkit.api.crystal_convex import get_crystals
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
 from app.agents.persona_crystallization.crystal_intelligence.crystal_management_system import process_crystals_with_management
@@ -96,10 +97,12 @@ async def complete_crystal_formation_pipeline(
         
         logger.info(f"🔮 [CRYSTAL FORMATION] Formed {len(shard_clusters)} clusters")
         
-        # Step 1.5: Detect stardust from same clusters (parallel analysis to crystals)
+        # Step 1.5: Detect and consolidate stardust from same clusters (parallel analysis to crystals)
         try:
             from app.agents.stardust_system.stardust_intelligence import stardust_intelligence
-            from app.convex_toolkit.api.stardust_convex import save_stardust_batch
+            from app.agents.persona_crystallization.entities.consolidation import ConsolidationEngine
+            from app.agents.persona_crystallization.entities.stardust_entity import StardustEntity
+            from app.convex_toolkit.api.stardust_convex import list_stardust
             
             logger.info(f"🌟 [STARDUST DETECTION] Analyzing {len(shard_clusters)} clusters for project patterns")
             
@@ -115,16 +118,54 @@ async def complete_crystal_formation_pipeline(
             )
             
             if stardust_candidates:
-                # Save detected stardust to Convex
-                save_result = await save_stardust_batch(user_id, stardust_candidates)
+                # Use EntityProcessor for stardust operations
+                from app.agents.persona_crystallization.entities.processor import EntityProcessor
                 
-                if save_result.get("success"):
-                    saved_count = save_result.get("saved_count", 0)
-                    logger.info(f"🌟 [STARDUST DETECTION] Saved {saved_count} stardust for user {user_id}")
-                    formation_stats["stardust_detected"] = saved_count
-                else:
-                    logger.warning(f"⚠️ [STARDUST DETECTION] Failed to save: {save_result.get('error')}")
-                    formation_stats["stardust_save_error"] = save_result.get('error')
+                # Convert candidates to StardustEntity objects
+                entity_candidates = []
+                for candidate_data in stardust_candidates:
+                    try:
+                        if isinstance(candidate_data, StardustCreate):
+                            entity = StardustEntity.from_stardust_create(candidate_data)
+                        else:
+                            # Fallback for dict format - convert to dict if it's a Pydantic model
+                            if hasattr(candidate_data, 'model_dump'):
+                                # Pydantic v2 model
+                                data_dict = candidate_data.model_dump()
+                            elif hasattr(candidate_data, 'dict'):
+                                # Pydantic v1 model
+                                data_dict = candidate_data.dict()
+                            else:
+                                # Already a dict
+                                data_dict = candidate_data
+                            
+                            entity = StardustEntity.from_dict({**data_dict, "userId": user_id})
+                        entity_candidates.append(entity)
+                    except Exception as e:
+                        logger.error(f"❌ [STARDUST] Error creating entity: {str(e)}", exc_info=True)
+                
+                if entity_candidates:
+                    # Use EntityProcessor for unified processing
+                    processor = EntityProcessor(entity_type="stardust")
+                    
+                    logger.info(f"🌟 [STARDUST] Processing {len(entity_candidates)} candidates using EntityProcessor")
+                    
+                    result = await processor.process_batch(
+                        user_id=user_id,
+                        candidates=entity_candidates,
+                        check_consolidation=True,
+                        evolve_lifecycle=True
+                    )
+                    
+                    saved_ids = result["created_ids"] + result["updated_ids"]
+                    
+                    logger.info(
+                        f"✅ [STARDUST] Complete: {result['created_count']} created, {result['updated_count']} updated "
+                        f"({result['consolidation_rate']:.0%} consolidation rate)"
+                    )
+                
+                logger.info(f"🌟 [STARDUST DETECTION] Saved/consolidated {len(saved_ids)} stardust for user {user_id}")
+                formation_stats["stardust_detected"] = len(saved_ids)
             else:
                 logger.info(f"🌟 [STARDUST DETECTION] No project patterns detected")
                 formation_stats["stardust_detected"] = 0

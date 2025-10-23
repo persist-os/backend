@@ -19,7 +19,8 @@ Follows standard toolkit pattern:
 import logging
 from typing import List, Optional, Dict, Any
 from .base import call_convex_api
-from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+from app.convex_toolkit.convex_response_handler import ConvexResponseHandler, StandardConvexResponse
+from app.models.stardust_models import StardustCreate, Stardust, StardustUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ async def list_stardust(
         args["limit"] = limit
     
     response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = unwrap_convex_response(response, context="list_stardust")
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="list_stardust")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
@@ -79,7 +80,7 @@ async def get_stardust(
     path = "api/stardust/get"
     
     response = await call_convex_api(path, method="POST", args={"stardustId": stardust_id})
-    unwrapped = unwrap_convex_response(response, context="get_stardust")
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="get_stardust")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
@@ -109,7 +110,7 @@ async def get_stardust_ready_for_promotion(
     }
     
     response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = unwrap_convex_response(response, context="get_stardust_ready_for_promotion")
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="get_stardust_ready_for_promotion")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
@@ -132,7 +133,7 @@ async def get_stardust_statistics(
     path = "api/stardust/statistics"
     
     response = await call_convex_api(path, method="POST", args={"userId": user_id})
-    unwrapped = unwrap_convex_response(response, context="get_stardust_statistics")
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="get_stardust_statistics")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
@@ -142,25 +143,26 @@ async def get_stardust_statistics(
 
 async def create_stardust(
     user_id: str,
-    stardust_data: Dict[str, Any]
+    stardust_data: StardustCreate
 ) -> Dict[str, Any]:
     """
-    Create a new stardust.
+    Create a new stardust using typed model.
     
     Args:
         user_id: User ID
-        stardust_data: Stardust data including all required fields
+        stardust_data: StardustCreate model with all required fields
     
     Returns:
         Dict with structure: {"success": bool, "data": {"stardustId": str}, "error": Optional[str]}
     """
     path = "api/stardust/create"
     
-    # Ensure userId is included
-    args = {**stardust_data, "userId": user_id}
+    # Convert model to dict for API call
+    args = stardust_data.model_dump(by_alias=False, exclude_none=True)
+    args["userId"] = user_id
     
     response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = unwrap_convex_response(response, context="create_stardust")
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="create_stardust")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
@@ -170,14 +172,14 @@ async def create_stardust(
 
 async def save_stardust_batch(
     user_id: str,
-    stardust_list: List[Dict[str, Any]]
+    stardust_list: List[StardustCreate]
 ) -> Dict[str, Any]:
     """
-    Batch create multiple stardust (efficient bulk operation).
+    Batch create multiple stardust using typed models.
     
     Args:
         user_id: User ID
-        stardust_list: List of stardust data dicts
+        stardust_list: List of StardustCreate models
     
     Returns:
         Dict with structure: {"success": bool, "saved_count": int, "stardust_ids": List[str], "error": Optional[str]}
@@ -187,16 +189,16 @@ async def save_stardust_batch(
     
     path = "api/stardust/batchCreate"
     
-    # Ensure all stardust have userId
+    # Convert models to dicts for API call
     stardust_with_user = [
-        {**stardust, "userId": user_id}
+        {**stardust.model_dump(by_alias=False, exclude_none=True), "userId": user_id}
         for stardust in stardust_list
     ]
     
     args = {"stardustList": stardust_with_user}
     
     response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = unwrap_convex_response(response, context="save_stardust_batch")
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="save_stardust_batch")
     
     if unwrapped.success:
         stardust_ids = unwrapped.data if isinstance(unwrapped.data, list) else []
@@ -215,27 +217,30 @@ async def save_stardust_batch(
 
 async def update_stardust(
     stardust_id: str,
-    updates: Dict[str, Any]
+    updates: StardustUpdate
 ) -> Dict[str, Any]:
     """
-    Update a stardust.
+    Update a stardust using typed model.
     
     Args:
         stardust_id: Convex stardust ID
-        updates: Fields to update
+        updates: StardustUpdate model with fields to update
     
     Returns:
         Dict with structure: {"success": bool, "data": {"stardustId": str}, "error": Optional[str]}
     """
     path = "api/stardust/update"
     
+    # Convert model to dict for API call
+    update_dict = updates.model_dump(by_alias=False, exclude_none=True)
+    
     args = {
         "stardustId": stardust_id,
-        "updates": updates,
+        "updates": update_dict,
     }
     
     response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = unwrap_convex_response(response, context="update_stardust")
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="update_stardust")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
@@ -268,7 +273,7 @@ async def promote_stardust(
     }
     
     response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = unwrap_convex_response(response, context="promote_stardust")
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="promote_stardust")
     
     if unwrapped.success:
         return {"success": True, "data": unwrapped.data}
@@ -291,7 +296,7 @@ async def delete_stardust(
     path = "api/stardust/delete"
     
     response = await call_convex_api(path, method="POST", args={"stardustId": stardust_id})
-    unwrapped = unwrap_convex_response(response, context="delete_stardust")
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="delete_stardust")
     
     if unwrapped.success:
         return {"success": True}

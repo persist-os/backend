@@ -92,6 +92,7 @@ class CrystalMatcher:
                     crystal_fields = {
                         'user_id': crystal_data.get('userId', crystal_data.get('user_id', '')),
                         'crystal_id': crystal_data.get('crystal_id', crystal_data.get('_id', '')),
+                        'convex_id': crystal_data.get('_id', ''),  # CRITICAL: Map _id to convex_id for updates
                         'name': crystal_data.get('name', ''),
                         'crystal_type': crystal_data.get('crystal_type', 'behavioral_pattern'),
                         'dimension': crystal_data.get('dimension', ''),
@@ -129,8 +130,8 @@ class CrystalMatcher:
                     # Convert to Crystal object
                     existing_crystal = Crystal(**crystal_fields)
                     
-                    # Calculate comprehensive match score
-                    match_score, match_reason = self._calculate_comprehensive_match_score(
+                    # Calculate comprehensive match score (now async)
+                    match_score, match_reason = await self._calculate_comprehensive_match_score(
                         new_crystal, existing_crystal, crystal_data.get('similarity_score', 0.0)
                     )
                     
@@ -283,77 +284,70 @@ class CrystalMatcher:
         
         return " ".join(query_parts)
     
-    def _calculate_comprehensive_match_score(
+    async def _calculate_comprehensive_match_score(
         self, 
         new_crystal: Crystal, 
         existing_crystal: Crystal,
         vector_similarity: float
     ) -> Tuple[float, str]:
         """
-        Calculate comprehensive match score combining vector similarity with other factors.
+        Calculate comprehensive match score using ConsolidationEngine strategies.
         
         Returns:
             Tuple of (match_score, match_reason)
         """
         try:
-            scores = {}
-            reasons = []
+            from app.agents.persona_crystallization.entities.crystal_entity import CrystalEntity
+            from app.agents.persona_crystallization.entities.consolidation import consolidation_engine
             
-            # 1. Vector similarity (most important - 50% weight)
-            scores['vector'] = vector_similarity * 0.5
-            if vector_similarity > 0.8:
-                reasons.append(f"high semantic similarity ({vector_similarity:.3f})")
+            # Convert to CrystalEntity for consolidation check
+            new_entity_dict = {
+                'crystal_id': new_crystal.crystal_id or '',
+                'userId': new_crystal.user_id,
+                'name': new_crystal.name,
+                'description': new_crystal.description or '',
+                'crystal_type': new_crystal.crystal_type,
+                'dimension': new_crystal.dimension,
+                'core_insight': new_crystal.core_insight or '',
+                'confidence_score': getattr(new_crystal, 'confidence_score', 0.5),
+                'evidence_strength': getattr(new_crystal, 'evidence_strength', 'weak'),
+            }
+            new_entity = CrystalEntity.from_dict(new_entity_dict)
             
-            # 2. Dimension match (20% weight)
-            dimension_score = 0.0
-            if new_crystal.dimension == existing_crystal.dimension:
-                dimension_score = 1.0
-                reasons.append("same primary dimension")
-            elif (new_crystal.dimension in (existing_crystal.secondary_dimensions or []) or
-                  existing_crystal.dimension in (new_crystal.secondary_dimensions or [])):
-                dimension_score = 0.7
-                reasons.append("overlapping dimensions")
-            scores['dimension'] = dimension_score * 0.2
+            existing_entity_dict = {
+                'crystal_id': existing_crystal.crystal_id or '',
+                'userId': existing_crystal.user_id,
+                'name': existing_crystal.name,
+                'description': existing_crystal.description or '',
+                'crystal_type': existing_crystal.crystal_type,
+                'dimension': existing_crystal.dimension,
+                'core_insight': existing_crystal.core_insight or '',
+                'confidence_score': getattr(existing_crystal, 'confidence_score', 0.5),
+                'evidence_strength': getattr(existing_crystal, 'evidence_strength', 'weak'),
+            }
+            existing_entity = CrystalEntity.from_dict(existing_entity_dict)
             
-            # 3. Crystal type similarity (10% weight)
-            type_score = 1.0 if new_crystal.crystal_type == existing_crystal.crystal_type else 0.5
-            scores['type'] = type_score * 0.1
-            if new_crystal.crystal_type == existing_crystal.crystal_type:
-                reasons.append("same crystal type")
+            # Use ConsolidationEngine's keyword pre-filter
+            keywords_match = consolidation_engine._keywords_match(new_entity, existing_entity)
             
-            # 4. Name similarity (10% weight) - EXACT MATCH GETS MASSIVE BOOST
-            name_similarity = self._text_similarity(new_crystal.name, existing_crystal.name)
+            if not keywords_match:
+                return 0.0, "no keyword overlap"
             
-            # EXACT MATCH DETECTION - prevent obvious duplicates
-            if new_crystal.name.strip().lower() == existing_crystal.name.strip().lower():
-                name_similarity = 1.0
-                scores['name'] = 0.4  # 40% weight for exact name match - HUGE boost
-                reasons.append("EXACT NAME MATCH - likely duplicate")
+            # Use ConsolidationEngine's LLM semantic check
+            semantic_match, llm_reason = await consolidation_engine._llm_semantic_check(
+                new_entity, existing_entity, llm_threshold=0.80
+            )
+            
+            if semantic_match:
+                return 0.95, f"semantic match via LLM: {llm_reason}"
             else:
-                scores['name'] = name_similarity * 0.1
-                if name_similarity > 0.6:
-                    reasons.append(f"similar names ({name_similarity:.3f})")
-            
-            # 5. Core insight similarity (10% weight)
-            insight_similarity = self._text_similarity(new_crystal.core_insight, existing_crystal.core_insight)
-            scores['insight'] = insight_similarity * 0.1
-            if insight_similarity > 0.7:
-                reasons.append(f"similar core insights ({insight_similarity:.3f})")
-            
-            # Calculate final score
-            final_score = sum(scores.values())
-            match_reason = "; ".join(reasons) if reasons else "low similarity"
-            
-            logger.debug(f"🔢 [CRYSTAL MATCHER] Match score breakdown for '{existing_crystal.name}': "
-                        f"vector={scores['vector']:.3f}, dimension={scores['dimension']:.3f}, "
-                        f"type={scores['type']:.3f}, name={scores['name']:.3f}, "
-                        f"insight={scores['insight']:.3f} = {final_score:.3f}")
-            
-            return final_score, match_reason
+                # Fallback to vector similarity score
+                return vector_similarity * 0.5, f"vector similarity ({vector_similarity:.3f})"
             
         except Exception as e:
             logger.error(f"Error calculating match score: {str(e)}")
-            return 0.0, "calculation error"
+            # Fallback to simple vector similarity
+            return vector_similarity * 0.5, f"fallback vector similarity ({vector_similarity:.3f})"
     
     def _text_similarity(self, text1: str, text2: str) -> float:
         """

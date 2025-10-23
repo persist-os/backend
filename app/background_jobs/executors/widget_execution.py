@@ -8,15 +8,13 @@ from typing import Dict, Any, Optional
 
 from app.background_jobs.types import JobType, WidgetExecutionPayload, JobResult
 from app.agents.widget_agents.widget_executor import execute_widget
-from app.convex_toolkit.api.widget_outputs_convex import get_widget_output
-from app.convex_toolkit.api.widgets_convex import get_widget
-from app.utility.notification_service import NotificationService
+from app.convex_toolkit.api.widget_outputs_convex import get_widget_output_by_id, mutate_widget_output_data
+from app.convex_toolkit.api.project_widgets_convex import get_widget_by_id
 from app.utility.quality_checker import QualityChecker
 
 logger = logging.getLogger(__name__)
 
 # Initialize services
-notification_service = NotificationService()
 quality_checker = QualityChecker()
 
 # Quality threshold for auto-accepting widget outputs
@@ -53,7 +51,7 @@ async def execute_widget_background(
     
     try:
         # 1. Get widget configuration
-        widget = await get_widget(payload.widget_id)
+        widget = await get_widget_by_id(payload.project_id, payload.widget_id, payload.user_id)
         if not widget:
             error_msg = f"Widget not found: {payload.widget_id}"
             logger.error(f"[WIDGET_EXEC] {error_msg}")
@@ -83,8 +81,8 @@ async def execute_widget_background(
             ).__dict__
         
         # 3. Get the full output for quality checking
-        output = await get_widget_output(output_id)
-        if not output:
+        output_response = await get_widget_output_by_id(payload.user_id, output_id)
+        if not output_response.success or not output_response.data:
             error_msg = f"Failed to retrieve widget output: {output_id}"
             logger.error(f"[WIDGET_EXEC] {error_msg}")
             return JobResult(
@@ -94,6 +92,7 @@ async def execute_widget_background(
             ).__dict__
         
         # 4. Check output quality
+        output = output_response.data
         quality_score = await quality_checker.assess_quality(
             content=output.get("content", ""),
             context={
@@ -106,24 +105,21 @@ async def execute_widget_background(
         )
         
         # 5. Update output with quality score
-        await update_widget_output(
-            output_id=output_id,
-            updates={
-                "quality_score": quality_score,
-                "needs_review": quality_score < QUALITY_THRESHOLD
-            }
-        )
+        # Get the database ID first
+        output_db_id = output.get("_id")
+        if output_db_id:
+            await mutate_widget_output_data([
+                {
+                    "type": "update",
+                    "id": output_db_id,
+                    "data": {
+                        "quality_score": quality_score,
+                        "needs_review": quality_score < QUALITY_THRESHOLD
+                    }
+                }
+            ])
         
-        # 6. Notify user if quality is acceptable or if it's a scheduled run
-        if quality_score >= QUALITY_THRESHOLD or payload.scheduled:
-            await notification_service.send_widget_notification(
-                user_id=payload.user_id,
-                widget_id=payload.widget_id,
-                output_id=output_id,
-                widget_title=widget.get("title", "Widget"),
-                quality_score=quality_score,
-                is_scheduled=payload.scheduled
-            )
+        # 6. Widget briefing is handled elsewhere in the system
         
         # 7. Prepare result
         result = JobResult(
@@ -132,8 +128,7 @@ async def execute_widget_background(
                 "widget_id": payload.widget_id,
                 "output_id": output_id,
                 "quality_score": quality_score,
-                "needs_review": quality_score < QUALITY_THRESHOLD,
-                "notified_user": quality_score >= QUALITY_THRESHOLD or payload.scheduled
+                "needs_review": quality_score < QUALITY_THRESHOLD
             }
         )
         
@@ -149,52 +144,10 @@ async def execute_widget_background(
         error_msg = f"Error executing widget: {str(e)}"
         logger.error(f"[WIDGET_EXEC] {error_msg}", exc_info=True)
         
-        # Notify user of failure if this was a scheduled run
-        if payload.scheduled:
-            try:
-                widget = await get_widget(payload.widget_id)
-                await notification_service.send_widget_failure_notification(
-                    user_id=payload.user_id,
-                    widget_id=payload.widget_id,
-                    widget_title=widget.get("title", "Widget") if widget else "Widget",
-                    error_message=str(e)
-                )
-            except Exception as notify_error:
-                logger.error(
-                    f"[WIDGET_EXEC] Failed to send failure notification: {str(notify_error)}",
-                    exc_info=True
-                )
+        # Widget failure briefing is handled elsewhere in the system
         
         return JobResult(
             success=False,
             data={"widget_id": payload.widget_id},
             error=error_msg
         ).__dict__
-
-
-async def update_widget_output(output_id: str, updates: Dict[str, Any]) -> bool:
-    """
-    Update widget output with additional data.
-    
-    Args:
-        output_id: ID of the widget output to update
-        updates: Dictionary of fields to update
-        
-    Returns:
-        True if update was successful, False otherwise
-    """
-    try:
-        # Import here to avoid circular imports
-        from app.convex_toolkit.api.widget_outputs_convex import update_widget_output as convex_update
-        
-        result = await convex_update(
-            output_id=output_id,
-            updates=updates
-        )
-        return result.get("success", False)
-    except Exception as e:
-        logger.error(
-            f"[WIDGET_EXEC] Failed to update widget output {output_id}: {str(e)}",
-            exc_info=True
-        )
-        return False

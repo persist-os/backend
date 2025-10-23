@@ -26,6 +26,7 @@ import math
 import uuid
 
 from app.models.crystal_models import CrystalShard, Crystal
+from app.models.stardust_models import StardustCreate
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ class StardustIntelligence:
         shard_clusters: Dict[str, List[CrystalShard]],
         user_id: str,
         user_crystals: Optional[List[Crystal]] = None
-    ) -> List[Dict]:
+    ) -> List[StardustCreate]:
         """
         Intelligent stardust detection using multi-signal analysis.
         
@@ -70,7 +71,7 @@ class StardustIntelligence:
             user_crystals: Optional user crystals for personality-informed detection
             
         Returns:
-            List of high-quality stardust candidates
+            List of StardustCreate models for high-quality stardust candidates
         """
         stardust_candidates = []
         
@@ -97,9 +98,9 @@ class StardustIntelligence:
             if stardust_data:
                 stardust_candidates.append(stardust_data)
                 logger.info(
-                    f"🌟 [INTELLIGENCE] Detected: '{stardust_data['name']}' "
+                    f"🌟 [INTELLIGENCE] Detected: '{stardust_data.name}' "
                     f"(score={composite_score:.2f}, shards={len(cluster_shards)}, "
-                    f"confidence={stardust_data['confidence']:.2f})"
+                    f"confidence={stardust_data.confidence:.2f})"
                 )
         
         logger.info(
@@ -342,7 +343,7 @@ class StardustIntelligence:
         user_id: str,
         composite_score: float,
         user_crystals: Optional[List[Crystal]] = None
-    ) -> Optional[Dict]:
+    ) -> Optional[StardustCreate]:
         """
         Extract stardust metadata using intelligent analysis.
         """
@@ -376,25 +377,25 @@ class StardustIntelligence:
         # Generate unique stardust ID
         stardust_id = f"stardust_{uuid.uuid4().hex[:12]}"
         
-        return {
-            "stardustId": stardust_id,
-            "name": stardust_name,
-            "description": stardust_description,
-            "confidence": confidence,
-            "sourceShardIds": [s.convex_id for s in shards if s.convex_id],
-            "keywords": keywords[:10],
-            "dimension": shards[0].dimension if shards and shards[0].dimension else "unknown",
-            "suggestedProjectName": stardust_name,
-            "suggestedProjectDescription": stardust_description,
-            "suggestedDomain": domain,
-            "suggestedComplexity": complexity,
-            "suggestedTimeHorizon": time_horizon,
-            "relatedNoteIds": related_sources.get("notes", []),
-            "relatedConversationIds": related_sources.get("conversations", []),
-            "shardCount": len(shards),
-            "evidenceStrength": self._classify_evidence_strength(composite_score, len(shards)),
-            "compositeScore": round(composite_score, 3),  # Include for transparency
-        }
+        return StardustCreate(
+            userId=user_id,
+            stardustId=stardust_id,
+            name=stardust_name,
+            description=stardust_description,
+            confidence=confidence,
+            sourceShardIds=[s.convex_id for s in shards if s.convex_id],
+            keywords=keywords[:10],
+            dimension=shards[0].dimension if shards and shards[0].dimension else "unknown",
+            suggestedProjectName=stardust_name,
+            suggestedProjectDescription=stardust_description,
+            suggestedDomain=domain,
+            suggestedComplexity=complexity,
+            suggestedTimeHorizon=time_horizon,
+            relatedNoteIds=related_sources.get("notes", []),
+            relatedConversationIds=related_sources.get("conversations", []),
+            shardCount=len(shards),
+            evidenceStrength=self._classify_evidence_strength(composite_score, len(shards))
+        )
     
     def _extract_intelligent_keywords(self, shards: List[CrystalShard]) -> List[str]:
         """
@@ -722,7 +723,15 @@ class StardustIntelligence:
         # Crystal-informed boosting
         if user_crystals:
             for crystal in user_crystals:
-                crystal_text = f"{crystal.name} {crystal.description}".lower()
+                # Handle both dict and object formats
+                if isinstance(crystal, dict):
+                    crystal_name = crystal.get('name', '')
+                    crystal_description = crystal.get('description', '')
+                else:
+                    crystal_name = getattr(crystal, 'name', '')
+                    crystal_description = getattr(crystal, 'description', '')
+                
+                crystal_text = f"{crystal_name} {crystal_description}".lower()
                 
                 # Boost domains mentioned in crystals
                 for domain in domain_scores.keys():

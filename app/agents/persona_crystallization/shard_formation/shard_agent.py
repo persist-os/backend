@@ -26,6 +26,7 @@ from app.models.crystal_models import (
     ExtractionMethod,
     StardustCandidateAI
 )
+from app.models.stardust_models import StardustCreate
 
 from .shard_agent_factory import create_shard_agent
 from .field_utils import insert_programmatic_fields
@@ -43,10 +44,9 @@ async def save_stardust_candidates(
     conversation_id: Optional[str] = None
 ) -> List[str]:
     """
-    Save stardust candidates to database with consolidation.
+    Save stardust candidates using EntityProcessor pattern.
     
-    Similar to crystal deduplication - searches for existing similar stardust
-    and strengthens them rather than creating duplicates.
+    Uses the unified EntityProcessor for consolidation and storage.
     
     Args:
         user_id: User ID
@@ -57,171 +57,69 @@ async def save_stardust_candidates(
     Returns:
         List of created/updated stardust IDs
     """
-    from app.convex_toolkit.api.stardust_convex import create_stardust, list_stardust, update_stardust
+    from app.agents.persona_crystallization.entities.processor import EntityProcessor
+    from app.agents.persona_crystallization.entities.stardust_entity import StardustEntity
+    from app.models.stardust_models import StardustCreate
     import uuid
-    import time
     
-    created_or_updated_ids = []
+    # Create EntityProcessor for stardust
+    processor = EntityProcessor(entity_type="stardust")
     
-    # Get existing stardust for consolidation check
-    existing_result = await list_stardust(user_id, include_promoted=False)
-    existing_stardust = existing_result.get("data", []) if existing_result.get("success") else []
-    
-    logger.info(f"🔍 [STARDUST CONSOLIDATION] Checking {len(candidates)} candidates against {len(existing_stardust)} existing stardust")
-    
+    # Convert candidates to StardustEntity objects
+    entity_candidates = []
     for candidate in candidates:
         try:
-            # Check for similar existing stardust (keyword overlap)
-            similar_existing = await _find_similar_stardust(candidate, existing_stardust)
+            # Create StardustCreate model from candidate
+            stardust_create = StardustCreate(
+                userId=user_id,
+                stardustId=f"stardust_{uuid.uuid4().hex[:12]}",
+                name=f"{candidate.project_name} Project",
+                description=candidate.description,
+                confidence=candidate.confidence,
+                sourceShardIds=[],  # Will be populated if needed
+                keywords=candidate.keywords[:10],
+                dimension=candidate.dimension,
+                suggestedProjectName=candidate.project_name,
+                suggestedProjectDescription=candidate.description,
+                suggestedDomain=candidate.domain,
+                suggestedComplexity=5,
+                suggestedTimeHorizon=candidate.temporal_context,
+                relatedNoteIds=list(source_ids) if source_ids else [],
+                relatedConversationIds=[conversation_id] if conversation_id else [],
+                shardCount=1,
+                evidenceStrength="weak"
+            )
             
-            if similar_existing:
-                # STRENGTHEN existing stardust instead of creating duplicate
-                existing_id = similar_existing.get("_id") or similar_existing.get("stardustId")
-                similarity = similar_existing.get("_similarity_score", 0)
-                
-                logger.info(
-                    f"🔄 [STARDUST CONSOLIDATION] STRENGTHEN: '{candidate.project_name}' → "
-                    f"existing '{similar_existing.get('name')}' ({similarity:.0%} similar)"
-                )
-                
-                # Boost confidence and update evidence
-                new_confidence = min(1.0, similar_existing.get("confidence", 0.5) + (candidate.confidence * 0.3))
-                shard_count = similar_existing.get("shardCount", 0) + 1
-                
-                # Merge keywords (unique)
-                existing_keywords = similar_existing.get("keywords", [])
-                merged_keywords = list(set(existing_keywords + candidate.keywords))[:10]  # Cap at 10
-                
-                # Update evidence strength based on count
-                evidence_strength = "weak"
-                if shard_count >= 5:
-                    evidence_strength = "strong"
-                elif shard_count >= 3:
-                    evidence_strength = "moderate"
-                
-                # Update existing stardust
-                updates = {
-                    "confidence": new_confidence,
-                    "shardCount": shard_count,
-                    "evidenceStrength": evidence_strength,
-                    "keywords": merged_keywords,
-                    "updatedAt": time.time(),
-                }
-                
-                # Add new note/conversation references
-                if source_ids:
-                    related_notes = similar_existing.get("relatedNoteIds", [])
-                    updates["relatedNoteIds"] = list(set(related_notes + list(source_ids)))
-                
-                if conversation_id:
-                    related_convos = similar_existing.get("relatedConversationIds", [])
-                    updates["relatedConversationIds"] = list(set(related_convos + [conversation_id]))
-                
-                result = await update_stardust(existing_id, updates)
-                
-                if result.get("success"):
-                    created_or_updated_ids.append(existing_id)
-                    logger.info(
-                        f"✅ [STARDUST CONSOLIDATION] Strengthened: confidence {similar_existing.get('confidence', 0):.2f} → {new_confidence:.2f}, "
-                        f"evidence: {evidence_strength}"
-                    )
-                else:
-                    logger.warning(f"⚠️ [STARDUST CONSOLIDATION] Failed to strengthen: {result.get('error')}")
-            else:
-                # CREATE new stardust (no similar one found)
-                stardust_data = {
-                    "stardustId": f"stardust_{uuid.uuid4().hex[:12]}",
-                    "name": f"{candidate.project_name} Project",
-                    "description": candidate.description,
-                    "confidence": candidate.confidence,
-                    "keywords": candidate.keywords[:10],  # Cap at 10
-                    "dimension": candidate.dimension,
-                    "suggestedProjectName": candidate.project_name,
-                    "suggestedProjectDescription": candidate.description,
-                    "suggestedDomain": candidate.domain,
-                    "suggestedComplexity": 5,  # Default medium complexity
-                    "suggestedTimeHorizon": candidate.temporal_context,
-                    "sourceShardIds": [],  # Will be populated when shards link to this
-                    "relatedNoteIds": list(source_ids) if source_ids else [],
-                    "relatedConversationIds": [conversation_id] if conversation_id else [],
-                    "shardCount": 1,  # First detection
-                    "evidenceStrength": "weak",  # Embryonic from single detection
-                    "detectedAt": time.time(),
-                    "createdAt": time.time(),
-                    "updatedAt": time.time(),
-                }
-                
-                result = await create_stardust(user_id, stardust_data)
-                
-                if result.get("success"):
-                    stardust_id = result.get("data")
-                    created_or_updated_ids.append(stardust_id)
-                    logger.info(
-                        f"✅ [STARDUST CONSOLIDATION] CREATED new: '{candidate.project_name}' "
-                        f"(confidence: {candidate.confidence:.2f}, domain: {candidate.domain})"
-                    )
-                else:
-                    logger.warning(
-                        f"⚠️ [STARDUST CONSOLIDATION] Failed to create '{candidate.project_name}': "
-                        f"{result.get('error')}"
-                    )
-                
+            # Convert to StardustEntity
+            entity = StardustEntity.from_stardust_create(stardust_create)
+            entity_candidates.append(entity)
+            
         except Exception as e:
-            logger.error(f"❌ [STARDUST CONSOLIDATION] Error processing candidate '{candidate.project_name}': {str(e)}")
+            logger.error(f"❌ [STARDUST] Error creating entity for candidate '{candidate.project_name}': {str(e)}", exc_info=True)
     
-    if created_or_updated_ids:
-        logger.info(f"🌟 [STARDUST CONSOLIDATION] Processed {len(created_or_updated_ids)}/{len(candidates)} stardust")
+    if not entity_candidates:
+        logger.warning("No valid stardust candidates to process")
+        return []
     
-    return created_or_updated_ids
-
-
-async def _find_similar_stardust(
-    candidate: StardustCandidateAI,
-    existing_stardust: List[Dict[str, Any]]
-) -> Optional[Dict[str, Any]]:
-    """
-    Find existing stardust similar to candidate based on keyword overlap.
+    logger.info(f"🌟 [STARDUST] Processing {len(entity_candidates)} candidates using EntityProcessor")
     
-    Similar to crystal shard deduplication logic - uses keyword similarity
-    instead of vector search for simplicity and speed.
+    # Process all candidates through the unified pipeline
+    result = await processor.process_batch(
+        user_id=user_id,
+        candidates=entity_candidates,
+        check_consolidation=True,
+        evolve_lifecycle=True
+    )
     
-    Args:
-        candidate: New stardust candidate
-        existing_stardust: List of existing stardust
-        
-    Returns:
-        Most similar existing stardust if similarity > 70%, else None
-    """
-    SIMILARITY_THRESHOLD = 0.70  # 70% keyword overlap = same project
+    # Combine created and updated IDs
+    all_ids = result["created_ids"] + result["updated_ids"]
     
-    candidate_keywords = set(k.lower() for k in candidate.keywords)
-    best_match = None
-    best_similarity = 0.0
+    logger.info(
+        f"✅ [STARDUST] Complete: {result['created_count']} created, {result['updated_count']} updated "
+        f"({result['consolidation_rate']:.0%} consolidation rate)"
+    )
     
-    for existing in existing_stardust:
-        existing_keywords = set(k.lower() for k in existing.get("keywords", []))
-        
-        if not existing_keywords:
-            continue
-        
-        # Calculate Jaccard similarity (intersection / union)
-        intersection = candidate_keywords & existing_keywords
-        union = candidate_keywords | existing_keywords
-        
-        similarity = len(intersection) / len(union) if union else 0.0
-        
-        if similarity > best_similarity and similarity >= SIMILARITY_THRESHOLD:
-            best_similarity = similarity
-            best_match = existing
-    
-    if best_match:
-        best_match["_similarity_score"] = best_similarity
-        logger.debug(
-            f"🔍 [STARDUST CONSOLIDATION] Found similar: '{candidate.project_name}' ↔ "
-            f"'{best_match.get('name')}' ({best_similarity:.0%} overlap)"
-        )
-    
-    return best_match
+    return all_ids
 
 
 def extract_stardust_from_response(result: Any) -> List[StardustCandidateAI]:

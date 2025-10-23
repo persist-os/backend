@@ -24,29 +24,11 @@ from app.convex_toolkit.models.base import ConvexBaseModel
 
 
 # =========================================================================
-# 🌟 STARDUST ENUMS
+# 🌟 STARDUST ENUMS (FLEXIBLE, LLM-DRIVEN)
 # =========================================================================
 
-class StardustLifecycleStage(str, Enum):
-    """Lifecycle stages for stardust → star organism evolution"""
-    embryo = "embryo"              # Just detected from content patterns
-    juvenile = "juvenile"          # Gaining evidence and definition
-    mature = "mature"              # Ready for promotion to project
-    elder = "elder"                # Long-standing potential
-    transcendent = "transcendent"  # Achieved project status (promoted)
-
-class StardustDomain(str, Enum):
-    """Project domain categories for stardust classification"""
-    academic = "academic"
-    creative = "creative"
-    business = "business"
-    skill_development = "skill_development"
-    personal = "personal"
-    technical = "technical"
-    unknown = "unknown"
-
 class StardustEvidenceStrength(str, Enum):
-    """Evidence strength for stardust detection"""
+    """Evidence strength for stardust detection (minimal guidance for LLM)"""
     weak = "weak"
     moderate = "moderate"
     strong = "strong"
@@ -86,7 +68,7 @@ class Stardust(ConvexBaseModel):
     
     # === CORE IDENTIFICATION ===
     user_id: str = Field(..., alias="userId", description="User who owns this stardust")
-    stardust_id: str = Field(..., alias="stardustId", description="Unique stardust identifier")
+    stardust_id: str = Field(..., description="Unique stardust identifier")  # snake_case in Convex
     
     # === STARDUST DEFINITION ===
     name: str = Field(..., description="Stardust name (generated from keywords)")
@@ -95,44 +77,44 @@ class Stardust(ConvexBaseModel):
     dimension: str = Field(default="unknown", description="Primary dimension (inherited from shards)")
     
     # === DETECTION METADATA ===
-    detected_at: float = Field(..., alias="detectedAt", description="Unix timestamp when detected")
-    detection_method: str = Field(default="code_based", alias="detectionMethod", description="Detection algorithm used")
+    detected_at: float = Field(..., description="Unix timestamp when detected")  # snake_case in Convex
+    detection_method: str = Field(default="code_based", description="Detection algorithm used")  # snake_case in Convex
     confidence: float = Field(..., description="Detection confidence (0-1)")
-    evidence_strength: StardustEvidenceStrength = Field(default="moderate", alias="evidenceStrength")
+    evidence_strength: StardustEvidenceStrength = Field(default="moderate")  # snake_case in Convex
     
     # === SOURCE TRACKING ===
-    source_shard_ids: List[str] = Field(default_factory=list, alias="sourceShardIds", description="Shards that formed this stardust")
-    shard_count: int = Field(default=0, alias="shardCount", description="Number of shards")
-    related_note_ids: List[str] = Field(default_factory=list, alias="relatedNoteIds", description="Notes contributing to this stardust")
-    related_conversation_ids: List[str] = Field(default_factory=list, alias="relatedConversationIds", description="Conversations contributing")
+    source_shard_ids: List[str] = Field(default_factory=list, description="Shards that formed this stardust")  # snake_case in Convex
+    shard_count: int = Field(default=0, description="Number of shards")  # snake_case in Convex
+    related_note_ids: List[str] = Field(default_factory=list, description="Notes contributing to this stardust")  # snake_case in Convex
+    related_conversation_ids: List[str] = Field(default_factory=list, description="Conversations contributing")  # snake_case in Convex
     
-    # === LIFECYCLE STAGE ===
-    lifecycle_stage: StardustLifecycleStage = Field(default="embryo", alias="lifecycleStage", description="Current evolution stage")
+    # === LIFECYCLE STAGE (LLM-DRIVEN, FLEXIBLE) ===
+    lifecycle_stage: str = Field(default="embryo", alias="lifecycleStage", description="Current evolution stage (LLM-determined)")  # camelCase in Convex
     health: float = Field(default=0.5, description="Organism health (0-1)")
     energy: float = Field(default=0.5, description="Energy level for evolution")
     
     # === PROJECT SUGGESTIONS (FOR PROMOTION) ===
-    suggested_project_name: str = Field(..., alias="suggestedProjectName", description="Suggested name when promoted")
-    suggested_project_description: str = Field(..., alias="suggestedProjectDescription", description="Suggested description")
-    suggested_domain: StardustDomain = Field(default="unknown", alias="suggestedDomain", description="Suggested project domain")
-    suggested_complexity: int = Field(default=3, alias="suggestedComplexity", description="Complexity (0-10)")
-    suggested_time_horizon: str = Field(default="project", alias="suggestedTimeHorizon", description="Time horizon estimate")
+    suggested_project_name: str = Field(..., description="Suggested name when promoted")  # snake_case in Convex
+    suggested_project_description: str = Field(..., description="Suggested description")  # snake_case in Convex
+    suggested_domain: str = Field(default="unknown", description="Suggested project domain (LLM-determined, flexible)")  # snake_case in Convex
+    suggested_complexity: int = Field(default=3, description="Complexity (0-10)")  # snake_case in Convex
+    suggested_time_horizon: str = Field(default="project", description="Time horizon estimate")  # snake_case in Convex
     
     # === PROMOTION TRACKING ===
     promoted: bool = Field(default=False, description="Has been promoted to star organism/project")
-    promoted_at: Optional[float] = Field(None, alias="promotedAt", description="When promoted")
-    promoted_to_project_id: Optional[str] = Field(None, alias="promotedToProjectId", description="Project ID created from this")
-    confidence_at_promotion: Optional[float] = Field(None, alias="confidenceAtPromotion", description="Confidence when promoted")
+    promoted_at: Optional[float] = Field(None, description="When promoted")  # snake_case in Convex
+    promoted_to_project_id: Optional[str] = Field(None, description="Project ID created from this")  # snake_case in Convex
+    confidence_at_promotion: Optional[float] = Field(None, description="Confidence when promoted")  # snake_case in Convex
     
     # === TEMPORAL METADATA ===
-    created_at: float = Field(..., alias="createdAt", description="Creation timestamp")
-    updated_at: float = Field(..., alias="updatedAt", description="Last update timestamp")
-    last_evolution: Optional[float] = Field(None, alias="lastEvolution", description="Last lifecycle evolution")
+    created_at: float = Field(..., alias="createdAt", description="Creation timestamp")  # camelCase in Convex
+    updated_at: float = Field(..., alias="updatedAt", description="Last update timestamp")  # camelCase in Convex
+    last_evolution: Optional[float] = Field(None, alias="lastEvolution", description="Last lifecycle evolution")  # camelCase in Convex
     
     # === SYMBIOTIC RELATIONSHIPS (FUTURE) ===
     # These will be populated as we build star-crystal symbiosis
-    related_crystal_ids: List[str] = Field(default_factory=list, alias="relatedCrystalIds", description="Crystals providing wisdom to this star")
-    symbiotic_pairs: List[str] = Field(default_factory=list, alias="symbioticPairs", description="Star-crystal symbiotic relationships")
+    related_crystal_ids: List[str] = Field(default_factory=list, description="Crystals providing wisdom to this star")  # snake_case in Convex
+    symbiotic_pairs: List[str] = Field(default_factory=list, description="Star-crystal symbiotic relationships")  # snake_case in Convex
 
 
 # =========================================================================
@@ -141,23 +123,23 @@ class Stardust(ConvexBaseModel):
 
 class StardustCreate(BaseModel):
     """Request model for creating new stardust"""
-    userId: str = Field(..., alias="user_id")
-    stardustId: str = Field(..., alias="stardust_id")
+    user_id: str = Field(..., alias="userId")
+    stardust_id: str = Field(..., alias="stardustId")
     name: str
     description: str
     confidence: float
-    sourceShardIds: List[str] = Field(default_factory=list, alias="source_shard_ids")
+    source_shard_ids: List[str] = Field(default_factory=list, alias="sourceShardIds")
     keywords: List[str] = Field(default_factory=list)
     dimension: str
-    suggestedProjectName: str = Field(..., alias="suggested_project_name")
-    suggestedProjectDescription: str = Field(..., alias="suggested_project_description")
-    suggestedDomain: str = Field(..., alias="suggested_domain")
-    suggestedComplexity: int = Field(..., alias="suggested_complexity")
-    suggestedTimeHorizon: str = Field(..., alias="suggested_time_horizon")
-    relatedNoteIds: List[str] = Field(default_factory=list, alias="related_note_ids")
-    relatedConversationIds: List[str] = Field(default_factory=list, alias="related_conversation_ids")
-    shardCount: int = Field(..., alias="shard_count")
-    evidenceStrength: str = Field(..., alias="evidence_strength")
+    suggested_project_name: str = Field(..., alias="suggestedProjectName")
+    suggested_project_description: str = Field(..., alias="suggestedProjectDescription")
+    suggested_domain: str = Field(..., alias="suggestedDomain")
+    suggested_complexity: int = Field(..., alias="suggestedComplexity")
+    suggested_time_horizon: str = Field(..., alias="suggestedTimeHorizon")
+    related_note_ids: List[str] = Field(default_factory=list, alias="relatedNoteIds")
+    related_conversation_ids: List[str] = Field(default_factory=list, alias="relatedConversationIds")
+    shard_count: int = Field(..., alias="shardCount")
+    evidence_strength: str = Field(..., alias="evidenceStrength")
     
     model_config = ConfigDict(
         use_enum_values=True,
@@ -170,18 +152,23 @@ class StardustUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     confidence: Optional[float] = None
-    sourceShardIds: Optional[List[str]] = None
+    source_shard_ids: Optional[List[str]] = Field(None, alias="sourceShardIds")
     keywords: Optional[List[str]] = None
-    shardCount: Optional[int] = None
-    evidenceStrength: Optional[str] = None
-    suggestedProjectName: Optional[str] = None
-    suggestedProjectDescription: Optional[str] = None
-    suggestedDomain: Optional[str] = None
-    suggestedComplexity: Optional[int] = None
-    suggestedTimeHorizon: Optional[str] = None
-    lifecycleStage: Optional[str] = None
+    shard_count: Optional[int] = Field(None, alias="shardCount")
+    evidence_strength: Optional[str] = Field(None, alias="evidenceStrength")
+    suggested_project_name: Optional[str] = Field(None, alias="suggestedProjectName")
+    suggested_project_description: Optional[str] = Field(None, alias="suggestedProjectDescription")
+    suggested_domain: Optional[str] = Field(None, alias="suggestedDomain")
+    suggested_complexity: Optional[int] = Field(None, alias="suggestedComplexity")
+    suggested_time_horizon: Optional[str] = Field(None, alias="suggestedTimeHorizon")
+    lifecycle_stage: Optional[str] = Field(None, alias="lifecycleStage")
     health: Optional[float] = None
     energy: Optional[float] = None
+    related_crystal_ids: Optional[List[str]] = Field(None, alias="relatedCrystalIds")
+    symbiotic_pairs: Optional[List[str]] = Field(None, alias="symbioticPairs")
     
-    model_config = ConfigDict(use_enum_values=True)
+    model_config = ConfigDict(
+        use_enum_values=True,
+        populate_by_name=True
+    )
 

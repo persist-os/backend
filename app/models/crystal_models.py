@@ -51,6 +51,14 @@ class RecencyWeight(str, Enum):
     old = "old"
 
 
+class LifecycleStage(str, Enum):
+    """Crystal lifecycle stages - structural field (kept as enum)"""
+    embryo = "embryo"
+    juvenile = "juvenile"
+    mature = "mature"
+    elder = "elder"
+
+
 class ShardStatus(str, Enum):
     """Lifecycle status of a crystal shard."""
     unprocessed = "unprocessed"          # Never used for crystal generation
@@ -70,24 +78,16 @@ class CrystalType(str, Enum):
     # 🌟 Note: project_seed removed - stardust is now a separate parallel species
 
 
-class CrystalConfidenceScore(str, Enum):
-    developing = "developing"
-    moderate = "moderate"
-    high = "high"
-    very_high = "very_high"
-
-
-class EvidenceStrength(str, Enum):
-    weak = "weak"
-    moderate = "moderate"
-    strong = "strong"
-    overwhelming = "overwhelming"
-
-
-class ConsistencyRating(str, Enum):
-    inconsistent = "inconsistent"
-    mostly_consistent = "mostly_consistent"
-    very_consistent = "very_consistent"
+# === FLEXIBLE LLM-GENERATED FIELDS (NO HARDCODED ENUMS) ===
+# These are removed as enums to allow flexible LLM-generated values
+# - CrystalConfidenceScore: Now Optional[str] (was enum)
+# - EvidenceStrength: Now Optional[str] (was enum)  
+# - ConsistencyRating: Now Optional[str] (was enum)
+# - StabilityTrend: Now Optional[str] (was enum)
+# - ReviewPriority: Now Optional[str] (was enum)
+#
+# Rationale: LLM outputs should not be constrained to predetermined categories.
+# The frontend already uses flexible strings - backend must match.
 
 
 class ChangeType(str, Enum):
@@ -96,20 +96,6 @@ class ChangeType(str, Enum):
     refined = "refined"
     contradicted = "contradicted"
     created = "created"  # Add 'created' for initial crystal formation
-
-
-class StabilityTrend(str, Enum):
-    strengthening = "strengthening"
-    stable = "stable"
-    weakening = "weakening"
-    evolving = "evolving"
-
-
-class ReviewPriority(str, Enum):
-    low = "low"
-    medium = "medium"
-    high = "high"
-    critical = "critical"
 
 
 # === CRYSTAL SHARDS MODEL ===
@@ -357,12 +343,18 @@ class Crystal(ConvexBaseModel):
     shardIds: Optional[List[str]] = Field(default_factory=list, description="All supporting shard IDs")
     supporting_quotes: Optional[List[str]] = Field(default_factory=list, description="Supporting evidence quotes")
     
-    # === CONFIDENCE & RELIABILITY ===
-    confidence_score: Optional[str] = Field(default="medium", description="Overall confidence in this crystal")
-    evidence_strength: Optional[str] = Field(default="moderate", description="Strength of supporting evidence")
-    consistency_rating: Optional[str] = Field(default="mostly_consistent", description="How consistent the pattern is")
+    # === CONFIDENCE & RELIABILITY (FLEXIBLE LLM-GENERATED STRINGS) ===
+    confidence_score: Optional[str] = Field(default=None, description="LLM-generated confidence (flexible string)")
+    evidence_strength: Optional[str] = Field(default=None, description="LLM-generated evidence strength (flexible string)")
+    consistency_rating: Optional[str] = Field(default=None, description="LLM-generated consistency rating (flexible string)")
     observation_count: Optional[float] = Field(default=0.0, description="Number of times we've observed this pattern")
     time_span_days: Optional[float] = Field(default=0.0, description="How long we've been observing this pattern")
+    
+    # === LIFECYCLE MANAGEMENT (NEW - PARALLEL TO STARDUST) ===
+    lifecycle_stage: Optional[LifecycleStage] = Field(None, alias="lifecycleStage", description="Lifecycle stage (embryo|juvenile|mature|elder)")
+    health: Optional[float] = Field(None, description="Organism health (0-1)")
+    energy: Optional[float] = Field(None, description="Energy level for evolution (0-1)")
+    last_evolution: Optional[float] = Field(None, alias="lastEvolution", description="Unix timestamp of last lifecycle evolution")
     
     # === PATTERN METADATA ===
     tags: Optional[List[str]] = Field(default_factory=list, description="Semantic tags for retrieval")
@@ -375,8 +367,7 @@ class Crystal(ConvexBaseModel):
     
     # === EVOLUTION TRACKING ===
     evolution_history: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="History of how this crystal has evolved")
-    stability_trend: Optional[str] = Field(default="stable", description="Current stability trend of this crystal")
-    last_evolution: Optional[float] = Field(default_factory=time.time, description="Unix timestamp when this crystal last changed significantly")
+    stability_trend: Optional[str] = Field(default=None, description="LLM-generated stability trend (flexible string)")
     
     # === CROSS-CRYSTAL RELATIONSHIPS ===
     related_crystals: Optional[List[str]] = Field(default_factory=list, description="Other crystal IDs this connects to")
@@ -387,14 +378,12 @@ class Crystal(ConvexBaseModel):
     usage_frequency: Optional[float] = Field(default=0.0, description="How often this crystal is referenced")
     last_used: Optional[float] = Field(default=None, description="Unix timestamp when this was last used for AI decisions")
     next_review_due: Optional[float] = Field(default=None, description="Review due in 30 days")
-    review_priority: Optional[str] = Field(default="medium", description="Priority level for review")
+    review_priority: Optional[str] = Field(default=None, description="LLM-generated review priority (flexible string)")
     
     # === ARCHIVAL FIELDS (FOR CAPACITY MANAGEMENT) ===
     archived: Optional[bool] = Field(default=None, description="Whether this crystal has been archived")
     archived_at: Optional[float] = Field(default=None, description="Unix timestamp when this crystal was archived")
-    
-    # 🌟 Note: project_seed fields removed - stardust is now a separate parallel species model
-    
+   
     @field_validator('core_insight')
     @classmethod
     def validate_core_insight(cls, v):
@@ -447,17 +436,17 @@ class CrystalCreate(BaseModel):
     detailed_analysis: str
     shardIds: List[str] = Field(default_factory=list, alias="shard_ids")
     supporting_quotes: List[str] = Field(default_factory=list)
-    confidence_score: CrystalConfidenceScore
-    evidence_strength: EvidenceStrength
-    consistency_rating: ConsistencyRating
+    confidence_score: Optional[str] = None  # Flexible LLM-generated string
+    evidence_strength: Optional[str] = None  # Flexible LLM-generated string
+    consistency_rating: Optional[str] = None  # Flexible LLM-generated string
     tags: List[str] = Field(default_factory=list)
     behavioral_implications: List[str] = Field(default_factory=list)
     interaction_guidance: List[str] = Field(default_factory=list)
     contradiction_analysis: str = Field(default="")
-    stability_trend: StabilityTrend
+    stability_trend: Optional[str] = None  # Flexible LLM-generated string
     related_crystals: List[str] = Field(default_factory=list)
     conflicting_crystals: List[str] = Field(default_factory=list)
-    review_priority: ReviewPriority = Field(default=ReviewPriority.medium)
+    review_priority: Optional[str] = None  # Flexible LLM-generated string
     
     model_config = ConfigDict(
         use_enum_values=True,
@@ -588,17 +577,20 @@ class CrystalUpdate(BaseModel):
     detailed_analysis: Optional[str] = None
     shard_ids: Optional[List[str]] = None
     supporting_quotes: Optional[List[str]] = None
-    confidence_score: Optional[CrystalConfidenceScore] = None
-    evidence_strength: Optional[EvidenceStrength] = None
-    consistency_rating: Optional[ConsistencyRating] = None
+    confidence_score: Optional[str] = None  # Flexible LLM-generated string
+    evidence_strength: Optional[str] = None  # Flexible LLM-generated string
+    consistency_rating: Optional[str] = None  # Flexible LLM-generated string
     tags: Optional[List[str]] = None
     behavioral_implications: Optional[List[str]] = None
     interaction_guidance: Optional[List[str]] = None
     contradiction_analysis: Optional[str] = None
-    stability_trend: Optional[StabilityTrend] = None
+    stability_trend: Optional[str] = None  # Flexible LLM-generated string
     related_crystals: Optional[List[str]] = None
     conflicting_crystals: Optional[List[str]] = None
-    review_priority: Optional[ReviewPriority] = None
+    review_priority: Optional[str] = None  # Flexible LLM-generated string
+    lifecycle_stage: Optional[LifecycleStage] = None  # Lifecycle evolution
+    health: Optional[float] = None  # Health update (0-1)
+    energy: Optional[float] = None  # Energy update (0-1)
     
     model_config = ConfigDict(use_enum_values=True)
 

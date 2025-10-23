@@ -31,13 +31,6 @@ async def create_conversation(
         Dict[str, Any]: The created conversation data
     """
     try:
-        logger.info(f"[create_conversation] Creating conversation for user {user_id} with title: {title}")
-        logger.info(f"[create_conversation] Messages to create: {len(messages)} messages")
-        if project_id:
-            logger.info(f"[create_conversation] Project context: {project_id}")
-        if widget_id:
-            logger.info(f"[create_conversation] Widget context: {widget_id}")
-        
         # Build args with optional context fields
         args = {
             "userId": user_id,
@@ -61,9 +54,7 @@ async def create_conversation(
             method="POST",
             args=args
         )
-        
-        logger.info(f"[create_conversation] Convex response: {result!r}")
-        
+    
         if not result:
             logger.error(f"[create_conversation] Empty response from Convex API")
             return {"success": False, "error": "Empty response from Convex"}
@@ -110,9 +101,7 @@ async def add_message_to_conversation(
                 "message": message
             }
         )
-        
-        logger.info(f"[add_message_to_conversation] Convex response: {result!r}")
-        
+    
         if not result:
             logger.error(f"[add_message_to_conversation] Empty response from Convex API")
             return {"success": False, "error": "Empty response from Convex"}

@@ -13,6 +13,7 @@ class JobType(str, Enum):
     EVOLUTION_MAB_REWARD = "evolution_mab_reward"  # Crystal evolution MAB reward tracking
     FORMATION_MAB_REWARD = "formation_mab_reward"  # Crystal formation MAB reward tracking
     CONVERGENCE_OPTIMIZATION = "convergence_optimization"  # Convergence parameter optimization
+    STARDUST_STREAM_DETECTION = "stardust_stream_detection"  # Real-time stardust detection
     STARDUST_PROMOTION = "stardust_promotion"  # Check and promote ready stardust to projects
     WIDGET_EXECUTION = "widget_execution"  # Background execution of widgets
 class JobStatus(str, Enum):

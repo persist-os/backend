@@ -624,170 +624,67 @@ class CrystalIntelligenceAnalyzer:
     
     async def _detect_and_merge_duplicates(self, user_id: str, crystals: List[Dict[str, Any]]) -> int:
         """
-        Detect and merge duplicate crystals with graduated pressure.
-        
-        Graduated pressure based on crystal count:
-        - 0-10 crystals: Only exact duplicates (70% overlap)
-        - 11-13 crystals: Moderate merging (60% overlap, 0.65+ similarity)
-        - 14+ crystals: Aggressive merging (50% overlap, 0.55+ similarity)
-        
-        Checks for:
-        1. Identical shard sets (exact duplicates)
-        2. Identical or very similar names
-        3. Same dimension + high semantic/shard similarity (graduated)
+        Detect and merge duplicate crystals using unified ConsolidationEngine.
         
         Returns: Number of duplicates merged
         """
         from app.convex_toolkit.api.crystal_convex import delete_crystal_and_release_shards_atomic, update_crystal_with_shards_atomic
-        from app.agents.persona_crystallization.crystal_intelligence.crystal_evolution import crystal_evolution_tracker
-        from app.models.crystal_models import Crystal
-        from app.agents.persona_crystallization.crystal_config import get_config
-        from app.agents.persona_crystallization.crystal_formation.crystal_matching import crystal_matcher
+        from app.agents.persona_crystallization.entities.crystal_entity import CrystalEntity
+        from app.agents.persona_crystallization.entities.consolidation import ConsolidationEngine
+        consolidation_engine = ConsolidationEngine()
         
         if len(crystals) < 2:
             return 0
         
-        crystal_count = len(crystals)
-        config = get_config()
-        max_limit = config.max_crystals_per_user
+        logger.info(f"🔄 [CONSOLIDATION] Starting consolidation for {len(crystals)} crystals")
         
-        # Graduated pressure thresholds
-        if crystal_count >= max_limit - 1:  # 14+ crystals (at or near limit)
-            overlap_threshold = 0.50
-            similarity_threshold = 0.55
-            pressure_mode = "aggressive"
-        elif crystal_count >= max_limit - 4:  # 11-13 crystals (approaching limit)
-            overlap_threshold = 0.60
-            similarity_threshold = 0.65
-            pressure_mode = "moderate"
-        else:  # 0-10 crystals (plenty of room)
-            overlap_threshold = 0.70
-            similarity_threshold = 0.75
-            pressure_mode = "conservative"
-        
-        logger.info(f"🔄 [CONSOLIDATION] Mode: {pressure_mode} | Count: {crystal_count}/{max_limit} | Thresholds: overlap={overlap_threshold:.0%}, similarity={similarity_threshold:.0%}")
-        
-        merged_count = 0
-        crystals_to_skip = set()  # Track crystals we've already processed
-        
-        for i, crystal_a in enumerate(crystals):
-            if crystal_a.get("_id") in crystals_to_skip:
+        # Convert dict crystals to CrystalEntity for consolidation
+        crystal_entities = []
+        for crystal_data in crystals:
+            try:
+                entity = CrystalEntity.from_dict(crystal_data)
+                crystal_entities.append(entity)
+            except Exception as e:
+                logger.warning(f"⚠️ [CONSOLIDATION] Failed to convert crystal to entity: {e}")
                 continue
-                
-            crystal_a_shards = set(crystal_a.get("shardIds", []))
-            crystal_a_name = crystal_a.get("name", "").lower().strip()
-            crystal_a_dimension = crystal_a.get("dimension", "")
-            
-            for crystal_b in crystals[i+1:]:
-                if crystal_b.get("_id") in crystals_to_skip:
-                    continue
-                    
-                crystal_b_shards = set(crystal_b.get("shardIds", []))
-                crystal_b_name = crystal_b.get("name", "").lower().strip()
-                crystal_b_dimension = crystal_b.get("dimension", "")
-                
-                is_duplicate = False
-                duplicate_reason = ""
-                
-                # Check 1: Identical shard sets (exact duplicate)
-                if crystal_a_shards and crystal_b_shards and crystal_a_shards == crystal_b_shards:
-                    is_duplicate = True
-                    duplicate_reason = "identical shard sets"
-                    logger.warning(f"🔍 [DEDUP] Exact duplicate found: '{crystal_a.get('name')}' == '{crystal_b.get('name')}' (same shards)")
-                
-                # Check 2: Identical names (likely duplicate)
-                elif crystal_a_name == crystal_b_name and crystal_a_name:
-                    is_duplicate = True
-                    duplicate_reason = "identical names"
-                    logger.warning(f"🔍 [DEDUP] Name duplicate found: '{crystal_a.get('name')}' == '{crystal_b.get('name')}'")
-                
-                # Check 3: High shard overlap in same dimension (graduated threshold)
-                elif crystal_a_dimension == crystal_b_dimension and crystal_a_shards and crystal_b_shards:
-                    overlap = len(crystal_a_shards.intersection(crystal_b_shards))
-                    total_unique = len(crystal_a_shards.union(crystal_b_shards))
-                    overlap_pct = overlap / total_unique if total_unique > 0 else 0
-                    
-                    if overlap_pct > overlap_threshold:  # Graduated threshold based on crystal count
-                        is_duplicate = True
-                        duplicate_reason = f"{overlap_threshold:.0%}+ shard overlap in same dimension ({overlap_pct:.0%})"
-                        logger.warning(f"🔍 [CONSOLIDATION:{pressure_mode.upper()}] Overlap match: '{crystal_a.get('name')}' ↔ '{crystal_b.get('name')}' ({overlap_pct:.0%} overlap)")
-                
-                # Check 4: High semantic similarity in same dimension (only in moderate/aggressive mode)
-                elif pressure_mode != "conservative" and crystal_a_dimension == crystal_b_dimension:
-                    try:
-                        # Convert to Crystal objects for semantic comparison
-                        crystal_a_obj = Crystal(**{
-                            'crystal_id': crystal_a.get('_id', ''),
-                            'name': crystal_a.get('name', ''),
-                            'core_insight': crystal_a.get('core_insight', ''),
-                            'dimension': crystal_a.get('dimension', ''),
-                            'crystal_type': crystal_a.get('crystal_type', 'behavioral_pattern')
-                        })
-                        crystal_b_obj = Crystal(**{
-                            'crystal_id': crystal_b.get('_id', ''),
-                            'name': crystal_b.get('name', ''),
-                            'core_insight': crystal_b.get('core_insight', ''),
-                            'dimension': crystal_b.get('dimension', ''),
-                            'crystal_type': crystal_b.get('crystal_type', 'behavioral_pattern')
-                        })
-                        
-                        # Use crystal_matcher to calculate semantic similarity
-                        similarity_score = crystal_matcher._text_similarity(
-                            crystal_a.get('core_insight', ''), 
-                            crystal_b.get('core_insight', '')
-                        )
-                        
-                        if similarity_score >= similarity_threshold:
-                            is_duplicate = True
-                            duplicate_reason = f"high semantic similarity ({similarity_score:.0%})"
-                            logger.warning(f"🔍 [CONSOLIDATION:{pressure_mode.upper()}] Semantic match: '{crystal_a.get('name')}' ↔ '{crystal_b.get('name')}' ({similarity_score:.0%} similarity)")
-                    except Exception as sem_error:
-                        logger.debug(f"Semantic similarity check failed: {sem_error}")
-                
-                # Merge duplicates intelligently
-                if is_duplicate:
-                    try:
-                        # Keep the one with more evidence/shards, delete the weaker
-                        keep_crystal = crystal_a if len(crystal_a_shards) >= len(crystal_b_shards) else crystal_b
-                        delete_crystal_data = crystal_b if keep_crystal == crystal_a else crystal_a
-                        
-                        # CRITICAL: Use _id (Convex document ID), not crystal_id (string field)
-                        # The atomic functions require v.id("crystals"), not v.string()
-                        keep_id = keep_crystal.get("_id")
-                        delete_id = delete_crystal_data.get("_id")
-                        
-                        # Validate both IDs exist before proceeding
-                        if not keep_id or not delete_id:
-                            logger.error(f"[DEDUP] Cannot merge: missing Convex IDs (keep={keep_id}, delete={delete_id})")
-                            continue
-                        
-                        # Get shards to merge from the crystal being deleted
-                        shards_to_add = list(delete_crystal_data.get("shardIds", []))
-                        observation_count = keep_crystal.get("observation_count", 0) + delete_crystal_data.get("observation_count", 0)
-                        
-                        logger.info(f"🔀 [CONSOLIDATION:{pressure_mode.upper()}] Merging '{delete_crystal_data.get('name')}' → '{keep_crystal.get('name')}' ({duplicate_reason})")
-                        
-                        # Atomically update keeper with shards from deleted crystal
-                        await update_crystal_with_shards_atomic(
-                            crystal_id=keep_id,
-                            updates={"observation_count": observation_count},
-                            add_shard_ids=shards_to_add
-                        )
-                        
-                        # Delete the duplicate (release shards so they can be added to keeper)
-                        await delete_crystal_and_release_shards_atomic(delete_id, release_shards=True)
-                        
-                        # Track deleted crystal to skip in future iterations
-                        crystals_to_skip.add(delete_id)
-                        merged_count += 1
-                        
-                    except Exception as e:
-                        logger.error(f"[CONSOLIDATION] Failed to merge: {e}")
+        
+        if len(crystal_entities) < 2:
+            return 0
+        
+        # Run consolidation using new batch method
+        consolidation_result = await consolidation_engine.consolidate_batch(
+            user_id=user_id,
+            candidates=[],  # No new entities, just consolidating existing
+            existing=crystal_entities
+        )
+        
+        merged_count = len(consolidation_result["absorbed"])
         
         if merged_count > 0:
-            logger.info(f"✅ [CONSOLIDATION:{pressure_mode.upper()}] Merged {merged_count} crystals | Final count: {crystal_count - merged_count}/{max_limit}")
+            logger.info(f"✅ [CONSOLIDATION] Merged {merged_count} duplicates → {len(consolidation_result['created']) + len(consolidation_result['updated'])} unique crystals")
+            
+            # Update database with merged crystals using EntityProcessor
+            from app.agents.persona_crystallization.entities.processor import EntityProcessor
+            
+            processor = EntityProcessor(entity_type="crystal")
+            
+            # Process updated entities
+            if consolidation_result["updated"]:
+                for entity in consolidation_result["updated"]:
+                    try:
+                        if entity.convex_id:
+                            # Update existing crystal
+                            await processor.storage.update(
+                                entity_id=entity.convex_id,
+                                updates={
+                                    "observation_count": entity.observation_count,
+                                    "confidence_score": entity.confidence
+                                }
+                            )
+                    except Exception as e:
+                        logger.error(f"[CONSOLIDATION] Failed to update merged crystal: {e}")
         else:
-            logger.debug(f"[CONSOLIDATION:{pressure_mode.upper()}] No merges needed | Count: {crystal_count}/{max_limit}")
+            logger.debug(f"[CONSOLIDATION] No merges needed | Count: {len(crystals)}")
         
         return merged_count
 

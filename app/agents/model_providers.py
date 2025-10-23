@@ -32,14 +32,8 @@ from agno.models.aws.claude import Claude as AWSClaude
 from app.config import (
     GOOGLE_PROJECT_ID,
     GOOGLE_LOCATION,
-    AZURE_API_KEY,
-    AZURE_ENDPOINT,
-    AZURE_API_VERSION,
-    AZURE_DEPLOYMENT_NAME,
-    GROK_API_KEY,
-    GROK_BASE_URL,
-    GROK_DEPLOYMENT_NAME,
 )
+from .azure_registry import azure_registry, get_azure_deployment_name, get_azure_model_config
 from app.agents.gemini_flash_utils import get_gemini_flash_client
 
 logger = logging.getLogger(__name__)
@@ -156,31 +150,50 @@ def _create_azure_foundry_model(
     provider_name: str,
     env_api_key: Optional[str],
     env_endpoint: Optional[str],
-    env_deployment: Optional[str],
+    model_id: str,
 ) -> AzureAIFoundry:
     """
     Shared helper for Azure AI Foundry-based providers.
     
     This helper reduces code duplication for providers that use Azure AI Foundry
     infrastructure (Azure, Grok, etc.).
+    
+    Args:
+        config: Provider configuration
+        provider_name: Display name of the provider (for logging)
+        env_api_key: API key from environment variables (fallback)
+        env_endpoint: Endpoint from environment variables (fallback)
+        model_id: The model ID to look up in the registry
     """
+    # Get model configuration from registry
+    try:
+        model_config = azure_registry.get_model_config(model_id)
+    except ValueError as e:
+        raise ValueError(f"{provider_name} model '{model_id}' not found in registry") from e
+    
+    # Use config values or fall back to environment variables
     api_key = config.api_key or env_api_key
     endpoint = config.endpoint or env_endpoint
-    api_version = config.api_version or AZURE_API_VERSION or "2024-06-01"
-    deployment = config.deployment or env_deployment or config.model_id
-
+    api_version = config.api_version or "2024-06-01"
+    
+    # Get the deployment name from the registry
+    deployment = model_config.deployment_name
+    
     if not api_key or not endpoint:
         raise ValueError(
-            f"{provider_name} provider requires api_key and endpoint. "
-            f"Set environment variables (check documentation)."
+            f"{provider_name} requires api_key and endpoint to be provided either "
+            "through config or environment variables"
         )
 
+    # Format the endpoint if needed
     endpoint = _format_azure_endpoint(endpoint, deployment)
 
     logger.info(
-        f"[ModelProvider] {provider_name} - model={config.model_id}, "
-        f"deployment={deployment}, temp={config.temperature}"
+        f"Initializing {provider_name} model with deployment: {deployment}"
     )
+    
+    # Use model-specific max_tokens if not overridden in config
+    max_tokens = config.max_tokens or model_config.max_tokens
 
     return AzureAIFoundry(
         id=deployment,
@@ -188,7 +201,7 @@ def _create_azure_foundry_model(
         azure_endpoint=endpoint,
         api_version=api_version,
         temperature=config.temperature,
-        max_tokens=config.max_tokens,
+        max_tokens=max_tokens,
         top_p=config.top_p,
         frequency_penalty=config.frequency_penalty,
         presence_penalty=config.presence_penalty,
@@ -199,17 +212,76 @@ def _create_azure_foundry_model(
 
 @register_provider("azure", default_model="gpt-4o")
 def create_azure_model(config: ProviderConfig) -> AzureAIFoundry:
-    """Create an Azure AI Foundry model instance."""
+    """Create an Azure AI Foundry model instance.
+    
+    This uses the model_id from the config to look up the model configuration
+    in the Azure model registry.
+    """
+    from app.config import AZURE_API_KEY, AZURE_ENDPOINT
+    
+    model_id = config.model_id or "gpt-4o"  # Default to gpt-4o if not specified
     return _create_azure_foundry_model(
-        config, "Azure AI", AZURE_API_KEY, AZURE_ENDPOINT, AZURE_DEPLOYMENT_NAME
+        config=config,
+        provider_name="Azure AI",
+        env_api_key=AZURE_API_KEY,
+        env_endpoint=AZURE_ENDPOINT,
+        model_id=model_id
     )
 
 
 @register_provider("grok", default_model="grok-4-fast-reasoning")
 def create_grok_model(config: ProviderConfig) -> AzureAIFoundry:
     """Create a Grok model instance via Azure AI Foundry."""
+    from app.config import AZURE_API_KEY, AZURE_ENDPOINT
+    
     return _create_azure_foundry_model(
-        config, "Grok", GROK_API_KEY, GROK_BASE_URL, GROK_DEPLOYMENT_NAME
+        config=config,
+        provider_name="Grok",
+        env_api_key=AZURE_API_KEY,
+        env_endpoint=AZURE_ENDPOINT,
+        model_id="grok-4-fast-reasoning"
+    )
+
+
+@register_provider("gpt41nano", default_model="gpt-4.1-nano")
+def create_gpt41nano_model(config: ProviderConfig) -> AzureAIFoundry:
+    """Create a GPT-4.1-Nano model instance via Azure AI Foundry."""
+    from app.config import AZURE_API_KEY, AZURE_ENDPOINT
+    
+    return _create_azure_foundry_model(
+        config=config,
+        provider_name="GPT-4.1-Nano",
+        env_api_key=AZURE_API_KEY,
+        env_endpoint=AZURE_ENDPOINT,
+        model_id="gpt-4.1-nano"
+    )
+
+
+@register_provider("gpt41mini", default_model="gpt-4.1-mini")
+def create_gpt41mini_model(config: ProviderConfig) -> AzureAIFoundry:
+    """Create a GPT-4.1-Mini model instance via Azure AI Foundry."""
+    from app.config import AZURE_API_KEY, AZURE_ENDPOINT
+    
+    return _create_azure_foundry_model(
+        config=config,
+        provider_name="GPT-4.1-Mini",
+        env_api_key=AZURE_API_KEY,
+        env_endpoint=AZURE_ENDPOINT,
+        model_id="gpt-4.1-mini"
+    )
+
+
+@register_provider("phi4", default_model="phi-4")
+def create_phi4_model(config: ProviderConfig) -> AzureAIFoundry:
+    """Create a Phi-4 model instance via Azure AI Foundry."""
+    from app.config import AZURE_API_KEY, AZURE_ENDPOINT, PHI4_DEPLOYMENT
+    
+    return _create_azure_foundry_model(
+        config=config,
+        provider_name="Phi-4",
+        env_api_key=AZURE_API_KEY,
+        env_endpoint=AZURE_ENDPOINT,
+        model_id="phi-4"
     )
 
 

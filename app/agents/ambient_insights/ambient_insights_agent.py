@@ -28,9 +28,6 @@ async def _get_user_data(user_id: str) -> Dict[str, Any]:
             user_data["user_id"] = user_id
             user_data["sources_used"] = list(user_data.keys())
             
-            # Log the user data before optimization
-            logger.info(f"User data before optimization for user {user_id}: {json.dumps(user_data, indent=2, default=str)}")
-            
             return user_data
         else:
             logger.warning(f"Failed to get user data bundle for user {user_id}: {result.get('error', 'Unknown error')}")

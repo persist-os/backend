@@ -44,25 +44,27 @@ class StardustLifecycleManager:
     
     async def check_stardust_promotion(self, user_id: str) -> Dict[str, Any]:
         """
-        Check if any stardust is ready for promotion to star organism (project).
+        Move mature stardust to ghost state for user review.
         
-        Uses MAB-learned threshold to decide which stardust to promote.
+        Uses MAB-learned threshold to decide which stardust to move to ghost state.
+        User can then approve/dismiss via API endpoints.
         
         Args:
             user_id: User ID
             
         Returns:
-            Dict with promotion results
+            Dict with ghost state transition results
         """
         try:
-            logger.info(f"🌟 [STARDUST LIFECYCLE] Checking stardust promotions for user {user_id}")
+            logger.info(f"👻 [STARDUST LIFECYCLE] Checking stardust for ghost state promotion")
             
             # Get user-specific promotion threshold via MAB
             threshold = await self._get_user_stardust_threshold(user_id)
             logger.info(f"🎯 [STARDUST LIFECYCLE] Using MAB-learned threshold: {threshold:.2f}")
             
-            # Get stardust ready for promotion
-            from app.convex_toolkit.api.stardust_convex import get_stardust_ready_for_promotion
+            # Get stardust ready for ghost state
+            from app.convex_toolkit.api.stardust_convex import get_stardust_ready_for_promotion, update_stardust
+            from app.models.entity_models import LifecycleStage
             
             result = await get_stardust_ready_for_promotion(
                 user_id=user_id,
@@ -74,84 +76,63 @@ class StardustLifecycleManager:
                 return {
                     "success": False,
                     "error": result.get("error"),
-                    "promotions_attempted": 0
+                    "ghost_transitions": 0
                 }
             
             stardust_ready = result.get("data", [])
             
             if not stardust_ready:
-                logger.info(f"✅ [STARDUST LIFECYCLE] No stardust ready for promotion (threshold={threshold:.2f})")
+                logger.info(f"✅ [STARDUST LIFECYCLE] No stardust ready for ghost state (threshold={threshold:.2f})")
                 return {
                     "success": True,
-                    "promotions_attempted": 0,
-                    "promotions_successful": 0,
+                    "ghost_transitions": 0,
                     "threshold_used": threshold
                 }
             
-            # Import here to avoid circular dependency
-            from app.agents.stardust_system.stardust_promoter import create_project_from_stardust
-            
-            # Promote each stardust
-            promotions_successful = 0
-            promotions_failed = 0
-            promoted_projects = []
+            # Move stardust to ghost state (awaiting user approval)
+            ghost_transitions = 0
+            ghost_stardust = []
             
             for stardust_data in stardust_ready:
                 try:
+                    stardust_id = stardust_data.get("_id") or stardust_data.get("stardustId")
                     stardust_name = stardust_data.get("name", "Unknown")
                     
-                    logger.info(f"🌟→⭐ [STARDUST LIFECYCLE] Promoting stardust: {stardust_name}")
-                    promotion_result = await create_project_from_stardust(user_id, stardust_data)
+                    # Update to ghost state
+                    update_result = await update_stardust(stardust_id, {
+                        "lifecycleStage": LifecycleStage.ghost.value,
+                        "updatedAt": datetime.now().timestamp()
+                    })
                     
-                    if promotion_result.get('success'):
-                        promotions_successful += 1
-                        promoted_projects.append({
+                    if update_result.get('success'):
+                        ghost_transitions += 1
+                        ghost_stardust.append({
+                            "stardust_id": stardust_id,
                             "stardust_name": stardust_name,
-                            "project_id": promotion_result.get('project_id'),
-                            "project_name": promotion_result.get('project_name'),
-                            "confidence": promotion_result.get('stardust_confidence'),
+                            "confidence": stardust_data.get("confidence", 0.5),
                         })
-                        
-                        # Track for MAB reward calculation (done async)
-                        await self._track_stardust_promotion_for_mab(
-                            user_id=user_id,
-                            stardust_data=stardust_data,
-                            project_id=promotion_result.get('project_id'),
-                            threshold=threshold
-                        )
-                        
-                        logger.info(f"✅ [STARDUST LIFECYCLE] Success: '{stardust_name}' → '{promotion_result.get('project_name')}'")
+                        logger.info(f"👻 [STARDUST LIFECYCLE] Ghost state: '{stardust_name}' (awaiting approval)")
                     else:
-                        promotions_failed += 1
-                        logger.error(f"❌ [STARDUST LIFECYCLE] Failed: {promotion_result.get('error')}")
+                        logger.error(f"❌ [STARDUST LIFECYCLE] Failed to ghost: {update_result.get('error')}")
                         
                 except Exception as e:
-                    promotions_failed += 1
-                    logger.error(f"❌ [STARDUST LIFECYCLE] Exception promoting stardust: {str(e)}", exc_info=True)
+                    logger.error(f"❌ [STARDUST LIFECYCLE] Exception ghosting stardust: {str(e)}", exc_info=True)
             
-            # Update stats
-            self.promotion_stats["total_promotions"] += len(stardust_ready)
-            self.promotion_stats["successful_promotions"] += promotions_successful
-            self.promotion_stats["failed_promotions"] += promotions_failed
-            self.promotion_stats["last_promotion_time"] = datetime.now().timestamp()
-            
-            logger.info(f"🎉 [STARDUST LIFECYCLE] Promotion complete: {promotions_successful} successful, {promotions_failed} failed")
+            logger.info(f"👻 [STARDUST LIFECYCLE] Ghost state transitions: {ghost_transitions} stardust awaiting approval")
             
             return {
                 "success": True,
-                "promotions_attempted": len(stardust_ready),
-                "promotions_successful": promotions_successful,
-                "promotions_failed": promotions_failed,
-                "promoted_projects": promoted_projects,
+                "ghost_transitions": ghost_transitions,
+                "ghost_stardust": ghost_stardust,
                 "threshold_used": threshold
             }
             
         except Exception as e:
-            logger.error(f"❌ [STARDUST LIFECYCLE] Error checking promotions: {str(e)}", exc_info=True)
+            logger.error(f"❌ [STARDUST LIFECYCLE] Error checking ghost transitions: {str(e)}", exc_info=True)
             return {
                 "success": False,
                 "error": str(e),
-                "promotions_attempted": 0
+                "ghost_transitions": 0
             }
     
     async def _get_user_stardust_threshold(self, user_id: str) -> float:
@@ -173,6 +154,86 @@ class StardustLifecycleManager:
         except Exception as e:
             logger.warning(f"⚠️ [STARDUST LIFECYCLE] Failed to get MAB threshold: {str(e)}, using default 0.7")
             return 0.7  # Default: "high" confidence stardust only
+    
+    async def approve_ghost_stardust(self, user_id: str, stardust_id: str) -> Dict[str, Any]:
+        """
+        User approves ghost stardust - promote it to project.
+        
+        Args:
+            user_id: User ID
+            stardust_id: Stardust ID to approve
+            
+        Returns:
+            Dict with promotion result
+        """
+        try:
+            from app.convex_toolkit.api.stardust_convex import get_stardust_by_id
+            from app.agents.stardust_system.stardust_promoter import create_project_from_stardust
+            
+            # Get stardust data
+            stardust_result = await get_stardust_by_id(stardust_id)
+            if not stardust_result.get("success"):
+                return {"success": False, "error": "Stardust not found"}
+            
+            stardust_data = stardust_result.get("data")
+            
+            # Promote to project
+            logger.info(f"✅ [GHOST APPROVAL] User approved: '{stardust_data.get('name')}'")
+            promotion_result = await create_project_from_stardust(user_id, stardust_data)
+            
+            if promotion_result.get('success'):
+                # Track for MAB
+                threshold = await self._get_user_stardust_threshold(user_id)
+                await self._track_stardust_promotion_for_mab(
+                    user_id=user_id,
+                    stardust_data=stardust_data,
+                    project_id=promotion_result.get('project_id'),
+                    threshold=threshold
+                )
+                
+                # Update stats
+                self.promotion_stats["total_promotions"] += 1
+                self.promotion_stats["successful_promotions"] += 1
+                self.promotion_stats["last_promotion_time"] = datetime.now().timestamp()
+                
+                logger.info(f"🌟→⭐ [GHOST APPROVAL] Success: '{stardust_data.get('name')}' → '{promotion_result.get('project_name')}'")
+                
+            return promotion_result
+            
+        except Exception as e:
+            logger.error(f"❌ [GHOST APPROVAL] Error approving stardust: {str(e)}", exc_info=True)
+            return {"success": False, "error": str(e)}
+    
+    async def dismiss_ghost_stardust(self, user_id: str, stardust_id: str) -> Dict[str, Any]:
+        """
+        User dismisses ghost stardust - archive it.
+        
+        Args:
+            user_id: User ID
+            stardust_id: Stardust ID to dismiss
+            
+        Returns:
+            Dict with dismissal result
+        """
+        try:
+            from app.convex_toolkit.api.stardust_convex import update_stardust
+            from app.models.entity_models import LifecycleStage
+            
+            # Archive the stardust
+            result = await update_stardust(stardust_id, {
+                "lifecycleStage": LifecycleStage.archived.value,
+                "updatedAt": datetime.now().timestamp()
+            })
+            
+            if result.get("success"):
+                logger.info(f"🗑️ [GHOST DISMISSAL] User dismissed stardust: {stardust_id}")
+                return {"success": True, "message": "Stardust archived"}
+            else:
+                return {"success": False, "error": result.get("error")}
+                
+        except Exception as e:
+            logger.error(f"❌ [GHOST DISMISSAL] Error dismissing stardust: {str(e)}", exc_info=True)
+            return {"success": False, "error": str(e)}
     
     async def _track_stardust_promotion_for_mab(
         self, 

@@ -4,9 +4,8 @@ Stardust System - Parallel Species to Crystals
 This module manages stardust detection, evolution, and promotion to star organisms (projects).
 
 Components:
-- stardust_detector.py: Code-based detection from shard patterns
-- stardust_promoter.py: Promotion to project/star organisms
 - stardust_lifecycle_manager.py: Lifecycle management (embryo → transcendent)
+- stardust_promoter.py: Promotion to project/star organisms
 
 Philosophy:
 - Stardust: "What You Do" (concrete, task-oriented)
@@ -14,10 +13,10 @@ Philosophy:
 - Both: Born from shards, evolve through lifecycle, form symbiotic relationships
 """
 
-from .stardust_detector import stardust_detector, StardustDetector
+from .stardust_lifecycle_manager import stardust_lifecycle_manager, StardustLifecycleManager
 
 __all__ = [
-    "stardust_detector",
-    "StardustDetector",
+    "stardust_lifecycle_manager",
+    "StardustLifecycleManager",
 ]
 

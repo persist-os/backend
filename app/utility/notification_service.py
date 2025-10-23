@@ -4,7 +4,7 @@ Notification service for sending various types of notifications to users.
 import logging
 from typing import Optional, Dict, Any
 
-from app.convex_toolkit.api.notifications_convex import create_notification
+from app.convex_toolkit.api.briefing_room_convex import publish_widget_completion_briefing, publish_system_intelligence_briefing
 from app.convex_toolkit.api.users_convex import get_user_preferences
 
 logger = logging.getLogger(__name__)
@@ -70,33 +70,26 @@ class NotificationService:
                     message = f"Your widget '{widget_title}' has finished processing!"
                     notification_type = "widget_complete"
             
-            # Create the notification
-            notification_data = {
-                "user_id": user_id,
-                "type": notification_type,
-                "title": f"Widget {'Scheduled ' if is_scheduled else ''}Complete: {widget_title}",
-                "message": message,
-                "action_url": f"/widgets/{widget_id}/outputs/{output_id}",
-                "metadata": {
-                    "widget_id": widget_id,
-                    "output_id": output_id,
-                    "quality_score": quality_score,
-                    "is_scheduled": is_scheduled
-                }
-            }
+            # Publish briefing room event
+            import time
+            event_id = await publish_widget_completion_briefing(
+                user_id=user_id,
+                widget_id=widget_id,
+                widget_title=widget_title,
+                widget_type=notification_type,
+                completed_at=int(time.time() * 1000),  # Convert to milliseconds
+                summary=message
+            )
             
-            result = await create_notification(notification_data)
-            
-            if result.get("success"):
+            if event_id:
                 logger.info(
-                    f"[NOTIFICATION] Sent {notification_type} notification to user {user_id} "
-                    f"for widget {widget_id} (quality: {quality_score:.2f})"
+                    f"[NOTIFICATION] Sent {notification_type} briefing to user {user_id} "
+                    f"for widget {widget_id} (quality: {quality_score:.2f}) - event: {event_id}"
                 )
                 return True
             else:
                 logger.error(
-                    f"[NOTIFICATION] Failed to send {notification_type} notification to user {user_id}: "
-                    f"{result.get('error', 'Unknown error')}"
+                    f"[NOTIFICATION] Failed to send {notification_type} briefing to user {user_id}"
                 )
                 return False
                 

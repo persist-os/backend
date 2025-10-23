@@ -11,7 +11,7 @@ Separated from main management system for cleaner architecture.
 """
 
 import logging
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Any
 from datetime import datetime
 
 from app.models.crystal_models import Crystal, CrystalShard
@@ -84,9 +84,38 @@ class CrystalDatabaseOperations:
                         crystal = Crystal(**data)
                         crystals.append(crystal)
                 return crystals
-            return []
+            else:
+                logger.warning(f"⚠️ [CRYSTAL DB] Failed to get crystals: {response.get('error')}")
+                return []
         except Exception as e:
-            logger.error(f"Error fetching existing crystals: {str(e)}")
+            logger.error(f"❌ [CRYSTAL DB] Error getting existing crystals: {str(e)}")
+            return []
+
+    @staticmethod
+    async def get_existing_project_seeds(user_id: str) -> List[Dict[str, Any]]:
+        """Get existing project seeds for a user"""
+        try:
+            from app.convex_toolkit.api.crystal_convex import query_crystal_data
+            
+            response = await query_crystal_data(
+                user_id=user_id,
+                table="crystals"
+            )
+            
+            if response.get("success"):
+                all_crystals = response.get("data", [])
+                project_seeds = [
+                    crystal for crystal in all_crystals
+                    if isinstance(crystal, dict) and crystal.get("crystal_type") == "project_seed"
+                ]
+                logger.info(f"📊 [DB] Retrieved {len(project_seeds)} project seeds for user {user_id}")
+                return project_seeds
+            else:
+                logger.warning(f"⚠️ [DB] Failed to query project seeds: {response.get('error')}")
+                return []
+            
+        except Exception as e:
+            logger.error(f"❌ [DB] Error getting project seeds for user {user_id}: {e}")
             return []
 
     async def get_existing_crystals_with_fallback(self, user_id: str) -> List[Crystal]:
@@ -134,62 +163,40 @@ class CrystalDatabaseOperations:
 
     async def save_crystal_to_database(self, user_id: str, crystal: Crystal):
         """
-        Save new crystal to Convex database using ATOMIC operation.
+        Save new crystal to Convex database using EntityProcessor.
         
-        This automatically marks the crystal's shards as consumed in the SAME transaction.
-        This is the correct way to create crystals - it ensures consistency and prevents
-        the "already consumed" errors that occur with separate marking operations.
+        Uses the centralized entity system for consistent processing and storage.
         """
         try:
-            from app.convex_toolkit.api.crystal_convex import create_crystal_with_shards_atomic
+            from app.agents.persona_crystallization.entities.processor import EntityProcessor
+            from app.agents.persona_crystallization.entities.crystal_entity import CrystalEntity
             
-            # Extract shard IDs from the crystal
-            shard_ids = crystal.shardIds or []
+            # Convert Crystal model to CrystalEntity
+            crystal_dict = crystal.model_dump()
+            crystal_entity = CrystalEntity.from_dict(crystal_dict)
             
-            if not shard_ids:
-                logger.warning(f"⚠️ [CRYSTAL DB] Crystal '{crystal.name}' has no shard IDs - this may be intentional for some crystal types")
+            # Use EntityProcessor for consistent processing
+            processor = EntityProcessor(entity_type="crystal")
             
-            # Use atomic creation that marks shards consumed in same transaction
-            logger.info(f"💎 [CRYSTAL DB] Atomically creating crystal '{crystal.name}' with {len(shard_ids)} shards")
+            logger.info(f"💎 [CRYSTAL DB] Processing crystal '{crystal.name}' using EntityProcessor")
             
-            response = await create_crystal_with_shards_atomic(
+            # Process single crystal through the unified pipeline
+            result = await processor.process_single(
                 user_id=user_id,
-                crystal=crystal,
-                shard_ids=shard_ids
+                candidate=crystal_entity,
+                check_consolidation=False,  # Skip consolidation for direct saves
+                evolve_lifecycle=False      # Skip lifecycle evolution for direct saves
             )
             
-            if not response.get("success"):
-                raise Exception(f"Atomic crystal save failed: {response.get('error')}")
-            
-            # Extract results from atomic operation
-            result_data = response.get("data", {})
-            
-            # Handle nested response structure from HTTP API (same pattern as get_crystals)
-            # The HTTP endpoint wraps the mutation result, creating: { success, data: { success, data: {...} } }
-            if isinstance(result_data, dict) and "success" in result_data and "data" in result_data:
-                # Unwrap the nested structure to get the actual mutation result
-                result_data = result_data.get("data", {})
-            
-            # Handle both camelCase and snake_case field names in the response
-            crystal_id = result_data.get("crystalId") or result_data.get("crystal_id")
-            shardsMarked = result_data.get("shardsMarked") or result_data.get("shards_marked", 0)
-            shardsFailed = result_data.get("shardsFailed") or result_data.get("shards_failed", 0)
-            errors = result_data.get("errors", [])
-            
-            if crystal_id:
-                crystal.convex_id = crystal_id
-                logger.info(f"✅ [CRYSTAL DB] Crystal '{crystal.name}' saved atomically")
-                logger.info(f"   • Crystal ID: {crystal_id}")
-                logger.info(f"   • Shards marked: {shardsMarked}/{len(shard_ids)}")
-                if shardsFailed > 0:
-                    logger.warning(f"   • Shards failed: {shardsFailed}")
-                if errors:
-                    logger.warning(f"   • Errors: {errors}")
+            if result["created_id"]:
+                crystal.convex_id = result["created_id"]
+                logger.info(f"✅ [CRYSTAL DB] Crystal '{crystal.name}' saved via EntityProcessor")
+                logger.info(f"   • Crystal ID: {result['created_id']}")
             else:
-                raise Exception("No crystal ID returned from atomic operation")
+                raise Exception("No crystal ID returned from EntityProcessor")
                 
         except Exception as e:
-            logger.error(f"❌ [CRYSTAL DB] Error saving crystal atomically: {str(e)}")
+            logger.error(f"❌ [CRYSTAL DB] Error saving crystal via EntityProcessor: {str(e)}")
             raise
 
     async def update_crystal_in_database(self, user_id: str, crystal: Crystal):

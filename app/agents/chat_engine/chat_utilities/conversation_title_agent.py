@@ -65,8 +65,6 @@ class ConversationTitleAgent:
                 title = " ".join(words)
                 if len(title) > 50:
                     title = title[:47] + "..."
-            
-            logger.info(f"Generated conversation title: '{title}'")
             return title
             
         except Exception as e:
