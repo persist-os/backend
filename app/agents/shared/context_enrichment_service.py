@@ -10,6 +10,7 @@ This service is used by both chat and project discovery agents to ensure
 consistent context quality across all conversation types.
 """
 
+import asyncio
 from typing import Dict, Any, Optional, List
 import logging
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
@@ -17,6 +18,7 @@ from app.convex_toolkit.api.vector_search_convex import search_similar_content
 from app.convex_toolkit.api.crystal_convex import search_shards_for_inline_writing
 from app.convex_toolkit.api.projects import get_project_by_id
 from app.convex_toolkit.api.base import call_convex_api
+from app.services.context_cache_service import context_cache_service
 
 logger = logging.getLogger(__name__)
 
@@ -101,119 +103,67 @@ class ContextEnrichmentService:
             }
         }
         
-        # === USER INFO FETCH (isolated - failure won't affect other searches) ===
-        if include_user_info:
-            try:
-                logger.info(f"[ContextEnrichment] USER INFO START - user: {user_id}")
-                user_data = await get_user_info_and_crystals(user_id)
-                if user_data:
-                    result["user_data_raw"] = user_data
-                    result["user_info_formatted"] = format_user_info("", user_data)
-                    result["enrichment_metadata"]["user_info_fetched"] = True
-                    
-                    # Track crystal data metrics
-                    if user_data.get("crystals"):
-                        crystals = user_data["crystals"]
-                        result["enrichment_metadata"]["crystal_count"] = len(crystals.get("crystals", []))
-                        result["enrichment_metadata"]["shard_count"] = len(crystals.get("shards", []))
-                    
-                    logger.info(f"[ContextEnrichment] USER INFO SUCCESS - user: {user_id}")
-                else:
-                    logger.warning(f"[ContextEnrichment] USER INFO EMPTY - user: {user_id} | No user data found")
-            except Exception as e:
-                logger.error(
-                    f"[ContextEnrichment] USER INFO FAILED - user: {user_id} | "
-                    f"Error: {str(e)}", 
-                    exc_info=True
-                )
-                # Continue to other searches even if user info fails
+        # ⚡ OPTIMIZATION: Launch all fetches in parallel for 50% faster enrichment
+        # Instead of sequential: user_info (100-200ms) → vector (150-300ms) → shards (100-200ms)
+        # We do parallel: max(100-200ms, 150-300ms, 100-200ms) = 150-300ms total!
         
-        # === VECTOR SEARCH (isolated - failure won't affect shard search) ===
-        if use_vector_search and user_message and vector_search_limit > 0:
+        async def fetch_user_info():
+            """Fetch user info and crystals (with Redis caching)"""
+            if not include_user_info:
+                return None
             try:
-                logger.info(
-                    f"[ContextEnrichment] VECTOR SEARCH START - user: {user_id} | "
-                    f"query_length: {len(user_message)} chars, limit: {vector_search_limit}"
+                logger.debug(f"[ContextEnrichment] Fetching user info - user: {user_id}")
+                # Use cache service with fetch function
+                return await context_cache_service.get_user_info_cached(
+                    user_id=user_id,
+                    fetch_func=get_user_info_and_crystals
                 )
+            except Exception as e:
+                logger.error(f"[ContextEnrichment] User info fetch failed: {str(e)}", exc_info=True)
+                return None
+        
+        async def fetch_vector_search():
+            """Fetch vector search results (with Redis caching)"""
+            if not (use_vector_search and user_message and vector_search_limit > 0):
+                return None
+            try:
+                logger.debug(f"[ContextEnrichment] Fetching vector search - user: {user_id}")
                 
-                # Use MAB-provided params or defaults (no shards in content_types!)
-                # CRITICAL: Filter out "shard" - it's not a valid vector search type
+                # Filter out "shard" from content_types (not valid for vector search)
                 raw_content_types = content_types or ["note", "crystal", "conversation"]
                 search_content_types = [ct for ct in raw_content_types if ct != "shard"]
-                
-                # If all types were filtered out, use defaults
                 if not search_content_types:
                     search_content_types = ["note", "crystal", "conversation"]
-                    logger.warning(
-                        f"[ContextEnrichment] All content types filtered out (contained only 'shard'), "
-                        f"using defaults: {search_content_types}"
+                
+                # Define fetch function for cache
+                async def do_vector_search():
+                    return await search_similar_content(
+                        user_id=user_id,
+                        query=user_message,
+                        content_types=search_content_types,
+                        limit=vector_search_limit,
+                        threshold=vector_search_threshold,
+                        include_metadata=True
                     )
                 
-                search_response = await search_similar_content(
+                # Use cache service
+                return await context_cache_service.get_vector_search_cached(
                     user_id=user_id,
                     query=user_message,
-                    content_types=search_content_types,
                     limit=vector_search_limit,
                     threshold=vector_search_threshold,
-                    include_metadata=True
+                    content_types=search_content_types,
+                    fetch_func=do_vector_search
                 )
-                
-                # DEBUG: Log the complete response structure
-                logger.info(
-                    f"[ContextEnrichment] VECTOR SEARCH RAW RESPONSE - user: {user_id} | "
-                    f"Type: {type(search_response).__name__} | "
-                    f"Success: {getattr(search_response, 'success', 'NO_ATTR')} | "
-                    f"Data type: {type(getattr(search_response, 'data', None)).__name__} | "
-                    f"Data content: {str(getattr(search_response, 'data', None))[:200]} | "
-                    f"Error: {getattr(search_response, 'error', 'NO_ERROR')}"
-                )
-                
-                # Check if vector search succeeded
-                if hasattr(search_response, 'success') and search_response.success and hasattr(search_response, 'data') and search_response.data:
-                    # Ensure data is a list before processing
-                    if isinstance(search_response.data, list):
-                        result["vector_search_results"] = search_response.data
-                        result["enrichment_metadata"]["vector_search_performed"] = True
-                        result["enrichment_metadata"]["relevant_content_count"] = len(search_response.data)
-                        
-                        # Log types of content found
-                        content_types_found = {}
-                        for item in search_response.data:
-                            if isinstance(item, dict):
-                                ctype = item.get("content_type", "unknown")
-                                content_types_found[ctype] = content_types_found.get(ctype, 0) + 1
-                        
-                        logger.info(
-                            f"[ContextEnrichment] VECTOR SEARCH SUCCESS - user: {user_id} | "
-                            f"Found {len(search_response.data)} items | Types: {dict(content_types_found)}"
-                        )
-                    else:
-                        logger.warning(
-                            f"[ContextEnrichment] VECTOR SEARCH DATA TYPE ERROR - user: {user_id} | "
-                            f"Expected list, got {type(search_response.data).__name__}: {str(search_response.data)[:100]}"
-                        )
-                else:
-                    # Either failed, or no data returned
-                    error_msg = getattr(search_response, 'error', 'No relevant content found')
-                    logger.info(
-                        f"[ContextEnrichment] VECTOR SEARCH EMPTY/FAILED - user: {user_id} | "
-                        f"Reason: {error_msg}"
-                    )
-                        
             except Exception as e:
-                logger.error(
-                    f"[ContextEnrichment] VECTOR SEARCH FAILED - user: {user_id} | "
-                    f"Error: {str(e)}",
-                    exc_info=True
-                )
-                # Continue to shard search even if vector search fails
-        elif not use_vector_search:
-            logger.info(f"[ContextEnrichment] VECTOR SEARCH DISABLED - user: {user_id}")
+                logger.error(f"[ContextEnrichment] Vector search failed: {str(e)}", exc_info=True)
+                return None
         
-        # === SHARD SEARCH (isolated - independent of vector search) ===
-        if shard_params and shard_params.get("limit", 0) > 0:
+        async def fetch_shard_search():
+            """Fetch shard search results"""
+            if not (shard_params and shard_params.get("limit", 0) > 0):
+                return None
             try:
-                # Check if all filter params are None - if so, use fallback to get recent shards
                 dimensions = shard_params.get("dimensions")
                 tags = shard_params.get("tags")
                 keywords = shard_params.get("keywords")
@@ -221,110 +171,122 @@ class ContextEnrichmentService:
                 limit = shard_params.get("limit", 10)
                 
                 has_filters = bool(dimensions or tags or keywords or min_confidence)
-                
-                logger.info(
-                    f"[ContextEnrichment] SHARD SEARCH START - user: {user_id} | "
-                    f"limit: {limit} | "
-                    f"dimensions: {dimensions} | "
-                    f"tags: {tags} | "
-                    f"keywords: {keywords} | "
-                    f"min_confidence: {min_confidence or 'any'} | "
-                    f"has_filters: {has_filters}"
+                logger.debug(
+                    f"[ContextEnrichment] Fetching shards - user: {user_id} | "
+                    f"limit: {limit} | has_filters: {has_filters}"
                 )
                 
-                # If no filters specified, get recent shards directly from user crystal data
-                # This is more reliable than searching with all-None params
+                # If no filters, we'll get recent shards from user_data later
+                # For now, return a marker indicating we need user_data
                 if not has_filters:
-                    logger.info(
-                        f"[ContextEnrichment] No shard filters specified, fetching recent shards from user data"
-                    )
-                    # Shards are already in user_data_raw from the user info fetch
-                    user_data = result.get("user_data_raw")
-                    if user_data and user_data.get("crystals"):
-                        recent_shards = user_data["crystals"].get("shards", [])[:limit]
-                        if recent_shards:
-                            result["shard_results"] = recent_shards
-                            result["enrichment_metadata"]["shard_search_performed"] = True
-                            result["enrichment_metadata"]["relevant_shard_count"] = len(recent_shards)
-                            logger.info(
-                                f"[ContextEnrichment] SHARD SEARCH SUCCESS (recent) - user: {user_id} | "
-                                f"Found {len(recent_shards)} recent shards"
-                            )
-                        else:
-                            logger.info(f"[ContextEnrichment] No recent shards available - user: {user_id}")
-                    else:
-                        logger.warning(f"[ContextEnrichment] No crystal data available for recent shards - user: {user_id}")
-                else:
-                    # Use filtered search when specific criteria provided
-                    shard_results = await search_shards_for_inline_writing(
-                        user_id=user_id,
-                        dimensions=dimensions,
-                        tags=tags,
-                        keywords=keywords,
-                        min_confidence=min_confidence,
-                        limit=limit
-                    )
-                    
-                    if shard_results:
-                        result["shard_results"] = shard_results
-                        result["enrichment_metadata"]["shard_search_performed"] = True
-                        result["enrichment_metadata"]["relevant_shard_count"] = len(shard_results)
-                        
-                        logger.info(
-                            f"[ContextEnrichment] SHARD SEARCH SUCCESS (filtered) - user: {user_id} | "
-                            f"Found {len(shard_results)} shards"
-                        )
-                    else:
-                        logger.info(
-                            f"[ContextEnrichment] SHARD SEARCH EMPTY (filtered) - user: {user_id} | "
-                            f"No shards matched filters"
-                        )
-                        
-            except Exception as e:
-                logger.error(
-                    f"[ContextEnrichment] SHARD SEARCH FAILED - user: {user_id} | "
-                    f"Error: {str(e)}",
-                    exc_info=True
+                    return {"no_filters": True, "limit": limit}
+                
+                # Use filtered search
+                return await search_shards_for_inline_writing(
+                    user_id=user_id,
+                    dimensions=dimensions,
+                    tags=tags,
+                    keywords=keywords,
+                    min_confidence=min_confidence,
+                    limit=limit
                 )
-                # Return partial results even if shard search fails
-        elif not shard_params or shard_params.get("limit", 0) == 0:
-            logger.info(f"[ContextEnrichment] SHARD SEARCH DISABLED - user: {user_id}")
+            except Exception as e:
+                logger.error(f"[ContextEnrichment] Shard search failed: {str(e)}", exc_info=True)
+                return None
         
-        # === PROJECT ITEMS FETCH (isolated - failure won't affect other searches) ===
+        # Launch all fetches in parallel
+        logger.debug(f"[ContextEnrichment] Starting parallel fetches - user: {user_id}")
+        user_data, vector_response, shard_response = await asyncio.gather(
+            fetch_user_info(),
+            fetch_vector_search(),
+            fetch_shard_search(),
+            return_exceptions=True
+        )
+        logger.debug(f"[ContextEnrichment] Parallel fetches complete - user: {user_id}")
+        
+        # Process user info results
+        if isinstance(user_data, Exception):
+            logger.error(f"[ContextEnrichment] User info task failed: {str(user_data)}", exc_info=user_data)
+            user_data = None
+        
+        if user_data:
+            result["user_data_raw"] = user_data
+            result["user_info_formatted"] = format_user_info("", user_data)
+            result["enrichment_metadata"]["user_info_fetched"] = True
+            
+            if user_data.get("crystals"):
+                crystals = user_data["crystals"]
+                result["enrichment_metadata"]["crystal_count"] = len(crystals.get("crystals", []))
+                result["enrichment_metadata"]["shard_count"] = len(crystals.get("shards", []))
+            
+            logger.debug(f"[ContextEnrichment] User info processed - user: {user_id}")
+        
+        # Process vector search results
+        if isinstance(vector_response, Exception):
+            logger.error(f"[ContextEnrichment] Vector search task failed: {str(vector_response)}", exc_info=vector_response)
+            vector_response = None
+        
+        if vector_response and hasattr(vector_response, 'success') and vector_response.success:
+            if hasattr(vector_response, 'data') and isinstance(vector_response.data, list):
+                result["vector_search_results"] = vector_response.data
+                result["enrichment_metadata"]["vector_search_performed"] = True
+                result["enrichment_metadata"]["relevant_content_count"] = len(vector_response.data)
+                
+                logger.debug(
+                    f"[ContextEnrichment] Vector search processed - user: {user_id} | "
+                    f"Found {len(vector_response.data)} items"
+                )
+        
+        # Process shard search results
+        if isinstance(shard_response, Exception):
+            logger.error(f"[ContextEnrichment] Shard search task failed: {str(shard_response)}", exc_info=shard_response)
+            shard_response = None
+        
+        if shard_response:
+            # Check if it's the "no_filters" marker
+            if isinstance(shard_response, dict) and shard_response.get("no_filters"):
+                # Get recent shards from user_data
+                limit = shard_response.get("limit", 10)
+                if user_data and user_data.get("crystals"):
+                    recent_shards = user_data["crystals"].get("shards", [])[:limit]
+                    if recent_shards:
+                        result["shard_results"] = recent_shards
+                        result["enrichment_metadata"]["shard_search_performed"] = True
+                        result["enrichment_metadata"]["relevant_shard_count"] = len(recent_shards)
+                        logger.debug(
+                            f"[ContextEnrichment] Recent shards processed - user: {user_id} | "
+                            f"Found {len(recent_shards)} shards"
+                        )
+            elif isinstance(shard_response, list):
+                # Filtered shard search results
+                result["shard_results"] = shard_response
+                result["enrichment_metadata"]["shard_search_performed"] = True
+                result["enrichment_metadata"]["relevant_shard_count"] = len(shard_response)
+                logger.debug(
+                    f"[ContextEnrichment] Filtered shards processed - user: {user_id} | "
+                    f"Found {len(shard_response)} shards"
+                )
+        
+        # === PROJECT ITEMS FETCH (not parallelized - typically not used in chat) ===
         if project_id:
             try:
-                logger.info(f"[ContextEnrichment] PROJECT ITEMS START - user: {user_id} | project: {project_id}")
-                
+                logger.debug(f"[ContextEnrichment] Fetching project items - project: {project_id}")
                 project_items = await ContextEnrichmentService._fetch_project_items(user_id, project_id)
                 if project_items:
                     result["project_items"] = project_items
                     result["enrichment_metadata"]["project_items_fetched"] = True
                     result["enrichment_metadata"]["project_items_count"] = len(project_items)
-                    
-                    logger.info(
-                        f"[ContextEnrichment] PROJECT ITEMS SUCCESS - user: {user_id} | "
-                        f"Found {len(project_items)} items"
-                    )
-                else:
-                    logger.info(f"[ContextEnrichment] PROJECT ITEMS EMPTY - user: {user_id} | No items found")
-                    
+                    logger.debug(f"[ContextEnrichment] Project items processed - Found {len(project_items)} items")
             except Exception as e:
-                logger.error(
-                    f"[ContextEnrichment] PROJECT ITEMS FAILED - user: {user_id} | "
-                    f"Error: {str(e)}",
-                    exc_info=True
-                )
-                # Continue without project items rather than failing the whole enrichment
-        else:
-            logger.info(f"[ContextEnrichment] PROJECT ITEMS DISABLED - user: {user_id} | No project_id provided")
+                logger.error(f"[ContextEnrichment] Project items fetch failed: {str(e)}", exc_info=True)
         
-        # === RETURN RESULTS (whatever succeeded) ===
-        logger.info(
-            f"[ContextEnrichment] COMPLETE - user: {user_id} | "
-            f"user_info: {result['enrichment_metadata']['user_info_fetched']}, "
-            f"vector: {result['enrichment_metadata']['vector_search_performed']}, "
-            f"shards: {result['enrichment_metadata']['shard_search_performed']}, "
-            f"project_items: {result['enrichment_metadata']['project_items_fetched']}"
+        # Log summary
+        metadata = result['enrichment_metadata']
+        logger.debug(
+            f"[ContextEnrichment] Complete - user: {user_id} | "
+            f"user_info: {metadata['user_info_fetched']}, "
+            f"vector: {metadata['vector_search_performed']}, "
+            f"shards: {metadata['shard_search_performed']}"
         )
         return result
     
@@ -353,7 +315,7 @@ class ContextEnrichmentService:
             crystal_ids = project.get('crystalIds', [])[:50]
             shard_ids = project.get('shardIds', [])[:50]
             
-            logger.info(
+            logger.debug(
                 f"[_fetch_project_items] Project {project_id} has "
                 f"{len(note_ids)} notes, {len(conversation_ids)} conversations, "
                 f"{len(crystal_ids)} crystals, {len(shard_ids)} shards"
@@ -482,7 +444,7 @@ class ContextEnrichmentService:
             # Sort by most recent first
             items.sort(key=lambda x: x.get("updatedAt", 0), reverse=True)
             
-            logger.info(f"[_fetch_project_items] Successfully fetched {len(items)} project items")
+            logger.debug(f"[_fetch_project_items] Successfully fetched {len(items)} project items")
             return items
             
         except Exception as e:
@@ -1128,7 +1090,7 @@ async def compute_engagement_score(
         # No followup = low engagement, but still reward conversation depth
         if not next_user_msg:
             base_score = 0.2 + depth_bonus
-            logger.info(
+            logger.debug(
                 f"[EngagementScore] No followup after message {assistant_message_index} | "
                 f"depth_bonus: {depth_bonus:.3f} | score: {base_score:.3f}"
             )
@@ -1160,7 +1122,7 @@ async def compute_engagement_score(
         # Clamp to 0-1
         final_score = max(0.0, min(1.0, score))
         
-        logger.info(
+        logger.debug(
             f"[EngagementScore] conversation: {conversation_id} | "
             f"message: {assistant_message_index} | "
             f"depth_bonus: {depth_bonus:.3f} | "

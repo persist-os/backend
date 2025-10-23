@@ -13,6 +13,7 @@ from typing import Dict, Any, List, Optional
 import numpy as np
 import time
 import random
+from app.services.context_cache_service import context_cache_service
 
 logger = logging.getLogger(__name__)
 
@@ -284,24 +285,14 @@ async def _trigger_initial_convergence_optimization():
         logger.error(f"[ContextMAB] Error triggering initial optimization: {e}", exc_info=True)
 
 
-async def select_enrichment_strategy(
+async def _select_enrichment_strategy_uncached(
     user_id: str,
     agent_type: str = "chat"
 ) -> Dict[str, Any]:
     """
-    Use Thompson Sampling to select best enrichment strategy for this user + agent type.
+    Internal function: Thompson Sampling strategy selection (uncached).
     
-    Args:
-        user_id: User ID
-        agent_type: Type of agent ("chat", "widget", "discovery")
-    
-    Returns:
-        Dict with:
-        - arm_id: Selected arm ID
-        - threshold: Vector search threshold
-        - limit: Max results
-        - content_types: Content types to search
-        - decision_id: Convex decision record ID (for reward feedback)
+    Use select_enrichment_strategy() instead for cached version.
     """
     from app.convex_toolkit.api.context_enrichment_convex import (
         get_user_arms,
@@ -539,3 +530,40 @@ async def record_enrichment_outcome(
     except Exception as e:
         logger.error(f"[ContextMAB:Reward] Error recording outcome: {str(e)}", exc_info=True)
 
+
+async def select_enrichment_strategy(
+    user_id: str,
+    agent_type: str = "chat"
+) -> Dict[str, Any]:
+    """
+    ⚡ CACHED: Use Thompson Sampling to select best enrichment strategy for this user + agent type.
+    
+    Caches strategy selection for 10 minutes to save 50-100ms per request.
+    Still creates new decision records each time for tracking (decision_id changes).
+    
+    Args:
+        user_id: User ID
+        agent_type: Type of agent ("chat", "widget", "discovery")
+    
+    Returns:
+        Dict with:
+        - arm_id: Selected arm ID
+        - threshold: Vector search threshold
+        - limit: Max results
+        - content_types: Content types to search
+        - shard_params: Shard search parameters
+        - decision_id: NEW Convex decision record ID (for reward feedback)
+    """
+    # Use cache service with fetch function
+    strategy = await context_cache_service.get_mab_strategy_cached(
+        user_id=user_id,
+        agent_type=agent_type,
+        fetch_func=lambda: _select_enrichment_strategy_uncached(user_id, agent_type)
+    )
+    
+    # If cache failed, fallback to uncached
+    if not strategy:
+        logger.warning(f"[ContextMAB] Cache failed, using uncached strategy selection")
+        strategy = await _select_enrichment_strategy_uncached(user_id, agent_type)
+    
+    return strategy

@@ -40,8 +40,6 @@ async def cluster_shards_for_crystal_formation(user_shards, user_id: str):
         dim = shard.dimension or "unknown"
         dimension_counts[dim] = dimension_counts.get(dim, 0) + 1
     
-    logger.info(f"🧩 [SHARD CLUSTERING] Shard distribution: {dimension_counts}")
-    
     # Step 1: Pre-filter for quality and grouping
     logger.info(f"🧩 [SHARD CLUSTERING] Step 1: Pre-filtering shards for quality and grouping")
     filter_start_time = time.time()
@@ -50,26 +48,17 @@ async def cluster_shards_for_crystal_formation(user_shards, user_id: str):
     
     filter_duration = time.time() - filter_start_time
     logger.info(f"🧩 [SHARD CLUSTERING] Pre-filtering completed in {filter_duration:.2f}s")
-    logger.info(f"🧩 [SHARD CLUSTERING] Filtered groups: {[(dim, len(shards)) for dim, shards in filtered_groups.items()]}")
-    
+
     all_clusters = {}
     
-    # Step 2: Process each dimension group through the full pipeline
-    logger.info(f"🧩 [SHARD CLUSTERING] Step 2: Processing {len(filtered_groups)} dimension groups")
-    
     for i, (dimension, dimension_shards) in enumerate(filtered_groups.items(), 1):
-        logger.info(f"🧩 [SHARD CLUSTERING] DIMENSION PROCESSING ({i}/{len(filtered_groups)}): '{dimension}' with {len(dimension_shards)} shards")
-        
         if len(dimension_shards) >= 5:  # Increased minimum for broader clusters
-            logger.info(f"🧩 [SHARD CLUSTERING] Running hybrid clustering pipeline for dimension '{dimension}'")
             pipeline_start_time = time.time()
             
             dimension_clusters = await hybrid_clustering_pipeline(dimension_shards, user_id)
             
             pipeline_duration = time.time() - pipeline_start_time
-            logger.info(f"🧩 [SHARD CLUSTERING] Hybrid pipeline completed for '{dimension}' in {pipeline_duration:.2f}s")
-            logger.info(f"🧩 [SHARD CLUSTERING] Generated {len(dimension_clusters)} clusters for dimension '{dimension}'")
-            
+     
             # CRITICAL: Validate no shard appears in multiple clusters (deduplication)
             shard_to_cluster_map = {}
             duplicate_shard_count = 0
@@ -98,7 +87,6 @@ async def cluster_shards_for_crystal_formation(user_shards, user_id: str):
             # For small groups, create one broad cluster per dimension
             cluster_name = f"{dimension}_broad_pattern"
             all_clusters[cluster_name] = dimension_shards
-            logger.info(f"🧩 [SHARD CLUSTERING] Small dimension '{dimension}': Created broad cluster with {len(dimension_shards)} shards")
     
     # CRITICAL: Final cross-cluster validation to ensure NO shard appears in multiple clusters
     logger.info(f"🧩 [SHARD CLUSTERING] Step 3: Final cross-cluster shard deduplication")

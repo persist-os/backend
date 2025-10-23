@@ -124,22 +124,22 @@ class Stardust(ConvexBaseModel):
 class StardustCreate(BaseModel):
     """Request model for creating new stardust"""
     user_id: str = Field(..., alias="userId")
-    stardust_id: str = Field(..., alias="stardustId")
+    stardust_id: str  # snake_case in Convex
     name: str
     description: str
     confidence: float
-    source_shard_ids: List[str] = Field(default_factory=list, alias="sourceShardIds")
+    source_shard_ids: List[str] = Field(default_factory=list)  # snake_case in Convex
     keywords: List[str] = Field(default_factory=list)
     dimension: str
-    suggested_project_name: str = Field(..., alias="suggestedProjectName")
-    suggested_project_description: str = Field(..., alias="suggestedProjectDescription")
-    suggested_domain: str = Field(..., alias="suggestedDomain")
-    suggested_complexity: int = Field(..., alias="suggestedComplexity")
-    suggested_time_horizon: str = Field(..., alias="suggestedTimeHorizon")
-    related_note_ids: List[str] = Field(default_factory=list, alias="relatedNoteIds")
-    related_conversation_ids: List[str] = Field(default_factory=list, alias="relatedConversationIds")
-    shard_count: int = Field(..., alias="shardCount")
-    evidence_strength: str = Field(..., alias="evidenceStrength")
+    suggested_project_name: str  # snake_case in Convex
+    suggested_project_description: str  # snake_case in Convex
+    suggested_domain: str  # snake_case in Convex
+    suggested_complexity: int  # snake_case in Convex
+    suggested_time_horizon: str  # snake_case in Convex
+    related_note_ids: List[str] = Field(default_factory=list)  # snake_case in Convex
+    related_conversation_ids: List[str] = Field(default_factory=list)  # snake_case in Convex
+    shard_count: int  # snake_case in Convex
+    evidence_strength: str  # snake_case in Convex
     
     model_config = ConfigDict(
         use_enum_values=True,
@@ -152,23 +152,22 @@ class StardustUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     confidence: Optional[float] = None
-    source_shard_ids: Optional[List[str]] = Field(None, alias="sourceShardIds")
+    source_shard_ids: Optional[List[str]] = None  # snake_case in Convex
     keywords: Optional[List[str]] = None
-    shard_count: Optional[int] = Field(None, alias="shardCount")
-    evidence_strength: Optional[str] = Field(None, alias="evidenceStrength")
-    suggested_project_name: Optional[str] = Field(None, alias="suggestedProjectName")
-    suggested_project_description: Optional[str] = Field(None, alias="suggestedProjectDescription")
-    suggested_domain: Optional[str] = Field(None, alias="suggestedDomain")
-    suggested_complexity: Optional[int] = Field(None, alias="suggestedComplexity")
-    suggested_time_horizon: Optional[str] = Field(None, alias="suggestedTimeHorizon")
-    lifecycle_stage: Optional[str] = Field(None, alias="lifecycleStage")
+    shard_count: Optional[int] = None  # snake_case in Convex
+    evidence_strength: Optional[str] = None  # snake_case in Convex
+    suggested_project_name: Optional[str] = None  # snake_case in Convex
+    suggested_project_description: Optional[str] = None  # snake_case in Convex
+    suggested_domain: Optional[str] = None  # snake_case in Convex
+    suggested_complexity: Optional[int] = None  # snake_case in Convex
+    suggested_time_horizon: Optional[str] = None  # snake_case in Convex
+    lifecycle_stage: Optional[str] = Field(None, alias="lifecycleStage")  # camelCase in Convex
     health: Optional[float] = None
     energy: Optional[float] = None
-    related_crystal_ids: Optional[List[str]] = Field(None, alias="relatedCrystalIds")
-    symbiotic_pairs: Optional[List[str]] = Field(None, alias="symbioticPairs")
+    related_crystal_ids: Optional[List[str]] = None  # snake_case in Convex
+    symbiotic_pairs: Optional[List[str]] = None  # snake_case in Convex
     
     model_config = ConfigDict(
         use_enum_values=True,
         populate_by_name=True
     )
-

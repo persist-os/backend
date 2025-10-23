@@ -133,7 +133,7 @@ def list_providers() -> list[str]:
 # PROVIDER IMPLEMENTATIONS
 # ============================================================================
 
-@register_provider("google", default_model="gemini-2.5-flash-lite")
+@register_provider("google", default_model="gemini-2.0-flash")
 def create_google_model(config: ProviderConfig) -> Gemini:
     """Create a Google Gemini model instance."""
     return Gemini(
