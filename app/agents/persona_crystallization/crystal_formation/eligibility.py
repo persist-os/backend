@@ -10,7 +10,7 @@ from typing import Dict, Any, Optional
 from dataclasses import dataclass
 
 from app.convex_toolkit.models.base import ConvexResponse
-from app.convex_toolkit.api.crystal_convex import get_shards
+from app.convex_toolkit.api.crystal_shards_convex import get_shards
 
 logger = logging.getLogger(__name__)
 

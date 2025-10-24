@@ -24,6 +24,7 @@ from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystal
 from app.agents.shared.context_enrichment_service import context_enrichment_service, ContextEnrichmentService
 from app.utils.runoutput_utils import extract_content_from_runoutput, process_agent_result_with_fallback
 from app.services.file_service import file_service
+from app.services.context_usage_tracker import context_usage_tracker
 import logging
 
 logger = logging.getLogger(__name__)
@@ -103,7 +104,8 @@ class ChatAgent:
                     raise ValueError("session_id must be a non-empty string when provided")
                 safe_session_id = session_id.strip()
             
-            # Store enrichment metadata for MAB learning
+            # Store enrichment result and metadata for MAB learning and context tracking
+            enrichment_result = None
             enrichment_metadata = None
             
             logger.debug(
@@ -168,7 +170,7 @@ class ChatAgent:
                     )
                     
                     # Use context enrichment service with MAB-selected params
-                    enrichment_result = await context_enrichment_service.enrich_context(
+                    enrichment_result_temp = await context_enrichment_service.enrich_context(
                         user_id=safe_user_id,
                         user_message=input_text,
                         use_vector_search=True,
@@ -180,7 +182,10 @@ class ChatAgent:
                     )
                     
                     # Build complete context using centralized formatting
-                    if isinstance(enrichment_result, dict):
+                    if isinstance(enrichment_result_temp, dict):
+                        # Store full enrichment result for context tracking
+                        enrichment_result = enrichment_result_temp
+                        
                         user_info = ContextEnrichmentService.format_enriched_context(
                             enrichment_result,
                             include_vector_context=True,
@@ -317,6 +322,7 @@ class ChatAgent:
                 ai_response=response_content,
                 conversation_title=conversation_title,
                 file_attachments=file_attachments,
+                enrichment_result=enrichment_result,
                 enrichment_metadata=enrichment_metadata,
                 user_info=user_info,
                 memory_key=memory_key
@@ -339,6 +345,375 @@ class ChatAgent:
                 "metadata": {"error": str(e)}
             }
     
+    async def process_message_stream(
+        self,
+        input_text: str,
+        user_id: str,
+        is_first_message: bool = True,
+        session_id: Optional[str] = None,
+        user_info: Optional[str] = None,
+        notepad_context: Optional[Dict[str, Any]] = None,
+        file_attachments: Optional[list] = None,
+        project_id: Optional[str] = None,
+        widget_id: Optional[str] = None,
+        widget_output_id: Optional[str] = None,
+        conversation_type: Optional[str] = None
+    ):
+        """
+        Process a user message with streaming response (real-time SSE).
+        
+        Uses Agno's native streaming (agent.arun(stream=True)) to yield response chunks
+        in real-time. Persists to Convex after streaming completes (backup pattern).
+        
+        Args:
+            Same as process_message()
+            
+        Yields:
+            SSE-formatted chunks: data: {json}\n\n
+        """
+        import json
+        
+        # Update context if provided
+        if project_id is not None:
+            self.project_id = project_id
+        if widget_id is not None:
+            self.widget_id = widget_id
+        if widget_output_id is not None:
+            self.widget_output_id = widget_output_id
+        if conversation_type is not None:
+            self.conversation_type = conversation_type
+        
+        try:
+            # Guard identity and session types early
+            if not isinstance(user_id, str) or not user_id.strip():
+                raise ValueError("user_id must be a non-empty string")
+            safe_user_id = user_id.strip()
+            safe_session_id = None
+            if session_id is not None:
+                if not isinstance(session_id, str) or not session_id.strip():
+                    raise ValueError("session_id must be a non-empty string when provided")
+                safe_session_id = session_id.strip()
+            
+            # Store enrichment result and metadata for MAB learning and context tracking
+            enrichment_result = None
+            enrichment_metadata = None
+            
+            logger.debug(
+                f"[ChatAgent:Stream] Processing start - user: {safe_user_id} | "
+                f"session: {safe_session_id} | has_user_info: {bool(user_info)}"
+            )
+            
+            # Get memory key for this conversation
+            memory_key = self.memory.get_key(safe_user_id, safe_session_id)
+            
+            # Load conversation history if session_id provided and not first message
+            if safe_session_id and not is_first_message:
+                is_legacy = self._is_legacy_frontend_id(safe_session_id)
+                
+                if is_legacy:
+                    convex_conversation_id = self.memory.convex_conversation_ids.get(memory_key)
+                    if convex_conversation_id:
+                        await self.memory.load_conversation_history(safe_user_id, convex_conversation_id)
+                    else:
+                        logger.warning(
+                            f"[ChatAgent:Stream] Legacy ID {safe_session_id} has no mapping, "
+                            f"skipping history load"
+                        )
+                else:
+                    await self.memory.load_conversation_history(safe_user_id, safe_session_id)
+            
+            # Get or enhance user info with MAB-controlled context enrichment
+            if not user_info:
+                try:
+                    logger.debug(f"[ChatAgent:Stream] Enriching context - user: {safe_user_id}")
+                    
+                    # SELECT MAB STRATEGY (Thompson Sampling)
+                    from app.background_jobs.context_enrichment_mab import select_enrichment_strategy
+                    
+                    strategy = await select_enrichment_strategy(
+                        user_id=safe_user_id,
+                        agent_type="chat"
+                    )
+                    
+                    # Safety check
+                    if not strategy or not isinstance(strategy, dict):
+                        logger.warning(f"[ChatAgent:Stream:MAB] Invalid strategy, using fallback")
+                        strategy = {
+                            "arm_id": "balanced_mixed",
+                            "decision_id": None,
+                            "threshold": 0.35,
+                            "limit": 10,
+                            "content_types": ["crystal", "note", "conversation"],
+                            "shard_params": {"limit": 12, "dimensions": None, "min_confidence": "medium"}
+                        }
+                    
+                    shard_params = strategy.get("shard_params") or {}
+                    
+                    logger.debug(
+                        f"[ChatAgent:Stream:MAB] Strategy: {strategy.get('arm_id')} | "
+                        f"vec_limit: {strategy.get('limit')} | shard_limit: {shard_params.get('limit', 0)}"
+                    )
+                    
+                    # Use context enrichment service
+                    enrichment_result_temp = await context_enrichment_service.enrich_context(
+                        user_id=safe_user_id,
+                        user_message=input_text,
+                        use_vector_search=True,
+                        vector_search_limit=strategy.get("limit", 5),
+                        vector_search_threshold=strategy.get("threshold", 0.35),
+                        content_types=strategy.get("content_types", ["crystal", "note", "conversation"]),
+                        include_user_info=True,
+                        shard_params=shard_params if shard_params else None
+                    )
+                    
+                    # Build complete context
+                    if isinstance(enrichment_result_temp, dict):
+                        # Store full enrichment result for context tracking
+                        enrichment_result = enrichment_result_temp
+                        
+                        from app.agents.shared.context_enrichment_service import ContextEnrichmentService
+                        user_info = ContextEnrichmentService.format_enriched_context(
+                            enrichment_result,
+                            include_vector_context=True,
+                            include_shard_context=True
+                        )
+                        
+                        enrichment_metadata = enrichment_result.get("enrichment_metadata", {})
+                        if enrichment_metadata and isinstance(enrichment_metadata, dict):
+                            enrichment_metadata["decision_id"] = strategy.get("decision_id")
+                            enrichment_metadata["arm_id"] = strategy.get("arm_id")
+                        
+                        metadata = enrichment_result.get("enrichment_metadata", {})
+                        logger.debug(
+                            f"[ChatAgent:Stream] Context: {len(user_info)} chars | "
+                            f"Crystals: {metadata.get('crystal_count', 0)} | "
+                            f"Vector: {metadata.get('relevant_content_count', 0)} | "
+                            f"Shards: {metadata.get('relevant_shard_count', 0)}"
+                        )
+                    else:
+                        user_info = ""
+                        logger.warning(f"[ChatAgent:Stream] No context available - user: {safe_user_id}")
+                except Exception as e:
+                    logger.error(
+                        f"[ChatAgent:Stream] CONTEXT FAILED - user: {safe_user_id} | Error: {str(e)}",
+                        exc_info=True
+                    )
+                    user_info = ""
+            
+            # Create agent with context
+            from app.agents.agent_factory import AgentConfig
+            
+            agent_config = AgentConfig(
+                agent_type="chat",
+                debug_mode=False,
+                add_datetime_to_context=True,
+                model_settings=AIModelConfig(
+                    temperature=0.7,
+                    max_tokens=2048,
+                    top_p=0.95,
+                    frequency_penalty=0.0,
+                    presence_penalty=0.0
+                )
+            )
+            
+            agent = create_agent(
+                user_id=safe_user_id,
+                session_id=safe_session_id,
+                user_info=user_info,
+                agent_config=agent_config,
+                notepad_context=notepad_context
+            )
+            
+            # Add user message to memory
+            await self.memory.append(memory_key, "User", input_text, safe_user_id)
+            
+            # Get conversation history
+            conversation_history = self.memory.get_transcript(memory_key)
+            
+            # Prepare agent input
+            agent_input = self._prepare_agent_input(
+                input_text, conversation_history, user_info, notepad_context, file_attachments
+            )
+            
+            # Process file attachments for multimodal
+            processed_attachments = await self._process_file_attachments_multimodal(file_attachments)
+            
+            # 🔑 KEY: Use agent.arun(stream=True) for native Agno streaming
+            logger.debug(f"[ChatAgent:Stream] Starting Agno streaming - user: {safe_user_id}")
+            
+            if processed_attachments:
+                stream = agent.arun(
+                    input=agent_input,
+                    images=processed_attachments.get('images'),
+                    videos=processed_attachments.get('videos'),
+                    files=processed_attachments.get('files'),
+                    stream=True,  # ✅ Enable streaming
+                    add_to_memory=False
+                )
+            else:
+                stream = agent.arun(
+                    input=agent_input,
+                    stream=True,  # ✅ Enable streaming
+                    add_to_memory=False
+                )
+            
+            # Accumulate full response while streaming
+            full_response = ""
+            
+            # Stream chunks to client in real-time
+            async for chunk in stream:
+                if hasattr(chunk, 'content') and chunk.content:
+                    content = chunk.content
+                    full_response += content
+                    
+                    # Yield SSE-formatted chunk
+                    chunk_data = json.dumps({"type": "content", "data": content})
+                    yield f"data: {chunk_data}\n\n"
+            
+            logger.info(
+                f"[ChatAgent:Stream] ✅ Streaming complete - user: {safe_user_id} | "
+                f"response_length: {len(full_response)} chars"
+            )
+            
+            # ⚡ OPTIMIZATION: Persist to Convex IMMEDIATELY, then fire background operations
+            # This ensures fastest possible response by deferring all non-critical operations
+            
+            # CRITICAL: Persist conversation to Convex with placeholder title (fast)
+            # Title generation happens in background (slow LLM call)
+            final_session_id = await self._handle_conversation_persistence(
+                safe_user_id, safe_session_id, is_first_message, input_text,
+                full_response, "New Conversation", file_attachments, enrichment_metadata, user_info
+            )
+            
+            # Yield completion event IMMEDIATELY (user gets response)
+            complete_data = json.dumps({
+                "type": "complete",
+                "data": {
+                    "session_id": final_session_id,
+                    "metadata": {
+                        "is_first_message": is_first_message,
+                        "has_notepad_context": bool(notepad_context),
+                        "background_processing": True
+                    }
+                }
+            })
+            yield f"data: {complete_data}\n\n"
+            
+            # Fire-and-forget background operations (non-blocking)
+            asyncio.create_task(self._async_post_stream_operations(
+                user_id=safe_user_id,
+                session_id=final_session_id,
+                is_first_message=is_first_message,
+                user_message=input_text,
+                full_response=full_response,
+                user_info=user_info,
+                enrichment_result=enrichment_result,
+                memory_key=memory_key
+            ))
+            
+        except Exception as e:
+            logger.error(f"[ChatAgent:Stream] Error: {str(e)}", exc_info=True)
+            error_data = json.dumps({"type": "error", "data": str(e)})
+            yield f"data: {error_data}\n\n"
+    
+    async def _async_post_stream_operations(
+        self,
+        user_id: str,
+        session_id: str,
+        is_first_message: bool,
+        user_message: str,
+        full_response: str,
+        user_info: Optional[str],
+        enrichment_result: Optional[Dict[str, Any]],
+        memory_key: str
+    ):
+        """
+        Handle post-stream operations asynchronously (non-blocking).
+        
+        Operations:
+        1. Generate and update conversation title (if first message)
+        2. Memory append of AI response
+        3. Context usage tracking
+        4. Suggestion generation
+        
+        This runs in background after stream completes and user has their response.
+        Failures here are non-fatal (though monitored).
+        """
+        operation_start = time.time()
+        
+        try:
+            logger.debug(f"[ChatAgent:Stream:Background] Starting post-stream ops - user: {user_id}")
+            
+            # 1. Generate and update conversation title (if first message)
+            if is_first_message:
+                try:
+                    conversation_title = self.title_agent.generate_title(
+                        user_message, full_response, user_id, user_info
+                    )
+                    
+                    if conversation_title:
+                        from app.convex_toolkit.api.chat_convex import update_conversation_title
+                        await update_conversation_title(user_id, session_id, conversation_title)
+                        logger.debug(f"[ChatAgent:Stream:Background] Title updated: {conversation_title}")
+                except Exception as title_error:
+                    logger.error(
+                        f"[ChatAgent:Stream:Background] Title generation failed (non-fatal): {str(title_error)}",
+                        exc_info=True
+                    )
+            
+            # 2. Add AI response to memory
+            try:
+                await self.memory.append(memory_key, "Assistant", full_response, user_id)
+                logger.debug(f"[ChatAgent:Stream:Background] Memory appended")
+            except Exception as memory_error:
+                logger.error(
+                    f"[ChatAgent:Stream:Background] Memory append failed (non-fatal): {str(memory_error)}",
+                    exc_info=True
+                )
+            
+            # 3. Track context usage (for debugging and analytics)
+            if enrichment_result and session_id:
+                try:
+                    await context_usage_tracker.track_context_usage(
+                        user_id=user_id,
+                        output_type="chat",
+                        output_id=session_id,
+                        enrichment_result=enrichment_result,
+                        engagement_score=None
+                    )
+                    logger.debug(f"[ChatAgent:Stream:Background] Context usage tracked")
+                except Exception as tracking_error:
+                    logger.error(
+                        f"[ChatAgent:Stream:Background] Context tracking failed (non-fatal): {str(tracking_error)}",
+                        exc_info=True
+                    )
+            
+            # 4. Generate conversation suggestions
+            try:
+                suggestions = await self._generate_suggestions(memory_key, user_id, session_id)
+                if suggestions:
+                    logger.debug(
+                        f"[ChatAgent:Stream:Background] Generated {len(suggestions)} suggestions"
+                    )
+            except Exception as suggestions_error:
+                logger.error(
+                    f"[ChatAgent:Stream:Background] Suggestions failed (non-fatal): {str(suggestions_error)}",
+                    exc_info=True
+                )
+            
+            total_time = time.time() - operation_start
+            logger.info(
+                f"[ChatAgent:Stream:Background] ✅ Post-stream ops complete | "
+                f"user: {user_id} | session: {session_id} | elapsed: {total_time:.2f}s"
+            )
+            
+        except Exception as e:
+            logger.error(
+                f"[ChatAgent:Stream:Background] ❌ Post-stream ops failed - user: {user_id} | "
+                f"Error: {str(e)}",
+                exc_info=True
+            )
+    
     async def _async_post_response_operations(
         self,
         user_id: str,
@@ -348,6 +723,7 @@ class ChatAgent:
         ai_response: str,
         conversation_title: Optional[str],
         file_attachments: Optional[list],
+        enrichment_result: Optional[Dict[str, Any]],
         enrichment_metadata: Optional[Dict[str, Any]],
         user_info: Optional[str],
         memory_key: str
@@ -357,8 +733,9 @@ class ChatAgent:
         
         Operations:
         1. Conversation persistence to Convex
-        2. MAB feedback job enqueueing
-        3. Conversation suggestions generation
+        2. Context usage tracking
+        3. MAB feedback job enqueueing
+        4. Conversation suggestions generation
         
         This method runs in background and logs any failures. User already has their response,
         so failures here are non-fatal (though we monitor them closely).
@@ -379,7 +756,24 @@ class ChatAgent:
                 f"session: {final_session_id} | elapsed: {time.time() - operation_start:.2f}s"
             )
             
-            # 2. ENQUEUE FEEDBACK JOB for MAB learning (runs 5 min after response sent)
+            # 2. Track context usage (for debugging and analytics)
+            if enrichment_result and final_session_id:
+                try:
+                    await context_usage_tracker.track_context_usage(
+                        user_id=user_id,
+                        output_type="chat",
+                        output_id=final_session_id,
+                        enrichment_result=enrichment_result,
+                        engagement_score=None
+                    )
+                    logger.debug(f"[ChatAgent:Background] Context usage tracked - session: {final_session_id}")
+                except Exception as tracking_error:
+                    logger.error(
+                        f"[ChatAgent:Background] Context tracking failed (non-fatal): {str(tracking_error)}",
+                        exc_info=True
+                    )
+            
+            # 3. ENQUEUE FEEDBACK JOB for MAB learning (runs 5 min after response sent)
             if enrichment_metadata and enrichment_metadata.get("decision_id"):
                 try:
                     from app.background_jobs.job_triggers import trigger_context_enrichment_feedback
@@ -437,7 +831,7 @@ class ChatAgent:
                         exc_info=True
                     )
             
-            # 3. Generate conversation suggestions
+            # 4. Generate conversation suggestions
             try:
                 suggestions = await self._generate_suggestions(memory_key, user_id, final_session_id)
                 if suggestions:

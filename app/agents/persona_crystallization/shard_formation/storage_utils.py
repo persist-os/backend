@@ -6,7 +6,7 @@ This module handles saving shards to the database and collecting results.
 
 from typing import List, Tuple
 
-from app.convex_toolkit.api.crystal_convex import save_shard_response
+from app.convex_toolkit.api.crystal_shards_convex import save_shard_response
 from app.models.crystal_models import CrystalShard
 
 

@@ -10,6 +10,7 @@ from enum import Enum
 
 from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from app.agents.shared.context_enrichment_service import context_enrichment_service
+from app.services.context_usage_tracker import context_usage_tracker
 from app.convex_toolkit.api.smart_note_convex import update_note
 from app.convex_toolkit.api.widget_outputs_convex import create_widget_output
 from app.agents.widget_agents.model_selector import ModelSelector
@@ -186,7 +187,24 @@ async def execute_widget(
         
         logger.info(f"[WIDGET_EXEC] Success - output: {output_id}, note: {note_id}, model: {selected_model.value}")
         
-        # 12. Publish briefing event for widget completion
+        # 12. Track context usage (for debugging and analytics)
+        if enrichment_result and output_id:
+            try:
+                await context_usage_tracker.track_context_usage(
+                    user_id=user_id,
+                    output_type="widget",
+                    output_id=output_id,
+                    enrichment_result=enrichment_result,
+                    engagement_score=None
+                )
+                logger.debug(f"[WIDGET_EXEC] Context usage tracked - output: {output_id}")
+            except Exception as tracking_error:
+                logger.error(
+                    f"[WIDGET_EXEC] Context tracking failed (non-fatal): {str(tracking_error)}",
+                    exc_info=True
+                )
+        
+        # 13. Publish briefing event for widget completion
         try:
             from app.convex_toolkit.api import briefing_room_convex
             
@@ -211,7 +229,7 @@ async def execute_widget(
         except Exception as briefing_error:
             logger.warning(f"⚠️ [BRIEFING] Failed to publish widget briefing (non-critical): {briefing_error}")
         
-        # 13. Update widget execution status (triggers fingerprint signals!)
+        # 14. Update widget execution status (triggers fingerprint signals!)
         try:
             from app.convex_toolkit.api.base import call_convex_api
             execution_result = await call_convex_api(

@@ -16,7 +16,8 @@ from typing import List, Dict, Optional, Set
 from datetime import datetime
 
 from app.models.crystal_models import CrystalShard
-from app.convex_toolkit.api.crystal_convex import mutate_crystal_data, get_shards
+from app.convex_toolkit.api.crystal_convex import mutate_crystal_data
+from app.convex_toolkit.api.crystal_shards_convex import get_shards
 
 logger = logging.getLogger(__name__)
 

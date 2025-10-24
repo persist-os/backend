@@ -15,7 +15,7 @@ from typing import Dict, Any, Optional, List
 import logging
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
 from app.convex_toolkit.api.vector_search_convex import search_similar_content
-from app.convex_toolkit.api.crystal_convex import search_shards_for_inline_writing
+from app.convex_toolkit.api.crystal_shards_convex import search_shards_for_inline_writing
 from app.convex_toolkit.api.projects import get_project_by_id
 from app.convex_toolkit.api.base import call_convex_api
 from app.services.context_cache_service import context_cache_service

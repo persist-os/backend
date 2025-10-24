@@ -9,12 +9,13 @@ Handles the complete widget generation workflow:
 
 import logging
 import traceback
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 from datetime import datetime
 
 from agno.agent import Agent
 from app.agents.project_widgets.agent import project_widgets_agent
 from app.agents.shared.context_enrichment_service import context_enrichment_service
+from app.services.context_usage_tracker import context_usage_tracker
 from app.models.project_widgets import (
     ProjectWidgetsConfig,
     ProjectWidgetsResponse,
@@ -58,7 +59,7 @@ class ProjectWidgetsRunner:
             
             # Step 1: Generate widgets using AI agent
             logger.info("Step 1: Generating widgets with AI agent...")
-            widgets_config = await self._generate_widgets(
+            widgets_config, enrichment_result = await self._generate_widgets(
                 project_fingerprint=project_fingerprint,
                 project_id=project_id,
                 fingerprint_id=fingerprint_id,
@@ -75,6 +76,23 @@ class ProjectWidgetsRunner:
             # Step 3: Save to Convex
             logger.info("Step 3: Saving widgets to Convex...")
             widgets_id = await self._save_widgets_to_convex(widgets_config)
+            
+            # Step 4: Track context usage (for debugging and analytics)
+            if enrichment_result and widgets_id:
+                try:
+                    await context_usage_tracker.track_context_usage(
+                        user_id=user_id,
+                        output_type="widget_generation",
+                        output_id=widgets_id,
+                        enrichment_result=enrichment_result,
+                        engagement_score=None
+                    )
+                    logger.debug(f"[WidgetGeneration] Context usage tracked - widgets: {widgets_id}")
+                except Exception as tracking_error:
+                    logger.error(
+                        f"[WidgetGeneration] Context tracking failed (non-fatal): {str(tracking_error)}",
+                        exc_info=True
+                    )
             
             logger.info(f"Widget generation and save completed successfully. Widgets ID: {widgets_id}")
             return ProjectWidgetsResponse(
@@ -113,8 +131,12 @@ class ProjectWidgetsRunner:
             fingerprint_id: str,
             user_id: str,
             user_preferences: Optional[Dict[str, Any]] = None
-        ) -> ProjectWidgetsConfig:
-        """Generate widgets using the AI agent with enriched context."""
+        ) -> Tuple[ProjectWidgetsConfig, Optional[Dict[str, Any]]]:
+        """Generate widgets using the AI agent with enriched context.
+        
+        Returns:
+            Tuple of (ProjectWidgetsConfig, enrichment_result)
+        """
         # Prepare the fingerprint context
         fingerprint_context = self._prepare_widget_context(
             project_fingerprint,
@@ -202,7 +224,7 @@ class ProjectWidgetsRunner:
         widgets_config = self._process_agent_result(result)
         logger.info(f"[WidgetGeneration] SUCCESS - Generated {len(widgets_config.widgets)} widgets")
         
-        return widgets_config
+        return widgets_config, enrichment_result
     
     async def _save_widgets_to_convex(self, widgets_config: ProjectWidgetsConfig) -> str:
         """Save widgets configuration to Convex."""

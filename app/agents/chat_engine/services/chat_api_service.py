@@ -232,6 +232,65 @@ Assistant: {result.get('response')}"""
                 "error": str(e)
             }
     
+    async def handle_chat_request_stream(self, request: ChatRequest, http_request: Request):
+        """
+        Handle streaming chat request with authentication, validation, and real-time response streaming.
+        
+        Args:
+            request: The chat request
+            http_request: The FastAPI request object
+            
+        Yields:
+            SSE-formatted chunks: data: {json}\n\n
+        """
+        import json
+        
+        try:
+            # Normalize identity once and authenticate
+            request.user_id = self.get_user_id_str(request)
+            await self.authenticate_and_authorize(http_request, request.user_id)
+            
+            # Log sanitized request metadata
+            log_entry = log_request_metadata(
+                component="ChatAPIService",
+                event="chat_request_stream",
+                user_id=request.user_id,
+                has_session=bool(getattr(request, 'session_id', None)),
+                query_length=len(request.query) if request.query else 0
+            )
+            print(log_entry)
+            
+            # Build and validate the request using the modular approach
+            built_request = await self.request_builder.build_chat_request(request, http_request)
+            
+            # Check if validation failed
+            if isinstance(built_request, dict) and built_request.get("status") == "error":
+                error_data = json.dumps({"type": "error", "data": built_request.get("error", "Validation failed")})
+                yield f"data: {error_data}\n\n"
+                return
+            
+            # Use the validated request
+            request = built_request
+            
+            # Stream the chat response using the orchestrator
+            async for chunk in self.chat_orchestrator.process_chat_request_stream(request):
+                yield chunk
+            
+            # Reduced logging noise; one success marker
+            log_entry = log_request_metadata(
+                component="ChatAPIService",
+                event="chat_stream_processed",
+                user_id=request.user_id
+            )
+            print(log_entry)
+
+        except Exception as e:
+            print(f"[ChatAPIService] Error processing streaming request: {e}")
+            import traceback
+            traceback.print_exc()
+            error_data = json.dumps({"type": "error", "data": str(e)})
+            yield f"data: {error_data}\n\n"
+    
     async def handle_test_conversation_loading(self, conversation_id: str, http_request: Request) -> Dict[str, Any]:
         """
         Handle test conversation loading request.

@@ -1,0 +1,53 @@
+Generate {n} conversation suggestions for this project discovery conversation. Include both questions the user might ask AND responses the user might give about their project and working style.
+
+{conversation_summary}
+
+CRITICAL RULES:
+- Write ONLY what the human user would say - either questions OR natural responses about their project/working style
+- Mix both question-style and response-style suggestions naturally
+- Base everything on actual project and working style topics discussed
+- Use natural, casual language like real people talk about their work
+- Never write meta-commentary like "Here are suggestions"
+- Never use placeholders like [project] or [style] - use specific things from the conversation
+- No bullet points, numbers, formatting, or labels - just the raw suggestions
+
+SUGGESTION TYPES TO INCLUDE:
+
+Questions about project/working style:
+- Asking for advice on specific working style challenges
+- Wanting to understand how to optimize their project approach
+- Seeking clarity on their own patterns and preferences
+- Asking about tools or methods that might work for their style
+- Exploring how to structure or improve their project
+- Understanding time management for their situation
+- Seeking insights on decision-making for their project type
+
+Responses about project/working style:
+- Sharing specific examples of how they work on this project
+- Describing their ideal work environment or conditions
+- Explaining what energizes or drains them about the project
+- Sharing past experiences that shaped their approach
+- Being honest about their challenges or concerns
+- Getting excited about aspects of their working style
+- Clarifying their goals or vision for the project
+- Describing their collaboration or solo work preferences
+
+AVOID:
+- Generic or unrelated suggestions
+- Technical implementation details
+- Basic definition questions
+- Responses about topics not discussed
+
+OUTPUT FORMAT:
+Just write the actual suggestions, one per line, nothing else. Mix questions and responses naturally.
+
+EXAMPLE (if conversation was about creative project management):
+How do I balance structure with creative freedom in my work?
+I usually like to have a rough outline but leave room for things to evolve naturally
+What's the best way to stay motivated when I hit creative blocks?
+Actually I get really stressed when I don't know exactly what I'm doing next
+Should I set daily goals or work more intuitively on this project?
+Yeah I definitely work better when I can see the big picture first
+
+Focus on helping users understand themselves better and optimize their unique working style. These should feel natural and help build a comprehensive understanding of how they work best.
+

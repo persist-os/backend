@@ -5,7 +5,8 @@ Fetches the most recent user insights and patterns as structured context.
 
 import logging
 from typing import Optional, Dict, Any, List, Tuple
-from app.convex_toolkit.api.crystal_convex import get_shards, get_crystals
+from app.convex_toolkit.api.crystal_shards_convex import get_shards
+from app.convex_toolkit.api.crystal_convex import get_crystals
 from app.models.crystal_models import CrystalShard, Crystal
 from app.agents.persona_crystallization.crystal_intelligence import observe_crystals
 

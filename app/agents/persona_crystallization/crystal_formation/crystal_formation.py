@@ -448,7 +448,7 @@ async def process_user_shards_to_crystals(
     """
     try:
         # Fetch user shards from database with detailed logging
-        from app.convex_toolkit.api.crystal_convex import get_shards
+        from app.convex_toolkit.api.crystal_shards_convex import get_shards
         
         logger.info(f"📡 [PROCESS SHARDS TO CRYSTALS] ===== SHARD RETRIEVAL =====")
         logger.info(f"📡 [PROCESS SHARDS TO CRYSTALS] Fetching shards for user {user_id} (limit: {max_shards or 1000})")

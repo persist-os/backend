@@ -18,7 +18,8 @@ from datetime import datetime
 
 from app.agents.shared_services.vector_search_service import vector_search_service, VectorSearchRequest
 from app.agents.shared_services.embedding_service import embedding_service
-from app.convex_toolkit.api.crystal_convex import get_crystals, get_shards
+from app.convex_toolkit.api.crystal_convex import get_crystals
+from app.convex_toolkit.api.crystal_shards_convex import get_shards
 from app.convex_toolkit.api.intelligence_convex import update_crystal_intelligence
 from app.agents.persona_crystallization.crystal_intelligence.contradiction_detector import detect_contradictions
 

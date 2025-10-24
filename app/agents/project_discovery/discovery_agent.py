@@ -11,6 +11,7 @@ crystals, and relevant content) to provide personalized discovery experiences.
 from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from app.models.project_discovery_models import DiscoveryAgentContext, ProjectFingerprint
 from app.agents.shared.context_enrichment_service import context_enrichment_service
+from app.services.context_usage_tracker import context_usage_tracker
 from typing import Dict, Any, Optional
 from agno.utils.log import logger
 
@@ -169,6 +170,23 @@ Respond to the user's message while building understanding of their project and 
             response_content = str(response.content)
         else:
             response_content = str(response)
+        
+        # Track context usage (for debugging and analytics)
+        if enrichment_result and session_id:
+            try:
+                await context_usage_tracker.track_context_usage(
+                    user_id=user_id,
+                    output_type="project_discovery",
+                    output_id=session_id,
+                    enrichment_result=enrichment_result,
+                    engagement_score=None
+                )
+                logger.debug(f"[run_discovery_conversation] Context usage tracked - session: {session_id}")
+            except Exception as tracking_error:
+                logger.error(
+                    f"[run_discovery_conversation] Context tracking failed (non-fatal): {str(tracking_error)}",
+                    exc_info=True
+                )
         
         logger.info(f"[run_discovery_conversation] Discovery conversation completed successfully")
         return response_content

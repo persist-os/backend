@@ -79,6 +79,49 @@ class ChatOrchestrator:
         )
         return result
     
+    async def process_chat_request_stream(self, request: ChatRequest):
+        """
+        Process a streaming chat request and yield real-time response chunks.
+        
+        Args:
+            request: The validated and prepared chat request
+            
+        Yields:
+            SSE-formatted chunks: data: {json}\n\n
+        """
+        import json
+        
+        try:
+            print(
+                f"[ChatOrchestrator] Streaming chat config - "
+                f"has_user_context: {bool(request.user_context)}, "
+                f"has_notepad: {bool(request.notepad_context)}, "
+                f"has_files: {bool(request.file_attachments)}"
+            )
+            
+            # Stream the chat response from the agent
+            async for chunk in chat_agent.process_message_stream(
+                input_text=request.query,
+                user_id=request.user_id,
+                is_first_message=request.is_first_message,
+                session_id=request.session_id,
+                user_info=request.user_context,
+                notepad_context=request.notepad_context,
+                file_attachments=request.file_attachments,
+                project_id=request.project_id,
+                widget_id=request.widget_id,
+                widget_output_id=request.widget_output_id,
+                conversation_type=request.conversation_type
+            ):
+                yield chunk
+            
+        except Exception as e:
+            print(f"[ChatOrchestrator] Error processing streaming request: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            error_data = json.dumps({"type": "error", "data": str(e)})
+            yield f"data: {error_data}\n\n"
+    
     def _post_process_result(self, result: Dict[str, Any], request: ChatRequest) -> Dict[str, Any]:
         """Post-process the chat result with common metadata and cleanup."""
         # Ensure metadata exists and is a dictionary

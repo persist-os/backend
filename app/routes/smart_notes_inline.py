@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from app.agents.smart_notes_inline.generic_writing_agent import create_generic_writing_agent
 from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
 from app.user_persona_toolkit.crystal_service import CrystalService
-from app.convex_toolkit.api.crystal_convex import search_shards_for_inline_writing
+from app.convex_toolkit.api.crystal_shards_convex import search_shards_for_inline_writing
 import logging
 from app.models.smart_note_models import GenericWritingRequest, GenericWritingResponse, SmartNoteAnalysisRequest, NoteIdeaSuggestionsRequest
 

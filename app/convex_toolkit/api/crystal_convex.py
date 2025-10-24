@@ -78,48 +78,6 @@ async def save_crystal_response(user_id: str, crystal: Crystal) -> ConvexRespons
     except Exception as e:
         return ConvexResponse.error_response(f"Failed to save crystal: {str(e)}")
   
-async def get_shards(user_id: str, limit: int = 10):
-    """
-    Get shards for a user.
-    """
-    response = await query_crystal_data(user_id, "crystal_shards", limit=limit, orderBy="desc")
-    
-    # Handle nested response structure from HTTP API
-    if isinstance(response, dict) and response.get("success") and "data" in response:
-        nested_data = response["data"]
-        if isinstance(nested_data, dict) and "data" in nested_data:
-            # Extract the actual array from nested structure
-            response["data"] = nested_data["data"]
-    
-    return response
-
-
-async def get_shards_by_ids(user_id: str, shard_ids: list) -> Dict[str, Any]:
-    """
-    Get specific shards by their IDs.
-    
-    Args:
-        user_id: User ID
-        shard_ids: List of shard Convex IDs
-    
-    Returns:
-        Formatted response with list of shards
-    """
-    from app.convex_toolkit.api.base import call_convex_api
-    
-    if not shard_ids:
-        return {"success": True, "data": []}
-    
-    return await call_convex_api(
-        path="api/crystals/getShardsByIds",
-        method="POST",
-        args={
-            "userId": user_id,
-            "shardIds": shard_ids
-        },
-        timeout=10
-    )
-
 
 async def search_shards_for_inline_writing(
     user_id: str,

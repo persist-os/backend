@@ -118,6 +118,51 @@ async def add_message_to_conversation(
         return {"success": False, "error": str(e)}
 
 
+async def update_conversation_title(
+    user_id: str,
+    conversation_id: str,
+    title: str
+) -> Dict[str, Any]:
+    """
+    Update the title of an existing conversation in Convex.
+    
+    Args:
+        user_id (str): The ID of the user who owns the conversation
+        conversation_id (str): The ID of the conversation to update
+        title (str): The new title for the conversation
+        
+    Returns:
+        Dict[str, Any]: The result of the update operation
+    """
+    try:
+        logger.debug(f"[update_conversation_title] Updating conversation {conversation_id} title for user {user_id}")
+        
+        result = await call_convex_api(
+            path=f"api/users/{user_id}/update_conversation_title",
+            method="POST",
+            args={
+                "userId": user_id,
+                "conversationId": conversation_id,
+                "title": title
+            }
+        )
+        
+        if not result:
+            logger.error(f"[update_conversation_title] Empty response from Convex API")
+            return {"success": False, "error": "Empty response from Convex"}
+            
+        if isinstance(result, dict) and result.get("error"):
+            logger.error(f"[update_conversation_title] Convex API error: {result.get('error')}")
+            
+        return result
+        
+    except Exception as e:
+        logger.error(f"[update_conversation_title] Exception during title update: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return {"success": False, "error": str(e)}
+
+
 async def get_conversation_by_id(user_id: str, conversation_id: str) -> Dict[str, Any]:
     """
     Get a specific conversation by ID from Convex.
