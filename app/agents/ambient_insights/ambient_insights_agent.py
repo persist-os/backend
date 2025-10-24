@@ -8,7 +8,7 @@ import logging
 from typing import Dict, Any
 import json
 
-from app.agents.agent_factory import create_agent
+from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from app.models.ambient_insights_models import AmbientInsightRequest, AmbientInsightsResponse
 from app.convex_toolkit.api.users import save_insights, get_ambient_data_bundle
 
@@ -160,9 +160,16 @@ async def generate_insights(request: AmbientInsightRequest) -> AmbientInsightsRe
         user_data_json = json.dumps(user_data, default=str)
 
         try:
+            agent_config = AgentConfig(
+                agent_type="ambient_insights",
+                provider=ModelProvider.GOOGLE,
+                debug_mode=False,
+                add_datetime_to_context=True
+            )
+
             agent = create_agent(
                 user_id=request.user_id,
-                agent_type="ambient_insights",
+                agent_config=agent_config,
                 response_model=AmbientInsightsResponse,
                 parse_response=True,
                 additional_context={"user_data": user_data}

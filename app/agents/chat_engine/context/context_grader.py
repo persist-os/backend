@@ -7,9 +7,40 @@ Uses LLM to evaluate and filter content for more targeted chat responses.
 
 import json
 import asyncio
-from typing import List, Dict, Any
-from app.agents.agent_factory import create_agent
+from typing import List, Dict, Any, Optional
+from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from app.utility import load_prompts
+
+def create_context_grader_agent(user_id: str, session_id: Optional[str] = None, notepad_context: Optional[Dict[str, Any]] = None):
+    """
+    Create a context grader agent that evaluates search result relevance.
+    
+    Args:
+        user_id: ID of the user making the request
+        session_id: Optional session ID for tracking
+        notepad_context: Optional notepad context for the agent
+        
+    Returns:
+        Configured agent instance for context grading
+    """
+    agent_config = AgentConfig(
+        agent_type="context_grader",
+        provider=ModelProvider.GOOGLE,  # Using Google as default for context grading
+        debug_mode=False,
+        add_dependencies_to_context=True,
+        add_datetime_to_context=False,
+        required_prompts=["instructions"]  # We only need instructions for grading
+    )
+    
+    return create_agent(
+        user_id=user_id,
+        session_id=session_id,
+        agent_config=agent_config,
+        notepad_context=notepad_context,
+        response_model=None,  # No structured output - we'll parse manually
+        parse_response=False  # Don't parse response - we'll handle it
+    )
+
 
 class ContextGrader:
     """Handles grading of vector search results for relevance"""
@@ -23,10 +54,9 @@ class ContextGrader:
         """Grade multiple content items for relevance in a single LLM request"""
         try:
             # Create agent for grading using the factory
-            agent = create_agent(
+            agent = create_context_grader_agent(
                 user_id="context_grader",
-                session_id=f"bulk_grading_{hash(query)}_{len(items)}",
-                notepad_context=None
+                session_id=f"bulk_grading_{hash(query)}_{len(items)}"
             )
             
             # Format content items for the prompt
@@ -255,4 +285,6 @@ Content:
             return context, False, {}
 
 # Create singleton instance
-context_grader = ContextGrader() 
+context_grader = ContextGrader()
+
+__all__ = ['context_grader', 'create_context_grader_agent', 'ContextGrader'] 

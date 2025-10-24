@@ -94,7 +94,7 @@ async def search_similar_content(
             user_id=user_id,
             operation="similarity_search",
             query=query,
-            contentTypes=content_types or ["note", "crystal", "conversation"],
+            contentTypes=content_types or ["note", "crystal", "conversation", "shard"],
             limit=min(limit, 50),  # Cap at 50 for performance
             threshold=threshold,
             useIndex=use_index,

@@ -1,47 +1,25 @@
 """
 Text Refinement Agent for Smart Notes.
 
-Performs surgical text improvements on selected text while preserving 
-the author's original voice, tone, and intent. Designed for precision 
+Performs surgical text improvements on selected text while preserving
+the author's original voice, tone, and intent. Designed for precision
 editing rather than general content generation.
 """
 import re
 import json
 from typing import Dict, Any
-from agno.agent import Agent
-from agno.models.google import Gemini
-from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
-from app.agents.gemini_flash_utils import get_gemini_flash_client
+from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from app.utility.util_functions import load_prompt, extract_agent_output
 from app.utility.refinement_mapping import get_refinement_prompt, RefinementIntensity
 from app.models.text_refinement import (
-    RefinementRequest, 
-    RefinementResponse, 
+    RefinementRequest,
+    RefinementResponse,
     RefinementError,
     SurroundingContext,
     ChangeCount
 )
 
-# Initialize Gemini client
-client = get_gemini_flash_client()
-
-text_refinement_agent = Agent(
-    name="Text Refinement Agent",
-    model=Gemini(
-        id="gemini-2.0-flash",
-        vertexai=True,
-        project_id=GOOGLE_PROJECT_ID,
-        location=GOOGLE_LOCATION,
-        client=client,
-    ),
-    output_schema=RefinementResponse,
-    parse_response=True,
-    markdown=True,
-    description=load_prompt("text_refinement/description"),
-    instructions=load_prompt("text_refinement/instructions"),
-    add_datetime_to_context=True,
-    debug_mode=False
-)
+# Agent created dynamically in refine_text function using agent_factory.py
 
 
 def get_refinement_context(surrounding_context: SurroundingContext, selected_text: str) -> str:
@@ -231,16 +209,18 @@ def validate_refinement(original_text: str, refined_text: str, request: Refineme
     }
 
 
-async def refine_text(request: RefinementRequest, original_refinement_type: str = None) -> RefinementResponse:
+async def refine_text(request: RefinementRequest, original_refinement_type: str = None, user_id: str = "anonymous") -> RefinementResponse:
     """
     Main function to refine text using the Text Refinement Agent.
-    
+
     Args:
         request: The refinement request with all context
-        
+        original_refinement_type: The original refinement type before normalization
+        user_id: User identifier for agent context (defaults to "anonymous")
+
     Returns:
         RefinementResponse with the refined text and metadata
-        
+
     Raises:
         RefinementError: If refinement fails validation or processing
     """
@@ -279,8 +259,23 @@ Please refine the selected text according to the following specifications:
 6. Follow the refinement intensity guidance (light/medium/heavy)
 """
 
+        # Create agent using factory pattern
+        agent_config = AgentConfig(
+            agent_type="text_refinement",
+            provider=ModelProvider.GOOGLE,
+            debug_mode=False,
+            add_datetime_to_context=True
+        )
+
+        agent = create_agent(
+            user_id=user_id,
+            agent_config=agent_config,
+            response_model=RefinementResponse,
+            parse_response=True
+        )
+
         # Run the agent
-        response = text_refinement_agent.run(
+        response = agent.run(
             message=prompt,
             stream=False,
             add_to_memory=False

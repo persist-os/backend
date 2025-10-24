@@ -89,16 +89,7 @@ class VectorSearchService:
         self.batch_size = batch_size
         self.timeout_seconds = timeout_seconds
         
-        # Stats tracking
-        self._stats = {
-            "searches_performed": 0,
-            "embeddings_generated": 0,
-            "total_results_returned": 0,
-            "errors_encountered": 0,
-            "batch_operations": 0
-        }
-        
-        logger.info(f"🔍 [VECTOR_SEARCH] Service initialized with limits={default_limit}, threshold={default_threshold}")
+        logger.info(f"[VectorSearchService] Initialized - limit={default_limit}, threshold={default_threshold}")
 
     async def search_similar_content(self, request: VectorSearchRequest) -> List[VectorSearchResult]:
         """
@@ -111,8 +102,6 @@ class VectorSearchService:
             List of similar content results
         """
         try:
-            self._stats["searches_performed"] += 1
-            
             user_hash = sanitize_user_id_for_log(request.user_id)
             logger.info(f"🔍 [VECTOR_SEARCH] Searching (user_hash: {user_hash}, query: {sanitize_query(request.query)})")
             
@@ -151,19 +140,15 @@ class VectorSearchService:
                 )
                 results.append(result)
             
-            self._stats["total_results_returned"] += len(results)
-            
-            logger.info(f"🔍 [VECTOR_SEARCH] Found {len(results)} results with scores: {[f'{r.score:.3f}' for r in results[:3]]}")
+            logger.info(f"[VectorSearchService] Found {len(results)} results")
             
             return results
             
         except asyncio.TimeoutError:
-            self._stats["errors_encountered"] += 1
-            logger.error(f"🔍 [VECTOR_SEARCH] Search timed out after {self.timeout_seconds}s")
+            logger.error(f"[VectorSearchService] Search timed out after {self.timeout_seconds}s")
             raise Exception(f"Vector search timed out")
         except Exception as e:
-            self._stats["errors_encountered"] += 1
-            logger.error(f"🔍 [VECTOR_SEARCH] Search failed: {str(e)}")
+            logger.error(f"[VectorSearchService] Search failed: {str(e)}", exc_info=True)
             raise Exception(f"Vector search failed: {str(e)}")
 
     async def generate_embedding(self, request: EmbeddingRequest) -> EmbeddingResult:
@@ -177,9 +162,7 @@ class VectorSearchService:
             Embedding result with error handling
         """
         try:
-            self._stats["embeddings_generated"] += 1
-            
-            logger.debug(f"🔍 [VECTOR_SEARCH] Generating embedding for text length: {len(request.text)}")
+            logger.debug(f"[VectorSearchService] Generating embedding for text length: {len(request.text)}")
             
             # Generate embedding using proper convex wrapper
             convex_response = await asyncio.wait_for(
@@ -210,8 +193,7 @@ class VectorSearchService:
             )
             
         except asyncio.TimeoutError:
-            self._stats["errors_encountered"] += 1
-            logger.error(f"🔍 [VECTOR_SEARCH] Embedding generation timed out")
+            logger.error(f"[VectorSearchService] Embedding generation timed out")
             return EmbeddingResult(
                 embedding=[],
                 content_id=request.content_id,
@@ -220,8 +202,7 @@ class VectorSearchService:
                 error="Embedding generation timed out"
             )
         except Exception as e:
-            self._stats["errors_encountered"] += 1
-            logger.error(f"🔍 [VECTOR_SEARCH] Embedding generation failed: {str(e)}")
+            logger.error(f"[VectorSearchService] Embedding generation failed: {str(e)}", exc_info=True)
             return EmbeddingResult(
                 embedding=[],
                 content_id=request.content_id,
@@ -241,9 +222,7 @@ class VectorSearchService:
             List of embedding results
         """
         try:
-            self._stats["batch_operations"] += 1
-            
-            logger.info(f"🔍 [VECTOR_SEARCH] Batch generating {len(requests)} embeddings")
+            logger.info(f"[VectorSearchService] Batch generating {len(requests)} embeddings")
             
             results = []
             
@@ -269,13 +248,12 @@ class VectorSearchService:
                     await asyncio.sleep(0.2)  # Brief pause between chunks
             
             successful_count = sum(1 for r in results if r.success)
-            logger.info(f"🔍 [VECTOR_SEARCH] Batch complete: {successful_count}/{len(results)} successful")
+            logger.info(f"[VectorSearchService] Batch complete: {successful_count}/{len(results)} successful")
             
             return results
             
         except Exception as e:
-            self._stats["errors_encountered"] += 1
-            logger.error(f"🔍 [VECTOR_SEARCH] Batch embedding generation failed: {str(e)}")
+            logger.error(f"[VectorSearchService] Batch embedding generation failed: {str(e)}", exc_info=True)
             # Return error results for all requests
             return [
                 EmbeddingResult(
@@ -356,29 +334,8 @@ class VectorSearchService:
             }
             
         except Exception as e:
-            self._stats["errors_encountered"] += 1
-            logger.error(f"🔍 [VECTOR_SEARCH] Search with grading failed: {str(e)}")
+            logger.error(f"[VectorSearchService] Search with grading failed: {str(e)}", exc_info=True)
             raise Exception(f"Vector search with grading failed: {str(e)}")
-
-    def get_service_stats(self) -> Dict[str, Any]:
-        """Get service usage statistics."""
-        return {
-            **self._stats,
-            "avg_results_per_search": (
-                self._stats["total_results_returned"] / max(self._stats["searches_performed"], 1)
-            ),
-            "error_rate": (
-                self._stats["errors_encountered"] / max(
-                    self._stats["searches_performed"] + self._stats["embeddings_generated"], 1
-                )
-            )
-        }
-
-    def reset_stats(self):
-        """Reset service statistics."""
-        for key in self._stats:
-            self._stats[key] = 0
-        logger.info("🔍 [VECTOR_SEARCH] Service statistics reset")
 
     async def health_check(self) -> Dict[str, Any]:
         """
@@ -395,16 +352,14 @@ class VectorSearchService:
             return {
                 "status": "healthy" if test_result.success else "degraded",
                 "embedding_service": "available" if test_result.success else "unavailable",
-                "error": test_result.error if not test_result.success else None,
-                "stats": self.get_service_stats()
+                "error": test_result.error if not test_result.success else None
             }
             
         except Exception as e:
             return {
                 "status": "unhealthy",
                 "embedding_service": "error",
-                "error": str(e),
-                "stats": self.get_service_stats()
+                "error": str(e)
             }
 
 

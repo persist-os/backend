@@ -11,12 +11,14 @@ from .job_types import (
     ChatGPTImportPayload,
     StardustStreamDetectionPayload,
     WidgetExecutionPayload,
+    ChatPostMessageTasksPayload,
+    ConversationTitleGenerationPayload,
     JobResult
 )
 
 __all__ = [
     "JobType",
-    "JobStatus", 
+    "JobStatus",
     "JobPriority",
     "JobPayload",
     "ShardExtractionPayload",
@@ -25,5 +27,7 @@ __all__ = [
     "ChatGPTImportPayload",
     "StardustStreamDetectionPayload",
     "WidgetExecutionPayload",
+    "ChatPostMessageTasksPayload",
+    "ConversationTitleGenerationPayload",
     "JobResult"
 ]

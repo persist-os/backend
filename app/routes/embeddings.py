@@ -46,11 +46,11 @@ async def generate_embedding(request: GenerateEmbeddingRequest):
     
     try:
         # Validate content type
-        if request.content_type not in ['note', 'conversation', 'crystal']:
+        if request.content_type not in ['note', 'conversation', 'crystal', 'shard']:
             logger.error(f"❌ Invalid content type: {request.content_type}")
             raise HTTPException(
                 status_code=400, 
-                detail=f"Invalid content_type: {request.content_type}. Must be 'note', 'conversation', or 'crystal'"
+                detail=f"Invalid content_type: {request.content_type}. Must be 'note', 'conversation', 'crystal', or 'shard'"
             )
         
         # Validate content length

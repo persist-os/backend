@@ -256,7 +256,7 @@ class ContextCacheService:
                 return json.loads(value)
             return None
         
-        return await execute_with_retry(_get_operation, operation_type='get')
+        return await execute_with_retry(_get_operation)
     
     async def _redis_set_json(
         self, 
@@ -273,11 +273,11 @@ class ContextCacheService:
                 await client.set(key, json_value)
             return True
         
-        result = await execute_with_retry(_set_operation, operation_type='set')
+        result = await execute_with_retry(_set_operation)
         return bool(result)
     
     async def _redis_delete_pattern(self, pattern: str) -> int:
-        """Delete all keys matching pattern"""
+        """Delete all keys matching pattern (ATOMIC with pipeline)"""
         async def _delete_operation(client):
             # Use SCAN to find keys matching pattern (safe for production)
             cursor = 0
@@ -286,15 +286,19 @@ class ContextCacheService:
             while True:
                 cursor, keys = await client.scan(cursor, match=pattern, count=100)
                 if keys:
-                    deleted = await client.delete(*keys)
-                    deleted_count += deleted
+                    # Use pipeline for atomic batch deletion
+                    pipeline = client.pipeline()
+                    for key in keys:
+                        pipeline.delete(key)
+                    results = await pipeline.execute()
+                    deleted_count += sum(results)
                 
                 if cursor == 0:
                     break
             
             return deleted_count
         
-        result = await execute_with_retry(_delete_operation, operation_type='set')
+        result = await execute_with_retry(_delete_operation)
         return result or 0
 
 

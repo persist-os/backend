@@ -10,21 +10,33 @@ content - ensuring consistent context quality across all agent types.
 import asyncio
 import json
 import time
-import base64
 import uuid
 from typing import Dict, Any, Optional, List
-from app.agents.agent_factory import create_agent, ModelProvider, AIModelConfig
+from app.agents.agent_factory import create_agent, AIModelConfig
 from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
-from app.agents.chat_engine.chat_utilities.conversation_title_agent import ConversationTitleAgent
 from app.convex_toolkit.api.chat_convex import (
     create_conversation, add_message_to_conversation
 )
-from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
 from app.agents.shared.context_enrichment_service import context_enrichment_service, ContextEnrichmentService
-from app.utils.runoutput_utils import extract_content_from_runoutput, process_agent_result_with_fallback
+from app.utils.runoutput_utils import extract_content_from_runoutput
 from app.services.file_service import file_service
 from app.services.context_usage_tracker import context_usage_tracker
+from app.agents.chat_engine.validation.input_validator import validate_chat_inputs
+from app.agents.chat_engine.persistence.message_formatter import (
+    format_file_attachments, create_user_message, create_assistant_message
+)
+from app.agents.chat_engine.core.context_preparation import enrich_chat_context, ContextEnrichmentResult
+from app.agents.chat_engine.core.agent_factory_wrapper import create_chat_agent
+from app.agents.chat_engine.core.message_processor import (
+    prepare_agent_input, process_file_attachments_multimodal, prepare_message_processing
+)
+from app.agents.chat_engine.core.response_generator import (
+    generate_response, generate_streaming_response
+)
+from app.agents.chat_engine.persistence.conversation_manager import persist_conversation
+from app.background_jobs.job_trigger import trigger_background_job
+from app.background_jobs.types.job_types import JobType, JobPriority
 import logging
 
 logger = logging.getLogger(__name__)
@@ -42,7 +54,6 @@ class ChatAgent:
     ):
         self.memory = MemoryManager()
         self.suggestion_manager = SuggestionManager(self.memory)
-        self.title_agent = ConversationTitleAgent()
         self.file_service = file_service
         # Store context for conversation creation
         self.project_id = project_id
@@ -94,15 +105,8 @@ class ChatAgent:
         if conversation_type is not None:
             self.conversation_type = conversation_type
         try:
-            # Guard identity and session types early
-            if not isinstance(user_id, str) or not user_id.strip():
-                raise ValueError("user_id must be a non-empty string")
-            safe_user_id = user_id.strip()
-            safe_session_id = None
-            if session_id is not None:
-                if not isinstance(session_id, str) or not session_id.strip():
-                    raise ValueError("session_id must be a non-empty string when provided")
-                safe_session_id = session_id.strip()
+            # Validate and sanitize inputs
+            safe_user_id, safe_session_id = validate_chat_inputs(user_id, session_id)
             
             # Store enrichment result and metadata for MAB learning and context tracking
             enrichment_result = None
@@ -141,63 +145,31 @@ class ChatAgent:
                 try:
                     logger.debug(f"[ChatAgent] Enriching context - user: {safe_user_id}")
                     
-                    # SELECT MAB STRATEGY (Thompson Sampling)
-                    from app.background_jobs.context_enrichment_mab import select_enrichment_strategy
-                    
-                    strategy = await select_enrichment_strategy(
-                        user_id=safe_user_id,
-                        agent_type="chat"
-                    )
-                    
-                    # Safety check: ensure strategy is valid
-                    if not strategy or not isinstance(strategy, dict):
-                        logger.warning(f"[ChatAgent:MAB] Invalid strategy returned, using fallback")
-                        strategy = {
-                            "arm_id": "balanced_mixed",
-                            "decision_id": None,
-                            "threshold": 0.35,
-                            "limit": 10,
-                            "content_types": ["crystal", "note", "conversation"],
-                            "shard_params": {"limit": 12, "dimensions": None, "min_confidence": "medium"}
-                        }
-                    
-                    # Safe access to shard_params
-                    shard_params = strategy.get("shard_params") or {}
-                    
-                    logger.debug(
-                        f"[ChatAgent:MAB] Strategy: {strategy.get('arm_id')} | "
-                        f"vec_limit: {strategy.get('limit')} | shard_limit: {shard_params.get('limit', 0)}"
-                    )
-                    
-                    # Use context enrichment service with MAB-selected params
-                    enrichment_result_temp = await context_enrichment_service.enrich_context(
+                    # Use context preparation module
+                    context_result = await enrich_chat_context(
                         user_id=safe_user_id,
                         user_message=input_text,
-                        use_vector_search=True,
-                        vector_search_limit=strategy.get("limit", 5),
-                        vector_search_threshold=strategy.get("threshold", 0.35),
-                        content_types=strategy.get("content_types", ["crystal", "note", "conversation"]),
-                        include_user_info=True,
-                        shard_params=shard_params if shard_params else None
+                        user_info=user_info
                     )
                     
-                    # Build complete context using centralized formatting
-                    if isinstance(enrichment_result_temp, dict):
-                        # Store full enrichment result for context tracking
-                        enrichment_result = enrichment_result_temp
-                        
+                    user_info = context_result.user_info
+                    enrichment_result = context_result.enrichment_result
+                    enrichment_metadata = context_result.enrichment_metadata
+                    strategy = context_result.strategy
+                    
+                    # Format enriched context using centralized formatting
+                    if enrichment_result:
                         user_info = ContextEnrichmentService.format_enriched_context(
                             enrichment_result,
                             include_vector_context=True,
                             include_shard_context=True
                         )
                         
-                        # Capture enrichment metadata for MAB learning
-                        enrichment_metadata = enrichment_result.get("enrichment_metadata", {})
-                        if enrichment_metadata and isinstance(enrichment_metadata, dict):
+                        # Update enrichment metadata with strategy info
+                        if context_result.enrichment_metadata and isinstance(context_result.enrichment_metadata, dict):
                             # Add MAB decision info for feedback loop
-                            enrichment_metadata["decision_id"] = strategy.get("decision_id")
-                            enrichment_metadata["arm_id"] = strategy.get("arm_id")
+                            context_result.enrichment_metadata["decision_id"] = strategy.get("decision_id") if strategy else None
+                            context_result.enrichment_metadata["arm_id"] = strategy.get("arm_id") if strategy else None
                         
                         metadata = enrichment_result.get("enrichment_metadata", {})
                         logger.debug(
@@ -225,28 +197,11 @@ class ChatAgent:
             # shared context enrichment service directly. Both approaches provide
             # equivalent enriched context.
             
-            # Create agent with context using GPT-4.1-Nano
-            from app.agents.agent_factory import AgentConfig
-            
-            agent_config = AgentConfig(
-                agent_type="chat",
-                debug_mode=False,
-                
-                add_datetime_to_context=True,
-                model_settings=AIModelConfig(
-                    temperature=0.7,  # Default temperature for balanced responses
-                    max_tokens=2048,  # Reasonable default for chat
-                    top_p=0.95,  # Default top_p value
-                    frequency_penalty=0.0,  # Default frequency penalty
-                    presence_penalty=0.0  # Default presence penalty
-                )
-            )
-            
-            agent = create_agent(
+            # Create agent with context using standard chat configuration
+            agent = create_chat_agent(
                 user_id=safe_user_id,
                 session_id=safe_session_id,
                 user_info=user_info,
-                agent_config=agent_config,
                 notepad_context=notepad_context
             )
             
@@ -257,45 +212,41 @@ class ChatAgent:
             conversation_history = self.memory.get_transcript(memory_key)
             
             # Prepare the full context for the agent
-            agent_input = self._prepare_agent_input(
+            agent_input = prepare_agent_input(
                 input_text, conversation_history, user_info, notepad_context, file_attachments
             )
             
             # Process file attachments for multimodal processing
-            processed_attachments = await self._process_file_attachments_multimodal(file_attachments)
+            processed_attachments = await process_file_attachments_multimodal(file_attachments)
             
             # Generate response using the agent with multimodal content if available
-            if processed_attachments:
-                response = agent.run(
-                    input=agent_input,
-                    images=processed_attachments.get('images'),
-                    videos=processed_attachments.get('videos'),
-                    files=processed_attachments.get('files'),
-                    stream=False,
-                    add_to_memory=False
-                )
-            else:
-                response = agent.run(
-                    input=agent_input,
-                    stream=False,
-                    add_to_memory=False
-                )
-            
-            # Extract response content
-            response_content = extract_content_from_runoutput(
-                response, 
-                fallback_content="I'm here to help! What would you like to discuss?"
+            response_content = await generate_response(
+                agent, agent_input, processed_attachments
             )
             
             # Add AI response to memory
             await self.memory.append(memory_key, "Assistant", response_content, safe_user_id)
             
-            # Generate conversation title if this is the first message (quick, synchronous)
+            # Generate conversation title if this is the first message (background job)
             conversation_title = None
             if is_first_message:
-                conversation_title = self.title_agent.generate_title(
-                    input_text, response_content, user_id, user_info
+                title_job_id = await trigger_background_job(
+                    job_type=JobType.CONVERSATION_TITLE_GENERATION,
+                    user_id=safe_user_id,
+                    payload={
+                        "user_id": safe_user_id,
+                        "session_id": safe_session_id,
+                        "user_message": input_text,
+                        "ai_response": response_content,
+                        "user_info": user_info
+                    },
+                    priority=JobPriority.LOW
                 )
+
+                if title_job_id:
+                    logger.debug(f"[ChatAgent] Title generation enqueued: {title_job_id}")
+                else:
+                    logger.warning("[ChatAgent] Failed to enqueue title generation")
             
             # ⚡ OPTIMIZATION: Return response IMMEDIATELY, handle persistence/jobs in background
             # This saves 500-2000ms by not blocking on Convex writes and job enqueueing
@@ -314,19 +265,29 @@ class ChatAgent:
             }
             
             # Fire-and-forget background operations (non-blocking)
-            asyncio.create_task(self._async_post_response_operations(
+
+            # Trigger post-message background tasks
+            post_tasks_job_id = await trigger_background_job(
+                job_type=JobType.CHAT_POST_MESSAGE_TASKS,
                 user_id=safe_user_id,
-                session_id=safe_session_id,
-                is_first_message=is_first_message,
-                user_message=input_text,
-                ai_response=response_content,
-                conversation_title=conversation_title,
-                file_attachments=file_attachments,
-                enrichment_result=enrichment_result,
-                enrichment_metadata=enrichment_metadata,
-                user_info=user_info,
-                memory_key=memory_key
-            ))
+                payload={
+                    "user_id": safe_user_id,
+                    "session_id": safe_session_id,
+                    "is_first_message": is_first_message,
+                    "user_message": input_text,
+                    "ai_response": response_content,
+                    "user_info": user_info,
+                    "enrichment_result": context_result.enrichment_result,
+                    "enrichment_metadata": context_result.enrichment_metadata,
+                    "memory_key": memory_key
+                },
+                priority=JobPriority.LOW
+            )
+
+            if post_tasks_job_id:
+                logger.debug(f"[ChatAgent] Background tasks enqueued: {post_tasks_job_id}")
+            else:
+                logger.warning("[ChatAgent] Failed to enqueue background tasks")
             
             logger.info(
                 f"[ChatAgent] ⚡ RESPONSE SENT (background ops queued) - user: {safe_user_id} | "
@@ -384,15 +345,8 @@ class ChatAgent:
             self.conversation_type = conversation_type
         
         try:
-            # Guard identity and session types early
-            if not isinstance(user_id, str) or not user_id.strip():
-                raise ValueError("user_id must be a non-empty string")
-            safe_user_id = user_id.strip()
-            safe_session_id = None
-            if session_id is not None:
-                if not isinstance(session_id, str) or not session_id.strip():
-                    raise ValueError("session_id must be a non-empty string when provided")
-                safe_session_id = session_id.strip()
+            # Validate and sanitize inputs
+            safe_user_id, safe_session_id = validate_chat_inputs(user_id, session_id)
             
             # Store enrichment result and metadata for MAB learning and context tracking
             enrichment_result = None
@@ -427,50 +381,20 @@ class ChatAgent:
                 try:
                     logger.debug(f"[ChatAgent:Stream] Enriching context - user: {safe_user_id}")
                     
-                    # SELECT MAB STRATEGY (Thompson Sampling)
-                    from app.background_jobs.context_enrichment_mab import select_enrichment_strategy
-                    
-                    strategy = await select_enrichment_strategy(
-                        user_id=safe_user_id,
-                        agent_type="chat"
-                    )
-                    
-                    # Safety check
-                    if not strategy or not isinstance(strategy, dict):
-                        logger.warning(f"[ChatAgent:Stream:MAB] Invalid strategy, using fallback")
-                        strategy = {
-                            "arm_id": "balanced_mixed",
-                            "decision_id": None,
-                            "threshold": 0.35,
-                            "limit": 10,
-                            "content_types": ["crystal", "note", "conversation"],
-                            "shard_params": {"limit": 12, "dimensions": None, "min_confidence": "medium"}
-                        }
-                    
-                    shard_params = strategy.get("shard_params") or {}
-                    
-                    logger.debug(
-                        f"[ChatAgent:Stream:MAB] Strategy: {strategy.get('arm_id')} | "
-                        f"vec_limit: {strategy.get('limit')} | shard_limit: {shard_params.get('limit', 0)}"
-                    )
-                    
-                    # Use context enrichment service
-                    enrichment_result_temp = await context_enrichment_service.enrich_context(
+                    # Use context preparation module
+                    context_result = await enrich_chat_context(
                         user_id=safe_user_id,
                         user_message=input_text,
-                        use_vector_search=True,
-                        vector_search_limit=strategy.get("limit", 5),
-                        vector_search_threshold=strategy.get("threshold", 0.35),
-                        content_types=strategy.get("content_types", ["crystal", "note", "conversation"]),
-                        include_user_info=True,
-                        shard_params=shard_params if shard_params else None
+                        user_info=user_info
                     )
                     
-                    # Build complete context
-                    if isinstance(enrichment_result_temp, dict):
-                        # Store full enrichment result for context tracking
-                        enrichment_result = enrichment_result_temp
-                        
+                    user_info = context_result.user_info
+                    enrichment_result = context_result.enrichment_result
+                    enrichment_metadata = context_result.enrichment_metadata
+                    strategy = context_result.strategy
+                    
+                    # Format enriched context using centralized formatting
+                    if enrichment_result:
                         from app.agents.shared.context_enrichment_service import ContextEnrichmentService
                         user_info = ContextEnrichmentService.format_enriched_context(
                             enrichment_result,
@@ -478,10 +402,10 @@ class ChatAgent:
                             include_shard_context=True
                         )
                         
-                        enrichment_metadata = enrichment_result.get("enrichment_metadata", {})
-                        if enrichment_metadata and isinstance(enrichment_metadata, dict):
-                            enrichment_metadata["decision_id"] = strategy.get("decision_id")
-                            enrichment_metadata["arm_id"] = strategy.get("arm_id")
+                        # Update enrichment_metadata with strategy info
+                        if context_result.enrichment_metadata and isinstance(context_result.enrichment_metadata, dict):
+                            context_result.enrichment_metadata["decision_id"] = strategy.get("decision_id") if strategy else None
+                            context_result.enrichment_metadata["arm_id"] = strategy.get("arm_id") if strategy else None
                         
                         metadata = enrichment_result.get("enrichment_metadata", {})
                         logger.debug(
@@ -500,27 +424,11 @@ class ChatAgent:
                     )
                     user_info = ""
             
-            # Create agent with context
-            from app.agents.agent_factory import AgentConfig
-            
-            agent_config = AgentConfig(
-                agent_type="chat",
-                debug_mode=False,
-                add_datetime_to_context=True,
-                model_settings=AIModelConfig(
-                    temperature=0.7,
-                    max_tokens=2048,
-                    top_p=0.95,
-                    frequency_penalty=0.0,
-                    presence_penalty=0.0
-                )
-            )
-            
-            agent = create_agent(
+            # Create agent with context using standard chat configuration
+            agent = create_chat_agent(
                 user_id=safe_user_id,
                 session_id=safe_session_id,
                 user_info=user_info,
-                agent_config=agent_config,
                 notepad_context=notepad_context
             )
             
@@ -531,44 +439,33 @@ class ChatAgent:
             conversation_history = self.memory.get_transcript(memory_key)
             
             # Prepare agent input
-            agent_input = self._prepare_agent_input(
+            agent_input = prepare_agent_input(
                 input_text, conversation_history, user_info, notepad_context, file_attachments
             )
             
             # Process file attachments for multimodal
-            processed_attachments = await self._process_file_attachments_multimodal(file_attachments)
+            processed_attachments = await process_file_attachments_multimodal(file_attachments)
             
             # 🔑 KEY: Use agent.arun(stream=True) for native Agno streaming
             logger.debug(f"[ChatAgent:Stream] Starting Agno streaming - user: {safe_user_id}")
             
-            if processed_attachments:
-                stream = agent.arun(
-                    input=agent_input,
-                    images=processed_attachments.get('images'),
-                    videos=processed_attachments.get('videos'),
-                    files=processed_attachments.get('files'),
-                    stream=True,  # ✅ Enable streaming
-                    add_to_memory=False
-                )
-            else:
-                stream = agent.arun(
-                    input=agent_input,
-                    stream=True,  # ✅ Enable streaming
-                    add_to_memory=False
-                )
-            
-            # Accumulate full response while streaming
+            # Generate streaming response
             full_response = ""
-            
-            # Stream chunks to client in real-time
-            async for chunk in stream:
-                if hasattr(chunk, 'content') and chunk.content:
-                    content = chunk.content
-                    full_response += content
-                    
-                    # Yield SSE-formatted chunk
-                    chunk_data = json.dumps({"type": "content", "data": content})
-                    yield f"data: {chunk_data}\n\n"
+            async for chunk in generate_streaming_response(agent, agent_input, processed_attachments):
+                if chunk.startswith("data: "):
+                    # Extract content from SSE format
+                    if chunk.strip() != "data: [DONE]\n\n":
+                        try:
+                            chunk_data = json.loads(chunk[6:])  # Remove "data: " prefix
+                            if chunk_data.get("type") == "content":
+                                content = chunk_data.get("data", "")
+                                full_response += content
+                        except json.JSONDecodeError:
+                            # Handle non-JSON chunks
+                            content = chunk[6:].strip()
+                            if content and content != "[DONE]":
+                                full_response += content
+                yield chunk
             
             logger.info(
                 f"[ChatAgent:Stream] ✅ Streaming complete - user: {safe_user_id} | "
@@ -580,9 +477,20 @@ class ChatAgent:
             
             # CRITICAL: Persist conversation to Convex with placeholder title (fast)
             # Title generation happens in background (slow LLM call)
-            final_session_id = await self._handle_conversation_persistence(
-                safe_user_id, safe_session_id, is_first_message, input_text,
-                full_response, "New Conversation", file_attachments, enrichment_metadata, user_info
+            final_session_id = await persist_conversation(
+                user_id=safe_user_id,
+                session_id=safe_session_id,
+                is_first_message=is_first_message,
+                user_message=input_text,
+                ai_response=full_response,
+                conversation_title="New Conversation",
+                file_attachments=file_attachments,
+                enrichment_metadata=context_result.enrichment_metadata,
+                user_info=user_info,
+                project_id=self.project_id,
+                widget_id=self.widget_id,
+                widget_output_id=self.widget_output_id,
+                conversation_type=self.conversation_type
             )
             
             # Yield completion event IMMEDIATELY (user gets response)
@@ -607,7 +515,7 @@ class ChatAgent:
                 user_message=input_text,
                 full_response=full_response,
                 user_info=user_info,
-                enrichment_result=enrichment_result,
+                context_result=context_result,
                 memory_key=memory_key
             ))
             
@@ -624,7 +532,7 @@ class ChatAgent:
         user_message: str,
         full_response: str,
         user_info: Optional[str],
-        enrichment_result: Optional[Dict[str, Any]],
+        context_result: ContextEnrichmentResult,
         memory_key: str
     ):
         """
@@ -646,20 +554,23 @@ class ChatAgent:
             
             # 1. Generate and update conversation title (if first message)
             if is_first_message:
-                try:
-                    conversation_title = self.title_agent.generate_title(
-                        user_message, full_response, user_id, user_info
-                    )
-                    
-                    if conversation_title:
-                        from app.convex_toolkit.api.chat_convex import update_conversation_title
-                        await update_conversation_title(user_id, session_id, conversation_title)
-                        logger.debug(f"[ChatAgent:Stream:Background] Title updated: {conversation_title}")
-                except Exception as title_error:
-                    logger.error(
-                        f"[ChatAgent:Stream:Background] Title generation failed (non-fatal): {str(title_error)}",
-                        exc_info=True
-                    )
+                title_job_id = await trigger_background_job(
+                    job_type=JobType.CONVERSATION_TITLE_GENERATION,
+                    user_id=user_id,
+                    payload={
+                        "user_id": user_id,
+                        "session_id": session_id,
+                        "user_message": user_message,
+                        "ai_response": full_response,
+                        "user_info": user_info
+                    },
+                    priority=JobPriority.LOW
+                )
+
+                if title_job_id:
+                    logger.debug(f"[ChatAgent:Stream:Background] Title generation enqueued: {title_job_id}")
+                else:
+                    logger.warning("[ChatAgent:Stream:Background] Failed to enqueue title generation")
             
             # 2. Add AI response to memory
             try:
@@ -670,36 +581,30 @@ class ChatAgent:
                     f"[ChatAgent:Stream:Background] Memory append failed (non-fatal): {str(memory_error)}",
                     exc_info=True
                 )
-            
-            # 3. Track context usage (for debugging and analytics)
-            if enrichment_result and session_id:
-                try:
-                    await context_usage_tracker.track_context_usage(
-                        user_id=user_id,
-                        output_type="chat",
-                        output_id=session_id,
-                        enrichment_result=enrichment_result,
-                        engagement_score=None
-                    )
-                    logger.debug(f"[ChatAgent:Stream:Background] Context usage tracked")
-                except Exception as tracking_error:
-                    logger.error(
-                        f"[ChatAgent:Stream:Background] Context tracking failed (non-fatal): {str(tracking_error)}",
-                        exc_info=True
-                    )
-            
-            # 4. Generate conversation suggestions
-            try:
-                suggestions = await self._generate_suggestions(memory_key, user_id, session_id)
-                if suggestions:
-                    logger.debug(
-                        f"[ChatAgent:Stream:Background] Generated {len(suggestions)} suggestions"
-                    )
-            except Exception as suggestions_error:
-                logger.error(
-                    f"[ChatAgent:Stream:Background] Suggestions failed (non-fatal): {str(suggestions_error)}",
-                    exc_info=True
+
+            # 3. Trigger post-message background tasks (context tracking, MAB feedback, suggestions)
+            if context_result.enrichment_result or context_result.enrichment_metadata:
+                post_tasks_job_id = await trigger_background_job(
+                    job_type=JobType.CHAT_POST_MESSAGE_TASKS,
+                    user_id=user_id,
+                    payload={
+                        "user_id": user_id,
+                        "session_id": session_id,
+                        "is_first_message": is_first_message,
+                        "user_message": user_message,
+                        "ai_response": full_response,
+                        "user_info": user_info,
+                        "enrichment_result": context_result.enrichment_result,
+                        "enrichment_metadata": context_result.enrichment_metadata,
+                        "memory_key": memory_key
+                    },
+                    priority=JobPriority.LOW
                 )
+
+                if post_tasks_job_id:
+                    logger.debug(f"[ChatAgent:Stream:Background] Background tasks enqueued: {post_tasks_job_id}")
+                else:
+                    logger.warning("[ChatAgent:Stream:Background] Failed to enqueue background tasks")
             
             total_time = time.time() - operation_start
             logger.info(
@@ -746,9 +651,20 @@ class ChatAgent:
             logger.debug(f"[ChatAgent:Background] Starting post-response ops - user: {user_id}")
             
             # 1. Handle conversation persistence
-            final_session_id = await self._handle_conversation_persistence(
-                user_id, session_id, is_first_message, user_message,
-                ai_response, conversation_title, file_attachments, enrichment_metadata, user_info
+            final_session_id = await persist_conversation(
+                user_id=user_id,
+                session_id=session_id,
+                is_first_message=is_first_message,
+                user_message=user_message,
+                ai_response=ai_response,
+                conversation_title=conversation_title,
+                file_attachments=file_attachments,
+                enrichment_metadata=enrichment_metadata,
+                user_info=user_info,
+                project_id=self.project_id,
+                widget_id=self.widget_id,
+                widget_output_id=self.widget_output_id,
+                conversation_type=self.conversation_type
             )
             
             logger.debug(
@@ -855,137 +771,8 @@ class ChatAgent:
                 exc_info=True
             )
     
-    def _prepare_agent_input(
-        self, 
-        input_text: str, 
-        conversation_history: str, 
-        user_info: Optional[str], 
-        notepad_context: Optional[Dict[str, Any]],
-        file_attachments: Optional[list] = None
-    ) -> str:
-        """Prepare the input for the agent with full context."""
-        context_parts = []
-        
-        if conversation_history:
-            context_parts.append(f"Conversation History:\n{conversation_history}")
-        
-        if user_info:
-            context_parts.append(f"User Context:\n{user_info}")
-        
-        if notepad_context:
-            context_parts.append(f"Current Notepad - {notepad_context.get('title', 'Untitled')}:\n{notepad_context.get('content', '')}")
-        
-        if file_attachments:
-            file_info = []
-            for attachment in file_attachments:
-                file_metadata = attachment.get('file_metadata', {})
-                file_info.append(f"- {file_metadata.get('original_filename', 'Unknown file')} ({file_metadata.get('content_type', 'Unknown type')}, {file_metadata.get('file_size', 0)} bytes)")
-            context_parts.append(f"Attached Files:\n" + "\n".join(file_info))
-        
-        if context_parts:
-            return "\n\n".join(context_parts) + f"\n\nUser: {input_text}"
-        else:
-            return f"User: {input_text}"
     
-    async def _process_file_attachments_multimodal(self, file_attachments: Optional[list]) -> Optional[Dict[str, List[Any]]]:
-        """
-        Process file attachments for multimodal AI processing (images, videos, files).
-        
-        Args:
-            file_attachments: List of file attachment dictionaries
-            
-        Returns:
-            Dictionary with 'images', 'videos', and 'files' lists for Agno Agent
-        """
-        if not file_attachments:
-            return None
-        
-        # Import Agno media types
-        from agno.media import Image, Video, File
-        
-        processed_attachments = {
-            'images': [],
-            'videos': [],
-            'files': []
-        }
-        
-        for attachment in file_attachments:
-            try:
-                file_metadata = attachment.get('file_metadata', {})
-                content_type = file_metadata.get('content_type', '')
-                gcs_url = file_metadata.get('gcs_url', '')
-                filename = file_metadata.get('original_filename', 'unknown')
-                
-                if not gcs_url:
-                    logger.warning(f"[ChatAgent] No GCS URL for file: {filename}")
-                    continue
-                
-                # Download file content from GCS
-                file_content = self.file_service.download_file(gcs_url)
-                
-                # Generate unique ID for the media object
-                media_id = str(uuid.uuid4())
-                
-                # Categorize by content type and create appropriate Agno objects
-                if content_type.startswith('image/'):
-                    logger.debug(f"[ChatAgent] Processing image: {filename}")
-                    # Create Image object with content
-                    image_obj = Image(
-                        id=media_id,
-                        content=file_content,
-                        format=content_type.split('/')[-1] if '/' in content_type else None
-                    )
-                    processed_attachments['images'].append(image_obj)
-                    
-                elif content_type.startswith('video/'):
-                    logger.debug(f"[ChatAgent] Processing video: {filename}")
-                    # Create Video object with content
-                    video_obj = Video(
-                        content=file_content,
-                        format=content_type.split('/')[-1] if '/' in content_type else None
-                    )
-                    processed_attachments['videos'].append(video_obj)
-                    
-                else:
-                    # Handle other file types (documents, text files, etc.)
-                    logger.debug(f"[ChatAgent] Processing file: {filename} ({content_type})")
-                    # Create File object with content
-                    file_obj = File(
-                        content=file_content,
-                        mime_type=content_type
-                    )
-                    processed_attachments['files'].append(file_obj)
-                
-                logger.debug(f"[ChatAgent] Successfully processed: {filename}")
-                    
-            except Exception as e:
-                logger.error(f"[ChatAgent] Failed to process attachment {filename}: {str(e)}")
-                # Continue processing other attachments
-                continue
-        
-        # Return None if no files were processed successfully
-        if not any(processed_attachments.values()):
-            return None
-            
-        return processed_attachments
     
-    def _format_file_attachments(self, file_attachments: list) -> list:
-        """Format file attachments for Convex storage (metadata only)."""
-        if not file_attachments:
-            return []
-        
-        formatted = []
-        for attachment in file_attachments:
-            metadata = attachment.get('file_metadata', {})
-            formatted.append({
-                'file_url': attachment.get('file_url', ''),
-                'original_filename': metadata.get('original_filename', ''),
-                'content_type': metadata.get('content_type', ''),
-                'file_size': metadata.get('file_size', 0),
-                'gcs_url': metadata.get('gcs_url', ''),
-                'uploaded_at': metadata.get('uploaded_at', ''),
-            })
-        return formatted
     
     def _is_legacy_frontend_id(self, session_id: Optional[str]) -> bool:
         """
@@ -1007,180 +794,6 @@ class ChatAgent:
             session_id == "session-1"  # Hardcoded fallback
         )
     
-    async def _handle_conversation_persistence(
-        self,
-        user_id: str,
-        session_id: Optional[str],
-        is_first_message: bool,
-        user_message: str,
-        ai_response: str,
-        conversation_title: Optional[str],
-        file_attachments: Optional[list] = None,
-        enrichment_metadata: Optional[Dict[str, Any]] = None,
-        user_info: Optional[str] = None
-    ) -> str:
-        """
-        Handle saving the conversation to Convex.
-        
-        ATOMIC PATTERN (matches job_triggers.py):
-        1. Create Convex record first (get Convex-generated conversation ID)
-        2. Return that conversation_id directly (no translation layer)
-        
-        BACKWARD COMPATIBILITY:
-        - Supports legacy frontend_ IDs (looks up in mapping)
-        - New conversations return Convex IDs directly
-        """
-        try:
-            if is_first_message and not session_id:
-                # STEP 1: Create Convex conversation FIRST to get ID
-                user_msg = {
-                    "role": "user", 
-                    "content": user_message, 
-                    "timestamp": int(time.time() * 1000)
-                }
-                if file_attachments:
-                    user_msg["fileAttachments"] = self._format_file_attachments(file_attachments)
-                
-                # Create assistant message with enrichment metadata for MAB learning
-                assistant_msg = {
-                    "role": "assistant", 
-                    "content": ai_response, 
-                    "timestamp": int(time.time() * 1000)
-                }
-                
-                # Store high-level context metadata (NOT the full 39k+ char enriched context)
-                # This provides visibility into what context was available without document size issues
-                if user_info and enrichment_metadata:
-                    context_summary = {
-                        "context_length_chars": len(user_info),
-                        "sources_used": {
-                            "user_info": enrichment_metadata.get("user_info_fetched", False),
-                            "crystals": enrichment_metadata.get("crystal_count", 0),
-                            "shards": enrichment_metadata.get("shard_count", 0),
-                            "vector_search": enrichment_metadata.get("relevant_content_count", 0),
-                            "shard_search": enrichment_metadata.get("relevant_shard_count", 0)
-                        },
-                        "search_performed": {
-                            "vector": enrichment_metadata.get("vector_search_performed", False),
-                            "shard": enrichment_metadata.get("shard_search_performed", False)
-                        },
-                        "timestamp": int(time.time() * 1000)
-                    }
-                    assistant_msg["context"] = str(context_summary)  # Convert to string for storage
-                
-                # Store full enrichment_metadata for MAB learning (includes strategy params, decision_id, arm_id)
-                if enrichment_metadata:
-                    assistant_msg["enrichment_metadata"] = enrichment_metadata
-                
-                conversation_result = await create_conversation(
-                    user_id=user_id,
-                    title=conversation_title or "New Conversation",
-                    messages=[
-                        user_msg,
-                        assistant_msg
-                    ],
-                    # Pass project/widget context
-                    project_id=self.project_id,
-                    widget_id=self.widget_id,
-                    widget_output_id=self.widget_output_id,
-                    conversation_type=self.conversation_type
-                )
-                
-                if conversation_result.get("success"):
-                    convex_conversation_id = conversation_result.get("conversation_id") or conversation_result.get("data")
-                    if convex_conversation_id:
-                        # ✅ NEW PATTERN: Return the REAL Convex ID directly
-                        logger.info(
-                            f"[ChatAgent] Created conversation {convex_conversation_id} for user {user_id}"
-                        )
-                        return convex_conversation_id  # ✅ Return Convex ID, not frontend wrapper
-                else:
-                    logger.error(f"[ChatAgent] Failed to create conversation: {conversation_result.get('error')}")
-                    return session_id
-            
-            elif session_id:
-                # ✅ ATOMIC PATTERN: session_id MUST be a valid Convex conversation ID
-                # For non-first messages, the conversation must already exist
-                convex_conversation_id = session_id
-                logger.debug(f"[ChatAgent] Using existing Convex conversation ID: {convex_conversation_id}")
-                
-                # Add user message to existing conversation
-                user_msg = {
-                    "role": "user", 
-                    "content": user_message, 
-                    "timestamp": int(time.time() * 1000)
-                }
-                if file_attachments:
-                    user_msg["fileAttachments"] = self._format_file_attachments(file_attachments)
-                
-                await add_message_to_conversation(
-                    user_id=user_id,
-                    conversation_id=convex_conversation_id,
-                    message=user_msg
-                )
-                
-                # Add AI response to existing conversation with enrichment metadata for MAB learning
-                assistant_msg = {
-                    "role": "assistant", 
-                    "content": ai_response, 
-                    "timestamp": int(time.time() * 1000)
-                }
-                
-                # Store high-level context metadata (NOT the full 39k+ char enriched context)
-                # This provides visibility into what context was available without document size issues
-                if user_info and enrichment_metadata:
-                    context_summary = {
-                        "context_length_chars": len(user_info),
-                        "sources_used": {
-                            "user_info": enrichment_metadata.get("user_info_fetched", False),
-                            "crystals": enrichment_metadata.get("crystal_count", 0),
-                            "shards": enrichment_metadata.get("shard_count", 0),
-                            "vector_search": enrichment_metadata.get("relevant_content_count", 0),
-                            "shard_search": enrichment_metadata.get("relevant_shard_count", 0)
-                        },
-                        "search_performed": {
-                            "vector": enrichment_metadata.get("vector_search_performed", False),
-                            "shard": enrichment_metadata.get("shard_search_performed", False)
-                        },
-                        "timestamp": int(time.time() * 1000)
-                    }
-                    assistant_msg["context"] = str(context_summary)  # Convert to string for storage
-                
-                # Store full enrichment_metadata for MAB learning (includes strategy params, decision_id, arm_id)
-                if enrichment_metadata:
-                    assistant_msg["enrichment_metadata"] = enrichment_metadata
-                
-                await add_message_to_conversation(
-                    user_id=user_id,
-                    conversation_id=convex_conversation_id,
-                    message=assistant_msg
-                )
-                
-                # ✅ Return the Convex ID (either from legacy lookup or directly)
-                # This ensures frontend always gets the real Convex ID
-                return convex_conversation_id
-            
-            return session_id
-            
-        except Exception as e:
-            logger.error(f"[ChatAgent] Error handling conversation persistence: {str(e)}")
-            return session_id
-    
-    async def _generate_suggestions(
-        self, 
-        memory_key: str, 
-        user_id: str, 
-        session_id: Optional[str]
-    ) -> Optional[list]:
-        """Generate conversation suggestions as answer-style suggestions."""
-        try:
-            suggestions = await self.suggestion_manager.get_conversation_suggestions_answers(
-                memory_key, user_id, session_id, n=3
-            )
-            return suggestions if suggestions else None
-        except Exception as e:
-            logger.error(f"[ChatAgent] Error generating suggestions: {str(e)}")
-            return None
 
 
 # Create singleton instance

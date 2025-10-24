@@ -202,7 +202,7 @@ async def refine_selected_text(
             logger.warning(f"Could not fetch user info for {user_id}: {str(e)}")
         
         # Process the refinement request with original type context
-        refinement_result = await refine_text(body, original_refinement_type=original_refinement_type)
+        refinement_result = await refine_text(body, original_refinement_type=original_refinement_type, user_id=user_id)
         
         # Calculate processing metrics
         processing_time = time.time() - start_time

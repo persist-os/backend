@@ -16,6 +16,8 @@ class JobType(str, Enum):
     STARDUST_STREAM_DETECTION = "stardust_stream_detection"  # Real-time stardust detection
     STARDUST_PROMOTION = "stardust_promotion"  # Check and promote ready stardust to projects
     WIDGET_EXECUTION = "widget_execution"  # Background execution of widgets
+    CHAT_POST_MESSAGE_TASKS = "chat_post_message_tasks"  # Post-message background operations for chat
+    CONVERSATION_TITLE_GENERATION = "conversation_title_generation"  # Generate conversation titles
 class JobStatus(str, Enum):
     """Job execution status"""
     QUEUED = "queued"
@@ -89,6 +91,28 @@ class WidgetExecutionPayload(JobPayload):
     scheduled: bool = False
     execution_prompt: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
+
+@dataclass
+class ChatPostMessageTasksPayload(JobPayload):
+    """Payload for chat post-message background tasks"""
+    user_id: str
+    session_id: str
+    is_first_message: bool
+    user_message: str
+    ai_response: str
+    user_info: Optional[str] = None
+    enrichment_result: Optional[Dict[str, Any]] = None
+    enrichment_metadata: Optional[Dict[str, Any]] = None
+    memory_key: str = ""
+
+@dataclass
+class ConversationTitleGenerationPayload(JobPayload):
+    """Payload for conversation title generation"""
+    user_id: str
+    session_id: str
+    user_message: str
+    ai_response: str
+    user_info: Optional[str] = None
 
 @dataclass
 class JobResult:
