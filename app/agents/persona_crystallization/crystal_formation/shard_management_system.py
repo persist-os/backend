@@ -401,11 +401,30 @@ class ShardManagementSystem:
             # These arrays contain Convex document IDs, not shard_ids
             related_convex_ids = (shard.connects_to or []) + (shard.reinforces or []) + (shard.contradicts or [])
             
-            for convex_shard_id in related_convex_ids:
-                await self._increment_shard_reference_count(user_id, convex_shard_id)
+            # Use batch operation for atomicity
+            if related_convex_ids:
+                await self._batch_increment_shard_reference_counts(user_id, related_convex_ids)
                 
         except Exception as e:
             logger.error(f"Error updating reference tracking: {str(e)}")
+
+    async def _batch_increment_shard_reference_counts(self, user_id: str, convex_shard_ids: List[str]):
+        """Batch increment reference counts for multiple shards atomically."""
+        try:
+            now = int(datetime.now().timestamp() * 1000)
+            
+            # Use batch operation for atomicity
+            from app.convex_toolkit.api.crystal_shards_convex import batch_increment_shard_reference_counts
+            await batch_increment_shard_reference_counts(user_id, convex_shard_ids, now)
+            
+        except Exception as e:
+            logger.error(f"Error in batch reference count update: {str(e)}")
+            # Fallback to individual updates if batch operation fails
+            for convex_shard_id in convex_shard_ids:
+                try:
+                    await self._increment_shard_reference_count(user_id, convex_shard_id)
+                except Exception as individual_error:
+                    logger.error(f"Individual reference count update failed for {convex_shard_id}: {str(individual_error)}")
 
     async def _increment_shard_reference_count(self, user_id: str, convex_shard_id: str):
         """Increment reference count for a shard using its Convex document ID."""
@@ -443,9 +462,9 @@ class ShardManagementSystem:
         try:
             logger.info(f"📈 [SHARD MGMT] Updating usage for {len(convex_shard_ids)} shards")
             
-            # Use the individual increment method for each shard
-            for convex_shard_id in convex_shard_ids:
-                await self._increment_shard_reference_count(user_id, convex_shard_id)
+            # Use batch operation for atomicity
+            if convex_shard_ids:
+                await self._batch_increment_shard_reference_counts(user_id, convex_shard_ids)
                 
         except Exception as e:
             logger.error(f"Error updating shard usage: {str(e)}")

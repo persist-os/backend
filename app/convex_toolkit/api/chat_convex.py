@@ -2,6 +2,8 @@ from typing import Dict, Any, Optional, List
 import asyncio
 import logging
 from .base import call_convex_api
+from app.services.context_cache_service import context_cache_service
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_list
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +63,24 @@ async def create_conversation(
             
         if isinstance(result, dict) and result.get("error"):
             logger.error(f"[create_conversation] Convex API error: {result.get('error')}")
+            return result
+        
+        # Write-through caching: Cache the new conversation after successful creation
+        unwrapped = unwrap_convex_response(result, context="create_conversation")
+        if unwrapped.success:
+            try:
+                conversation_id = unwrapped.data
+                if conversation_id:
+                    # Cache the new conversation data
+                    await context_cache_service.cache_conversation(
+                        conversation_id, 
+                        result.get("conversation", result),
+                        ttl=context_cache_service.CONVERSATION_TTL
+                    )
+                    logger.debug(f"[create_conversation] Cached new conversation {conversation_id}")
+            except Exception as cache_error:
+                logger.warning(f"[create_conversation] Failed to cache new conversation: {str(cache_error)}")
+                # Don't fail the operation if caching fails
             
         return result
         
@@ -77,7 +97,7 @@ async def add_message_to_conversation(
     message: Dict[str, Any]
 ) -> Dict[str, Any]:
     """
-    Add a message to an existing conversation in Convex.
+    Add a message to an existing conversation in Convex with write-through caching.
     
     Args:
         user_id (str): The ID of the user adding the message
@@ -108,6 +128,37 @@ async def add_message_to_conversation(
             
         if isinstance(result, dict) and result.get("error"):
             logger.error(f"[add_message_to_conversation] Convex API error: {result.get('error')}")
+            return result
+        
+        # Write-through caching: Update cache with new message after successful Convex save
+        unwrapped = unwrap_convex_response(result, context="add_message_to_conversation")
+        if unwrapped.success:
+            try:
+                # Try to get cached conversation and append new message
+                cached_conversation = await context_cache_service.get_conversation_cached(conversation_id)
+                if cached_conversation:
+                    # Incremental update: append new message to cached conversation
+                    messages = cached_conversation.get("messages", [])
+                    messages.append(message)
+                    cached_conversation["messages"] = messages
+                    cached_conversation["messageCount"] = len(messages)
+                    cached_conversation["lastMessageAt"] = message.get("timestamp")
+                    cached_conversation["updatedAt"] = message.get("timestamp")
+                    
+                    # Update cache with modified conversation
+                    await context_cache_service.cache_conversation(
+                        conversation_id,
+                        cached_conversation,
+                        ttl=context_cache_service.CONVERSATION_TTL
+                    )
+                    logger.debug(f"[add_message_to_conversation] Incrementally updated cache for conversation {conversation_id}")
+                else:
+                    # No cached conversation, invalidate to force fresh load
+                    await context_cache_service.invalidate_conversation_cache(conversation_id)
+                    logger.debug(f"[add_message_to_conversation] No cached conversation found, invalidated cache for {conversation_id}")
+            except Exception as cache_error:
+                logger.warning(f"[add_message_to_conversation] Failed to update cache: {str(cache_error)}")
+                # Don't fail the operation if cache update fails
             
         return result
         
@@ -182,11 +233,18 @@ async def get_conversation_by_id(user_id: str, conversation_id: str) -> Dict[str
         logger.info(f"[get_conversation_by_id] Fetching user conversations to find conversation {conversation_id}")
         conversations_result = await get_user_conversations(user_id)
         
-        if not conversations_result.get("success"):
-            logger.error(f"[get_conversation_by_id] Failed to fetch user conversations: {conversations_result.get('error')}")
-            return {"success": False, "error": f"Failed to fetch user conversations: {conversations_result.get('error')}"}
+        conversations_unwrapped = unwrap_convex_response(conversations_result, context="get_user_conversations")
+        if not conversations_unwrapped.success:
+            logger.error(f"[get_conversation_by_id] Failed to fetch user conversations: {conversations_unwrapped.error}")
+            return {"success": False, "error": f"Failed to fetch user conversations: {conversations_unwrapped.error}"}
         
-        conversations = conversations_result.get("conversations", [])
+        conversations = conversations_unwrapped.data or []
+        
+        # Ensure conversations is a list
+        if not isinstance(conversations, list):
+            logger.warning(f"[get_conversation_by_id] Conversations data is not a list: {type(conversations)}")
+            conversations = []
+        
         logger.info(f"[get_conversation_by_id] Found {len(conversations)} conversations for user {user_id}")
         
         if not conversations:
@@ -234,8 +292,9 @@ async def get_conversation_by_id(user_id: str, conversation_id: str) -> Dict[str
                         return {"success": True, "conversation": result}
                     
                     # Wrapped response
-                    if result.get("success"):
-                        conversation = result.get("data") or result.get("conversation")
+                    result_unwrapped = unwrap_convex_response(result, context="get_conversation_direct")
+                    if result_unwrapped.success:
+                        conversation = result_unwrapped.data
                         if conversation:
                             logger.info(f"[get_conversation_by_id] Direct API returned wrapped conversation with {len(conversation.get('messages', []))} messages")
                             return {"success": True, "conversation": conversation}

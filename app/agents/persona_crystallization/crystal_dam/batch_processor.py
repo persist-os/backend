@@ -99,16 +99,16 @@ class TaskMonitor:
         
         # Update failure metrics for system health monitoring
         if status == TaskStatus.FAILED:
-            self._failure_metrics["total_failures"] += 1
+            self._failure_metrics["total_failures"] = self._failure_metrics.get("total_failures", 0) + 1
         elif status == TaskStatus.RETRYING:
-            self._failure_metrics["retry_failures"] += 1
+            self._failure_metrics["retry_failures"] = self._failure_metrics.get("retry_failures", 0) + 1
         elif status == TaskStatus.SCHEDULED_FALLBACK:
-            self._failure_metrics["fallback_scheduled"] += 1
+            self._failure_metrics["fallback_scheduled"] = self._failure_metrics.get("fallback_scheduled", 0) + 1
     
     def increment_attempts(self, task_id: str) -> int:
         """Increment and return attempt count for a task."""
         if task_id in self._task_status:
-            self._task_status[task_id]["attempts"] += 1
+            self._task_status[task_id]["attempts"] = self._task_status[task_id].get("attempts", 0) + 1
             return self._task_status[task_id]["attempts"]
         return 1
     
@@ -636,7 +636,7 @@ def update_stats_after_processing(
 ) -> None:
     """Update statistics after successful processing."""
     # Increment all cumulative counters for performance monitoring
-    stats["total_processed"] += batch_size
-    stats["total_tokens_processed"] += batch_tokens
-    stats["total_words_processed"] += batch_words
-    stats["total_batches"] += 1
+    stats["total_processed"] = stats.get("total_processed", 0) + batch_size
+    stats["total_tokens_processed"] = stats.get("total_tokens_processed", 0) + batch_tokens
+    stats["total_words_processed"] = stats.get("total_words_processed", 0) + batch_words
+    stats["total_batches"] = stats.get("total_batches", 0) + 1

@@ -14,6 +14,7 @@ from app.convex_toolkit.api.chat_convex import (
 from app.agents.chat_engine.persistence.message_formatter import (
     create_user_message, create_assistant_message
 )
+from app.services.context_cache_service import context_cache_service
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +118,14 @@ async def persist_conversation(
                     logger.info(
                         f"[ConversationManager] Created conversation {convex_conversation_id} for user {user_id}"
                     )
+                    
+                    # Cache invalidation: New conversation doesn't need invalidation, but ensure cache is ready
+                    try:
+                        # The conversation is already cached by create_conversation, so no action needed
+                        logger.debug(f"[ConversationManager] New conversation {convex_conversation_id} will be cached by create_conversation")
+                    except Exception as cache_error:
+                        logger.warning(f"[ConversationManager] Cache operation failed: {str(cache_error)}")
+                    
                     return convex_conversation_id  # ✅ Return Convex ID, not frontend wrapper
             else:
                 logger.error(f"[ConversationManager] Failed to create conversation: {conversation_result.get('error')}")
@@ -171,6 +180,13 @@ async def persist_conversation(
                 conversation_id=convex_conversation_id,
                 message=assistant_msg
             )
+            
+            # Cache invalidation: Messages added will invalidate cache automatically
+            try:
+                # Cache invalidation is handled by add_message_to_conversation
+                logger.debug(f"[ConversationManager] Cache invalidation handled by add_message_to_conversation for {convex_conversation_id}")
+            except Exception as cache_error:
+                logger.warning(f"[ConversationManager] Cache operation failed: {str(cache_error)}")
             
             # ✅ Return the Convex ID (either from legacy lookup or directly)
             # This ensures frontend always gets the real Convex ID

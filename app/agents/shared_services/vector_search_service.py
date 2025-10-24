@@ -120,6 +120,7 @@ class VectorSearchService:
             
             if not convex_response.success:
                 logger.warning(f"🔍 [VECTOR_SEARCH] Convex search failed: {convex_response.error}")
+                # Return empty results instead of failing - allows context enrichment to continue
                 return []
             
             search_data = convex_response.data

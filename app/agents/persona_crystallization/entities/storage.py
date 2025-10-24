@@ -115,15 +115,37 @@ class CrystalStorage(EntityStorage):
         return []
     
     async def batch_create(self, entities: List[IntelligenceEntity]) -> List[str]:
-        """Create crystals one by one (no batch endpoint for crystals yet)."""
-        ids = []
-        for entity in entities:
-            try:
-                entity_id = await self.create(entity)
-                ids.append(entity_id)
-            except Exception as e:
-                logger.error(f"Failed to create crystal '{entity.name}': {str(e)}")
-        return ids
+        """Create crystals using batch operation for atomicity."""
+        if not entities:
+            return []
+        
+        try:
+            # Use batch create operation for atomicity
+            from app.convex_toolkit.api.crystal_convex import batch_create_crystals
+            
+            # Convert entities to batch format
+            crystal_data_list = [entity.to_convex_dict() for entity in entities]
+            
+            # Single atomic batch operation
+            batch_response = await batch_create_crystals(crystal_data_list)
+            
+            if batch_response.success:
+                return batch_response.data
+            else:
+                logger.error(f"Batch create failed: {batch_response.error}")
+                return []
+                
+        except Exception as e:
+            logger.error(f"Batch create error, falling back to individual creates: {str(e)}")
+            # Fallback to individual creates if batch operation not available
+            ids = []
+            for entity in entities:
+                try:
+                    entity_id = await self.create(entity)
+                    ids.append(entity_id)
+                except Exception as individual_error:
+                    logger.error(f"Failed to create crystal '{entity.name}': {str(individual_error)}")
+            return ids
     
     async def delete(self, entity_id: str) -> bool:
         from app.convex_toolkit.api.crystal_convex import mutate_crystal_data

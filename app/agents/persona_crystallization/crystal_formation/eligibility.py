@@ -39,10 +39,7 @@ async def check_formation_eligibility(
         EligibilityResponse with eligibility data
     """
     try:
-        logger.info(f"🔍 [ELIGIBILITY] ===== FORMATION ELIGIBILITY CHECK STARTED =====")
-        logger.info(f"🔍 [ELIGIBILITY] User ID: {user_id}")
-        logger.info(f"🔍 [ELIGIBILITY] Threshold: {min_shards} shards required")
-        logger.info(f"🔍 [ELIGIBILITY] Cooldown: {min_days_since_last_run} days since last run")
+        logger.info(f"[ELIGIBILITY] Checking formation eligibility for user {user_id}")
         
         # Get user's current shard count with detailed logging
         try:
@@ -59,8 +56,6 @@ async def check_formation_eligibility(
                 shard_count = len(shards)
                 
                 # Enhanced logging for shard analysis
-                logger.info(f"📊 [ELIGIBILITY] ===== SHARD RETRIEVAL SUCCESS =====")
-                logger.info(f"📊 [ELIGIBILITY] Total shards retrieved: {shard_count}")
                 
                 if shard_count > 0:
                     # Analyze shard details for debugging
@@ -86,13 +81,7 @@ async def check_formation_eligibility(
                         if creation_time and (time.time() * 1000 - creation_time) < (24 * 60 * 60 * 1000):
                             recent_shards += 1
                         
-                        logger.info(f"📊 [ELIGIBILITY] Shard {i+1}: ID={shard_id}, dimension={dimension}, source={source}, confidence={confidence}")
                     
-                    logger.info(f"📊 [ELIGIBILITY] ===== SHARD ANALYSIS =====")
-                    logger.info(f"📊 [ELIGIBILITY] Dimensions distribution: {shard_dimensions}")
-                    logger.info(f"📊 [ELIGIBILITY] Sources distribution: {shard_sources}")
-                    logger.info(f"📊 [ELIGIBILITY] Confidence levels: {shard_confidence_levels}")
-                    logger.info(f"📊 [ELIGIBILITY] Recent shards (24h): {recent_shards}")
                     
                 else:
                     logger.warning(f"📊 [ELIGIBILITY] No shards found for user {user_id}")
@@ -121,9 +110,6 @@ async def check_formation_eligibility(
         has_enough_shards = shard_count >= min_shards
         is_eligible = has_enough_shards
         
-        logger.info(f"✅ [ELIGIBILITY] ===== ELIGIBILITY EVALUATION =====")
-        logger.info(f"✅ [ELIGIBILITY] Shard requirement: {shard_count} >= {min_shards} = {has_enough_shards}")
-        logger.info(f"✅ [ELIGIBILITY] Overall eligible: {is_eligible}")
         
         # Build response with detailed information
         eligibility_data = {
@@ -144,9 +130,7 @@ async def check_formation_eligibility(
             eligibility_data["reasons"]["message"] = "; ".join(reasons)
             logger.warning(f"❌ [ELIGIBILITY] User NOT eligible: {'; '.join(reasons)}")
         else:
-            logger.info(f"✅ [ELIGIBILITY] User IS eligible for crystal formation!")
-        
-        logger.info(f"✅ [ELIGIBILITY] ===== FORMATION ELIGIBILITY CHECK COMPLETED =====")
+            logger.info(f"[ELIGIBILITY] User {user_id} is eligible for crystal formation")
         
         return EligibilityResponse(
             success=True,

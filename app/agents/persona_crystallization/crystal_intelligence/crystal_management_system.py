@@ -212,7 +212,7 @@ class CrystalManagementSystem:
                     if result:
                         processed_crystals.append(result["crystal"])
                         action = result['action']
-                        stats[f"crystals_{action}"] += 1
+                        stats[f"crystals_{action}"] = stats.get(f"crystals_{action}", 0) + 1
                         
                         # Track fallback usage
                         fallback_level = result.get("fallback_level", "none")
@@ -220,11 +220,11 @@ class CrystalManagementSystem:
                             stats[f"fallback_{fallback_level}"] = stats.get(f"fallback_{fallback_level}", 0) + 1
                         
                         if result.get("evolution_event"):
-                            stats["evolution_events"] += 1
+                            stats["evolution_events"] = stats.get("evolution_events", 0) + 1
                         if result.get("vector_match_used"):
-                            stats["vector_matches_found"] += 1
+                            stats["vector_matches_found"] = stats.get("vector_matches_found", 0) + 1
                         if result.get("agent_recommendation_used"):
-                            stats["agent_recommendations_used"] += 1
+                            stats["agent_recommendations_used"] = stats.get("agent_recommendations_used", 0) + 1
                         
                         logger.info(f"✅ [CRYSTAL MGMT] CRYSTAL SUCCESS: {action.upper()} '{result['crystal'].name}' in {crystal_duration:.2f}s")
                         if result.get("match_score"):

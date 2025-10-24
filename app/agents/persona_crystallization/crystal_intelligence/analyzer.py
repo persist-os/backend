@@ -556,21 +556,28 @@ class CrystalIntelligenceAnalyzer:
                     "method": contra.detection_method
                 })
             
-            # Update each crystal with its contradictions
+            # Update each crystal with its contradictions using batch operation
             now_ms = int(datetime.now().timestamp() * 1000)
+            
+            # Prepare batch updates
+            batch_updates = []
             for crystal_id, conflicts in by_crystal.items():
-                await update_crystal_intelligence(
-                    user_id=user_id,
-                    crystal_id=crystal_id,
-                    intelligence_data={
+                batch_updates.append({
+                    "crystal_id": crystal_id,
+                    "intelligence_data": {
                         "contradictions": {
                             "detected": conflicts,
                             "last_checked": now_ms,
                             "count": len(conflicts)
                         }
                     },
-                    analysis_depth="standard"
-                )
+                    "analysis_depth": "standard"
+                })
+            
+            # Execute batch update atomically
+            if batch_updates:
+                from app.convex_toolkit.api.intelligence_convex import batch_update_crystal_intelligence
+                await batch_update_crystal_intelligence(user_id, batch_updates)
             
             logger.info(f"[ANALYZER] Stored {len(contradictions)} contradictions across {len(by_crystal)} crystals")
             

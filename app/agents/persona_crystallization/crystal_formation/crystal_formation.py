@@ -195,7 +195,6 @@ async def complete_crystal_formation_pipeline(
         
         # Step 4: Shards are now automatically marked as consumed during atomic crystal save
         # No separate marking step needed - this eliminates the "already consumed" bug
-        logger.info(f"✅ [CRYSTAL FORMATION] Shards automatically marked during atomic crystal creation")
         
         # Step 5: Finalize and return results
         formation_stats = finalize_formation_stats(formation_stats, crystals, cluster_stats, management_stats)
@@ -314,11 +313,9 @@ async def get_existing_crystals_for_context(user_id: str, context_query: str = "
         
         # Use vector search to get most relevant crystals
         if context_query:
-            logger.info(f"🔍 [CRYSTAL CONTEXT] Getting relevant crystals for context query length: {len(context_query)} chars")
             response = await get_relevant_crystals_for_context(user_id, context_query, limit)
         else:
             # Fallback to recent crystals if no context query
-            logger.info(f"🔍 [CRYSTAL CONTEXT] Getting recent crystals (no context query provided)")
             response = await get_crystals(user_id, limit=limit)
         
         # Use centralized response handler instead of manual unwrapping
@@ -336,7 +333,6 @@ async def get_existing_crystals_for_context(user_id: str, context_query: str = "
                     logger.warning(f"Failed to parse crystal data: {str(e)}")
                     continue
         
-        logger.info(f"✅ [CRYSTAL CONTEXT] Retrieved {len(crystals)} crystals for context")
         return crystals
             
     except Exception as e:
@@ -455,17 +451,12 @@ async def process_user_shards_to_crystals(
         
         shards_response = await get_shards(user_id, limit=max_shards or 1000)
         
-        # Log the raw response for debugging
-        logger.info(f"📡 [PROCESS SHARDS TO CRYSTALS] Raw API response type: {type(shards_response)}")
-        logger.info(f"📡 [PROCESS SHARDS TO CRYSTALS] Raw API response keys: {list(shards_response.keys()) if isinstance(shards_response, dict) else 'Not a dict'}")
+        # Use response handler to properly unwrap the response
+        user_shards = unwrap_convex_list(shards_response, context="shards")
         
-        if not shards_response.get("success"):
-            error_msg = shards_response.get("error", "Unknown error")
-            logger.error(f"❌ [PROCESS SHARDS TO CRYSTALS] Failed to fetch shards for user {user_id}: {error_msg}")
-            logger.error(f"❌ [PROCESS SHARDS TO CRYSTALS] Full response: {shards_response}")
+        if not user_shards:
+            logger.error(f"❌ [PROCESS SHARDS TO CRYSTALS] Failed to fetch shards for user {user_id}")
             return [], {"error": "Failed to fetch user shards"}
-        
-        user_shards = shards_response.get("data", [])
         shard_count = len(user_shards)
         
         logger.info(f"📊 [PROCESS SHARDS TO CRYSTALS] ===== SHARD RETRIEVAL SUCCESS =====")

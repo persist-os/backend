@@ -4,6 +4,7 @@ Response generation for chat agents.
 Handles both streaming and non-streaming response generation.
 """
 
+import json
 import logging
 from typing import AsyncIterator, Optional, Dict, List, Any
 from app.utils.runoutput_utils import extract_content_from_runoutput
@@ -90,9 +91,21 @@ async def generate_streaming_response(
     # Stream chunks to client in real-time
     async for chunk in stream:
         if chunk:
-            # Format as SSE
-            chunk_data = f"data: {chunk}\n\n"
-            yield chunk_data
+            # Extract content from Agno chunk and format as proper JSON
+            if hasattr(chunk, 'content') and chunk.content:
+                # Format as proper SSE JSON
+                chunk_json = json.dumps({
+                    "type": "content",
+                    "data": chunk.content
+                })
+                yield f"data: {chunk_json}\n\n"
+            elif hasattr(chunk, 'event') and chunk.event:
+                # Handle other events
+                chunk_json = json.dumps({
+                    "type": "event", 
+                    "data": chunk.event
+                })
+                yield f"data: {chunk_json}\n\n"
 
     # Send completion signal
     yield "data: [DONE]\n\n"

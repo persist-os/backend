@@ -10,7 +10,7 @@ Handles all post-message background operations for chat:
 
 import logging
 import time
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 from app.background_jobs.executors import register_executor
 from app.background_jobs.types.job_types import JobType
@@ -84,13 +84,29 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
         if enrichment_metadata and enrichment_metadata.get("decision_id"):
             try:
                 from app.background_jobs.job_triggers import trigger_context_enrichment_feedback
+                from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+
+                # Get actual message index from conversation
+                message_index = 0  # Default fallback
+                if session_id:
+                    try:
+                        conversation_result = await get_conversation_by_id(user_id, session_id)
+                        if conversation_result.get("success"):
+                            conversation = conversation_result.get("conversation", {})
+                            messages = conversation.get("messages", [])
+                            message_index = len(messages) - 1  # Last message index
+                            logger.debug(f"[EXECUTOR:CHAT_POST:MAB] Calculated message_index={message_index} from {len(messages)} messages")
+                        else:
+                            logger.warning(f"[EXECUTOR:CHAT_POST:MAB] Failed to get conversation for message index calculation: {conversation_result.get('error')}")
+                    except Exception as conv_error:
+                        logger.warning(f"[EXECUTOR:CHAT_POST:MAB] Error calculating message index: {str(conv_error)}")
 
                 # Enqueue feedback job (5 minute delay)
                 feedback_job_id = await trigger_context_enrichment_feedback(
                     user_id=user_id,
                     decision_id=enrichment_metadata["decision_id"],
                     conversation_id=session_id,
-                    message_index=0,  # TODO: Get actual message index from conversation
+                    message_index=message_index,
                     agent_type="chat",
                     delay_seconds=300
                 )
@@ -98,7 +114,7 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
                 if feedback_job_id:
                     logger.debug(
                         f"[EXECUTOR:CHAT_POST:MAB] Enqueued feedback job {feedback_job_id} | "
-                        f"decision: {enrichment_metadata['decision_id']}"
+                        f"decision: {enrichment_metadata['decision_id']} | message_index: {message_index}"
                     )
                 else:
                     logger.warning(
@@ -116,7 +132,9 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
         try:
             memory_manager = MemoryManager()
             suggestion_manager = SuggestionManager(memory_manager)
-            suggestions = await generate_suggestions(memory_key, user_id, session_id, suggestion_manager)
+            suggestions = await suggestion_manager.get_conversation_suggestions_answers(
+                memory_key, user_id, session_id, n=3
+            )
             if suggestions:
                 logger.debug(
                     f"[EXECUTOR:CHAT_POST] Generated {len(suggestions)} suggestions | "
@@ -150,29 +168,3 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
         }
 
 
-async def generate_suggestions(
-    memory_key: str,
-    user_id: str,
-    session_id: Optional[str],
-    suggestion_manager: SuggestionManager
-) -> Optional[list]:
-    """
-    Generate conversation suggestions as answer-style suggestions.
-
-    Args:
-        memory_key: Memory key for conversation
-        user_id: User identifier
-        session_id: Optional session identifier
-        suggestion_manager: Suggestion manager instance
-
-    Returns:
-        List of suggestions or None
-    """
-    try:
-        suggestions = await suggestion_manager.get_conversation_suggestions_answers(
-            memory_key, user_id, session_id, n=3
-        )
-        return suggestions if suggestions else None
-    except Exception as e:
-        logger.error(f"[EXECUTOR:CHAT_POST] Error generating suggestions: {str(e)}")
-        return None

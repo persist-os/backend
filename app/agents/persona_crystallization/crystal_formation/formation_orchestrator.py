@@ -26,6 +26,7 @@ from app.convex_toolkit.api.formation_convex import (
 )
 from app.convex_toolkit.api import crystal_convex
 from app.convex_toolkit.api.crystal_shards_convex import get_shards
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_list
 from app.agents.persona_crystallization.crystal_formation.crystal_formation import (
     complete_crystal_formation_pipeline
 )
@@ -76,7 +77,6 @@ class CrystalFormationOrchestrator:
         formation_start_time = time.time()
         
         try:
-            logger.info(f"🔍 [FORMATION ORCHESTRATOR] Checking formation eligibility for user {user_id}")
             
             # Get unprocessed shards count - these are the raw materials for formation
             unprocessed_shards = await shard_utils.get_unprocessed_shards(user_id, limit=20)
@@ -277,7 +277,7 @@ class CrystalFormationOrchestrator:
                 formation_result["mab_decision_id"] = mab_decision_id
                 
                 # Schedule MAB reward job if decision_id provided and formation succeeded
-                if mab_decision_id and formation_result.get("success"):
+                if mab_decision_id and unwrap_convex_response(formation_result, context="formation_result").success:
                     try:
                         from app.background_jobs.redis_job_queue import enqueue_job
                         await enqueue_job(
@@ -573,10 +573,11 @@ class CrystalFormationOrchestrator:
                         reason=f"Fallback after fail_formation failed: {error_msg}. Original error: {str(error_message)[:200]}",
                         maxToDelete=1
                     )
-                    if reset_response.get("success"):
+                    reset_unwrapped = unwrap_convex_response(reset_response, context="reset_response")
+                    if reset_unwrapped.success:
                         logger.warning(f"🔄 [FORMATION ORCHESTRATOR] Fallback force_reset successful for user {user_id}")
                     else:
-                        logger.error(f"💥 [FORMATION ORCHESTRATOR] Fallback force_reset also failed: {reset_response.get('error')}")
+                        logger.error(f"💥 [FORMATION ORCHESTRATOR] Fallback force_reset also failed: {reset_unwrapped.error}")
                 except Exception as fallback_error:
                     logger.error(f"💥 [FORMATION ORCHESTRATOR] Fallback force_reset failed with exception: {str(fallback_error)}")
             else:

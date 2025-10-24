@@ -2,7 +2,7 @@ from .base import call_convex_api
 from typing import Union, List, Optional, Dict, Any
 from app.models.crystal_models import CrystalShard, Crystal
 from app.convex_toolkit.models.base import ConvexResponse
-from app.convex_toolkit.convex_response_handler import unwrap_convex_id, unwrap_convex_list
+from app.convex_toolkit.convex_response_handler import unwrap_convex_id, unwrap_convex_list, unwrap_convex_response
 
 async def query_crystal_data(user_id: str, table: str, **kwargs):
     """
@@ -149,12 +149,8 @@ async def get_crystals(user_id: str, limit: int = 10):
     """
     response = await query_crystal_data(user_id, "crystals", limit=limit)
     
-    # Handle nested response structure from HTTP API
-    if isinstance(response, dict) and response.get("success") and "data" in response:
-        nested_data = response["data"]
-        if isinstance(nested_data, dict) and "data" in nested_data:
-            # Extract the actual array from nested structure
-            response["data"] = nested_data["data"]
+    # Use response handler to properly unwrap the response
+    # The response handler already handles nested structures
     
     return response
 

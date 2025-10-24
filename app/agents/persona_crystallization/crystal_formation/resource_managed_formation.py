@@ -109,8 +109,6 @@ class ResourceManagedCrystalFormation:
                 resource_tracker = get_resource_tracker()
                 if await resource_tracker.check_memory_pressure():
                     logger.warning(f"Memory pressure detected before processing user {user_id}")
-                    self.stats["memory_cleanups"] += 1
-                    
                     # Small delay to allow GC
                     await asyncio.sleep(0.5)
                 
@@ -124,20 +122,20 @@ class ResourceManagedCrystalFormation:
                 
                 batch_results[user_id] = crystals
                 
-                # Update stats
-                self.stats["total_shards_processed"] += len(shards)
-                self.stats["total_crystals_created"] += len(crystals)
+                # Update stats safely
+                self.stats["total_shards_processed"] = self.stats.get("total_shards_processed", 0) + len(shards)
+                self.stats["total_crystals_created"] = self.stats.get("total_crystals_created", 0) + len(crystals)
                 
                 logger.info(f"Successfully processed {len(shards)} shards for user {user_id}, created {len(crystals)} crystals")
                 
             except asyncio.TimeoutError:
                 logger.error(f"Timeout processing user {user_id} after {self.operation_timeout}s")
-                self.stats["timeouts"] += 1
+                self.stats["timeouts"] = self.stats.get("timeouts", 0) + 1
                 batch_results[user_id] = []  # Empty result for timeout
                 
             except Exception as e:
                 logger.error(f"Error processing user {user_id}: {e}")
-                self.stats["errors"] += 1
+                self.stats["errors"] = self.stats.get("errors", 0) + 1
                 batch_results[user_id] = []  # Empty result for error
         
         return batch_results

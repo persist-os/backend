@@ -9,6 +9,7 @@ from app.convex_toolkit.api.crystal_shards_convex import get_shards
 from app.convex_toolkit.api.crystal_convex import get_crystals
 from app.models.crystal_models import CrystalShard, Crystal
 from app.agents.persona_crystallization.crystal_intelligence import observe_crystals
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_list
 
 logger = logging.getLogger(__name__)
 
@@ -68,13 +69,13 @@ class CrystalService:
             # Use wrapper that enforces userId-only contract
             shards_response = await CrystalService.fetch_shards_for_user(user_id)
             
-            if shards_response and shards_response.get("success"):
-                shards_data = shards_response.get("data", [])
+            # Use response handler to properly unwrap the response
+            unwrapped_shards = unwrap_convex_list(shards_response, context="shards")
+            if unwrapped_shards:
+                shards_data = unwrapped_shards
                 logger.info(f"📊 [CRYSTAL SERVICE] Successfully fetched {len(shards_data)} shards")
             else:
-                error_msg = shards_response.get("error", "Unknown error") if shards_response else "No response"
-                logger.warning(f"❌ [CRYSTAL SERVICE] Failed to fetch shards: {error_msg}")
-                logger.warning(f"❌ [CRYSTAL SERVICE] Full response: {shards_response}")
+                logger.warning(f"❌ [CRYSTAL SERVICE] Failed to fetch shards or no shards found")
                 shards_data = []
                 
         except Exception as e:
@@ -86,12 +87,14 @@ class CrystalService:
         # Fetch crystals via wrapper
         try:
             crystals_response = await CrystalService.fetch_crystals_for_user(user_id)
-     
-            if crystals_response and crystals_response.get("success"):
-                crystals_data = crystals_response.get("data", [])
+            
+            # Use response handler to properly unwrap the response
+            unwrapped_crystals = unwrap_convex_list(crystals_response, context="crystals")
+            if unwrapped_crystals:
+                crystals_data = unwrapped_crystals
                 logger.info(f"Successfully fetched {len(crystals_data)} crystals")
             else:
-                logger.warning(f"Failed to fetch crystals: {crystals_response}")
+                logger.warning(f"Failed to fetch crystals or no crystals found")
                 crystals_data = []
                 
         except Exception as e:

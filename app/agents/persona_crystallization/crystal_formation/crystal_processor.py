@@ -97,21 +97,18 @@ def extract_crystal_data_from_agent_response(run_output: Any) -> Crystal:
             if crystals_list and len(crystals_list) > 0:
                 # Return the first crystal from the list
                 crystal = crystals_list[0]
-                logger.info(f"✅ [CRYSTAL EXTRACTOR] Extracted crystal from CrystalListResponse: '{crystal.name}'")
                 return crystal
             else:
                 raise ValueError("CrystalListResponse contains no crystals")
                 
         # Handle direct Crystal object
         elif isinstance(content, Crystal):
-            logger.info(f"✅ [CRYSTAL EXTRACTOR] Direct Crystal object: '{content.name}'")
             return content
             
         # Handle dictionary that needs to be converted to Crystal
         elif isinstance(content, dict):
             try:
                 crystal = Crystal(**content)
-                logger.info(f"✅ [CRYSTAL EXTRACTOR] Converted dict to Crystal: '{crystal.name}'")
                 return crystal
             except Exception as e:
                 raise ValueError(f"Failed to convert dict to Crystal: {e}")
@@ -703,8 +700,6 @@ async def form_crystals_from_clusters(
                     logger.info(f"✅ [CRYSTAL PROCESSOR] Successfully extracted crystal '{extracted_crystal.name}' from agent response")
                 except Exception as e:
                     logger.error(f"❌ [CRYSTAL PROCESSOR] Failed to extract crystal from agent response for cluster '{cluster_name}': {str(e)}")
-                    stats["crystals_failed"] += 1
-                    stats["errors"].append(f"Failed to extract crystal data for cluster '{cluster_name}': {str(e)}")
                     continue
                 
                 # Create complete crystal object (RAW - not saved yet)
@@ -717,7 +712,6 @@ async def form_crystals_from_clusters(
                 
                 # Add to crystals list for management system processing
                 crystals.append(crystal)
-                stats["raw_crystals_generated"] += 1
                 
                 # PRODUCTION FIX: Add to formation run crystals for THIS DIMENSION ONLY
                 # This prevents context pollution across different dimensions
@@ -727,13 +721,10 @@ async def form_crystals_from_clusters(
                 
                 logger.info(f"✅ [CRYSTAL PROCESSOR] Created RAW crystal '{crystal.name}' (will be shown to subsequent LLM calls)")
             else:
-                stats["crystals_failed"] += 1
-                stats["errors"].append(f"LLM failed to generate crystal for cluster '{cluster_name}'")
+                logger.warning(f"❌ [CRYSTAL PROCESSOR] LLM failed to generate crystal for cluster '{cluster_name}'")
                 
         except Exception as e:
             logger.error(f"❌ [CRYSTAL SYNTHESIS] Failed to process cluster '{cluster_name}': {str(e)}")
-            stats["crystals_failed"] += 1
-            stats["errors"].append(f"Cluster '{cluster_name}' error: {str(e)}")
     
     # 🌱 LOG SEED DETECTION SUMMARY
     project_seeds = [c for c in crystals if c.crystal_type == "project_seed"]

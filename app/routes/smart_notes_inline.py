@@ -10,7 +10,6 @@ from fastapi import APIRouter, HTTPException, Request, status
 from typing import Dict, Any, Optional, List
 from pydantic import BaseModel, Field
 from app.agents.smart_notes_inline.generic_writing_agent import create_generic_writing_agent
-from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
 from app.user_persona_toolkit.crystal_service import CrystalService
 from app.convex_toolkit.api.crystal_shards_convex import search_shards_for_inline_writing
 import logging
@@ -178,7 +177,7 @@ async def ask_ai_anything(
         )
         
         # Fetch basic user info (without shards - we already have them)
-        user_info = await get_user_info_and_crystals(user_id, shard_limit=0, crystal_limit=5)
+        user_info = await CrystalService.get_user_crystals_and_shards(user_id, shard_limit=0, crystal_limit=5)
         
         # Replace the shards with our dynamically searched ones
         if user_info and user_info.get("crystals"):
@@ -235,7 +234,19 @@ async def ask_ai_anything(
         
         # Add user context if available
         if user_info:
-            user_message = format_user_info(user_message, user_info)
+            # Format user info directly
+            user_section = ""
+            if user_info.get("user"):
+                user = user_info["user"]
+                user_section = f"User: {user.get('name', 'N/A')} ({user.get('email', 'N/A')})\n\n"
+            
+            crystal_data = user_info.get("crystals")
+            if crystal_data:
+                crystal_formatted = CrystalService.format_crystal_context("", crystal_data)
+                crystal_formatted = crystal_formatted.replace("\n\n=== USER MESSAGE ===\n", "")
+                user_message = f"{user_section}{crystal_formatted}\n\n=== USER MESSAGE ===\n{user_message}"
+            else:
+                user_message = f"{user_section}=== USER MESSAGE ===\n{user_message}"
         
         # === DEBUG LOGGING (LOCAL ONLY) ===
         # Log complete context compilation for debugging

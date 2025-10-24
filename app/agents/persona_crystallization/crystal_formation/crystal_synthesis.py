@@ -266,8 +266,6 @@ async def form_crystals_from_clusters(
                     extracted_crystal = extract_crystal_data_from_agent_response(agent_response)
                 except Exception as e:
                     logger.error(f"[CRYSTAL SYNTHESIS] Failed to extract crystal for '{cluster_name}': {str(e)}")
-                    stats["crystals_failed"] += 1
-                    stats["errors"].append(f"Extraction failed for '{cluster_name}': {str(e)}")
                     continue
                 
                 crystal = create_crystal_from_response(user_id, cluster_name, cluster_shards, extracted_crystal)
@@ -275,21 +273,17 @@ async def form_crystals_from_clusters(
                 crystal.widget_id = shard_context["widget_id"]
                 
                 crystals.append(crystal)
-                stats["raw_crystals_generated"] += 1
                 
                 if cluster_dimension not in formation_run_crystals_by_dimension:
                     formation_run_crystals_by_dimension[cluster_dimension] = []
                 formation_run_crystals_by_dimension[cluster_dimension].append(crystal)
             else:
-                stats["crystals_failed"] += 1
-                stats["errors"].append(f"LLM failed for cluster '{cluster_name}'")
+                logger.warning(f"[CRYSTAL SYNTHESIS] LLM failed for cluster '{cluster_name}'")
                 
         except Exception as e:
             logger.error(f"[CRYSTAL SYNTHESIS] Failed cluster '{cluster_name}': {str(e)}", exc_info=True)
-            stats["crystals_failed"] += 1
-            stats["errors"].append(f"Cluster '{cluster_name}' error: {str(e)}")
     
-    logger.info(f"[CRYSTAL SYNTHESIS] Complete: {len(crystals)} crystals, {stats['crystals_failed']} failed")
+    logger.info(f"[CRYSTAL SYNTHESIS] Complete: {len(crystals)} crystals generated")
     
-    return crystals, stats
+    return crystals, {}
 

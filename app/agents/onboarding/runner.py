@@ -14,7 +14,6 @@ from pydantic import BaseModel
 from fastapi import HTTPException, status
 
 from app.agents.onboarding.persona_helpers import PersonaHelper
-from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
 # Agent import removed - now using structured approach directly
 from app.agents.onboarding.suggestion_helpers import SuggestionHelper
 from app.convex_toolkit.api.chat_convex import create_conversation, add_message_to_conversation, get_user_conversations

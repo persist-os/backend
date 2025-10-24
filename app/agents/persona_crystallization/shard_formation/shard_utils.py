@@ -112,10 +112,10 @@ async def validate_shard_allocation(user_id: str, proposed_shard_ids: List[str])
 
 async def get_consumption_stats(user_id: str) -> Dict[str, Any]:
     """
-    Get statistics about shard consumption for a user.
+    Get basic shard consumption information for a user.
     
     Returns:
-        Dictionary with consumption statistics
+        Dictionary with basic consumption information
     """
     try:
         response = await crystal_convex.get_shards(user_id, limit=1000)
@@ -123,33 +123,25 @@ async def get_consumption_stats(user_id: str) -> Dict[str, Any]:
         # Use centralized response handler to extract all shards
         all_shards = unwrap_convex_list(response, context="all_shards_stats")
         
-        stats = {
-            "total_shards": len(all_shards),
-            "unprocessed": 0,
-            "used_for_crystal": 0,
-            "archived": 0,
-            "unknown_status": 0,
-            "consumption_rate": 0.0
-        }
-        
-        for shard_data in all_shards:
-            status = shard_data.get("shard_status", "unknown")
-            
-            if status == ShardStatus.unprocessed.value:
-                stats["unprocessed"] += 1
-            elif status == ShardStatus.used_for_crystal.value:
-                stats["used_for_crystal"] += 1
-            elif status == ShardStatus.archived.value:
-                stats["archived"] += 1
-            else:
-                stats["unknown_status"] += 1
+        # Simple counting without race conditions
+        total_shards = len(all_shards)
+        unprocessed_count = sum(1 for shard in all_shards if shard.get("shard_status") == ShardStatus.unprocessed.value)
+        used_count = sum(1 for shard in all_shards if shard.get("shard_status") == ShardStatus.used_for_crystal.value)
+        archived_count = sum(1 for shard in all_shards if shard.get("shard_status") == ShardStatus.archived.value)
         
         # Calculate consumption rate
-        processed_shards = stats["used_for_crystal"] + stats["archived"]
-        if stats["total_shards"] > 0:
-            stats["consumption_rate"] = processed_shards / stats["total_shards"]
+        processed_shards = used_count + archived_count
+        consumption_rate = processed_shards / total_shards if total_shards > 0 else 0.0
         
-        logger.info(f"📊 [SHARD UTILS] Stats for user {user_id}: {stats}")
+        stats = {
+            "total_shards": total_shards,
+            "unprocessed": unprocessed_count,
+            "used_for_crystal": used_count,
+            "archived": archived_count,
+            "consumption_rate": consumption_rate
+        }
+        
+        logger.info(f"📊 [SHARD UTILS] Basic stats for user {user_id}: {total_shards} total, {unprocessed_count} unprocessed")
         return stats
         
     except Exception as e:

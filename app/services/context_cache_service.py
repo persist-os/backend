@@ -38,11 +38,13 @@ class ContextCacheService:
     USER_INFO_TTL = 300  # 5 minutes - user info/crystals don't change that often
     VECTOR_SEARCH_TTL = 120  # 2 minutes - balance freshness and cache hits
     MAB_STRATEGY_TTL = 600  # 10 minutes - strategies should be stable
+    CONVERSATION_TTL = 1800  # 30 minutes - conversations are longer-lived
     
     # Cache key prefixes
     KEY_USER_INFO = "ctx:user"
     KEY_VECTOR = "ctx:vec"
     KEY_MAB = "mab:strategy"
+    KEY_CONVERSATION = "conv"
     
     async def get_user_info_cached(
         self, 
@@ -219,6 +221,105 @@ class ContextCacheService:
             logger.error(f"[ContextCache] Fetch function failed: {str(e)}", exc_info=True)
             return None
     
+    async def get_conversation_cached(
+        self,
+        conversation_id: str,
+        fetch_func: Optional[callable] = None
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Get conversation from cache or fetch and cache.
+        
+        Args:
+            conversation_id: The conversation ID
+            fetch_func: Optional async function to fetch data on cache miss
+            
+        Returns:
+            Conversation dict or None
+        """
+        cache_key = f"{self.KEY_CONVERSATION}:{conversation_id}"
+        
+        # Try cache first
+        try:
+            cached = await self._redis_get_json(cache_key)
+            if cached:
+                logger.debug(f"[ContextCache] Conversation cache HIT - conv: {conversation_id}")
+                return cached
+        except Exception as e:
+            logger.warning(f"[ContextCache] Cache read failed, falling back to fetch: {str(e)}")
+        
+        # Cache miss
+        logger.debug(f"[ContextCache] Conversation cache MISS - conv: {conversation_id}")
+        
+        # If no fetch function provided, return None
+        if not fetch_func:
+            return None
+        
+        # Fetch from source
+        try:
+            conversation_data = await fetch_func()
+            
+            # Store in cache if successful
+            if conversation_data:
+                try:
+                    await self._redis_set_json(cache_key, conversation_data, ttl=self.CONVERSATION_TTL)
+                    logger.debug(f"[ContextCache] Cached conversation - conv: {conversation_id}")
+                except Exception as e:
+                    logger.warning(f"[ContextCache] Failed to cache conversation: {str(e)}")
+            
+            return conversation_data
+        except Exception as e:
+            logger.error(f"[ContextCache] Fetch function failed: {str(e)}", exc_info=True)
+            return None
+    
+    async def cache_conversation(
+        self,
+        conversation_id: str,
+        conversation_data: Dict[str, Any],
+        ttl: Optional[int] = None
+    ) -> bool:
+        """
+        Cache conversation data with optional custom TTL.
+        
+        Args:
+            conversation_id: The conversation ID
+            conversation_data: Conversation data to cache
+            ttl: Optional TTL override (defaults to CONVERSATION_TTL)
+            
+        Returns:
+            bool: True if successfully cached
+        """
+        cache_key = f"{self.KEY_CONVERSATION}:{conversation_id}"
+        effective_ttl = ttl or self.CONVERSATION_TTL
+        
+        try:
+            await self._redis_set_json(cache_key, conversation_data, ttl=effective_ttl)
+            logger.debug(f"[ContextCache] Cached conversation - conv: {conversation_id}")
+            return True
+        except Exception as e:
+            logger.warning(f"[ContextCache] Failed to cache conversation: {str(e)}")
+            return False
+    
+    async def invalidate_conversation_cache(self, conversation_id: str):
+        """
+        Invalidate cache for a specific conversation.
+        
+        Args:
+            conversation_id: The conversation ID to invalidate
+        """
+        cache_key = f"{self.KEY_CONVERSATION}:{conversation_id}"
+        
+        try:
+            async def _delete_operation(client):
+                return await client.delete(cache_key)
+            
+            result = await execute_with_retry(_delete_operation)
+            if result:
+                logger.debug(f"[ContextCache] Invalidated conversation cache - conv: {conversation_id}")
+            else:
+                logger.debug(f"[ContextCache] Conversation cache not found - conv: {conversation_id}")
+        except Exception as e:
+            logger.warning(f"[ContextCache] Failed to invalidate conversation cache: {str(e)}")
+
     async def invalidate_user_context(self, user_id: str):
         """
         Invalidate all context caches for a user.

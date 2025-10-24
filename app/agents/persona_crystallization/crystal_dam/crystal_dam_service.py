@@ -169,11 +169,11 @@ class CrystalDam:
                 
                 if not success:
                     logger.warning(f"[CRYSTAL_DAM] Redis add failed - {normalized_user_id}")
-                    self._stats["redis_failures"] += 1
+                    self._stats["redis_failures"] = self._stats.get("redis_failures", 0) + 1
                     
                     # FALLBACK: Process immediately with just this content
                     await self._process_immediate([dam_content], tokens, words, normalized_user_id)
-                    self._stats["fallback_processes"] += 1
+                    self._stats["fallback_processes"] = self._stats.get("fallback_processes", 0) + 1
                     return True
                 
                 # Calculate fullness percentages for visibility
@@ -194,14 +194,14 @@ class CrystalDam:
             # FALLBACK: Process immediately
             try:
                 await self._process_immediate([dam_content], tokens, words, normalized_user_id)
-                self._stats["fallback_processes"] += 1
+                self._stats["fallback_processes"] = self._stats.get("fallback_processes", 0) + 1
                 return True
             except Exception as fallback_error:
                 logger.error(f"[CRYSTAL_DAM] Fallback failed - {normalized_user_id}: {fallback_error}")
                 return False
         
         # Update stats
-        self._stats["total_added"] += 1
+        self._stats["total_added"] = self._stats.get("total_added", 0) + 1
         
         # Check if should trigger processing (pass through bulk_import_mode from content)
         await self._check_triggers(normalized_user_id, dam_size, total_tokens, total_words, dam_content.bulk_import_mode)
@@ -275,7 +275,7 @@ class CrystalDam:
         
         if should_trigger:
             if bulk_import_mode:
-                self._stats["bulk_import_triggers"] += 1
+                self._stats["bulk_import_triggers"] = self._stats.get("bulk_import_triggers", 0) + 1
             
             logger.info(
                 f"[CRYSTAL_DAM] 🚨 TRIGGER ACTIVATED [{mode_label}] - {user_id} | "

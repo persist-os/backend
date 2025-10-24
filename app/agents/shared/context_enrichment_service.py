@@ -13,7 +13,7 @@ consistent context quality across all conversation types.
 import asyncio
 from typing import Dict, Any, Optional, List
 import logging
-from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals, format_user_info
+from app.user_persona_toolkit.crystal_service import CrystalService
 from app.convex_toolkit.api.vector_search_convex import search_similar_content
 from app.convex_toolkit.api.crystal_shards_convex import search_shards_for_inline_writing
 from app.convex_toolkit.api.projects import get_project_by_id
@@ -113,10 +113,32 @@ class ContextEnrichmentService:
                 return None
             try:
                 logger.debug(f"[ContextEnrichment] Fetching user info - user: {user_id}")
-                # Use cache service with fetch function
+                
+                # Define fetch function for cache
+                async def do_user_info_fetch(cached_user_id):
+                    # Fetch user info directly from Convex
+                    from app.convex_toolkit import ConvexToolkit
+                    convex_toolkit = ConvexToolkit()
+                    
+                    user_response = await convex_toolkit.get_user_by_id(cached_user_id)
+                    crystal_data = await CrystalService.get_user_crystals_and_shards(cached_user_id)
+                    
+                    # Format the response to match expected structure
+                    user_info = None
+                    if user_response and hasattr(user_response, 'data') and user_response.data:
+                        user_info = user_response.data
+                    elif user_response and isinstance(user_response, dict) and user_response.get('success'):
+                        user_info = user_response.get('data')
+                    
+                    return {
+                        "user": user_info,
+                        "crystals": crystal_data
+                    }
+                
+                # Use cache service
                 return await context_cache_service.get_user_info_cached(
                     user_id=user_id,
-                    fetch_func=get_user_info_and_crystals
+                    fetch_func=do_user_info_fetch
                 )
             except Exception as e:
                 logger.error(f"[ContextEnrichment] User info fetch failed: {str(e)}", exc_info=True)
@@ -208,7 +230,7 @@ class ContextEnrichmentService:
         
         if user_data:
             result["user_data_raw"] = user_data
-            result["user_info_formatted"] = format_user_info("", user_data)
+            result["user_info_formatted"] = ContextEnrichmentService._format_user_info_direct(user_data)
             result["enrichment_metadata"]["user_info_fetched"] = True
             
             if user_data.get("crystals"):
@@ -233,6 +255,13 @@ class ContextEnrichmentService:
                     f"[ContextEnrichment] Vector search processed - user: {user_id} | "
                     f"Found {len(vector_response.data)} items"
                 )
+        elif vector_response and hasattr(vector_response, 'success') and not vector_response.success:
+            # Vector search failed but returned a proper error response
+            logger.warning(
+                f"[ContextEnrichment] Vector search failed gracefully - user: {user_id} | "
+                f"Error: {getattr(vector_response, 'error', 'Unknown error')}"
+            )
+            # Continue with empty results - don't fail the entire enrichment
         
         # Process shard search results
         if isinstance(shard_response, Exception):
@@ -448,6 +477,53 @@ class ContextEnrichmentService:
             logger.error(f"[_fetch_project_items] Error fetching project items: {str(e)}", exc_info=True)
             return []
     
+    @staticmethod
+    def _format_user_info_direct(user_data: Dict[str, Any]) -> str:
+        """
+        Format user information and crystal data into a structured text format for the agent context.
+        
+        Args:
+            user_data: User and crystal information dictionary with format {"user": {...}, "crystals": {...}}
+            
+        Returns:
+            Formatted text with user context and crystal data
+        """
+        if not user_data:
+            return ""
+        
+        try:
+            # User section
+            user_section = ""
+            user = user_data.get("user") if isinstance(user_data, dict) else None
+            if user:
+                user_section = (
+                    f"User Info:\n"
+                    f"  Name: {user.get('name', 'N/A')}\n"
+                    f"  Email: {user.get('email', 'N/A')}\n"
+                    f"  User ID: {user.get('userId', 'N/A')}\n\n"
+                )
+            else:
+                user_section = "User Info: Not provided\n\n"
+
+            # Crystal data section - use the enhanced crystal formatting
+            crystal_data = user_data.get("crystals") if isinstance(user_data, dict) else None
+            if crystal_data:
+                # Use the CrystalService formatter with VERY generous max length (250k chars)
+                # Aligned with the new context enrichment truncation system
+                # Only truncates if crystal data is truly massive (e.g., 50+ crystals with long descriptions)
+                available_length = 250000 - len(user_section)
+                crystal_formatted = CrystalService.format_crystal_context("", crystal_data, max_length=available_length)
+                # Remove the empty input_text and user message header from crystal formatter
+                crystal_formatted = crystal_formatted.replace("\n\n=== USER MESSAGE ===\n", "")
+                return f"{user_section}{crystal_formatted}"
+            else:
+                # No crystal data available
+                return f"{user_section}[No crystal data available - user may be new or have limited interaction history]"
+
+        except Exception as e:
+            logger.error(f"Error formatting user info: {str(e)}")
+            return "[User Info: Error processing user data]"
+
     @staticmethod
     def format_crystals_for_context(crystals: List[Dict[str, Any]], max_items: Optional[int] = None) -> str:
         """
