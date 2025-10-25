@@ -212,6 +212,19 @@ class ConvexResponseHandler:
         - response.data.conversations
         - Empty successful responses
         """
+        # Special case: Handle get_user_conversations context FIRST
+        if context == "get_user_conversations":
+            # Try conversations field directly
+            if "conversations" in response:
+                logger.debug(f"[ConvexResponseHandler] Found conversations field directly for {context}")
+                return response["conversations"]
+            # Try data.conversations
+            if "data" in response:
+                data = response["data"]
+                if isinstance(data, dict) and "conversations" in data:
+                    logger.debug(f"[ConvexResponseHandler] Found conversations in data field for {context}")
+                    return data["conversations"]
+        
         # First, try the standard 'data' field
         if "data" in response:
             data = response["data"]
