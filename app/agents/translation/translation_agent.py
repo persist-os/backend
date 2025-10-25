@@ -114,18 +114,9 @@ async def translate_single(request: TranslateRequest) -> TranslateResponse:
         agent_config = AgentConfig(
             agent_type="translation",
             provider=ModelProvider.AZURE,
-            # model_id is used as deployment name for AzureOpenAI; fallbacks handled in factory
             debug_mode=False,
             add_datetime_to_context=False
         )
-        
-        # Debug: Log the agent config before creating agent
-        logger.info(f"[TranslationAgent] Creating agent with config:")
-        logger.info(f"[TranslationAgent]   agent_type: {agent_config.agent_type}")
-        logger.info(f"[TranslationAgent]   provider: {agent_config.provider}")
-        logger.info(f"[TranslationAgent]   azure_api_key: {'SET' if agent_config.azure_api_key else 'None'}")
-        logger.info(f"[TranslationAgent]   azure_endpoint: {agent_config.azure_endpoint if agent_config.azure_endpoint else 'None'}")
-        logger.info(f"[TranslationAgent]   azure_deployment: {agent_config.azure_deployment if agent_config.azure_deployment else 'None'}")
         
         agent = create_agent(
             user_id="translation-service",

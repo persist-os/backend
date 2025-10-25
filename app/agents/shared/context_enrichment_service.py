@@ -116,19 +116,17 @@ class ContextEnrichmentService:
                 
                 # Define fetch function for cache
                 async def do_user_info_fetch(cached_user_id):
-                    # Fetch user info directly from Convex
-                    from app.convex_toolkit import ConvexToolkit
-                    convex_toolkit = ConvexToolkit()
+                    # Fetch user info directly from Convex API (not ConvexToolkit wrapper)
+                    from app.convex_toolkit.api.users import get_user_by_id
+                    from app.convex_toolkit.convex_response_handler import unwrap_convex_response
                     
-                    user_response = await convex_toolkit.get_user_by_id(cached_user_id)
+                    # Use direct API call to get raw ConvexResponse
+                    user_response = await get_user_by_id(cached_user_id)
                     crystal_data = await CrystalService.get_user_crystals_and_shards(cached_user_id)
                     
-                    # Format the response to match expected structure
-                    user_info = None
-                    if user_response and hasattr(user_response, 'data') and user_response.data:
-                        user_info = user_response.data
-                    elif user_response and isinstance(user_response, dict) and user_response.get('success'):
-                        user_info = user_response.get('data')
+                    # Unwrap the ConvexResponse to get the actual data
+                    unwrapped_response = unwrap_convex_response(user_response, context="get_user_by_id")
+                    user_info = unwrapped_response.data if unwrapped_response.success else None
                     
                     return {
                         "user": user_info,

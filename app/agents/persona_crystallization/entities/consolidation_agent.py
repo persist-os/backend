@@ -64,7 +64,6 @@ class ConsolidationAgent:
             agent_config = AgentConfig(
                 agent_type="consolidation",
                 provider="google",
-                model_id="gemini-2.0-flash-exp",
                 model_settings=AIModelConfig(temperature=0.0),  # Deterministic for consistency
                 required_prompts=["description", "instructions"]
             )

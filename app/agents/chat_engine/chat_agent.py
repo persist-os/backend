@@ -747,16 +747,48 @@ class ChatAgent:
                         exc_info=True
                     )
             
-            # 4. Generate conversation suggestions
+            # 4. Generate conversation suggestions and save to assistant message
             try:
-                suggestions = await self._generate_suggestions(memory_key, user_id, final_session_id)
-                if suggestions:
-                    logger.debug(
-                        f"[ChatAgent:Background] Generated {len(suggestions)} suggestions | "
-                        f"elapsed: {time.time() - operation_start:.2f}s"
-                    )
+                from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
+                from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+                
+                # Get the assistant message ID from the conversation
+                conversation_result = await get_conversation_by_id(user_id, final_session_id)
+                if conversation_result.get("success"):
+                    conversation = conversation_result.get("conversation", {})
+                    messages = conversation.get("messages", [])
+                    
+                    # Find the last assistant message
+                    assistant_message_id = None
+                    for message in reversed(messages):
+                        if message.get("role") == "assistant":
+                            assistant_message_id = message.get("_id")
+                            break
+                    
+                    if assistant_message_id:
+                        # Create suggestion manager and generate/save suggestions
+                        suggestion_manager = SuggestionManager(self.memory)
+                        suggestions = await suggestion_manager.generate_and_save_suggestions(
+                            key=memory_key,
+                            user_id=user_id,
+                            message_id=assistant_message_id,
+                            session_id=final_session_id,
+                            n=3,
+                            suggestion_type="mixed"
+                        )
+                        
+                        if suggestions:
+                            logger.debug(
+                                f"[ChatAgent:Background] Generated and saved {len(suggestions)} suggestions to message {assistant_message_id} | "
+                                f"elapsed: {time.time() - operation_start:.2f}s"
+                            )
+                    else:
+                        logger.warning(f"[ChatAgent:Background] No assistant message found to attach suggestions to")
+                else:
+                    logger.warning(f"[ChatAgent:Background] Could not fetch conversation to attach suggestions: {conversation_result.get('error')}")
+                    
             except Exception as e:
-                logger.error(f"[ChatAgent:Background] Failed to generate suggestions: {str(e)}", exc_info=True)
+                logger.error(f"[ChatAgent:Background] Failed to generate and save suggestions: {str(e)}", exc_info=True)
             
             total_time = time.time() - operation_start
             logger.info(
@@ -793,6 +825,39 @@ class ChatAgent:
             session_id.startswith("session-") or
             session_id == "session-1"  # Hardcoded fallback
         )
+    
+    async def _generate_suggestions(self, memory_key: str, user_id: str, session_id: str) -> List[str]:
+        """
+        Generate conversation suggestions using the SuggestionManager.
+        
+        Args:
+            memory_key: Memory key for conversation
+            user_id: User identifier
+            session_id: Session identifier
+            
+        Returns:
+            List of generated suggestions
+        """
+        try:
+            from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
+            
+            # Create suggestion manager
+            suggestion_manager = SuggestionManager(self.memory)
+            
+            # Generate mixed suggestions
+            suggestions = await suggestion_manager.get_conversation_suggestions_mixed(
+                key=memory_key,
+                user_id=user_id,
+                session_id=session_id,
+                n=3
+            )
+            
+            logger.info(f"[ChatAgent] Generated {len(suggestions)} suggestions for user {user_id}")
+            return suggestions
+            
+        except Exception as e:
+            logger.error(f"[ChatAgent] Error generating suggestions: {str(e)}", exc_info=True)
+            return []
     
 
 

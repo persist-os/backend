@@ -596,3 +596,50 @@ async def get_multiple_conversations(conversation_ids: list, user_id: str) -> Di
         import traceback
         traceback.print_exc()
         return {"success": False, "error": error_msg}
+
+
+async def update_message_suggestions(
+    user_id: str,
+    message_id: str,
+    suggestions: list
+) -> Dict[str, Any]:
+    """
+    Update message suggestions in Convex.
+    
+    Args:
+        user_id (str): The ID of the user who owns the message
+        message_id (str): The ID of the message to update
+        suggestions (list): List of suggestions to save
+        
+    Returns:
+        Dict[str, Any]: The result of the update operation
+    """
+    try:
+        logger.info(f"[update_message_suggestions] Updating suggestions for message {message_id} for user {user_id}")
+        
+        result = await call_convex_api(
+            path=f"api/users/{user_id}/update_message_suggestions",
+            method="POST",
+            args={
+                "userId": user_id,
+                "messageId": message_id,
+                "suggestions": suggestions
+            }
+        )
+        
+        if not result:
+            logger.error(f"[update_message_suggestions] Empty response from Convex API")
+            return {"success": False, "error": "Empty response from Convex"}
+            
+        if isinstance(result, dict) and result.get("error"):
+            logger.error(f"[update_message_suggestions] Convex API error: {result.get('error')}")
+            return result
+            
+        logger.info(f"[update_message_suggestions] Successfully updated suggestions for message {message_id}")
+        return result
+        
+    except Exception as e:
+        logger.error(f"[update_message_suggestions] Exception during suggestion update: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return {"success": False, "error": str(e)}
