@@ -15,49 +15,24 @@ Key Features:
 import logging
 from typing import List, Dict, Optional, Any, Tuple
 from datetime import datetime, timedelta
-from enum import Enum
 from dataclasses import dataclass
 
 from app.models.crystal_models import Crystal
 from app.models.shard_models import CrystalShard
 from app.convex_toolkit.api.formation_convex import mutate_formation_data
 from app.agents.persona_crystallization.entities.lifecycle import LifecycleManager
-from app.agents.persona_crystallization.entities.consolidation import consolidation_engine
 
 logger = logging.getLogger(__name__)
-
-
-class EvolutionTriggerType(str, Enum):
-    """Types of triggers that can cause crystal evolution."""
-    HIGH_SIMILARITY = "high_similarity"           # New crystal very similar to existing
-    DIMENSION_OVERLAP = "dimension_overlap"       # Same dimension, complementary insights
-    EVIDENCE_ACCUMULATION = "evidence_accumulation"  # Multiple new supporting shards
-    CONFIDENCE_BOOST = "confidence_boost"         # Confidence level increase
-    STRENGTH_UPDATE = "strength_update"           # Evidence strength increase
-    FORCED_EVOLUTION = "forced_evolution"         # Manual/system-forced evolution
-
-
-@dataclass
-class EvolutionTrigger:
-    """Represents a trigger that caused crystal evolution."""
-    trigger_type: EvolutionTriggerType
-    threshold_value: float
-    actual_value: float
-    description: str
-    
-    def is_triggered(self) -> bool:
-        """Check if this trigger condition is met."""
-        return self.actual_value >= self.threshold_value
 
 
 @dataclass
 class EvolutionDecision:
     """Result of evolution decision analysis."""
     should_evolve: bool
-    triggers: List[EvolutionTrigger]
+    triggers: List[Any]
     confidence_score: float
     reason: str
-    mab_decision_id: Optional[str] = None  # NEW - track MAB decision for reward feedback
+    mab_decision_id: Optional[str] = None
 
 class CrystalEvolutionTracker:
     """Handles intelligent crystal evolution with sophisticated decision-making and content merging."""
@@ -96,9 +71,9 @@ class CrystalEvolutionTracker:
         similarity_score: float = 0.0,
         user_id: Optional[str] = None
     ) -> EvolutionDecision:
-        """Intelligent decision-making for crystal evolution using LifecycleManager."""
+        """Evolution decision using LifecycleManager."""
         try:
-            # Use LifecycleManager to determine if crystal should evolve
+            # Direct passthrough to LifecycleManager
             new_stage = await self.lifecycle_manager.determine_stage(
                 entity=existing_crystal,
                 user_id=user_id,
@@ -109,46 +84,26 @@ class CrystalEvolutionTracker:
                 }
             )
             
-            # Determine if evolution should occur
             should_evolve = new_stage != existing_crystal.lifecycle_stage
-            
-            # Create evolution triggers based on the decision
-            triggers = []
-            if should_evolve:
-                # Create a trigger based on the stage change
-                trigger = EvolutionTrigger(
-                    trigger_type=EvolutionTriggerType.CONFIDENCE_BOOST,
-                    threshold_value=0.5,  # Default threshold
-                    actual_value=similarity_score,
-                    description=f"Lifecycle stage evolution: {existing_crystal.lifecycle_stage} → {new_stage}"
-                )
-                triggers.append(trigger)
-            
-            # Calculate confidence score based on similarity and evidence
             confidence_score = min(1.0, similarity_score + (len(source_shards) * 0.1))
             
-            # Generate reason for the decision
-            if should_evolve:
-                reason = f"LifecycleManager recommends evolution from {existing_crystal.lifecycle_stage} to {new_stage} based on {len(source_shards)} new evidence pieces"
-            else:
-                reason = f"LifecycleManager recommends staying at {existing_crystal.lifecycle_stage} - insufficient evidence for evolution"
+            reason = f"LifecycleManager: {existing_crystal.lifecycle_stage} → {new_stage}" if should_evolve else f"No evolution needed - staying at {existing_crystal.lifecycle_stage}"
             
             return EvolutionDecision(
                 should_evolve=should_evolve,
-                triggers=triggers,
+                triggers=[],
                 confidence_score=confidence_score,
                 reason=reason,
-                mab_decision_id=None  # MAB integration handled separately
+                mab_decision_id=None
             )
             
         except Exception as e:
-            logger.error(f"Error in should_evolve_crystal: {str(e)}", exc_info=True)
-            # Fallback: return decision to not evolve
+            logger.error(f"Error in evolution decision: {str(e)}", exc_info=True)
             return EvolutionDecision(
                 should_evolve=False,
                 triggers=[],
                 confidence_score=0.0,
-                reason=f"Error determining evolution: {str(e)}",
+                reason=f"Error: {str(e)}",
                 mab_decision_id=None
             )
     
@@ -199,16 +154,9 @@ class CrystalEvolutionTracker:
                 evolution_type, source_shards, new_crystal, formation_run_id
             )
             
-            # Step 3: Intelligently merge content with error handling
-            try:
-                evolved_crystal = self._merge_crystal_content(existing_crystal, new_crystal)
-                logger.info(f"✅ [CONTENT MERGE] Successfully merged crystal content")
-            except Exception as merge_error:
-                logger.error(f"❌ [CONTENT MERGE] Error merging content: {str(merge_error)}")
-                # Fallback: use existing crystal with minimal updates
-                evolved_crystal = existing_crystal.model_copy(deep=True)
-                evolved_crystal.observation_count = (existing_crystal.observation_count or 0) + len(source_shards)
-                logger.warning(f"🔄 [CONTENT MERGE] Using fallback merge strategy")
+            # Step 3: Merge content using Crystal.absorb() (handles errors internally)
+            evolved_crystal = self._merge_crystal_content(existing_crystal, new_crystal)
+            logger.info(f"[CONTENT MERGE] Crystal content merged successfully")
             
             # Step 4: Update programmatic fields with bounds checking
             self._update_programmatic_fields(evolved_crystal, source_shards, evolution_entry)

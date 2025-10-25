@@ -1,32 +1,10 @@
 import os
 from dotenv import load_dotenv
 
-# Gmail OAuth scopes 
-GMAIL_SCOPES = [
-    "https://www.googleapis.com/auth/gmail.readonly",
-     "https://www.googleapis.com/auth/gmail.modify",
-     "https://www.googleapis.com/auth/gmail.send",
-     "openid",
-     "https://www.googleapis.com/auth/userinfo.email",
-     "https://www.googleapis.com/auth/userinfo.profile"
-]
-
-# YouTube OAuth scopes
-YOUTUBE_SCOPES = [
-    "https://www.googleapis.com/auth/userinfo.profile",
-    "https://www.googleapis.com/auth/youtube.upload",
-    "openid",
-    "https://www.googleapis.com/auth/youtube.readonly",
-    "https://www.googleapis.com/auth/youtube.force-ssl",
-    "https://www.googleapis.com/auth/userinfo.email",
-]
-
 # Stripe configuration
 STRIPE_API_KEY = os.getenv("STRIPE_API_KEY")
 
-# Resend configuration
-RESEND_API_KEY = os.getenv("RESEND_API_KEY")
-
+# Resend configuratio
 # Groq configuration
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
@@ -39,12 +17,6 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 # Global frontend URL
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
 
-# Instagram Configuration
-INSTAGRAM_CLIENT_ID = os.getenv("INSTAGRAM_CLIENT_ID")
-INSTAGRAM_CLIENT_SECRET = os.getenv("INSTAGRAM_CLIENT_SECRET")
-INSTAGRAM_APP_SECRET = os.getenv("INSTAGRAM_APP_SECRET")  # For webhook signature verification
-INSTAGRAM_WEBHOOK_VERIFY_TOKEN = os.getenv("INSTAGRAM_WEBHOOK_VERIFY_TOKEN", "your_verify_token_here")
-
 # Azure Configuration (must be declared at module level before set_up())
 AZURE_API_KEY = None
 AZURE_ENDPOINT = None
@@ -55,19 +27,11 @@ def set_up():
     # Load .env and override any exported env vars (source of truth = .env)
     load_dotenv(override=True)
 
-    global STRIPE_API_KEY, RESEND_API_KEY, GROQ_API_KEY, GOOGLE_API_KEY, GOOGLE_EMBEDDING_URL
+    global STRIPE_API_KEY, GROQ_API_KEY, GOOGLE_API_KEY, GOOGLE_EMBEDDING_URL
     # Azure configuration (loaded from .env, not relying on exported env)
     global AZURE_API_KEY, AZURE_ENDPOINT, AZURE_API_VERSION
     STRIPE_API_KEY = os.getenv("STRIPE_API_KEY")
-    RESEND_API_KEY = os.getenv("RESEND_API_KEY")
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-    
-    GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
-    GOOGLE_EMBEDDING_URL = os.getenv("GOOGLE_EMBEDDING_URL", "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent")
-    
-    AZURE_API_KEY = os.getenv("AZURE_API_KEY")
-    AZURE_ENDPOINT = os.getenv("AZURE_ENDPOINT")
-    AZURE_API_VERSION = os.getenv("AZURE_API_VERSION", "2024-12-01-preview")
     
     GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
     GOOGLE_EMBEDDING_URL = os.getenv("GOOGLE_EMBEDDING_URL", "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent")
@@ -82,11 +46,8 @@ def set_up():
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
     IS_CLOUD_RUN = os.getenv("K_SERVICE") is not None  # K_SERVICE is set in Cloud Run
 
-    INSTAGRAM_REDIRECT_URI = os.getenv("INSTAGRAM_REDIRECT_URI")
-    GMAIL_REDIRECT_URI = os.getenv("GMAIL_REDIRECT_URI")
     CONVEX_HTTP_URL = os.getenv("CONVEX_HTTP_URL")
     GOOGLE_PROJECT_ID = os.getenv("GOOGLE_PROJECT_ID")
-    FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
     GOOGLE_LOCATION = os.getenv("GOOGLE_LOCATION")
     GOOGLE_APPLICATION_CREDENTIALS = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
     GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID").replace('"','') if os.getenv("GOOGLE_CLIENT_ID") else None
@@ -118,9 +79,6 @@ def set_up():
     DEFAULT_UNAUTH_USER_RATE_LIMIT = "10/minute"
 
     return (
-        INSTAGRAM_CLIENT_ID,
-        INSTAGRAM_CLIENT_SECRET,
-        INSTAGRAM_REDIRECT_URI,
         CONVEX_HTTP_URL,
         GOOGLE_PROJECT_ID,
         GOOGLE_LOCATION,
@@ -136,7 +94,6 @@ def set_up():
         RATE_LIMIT_WINDOW_MINUTES,
         GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET,
-        GMAIL_REDIRECT_URI,
         PUBLIC_ROUTE_PREFIXES,
         TEST_ROUTE_PREFIXES,
         DEBUG_ROUTE_PREFIXES,
@@ -145,16 +102,12 @@ def set_up():
         ENVIRONMENT,
         IS_CLOUD_RUN,
         STRIPE_API_KEY,
-        RESEND_API_KEY,
         GROQ_API_KEY,
         GOOGLE_API_KEY,
         GOOGLE_EMBEDDING_URL,
     )
 
 (
-    INSTAGRAM_CLIENT_ID,
-    INSTAGRAM_CLIENT_SECRET,
-    INSTAGRAM_REDIRECT_URI,
     CONVEX_HTTP_URL,
     GOOGLE_PROJECT_ID,
     GOOGLE_LOCATION,
@@ -170,7 +123,6 @@ def set_up():
     RATE_LIMIT_WINDOW_MINUTES,
     GOOGLE_CLIENT_ID,
     GOOGLE_CLIENT_SECRET,
-    GMAIL_REDIRECT_URI,
     PUBLIC_ROUTE_PREFIXES,
     TEST_ROUTE_PREFIXES,
     DEBUG_ROUTE_PREFIXES,
@@ -179,7 +131,6 @@ def set_up():
     ENVIRONMENT,
     IS_CLOUD_RUN,
     STRIPE_API_KEY,
-    RESEND_API_KEY,
     GROQ_API_KEY,
     GOOGLE_API_KEY,
     GOOGLE_EMBEDDING_URL,
