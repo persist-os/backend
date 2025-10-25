@@ -21,6 +21,9 @@ from app.models.shard_models import CrystalShard
 from app.agents.persona_crystallization.crystal_formation.crystal_formation_tracker import formation_tracker
 from app.agents.persona_crystallization.crystal_intelligence.crystal_lifecycle_manager import lifecycle_manager
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
+from app.models.crystal_models import Crystal
+from app.convex_toolkit.api.crystal_convex import query_crystal
+            
 
 logger = logging.getLogger(__name__)
 
@@ -82,14 +85,10 @@ class CrystalManagementSystem:
             logger.info(f"  • Consolidation rate: {result['consolidation_rate']:.2%}")
             logger.info(f"  • Stage transitions: {len(result['stage_transitions'])}")
             
-            # Step 3: Get processed crystals
-            from app.models.crystal_models import Crystal
-            from app.convex_toolkit.api.crystal_convex import get_crystal
-            
             processed_crystals = []
             for crystal_id in result["created_ids"] + result["updated_ids"]:
                 try:
-                    crystal_response = await get_crystal(crystal_id)
+                    crystal_response = await query_crystal(user_id, filters={"crystal_id": crystal_id})
                     if crystal_response:
                         crystal_dict = unwrap_convex_list(crystal_response, context="get_processed_crystal")
                         if crystal_dict:

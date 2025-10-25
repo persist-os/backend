@@ -50,9 +50,9 @@ async def check_formation_eligibility(
             logger.info(f"📡 [ELIGIBILITY] Raw API response type: {type(shards_response)}")
             logger.info(f"📡 [ELIGIBILITY] Raw API response keys: {list(shards_response.keys()) if isinstance(shards_response, dict) else 'Not a dict'}")
             
-            # get_shards returns a dict, not a ConvexResponse object
-            if shards_response.get("success", False):
-                shards = shards_response.get("data", [])
+            # get_shards returns a StandardConvexResponse object
+            if shards_response.success:
+                shards = shards_response.data if shards_response.data else []
                 shard_count = len(shards)
                 
                 # Enhanced logging for shard analysis
@@ -87,7 +87,7 @@ async def check_formation_eligibility(
                     logger.warning(f"📊 [ELIGIBILITY] No shards found for user {user_id}")
                     
             else:
-                error_msg = shards_response.get("error", "Unknown error")
+                error_msg = shards_response.error or "Unknown error"
                 logger.error(f"❌ [ELIGIBILITY] API call failed: {error_msg}")
                 logger.error(f"❌ [ELIGIBILITY] Full response: {shards_response}")
                 return EligibilityResponse(

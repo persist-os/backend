@@ -201,10 +201,7 @@ class ContextEnrichmentService:
                 # Use filtered search
                 return await search_shards_for_inline_writing(
                     user_id=user_id,
-                    dimensions=dimensions,
-                    tags=tags,
-                    keywords=keywords,
-                    min_confidence=min_confidence,
+                    query=user_message,
                     limit=limit
                 )
             except Exception as e:

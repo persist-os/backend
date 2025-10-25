@@ -45,7 +45,6 @@ async def query_vector_search_data(
 async def mutate_vector_search_data(
     operation: str,
     user_id: str,
-    table: str = "vector_embeddings", 
     **kwargs
 ) -> Dict[str, Any]:
     """
@@ -54,7 +53,6 @@ async def mutate_vector_search_data(
     Args:
         operation: Operation type (create_embedding, batch_create, update_index, etc.)
         user_id: User ID for data isolation
-        table: Target table for vector operations
         **kwargs: Operation-specific parameters
     """
     path = f"api/vectorSearch/mutate"
@@ -64,7 +62,6 @@ async def mutate_vector_search_data(
         args={
             "operation": operation,
             "userId": user_id,
-            "table": table,
             **kwargs
         }
     )

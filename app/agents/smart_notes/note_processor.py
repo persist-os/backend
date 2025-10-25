@@ -37,30 +37,15 @@ class SmartNoteProcessor:
         Raises:
             HTTPException: If there's an error during processing
         """
-        # VALIDATION: Check for deprecated persona IDs
-        if request_data.note_id:
-            is_likely_persona_id = len(request_data.note_id) > 20 and request_data.note_id.startswith('jh7b')
-            if is_likely_persona_id:
-                error_msg = f"Deprecated persona ID detected as note_id: {request_data.note_id}"
-                logger.error(error_msg)
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Invalid ID format - persona IDs are deprecated and cannot be used as note IDs"
-                )
-        
-        logger.info(f"Generating metadata for note {request_data.note_id} for user {user_id}")
-        
         try:
             # Generate metadata using the AI agent
-            run_response = await self.metadata_agent.generate_metadata(request_data.note_content)
+            metadata = await self.metadata_agent.generate_metadata(request_data.note_content)
             
             # Validate the response format
-            if not isinstance(run_response.content, NoteMetadata):
-                error_msg = f"Agent returned unexpected content type: {type(run_response.content).__name__}"
+            if not isinstance(metadata, NoteMetadata):
+                error_msg = f"Agent returned unexpected content type: {type(metadata).__name__}"
                 logger.error(error_msg)
                 raise ValueError(error_msg)
-
-            metadata = run_response.content
 
             # Extract note type value (handle both enum and string)
             note_type_value = metadata.note_type.value if isinstance(metadata.note_type, Enum) else metadata.note_type

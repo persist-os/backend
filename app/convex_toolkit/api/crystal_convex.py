@@ -128,3 +128,40 @@ async def get_batch_crystal_data(user_id: str, crystal_ids: List[str], include_s
     except Exception as e:
         logger.error(f"❌ [CRYSTAL_CONVEX] get_batch_crystal_data failed: {e}", exc_info=True)
         return ConvexResponse.error_response(f"get_batch_crystal_data failed: {str(e)}")
+
+async def query_crystal(user_id: str, use_index: Optional[str] = None, index_fields: Optional[Dict[str, Union[str, int, bool]]] = None, filters: Optional[Dict[str, Union[str, int, bool]]] = None, limit: Optional[int] = None, order_by: Optional[str] = None) -> ConvexResponse[List[Dict[str, Any]]]:
+    """Query crystals with flexible filtering and indexing options
+    
+    Args:
+        user_id: User ID to query crystals for
+        use_index: Optional index to use for querying
+        index_fields: Fields to match in the index
+        filters: Additional filters to apply
+        limit: Maximum number of results to return
+        order_by: Sort order ('asc' or 'desc')
+    """
+    try:
+        args = {
+            "userId": user_id
+        }
+        
+        if use_index is not None:
+            args["useIndex"] = use_index
+        if index_fields is not None:
+            args["indexFields"] = index_fields
+        if filters is not None:
+            args["filters"] = filters
+        if limit is not None:
+            args["limit"] = limit
+        if order_by is not None:
+            args["orderBy"] = order_by
+            
+        raw_response = await call_convex_api(
+            path="api/crystal/query",
+            method="POST",
+            args=args
+        )
+        return unwrap_convex_response(raw_response, context="query_crystal")
+    except Exception as e:
+        logger.error(f"❌ [CRYSTAL_CONVEX] query_crystal failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"query_crystal failed: {str(e)}")

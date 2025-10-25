@@ -406,11 +406,6 @@ def prepare_cluster_for_llm_with_context(
     
     return base_context + existing_context
 
-
-# NOTE: create_crystal_from_response is now defined in crystal_processor.py
-# This function was moved to improve modularity and reduce code duplication
-
-
 def calculate_time_span_days(shards: List[CrystalShard]) -> int:
     """Calculate the time span in days covered by the shards."""
     timestamps = []

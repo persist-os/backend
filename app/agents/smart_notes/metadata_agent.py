@@ -1,43 +1,38 @@
 import logging
 import asyncio
+import json
 from agno.agent import Agent
-from agno.models.google import Gemini
-from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
-from app.utility.util_functions import load_prompts
+from app.agents.agent_factory import create_agent, AgentConfig
 from app.models.smart_note_models import NoteMetadata
-from app.agents.gemini_flash_utils import get_gemini_flash_client
+from app.utility.util_functions import extract_agent_output
 
 # Configure logging
 logger = logging.getLogger(__name__)
 
-class NoteMetadataAgent(Agent):
+class NoteMetadataAgent:
     """
     An agent that analyzes a smart note's content to generate a title, tags, and classify its type.
+    Uses the agent factory for consistent configuration and Google provider.
     """
 
     def __init__(self, model: str = "gemini-2.0-flash"):
         """
-        Initializes the NoteMetadataAgent.
+        Initializes the NoteMetadataAgent using the agent factory.
 
         Args:
             model (str): The name of the Gemini model to use.
         """
-        prompts = load_prompts("smart_note_metadata")
-        client = get_gemini_flash_client()
-        super().__init__(
-            model=Gemini(
-                id=model,
-                vertexai=True,
-                project_id=GOOGLE_PROJECT_ID,
-                location=GOOGLE_LOCATION,
-                client=client
-            ),
-            instructions=prompts.get("instructions"),
-            description=prompts.get("description"),
-            add_datetime_to_context=True,
-            output_schema=NoteMetadata,
-            parse_response=True,
-            debug_mode=False
+        # Create agent using factory with Google provider
+        self.agent = create_agent(
+            user_id="system",  # System-level agent for metadata generation
+            agent_config=AgentConfig(
+                agent_type="smart_note_metadata",
+                provider="google",
+                model_id=model,
+                debug_mode=False,
+                add_datetime_to_context=True,
+                response_model=NoteMetadata
+            )
         )
         logger.info(f"NoteMetadataAgent initialized with model: {model}")
 
@@ -60,11 +55,41 @@ class NoteMetadataAgent(Agent):
             # The agent's run method is synchronous, so we run it in an executor
             # to avoid blocking the asyncio event loop.
             loop = asyncio.get_event_loop()
-            metadata = await loop.run_in_executor(
+            response = await loop.run_in_executor(
                 None,
-                lambda: self.run(note_content)
+                lambda: self.agent.run(note_content)
             )
-            return metadata
+            
+            # Use the existing utility to extract content from agent response
+            agent_output = extract_agent_output(response)
+            
+            # Handle different types of agent output
+            if isinstance(agent_output, NoteMetadata):
+                # Agent output is already a NoteMetadata object - perfect!
+                return agent_output
+            elif isinstance(agent_output, dict):
+                # Agent output is a dictionary - create NoteMetadata from it
+                return NoteMetadata(**agent_output)
+            elif isinstance(agent_output, str):
+                # Agent output is a string - parse JSON
+                output_str = agent_output.strip()
+                
+                # Look for JSON block
+                json_start = output_str.find('{')
+                json_end = output_str.rfind('}') + 1
+                
+                if json_start >= 0 and json_end > json_start:
+                    json_str = output_str[json_start:json_end]
+                    parsed_json = json.loads(json_str)
+                    return NoteMetadata(**parsed_json)
+                elif output_str.startswith('{'):
+                    parsed_json = json.loads(output_str)
+                    return NoteMetadata(**parsed_json)
+                else:
+                    raise ValueError("No valid JSON found in agent output")
+            else:
+                raise ValueError(f"Unexpected agent output type: {type(agent_output)}")
+                
         except Exception as e:
             logger.error(f"Failed to generate or parse metadata for note: {e}", exc_info=True)
             raise ValueError(f"Failed to process note metadata: {e}") 

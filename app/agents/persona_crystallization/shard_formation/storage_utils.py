@@ -48,11 +48,11 @@ async def save_shards_and_collect_results(
         # Execute batch operation
         batch_response = await batch_mutate_shards(operations)
         
-        if not batch_response.get("success"):
-            raise ValueError(f"Batch save failed: {batch_response.get('error', 'Unknown error')}")
+        if not batch_response.success:
+            raise ValueError(f"Batch save failed: {batch_response.error or 'Unknown error'}")
         
         # Extract results from batch response
-        batch_results = batch_response.get("data", {}).get("results", [])
+        batch_results = batch_response.data.get("results", []) if batch_response.data else []
         results = []
         
         for i, (shard, batch_result) in enumerate(zip(shards, batch_results)):
@@ -78,15 +78,15 @@ async def save_shards_and_collect_results(
             try:
                 # Use create_shard directly as fallback
                 response = await create_shard(shard.to_convex_dict())
-                if response.get("success"):
-                    convex_id = response.get("data", {}).get("_id")
+                if response.success:
+                    convex_id = response.data.get("_id") if response.data else None
                     if convex_id:
                         shard.convex_id = convex_id
                         results.append((convex_id, shard))
                     else:
                         raise ValueError("No Convex ID returned from create_shard")
                 else:
-                    raise ValueError(f"Failed to save shard: {response.get('error', 'Unknown error')}")
+                    raise ValueError(f"Failed to save shard: {response.error or 'Unknown error'}")
             except Exception as shard_error:
                 logger.error(f"Failed to save individual shard: {shard_error}")
                 raise ValueError(f"Failed to save shard: {shard_error}")

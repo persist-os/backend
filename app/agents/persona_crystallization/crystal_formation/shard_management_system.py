@@ -280,8 +280,8 @@ class ShardManagementSystem:
         """Get existing shards for relationship analysis."""
         try:
             response = await get_shards(user_id, limit=1000)
-            if response.get("success"):
-                shard_data = response.get("data", [])
+            if response.success:
+                shard_data = response.data if response.data else []
                 return [CrystalShard(**data) for data in shard_data if isinstance(data, dict)]
             return []
         except Exception as e:
@@ -441,8 +441,8 @@ class ShardManagementSystem:
                 }
             )
             
-            if not response.get("success"):
-                logger.warning(f"Failed to increment reference count for shard {convex_shard_id}: {response.get('error', 'Unknown error')}")
+            if not response.success:
+                logger.warning(f"Failed to increment reference count for shard {convex_shard_id}: {response.error or 'Unknown error'}")
             else:
                 logger.debug(f"✅ [SHARD MGMT] Incremented reference count for shard {convex_shard_id}")
             

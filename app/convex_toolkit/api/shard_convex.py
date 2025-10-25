@@ -110,16 +110,55 @@ async def search_shards_for_inline_writing(user_id: str, query: str, limit: int 
     """Search shards using vector search for inline writing context"""
     try:
         raw_response = await call_convex_api(
-            path="api/vectorSearch/vectorSearchShards",
+            path="api/vectorSearch/action",
             method="POST",
             args={
                 "userId": user_id, 
+                "operation": "similarity_search",
                 "query": query, 
+                "contentTypes": ["shard"],
                 "limit": limit,
-                "minSimilarity": 0.35
+                "threshold": 0.35
             }
         )
         return unwrap_convex_response(raw_response, context="search_shards_for_inline_writing")
     except Exception as e:
         logger.error(f"❌ [SHARD_CONVEX] search_shards_for_inline_writing failed: {e}", exc_info=True)
         return ConvexResponse.error_response(f"search_shards_for_inline_writing failed: {str(e)}")
+
+async def query_shard(user_id: str, use_index: Optional[str] = None, index_fields: Optional[Dict[str, Union[str, int, bool]]] = None, filters: Optional[Dict[str, Union[str, int, bool]]] = None, limit: Optional[int] = None, order_by: Optional[str] = None) -> ConvexResponse[List[Dict[str, Any]]]:
+    """Query shards with flexible filtering and indexing options
+    
+    Args:
+        user_id: User ID to query shards for
+        use_index: Optional index to use for querying
+        index_fields: Fields to match in the index
+        filters: Additional filters to apply
+        limit: Maximum number of results to return
+        order_by: Sort order ('asc' or 'desc')
+    """
+    try:
+        args = {
+            "userId": user_id
+        }
+        
+        if use_index is not None:
+            args["useIndex"] = use_index
+        if index_fields is not None:
+            args["indexFields"] = index_fields
+        if filters is not None:
+            args["filters"] = filters
+        if limit is not None:
+            args["limit"] = limit
+        if order_by is not None:
+            args["orderBy"] = order_by
+            
+        raw_response = await call_convex_api(
+            path="api/shard/query",
+            method="POST",
+            args=args
+        )
+        return unwrap_convex_response(raw_response, context="query_shard")
+    except Exception as e:
+        logger.error(f"❌ [SHARD_CONVEX] query_shard failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"query_shard failed: {str(e)}")

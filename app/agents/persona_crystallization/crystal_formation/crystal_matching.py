@@ -39,7 +39,7 @@ class CrystalMatcher:
             List of tuples: (matching_crystal, similarity_score, match_reason)
         """
         try:
-            logger.info(f"🔍 [CRYSTAL MATCHER] Finding matches for crystal: '{new_crystal.name}'")
+            logger.info(f"[CRYSTAL MATCHER] Finding matches for crystal: '{new_crystal.name}'")
             
             # Create search query from crystal content
             search_query = self._create_search_query(new_crystal, context_query)
@@ -67,24 +67,18 @@ class CrystalMatcher:
                 logger.debug(f"[CRYSTAL MATCHER] Retrieved {len(crystal_results)} crystal candidates from vector search")
                 
             except asyncio.TimeoutError:
-                logger.warning(f"⚠️ [CRYSTAL MATCHER] Vector search timed out for crystal '{new_crystal.name}' - using fallback")
+                logger.warning(f"[CRYSTAL MATCHER] Vector search timeout - using fallback")
                 crystal_results = await self._fallback_crystal_search(user_id, new_crystal)
             except Exception as vector_error:
-                logger.warning(f"⚠️ [CRYSTAL MATCHER] Vector search failed for crystal '{new_crystal.name}': {str(vector_error)} - using fallback")
+                logger.warning(f"[CRYSTAL MATCHER] Vector search failed: {str(vector_error)} - using fallback")
                 crystal_results = await self._fallback_crystal_search(user_id, new_crystal)
             
             # Convert results to Crystal objects and calculate match scores
             matches = []
             
             for crystal_data in crystal_results:
-                # Skip if crystal_data is not a dictionary or contains metadata strings
                 if not isinstance(crystal_data, dict):
-                    logger.warning(f"[CRYSTAL MATCHER] Skipping non-dict crystal data: {type(crystal_data)} - {crystal_data}")
-                    continue
-                
-                # Skip if this looks like response metadata rather than crystal data
-                if self._is_response_metadata(crystal_data):
-                    logger.debug(f"[CRYSTAL MATCHER] Skipping response metadata: {crystal_data}")
+                    logger.warning(f"[CRYSTAL MATCHER] Skipping non-dict crystal data: {type(crystal_data)}")
                     continue
                     
                 try:
@@ -137,139 +131,71 @@ class CrystalMatcher:
                     
                     if match_score >= self.similarity_threshold:
                         matches.append((existing_crystal, match_score, match_reason))
-                        logger.info(f"✅ [CRYSTAL MATCHER] Strong match found: '{existing_crystal.name}' (score: {match_score:.3f})")
+                        logger.info(f"[CRYSTAL MATCHER] Match found: '{existing_crystal.name}' (score: {match_score:.3f})")
                     
                 except Exception as e:
                     logger.warning(f"Failed to process crystal match candidate: {str(e)}")
                     continue
             
-            # Sort by match score (highest first)
             matches.sort(key=lambda x: x[1], reverse=True)
             
-            logger.info(f"🎯 [CRYSTAL MATCHER] Found {len(matches)} strong matches for '{new_crystal.name}'")
+            logger.info(f"[CRYSTAL MATCHER] Found {len(matches)} matches for '{new_crystal.name}'")
             return matches
             
         except Exception as e:
-            logger.error(f"❌ [CRYSTAL MATCHER] Error finding crystal matches: {str(e)}")
-            # Final fallback - return empty list so crystal formation can continue
-            logger.warning(f"🔄 [CRYSTAL MATCHER] Returning empty matches - crystal formation will continue without matching")
+            logger.error(f"[CRYSTAL MATCHER] Error finding matches: {str(e)}", exc_info=True)
             return []
     
     async def _fallback_crystal_search(self, user_id: str, new_crystal: Crystal) -> List[Dict]:
         """
-        Fallback crystal search when vector search fails.
-        Uses simple database query without embeddings.
+        Fallback crystal search using ConsolidationEngine when vector search fails.
         """
         try:
-            logger.info(f"🔄 [CRYSTAL MATCHER] Using fallback search for crystal '{new_crystal.name}'")
+            logger.info(f"[CRYSTAL MATCHER] Using fallback search for crystal '{new_crystal.name}'")
             
-            # Import here to avoid circular imports
             from app.agents.persona_crystallization.entities.storage import get_storage_for_entity_type
+            from app.agents.persona_crystallization.entities.consolidation import consolidation_engine
             
-            # Get all existing crystals for the user using EntityStorage
+            # Get all existing crystals
             storage = get_storage_for_entity_type("crystal")
             existing_crystals_data = await storage.list(user_id)
+            
+            if not existing_crystals_data:
+                logger.info(f"[CRYSTAL MATCHER] No existing crystals for fallback")
+                return []
             
             # Convert to Crystal objects
             existing_crystals = []
             for crystal_data in existing_crystals_data:
                 try:
-                    crystal = Crystal(**crystal_data)
-                    existing_crystals.append(crystal)
+                    existing_crystals.append(Crystal(**crystal_data))
                 except Exception as e:
-                    logger.warning(f"⚠️ [CRYSTAL MATCHER] Failed to parse crystal data: {e}")
-                    continue
+                    logger.warning(f"Failed to parse crystal data: {e}")
             
-            if not existing_crystals:
-                logger.info(f"🔄 [CRYSTAL MATCHER] No existing crystals found for fallback search")
-                return []
-            
-            # Convert Crystal objects to dict format for consistency with vector search results
+            # Use ConsolidationEngine for matching
             fallback_results = []
             for crystal in existing_crystals:
-                try:
-                    # Calculate simple text-based similarity
-                    text_similarity = self._calculate_text_based_similarity(new_crystal, crystal)
-                    
-                    # Only include if there's some similarity
-                    if text_similarity > 0.1:  # Very low threshold for fallback
-                        crystal_dict = crystal.dict()
-                        crystal_dict['similarity_score'] = text_similarity  # Add similarity score
-                        fallback_results.append(crystal_dict)
-                        
-                except Exception as crystal_error:
-                    logger.warning(f"⚠️ [CRYSTAL MATCHER] Error processing crystal in fallback: {str(crystal_error)}")
+                # Check keyword match first (fast pre-filter)
+                if not consolidation_engine._keywords_match(new_crystal, crystal):
                     continue
+                
+                # Use LLM semantic check for strong candidates
+                semantic_match, reason = await consolidation_engine._llm_semantic_check(
+                    new_crystal, crystal, llm_threshold=0.80
+                )
+                
+                if semantic_match:
+                    crystal_dict = crystal.dict()
+                    crystal_dict['similarity_score'] = 0.95  # High score for semantic match
+                    fallback_results.append(crystal_dict)
             
-            # Sort by similarity score
             fallback_results.sort(key=lambda x: x.get('similarity_score', 0), reverse=True)
-            
-            logger.info(f"🔄 [CRYSTAL MATCHER] Fallback search found {len(fallback_results)} potential matches")
-            return fallback_results[:10]  # Return top 10
+            logger.info(f"[CRYSTAL MATCHER] Fallback found {len(fallback_results)} matches")
+            return fallback_results[:10]
             
         except Exception as e:
-            logger.warning(f"⚠️ [CRYSTAL MATCHER] Fallback search also failed: {str(e)} - returning empty results")
+            logger.warning(f"Fallback search failed: {str(e)}")
             return []
-    
-    def _calculate_text_based_similarity(self, new_crystal: Crystal, existing_crystal: Crystal) -> float:
-        """Calculate simple text-based similarity for fallback matching."""
-        try:
-            similarity_scores = []
-            
-            # Name similarity
-            if new_crystal.name and existing_crystal.name:
-                name_sim = self._text_similarity(new_crystal.name, existing_crystal.name)
-                similarity_scores.append(name_sim * 0.4)  # 40% weight
-            
-            # Core insight similarity
-            if new_crystal.core_insight and existing_crystal.core_insight:
-                insight_sim = self._text_similarity(new_crystal.core_insight, existing_crystal.core_insight)
-                similarity_scores.append(insight_sim * 0.3)  # 30% weight
-            
-            # Dimension match
-            if new_crystal.dimension == existing_crystal.dimension:
-                similarity_scores.append(0.2)  # 20% weight for exact dimension match
-            elif (new_crystal.dimension in (existing_crystal.secondary_dimensions or []) or
-                  existing_crystal.dimension in (new_crystal.secondary_dimensions or [])):
-                similarity_scores.append(0.1)  # 10% weight for secondary dimension match
-            
-            # Description similarity (if available)
-            if new_crystal.description and existing_crystal.description:
-                desc_sim = self._text_similarity(new_crystal.description, existing_crystal.description)
-                similarity_scores.append(desc_sim * 0.1)  # 10% weight
-            
-            return sum(similarity_scores) if similarity_scores else 0.0
-            
-        except Exception as e:
-            logger.warning(f"⚠️ [CRYSTAL MATCHER] Error calculating text similarity: {str(e)}")
-            return 0.0
-    
-    def _is_response_metadata(self, data: dict) -> bool:
-        """
-        Check if a dictionary contains response metadata rather than actual crystal data.
-        
-        This helps filter out ConvexResponse metadata that might get mixed into the data array.
-        """
-        # Check for typical response metadata keys
-        metadata_keys = {'success', 'data', 'error', 'message'}
-        
-        # If it only contains metadata keys and no crystal-specific keys, it's metadata
-        data_keys = set(data.keys())
-        crystal_keys = {'crystal_id', 'name', 'crystal_type', 'dimension', 'core_insight', 'userId', 'user_id', '_id'}
-        
-        # If it has any crystal-specific keys, it's likely a crystal object
-        if any(key in data_keys for key in crystal_keys):
-            return False
-        
-        # If it only has metadata keys, it's likely metadata
-        if data_keys.issubset(metadata_keys):
-            return True
-        
-        # If it's a small dict with only string values that look like metadata, it's metadata
-        if len(data_keys) <= 3 and all(isinstance(v, str) for v in data.values()):
-            return True
-        
-        return False
     
     def _create_search_query(self, crystal: Crystal, context_query: str = "") -> str:
         """Create an effective search query from crystal content."""

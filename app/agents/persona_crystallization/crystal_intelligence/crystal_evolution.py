@@ -40,7 +40,8 @@ class CrystalEvolutionTracker:
     def __init__(self, user_id: str):
         self.user_id = user_id
         self.lifecycle_manager = LifecycleManager()
-        # Evolution type definitions (human-readable descriptions)
+        
+        # Evolution type descriptions
         self.evolution_types = {
             "created": "This insight was first discovered",
             "strengthened": "New evidence made this insight stronger",
@@ -51,17 +52,8 @@ class CrystalEvolutionTracker:
             "archived": "This insight became less relevant over time"
         }
         
-        # Evolution decision thresholds (tuned for optimal performance)
-        # NOTE: similarity_threshold is now dynamic via MAB (get_evolution_threshold)
-        self.dimension_overlap_threshold = 0.65  # Dimension overlap threshold
-        self.evidence_accumulation_threshold = 3  # Minimum new shards for evolution
-        self.confidence_boost_threshold = 1  # Confidence level improvement
-        self.strength_boost_threshold = 1  # Evidence strength improvement
-        
-        # Content merging limits (prevent unbounded growth)
+        # Content merging limits
         self.max_evolution_history_entries = 50
-        self.max_detailed_analysis_length = 5000  # characters
-        self.max_supporting_quotes = 25
     
     async def should_evolve_crystal(
         self,
@@ -135,80 +127,68 @@ class CrystalEvolutionTracker:
             Evolved crystal with enhanced content and tracking
         """
         try:
-            # Step 1: Intelligent evolution decision (unless forced)
+            # Step 1: Evolution decision (unless forced)
             mab_decision_id = None
             if not force_evolution:
                 decision = await self.should_evolve_crystal(
                     existing_crystal, new_crystal, source_shards, similarity_score, user_id
                 )
                 mab_decision_id = decision.mab_decision_id
-                logger.info(f"🧠 [EVOLUTION DECISION] {decision.reason} (confidence: {decision.confidence_score:.3f})")
+                logger.info(f"[EVOLUTION] {decision.reason}")
                 
                 if not decision.should_evolve:
                     return existing_crystal
             else:
-                logger.info(f"🚀 [CRYSTAL EVOLUTION] Forced evolution - bypassing decision logic")
+                logger.info(f"[EVOLUTION] Forced evolution bypassing decision")
             
             # Step 2: Create evolution history entry
             evolution_entry = self._create_evolution_entry(
                 evolution_type, source_shards, new_crystal, formation_run_id
             )
             
-            # Step 3: Merge content using Crystal.absorb() (handles errors internally)
+            # Step 3: Merge content using Crystal.absorb()
             evolved_crystal = self._merge_crystal_content(existing_crystal, new_crystal)
-            logger.info(f"[CONTENT MERGE] Crystal content merged successfully")
             
-            # Step 4: Update programmatic fields with bounds checking
+            # Step 4: Update programmatic fields
             self._update_programmatic_fields(evolved_crystal, source_shards, evolution_entry)
             
-            # Step 5: Track evolution in formation system (with error handling)
+            # Step 5: Track evolution in formation system
             if evolution_entry:
                 try:
                     await self._track_evolution_in_formation(
                         user_id, formation_run_id, existing_crystal.crystal_id, evolution_entry
                     )
-                    logger.debug(f"📊 [FORMATION TRACKING] Evolution tracked successfully")
                 except Exception as tracking_error:
-                    logger.warning(f"⚠️ [FORMATION TRACKING] Failed to track evolution: {str(tracking_error)}")
-                    # Don't fail the whole operation if tracking fails
+                    logger.warning(f"Formation tracking failed: {str(tracking_error)}")
             
-            logger.info(f"✅ [CRYSTAL EVOLUTION] Successfully evolved crystal '{evolved_crystal.name}'")
+            logger.info(f"[EVOLUTION] Evolved crystal '{evolved_crystal.name}'")
             
-            # Schedule reward feedback job (background task) if we have a decision_id
+            # Schedule MAB reward job if decision_id exists
             if mab_decision_id:
                 try:
                     from app.background_jobs.redis_job_queue import enqueue_job
                     await enqueue_job(
                         job_type="evolution_mab_reward",
                         user_id=user_id,
-                        job_data={
-                            "decision_id": mab_decision_id,
-                            "crystal_id": evolved_crystal.crystal_id
-                        },
-                        delay_seconds=300  # 5 minutes delay for intelligence computation
+                        job_data={"decision_id": mab_decision_id, "crystal_id": evolved_crystal.crystal_id},
+                        delay_seconds=300
                     )
-                    logger.info(
-                        f"📅 [EVOLUTION_MAB] Scheduled reward job | "
-                        f"decision_id={mab_decision_id} | crystal={evolved_crystal.crystal_id}"
-                    )
+                    logger.info(f"[MAB] Scheduled reward job for decision {mab_decision_id}")
                 except Exception as job_error:
-                    logger.warning(f"⚠️ [EVOLUTION_MAB] Failed to schedule reward job: {str(job_error)}")
-                    # Don't fail evolution if job scheduling fails
+                    logger.warning(f"MAB job scheduling failed: {str(job_error)}")
             
             return evolved_crystal
             
         except Exception as e:
-            logger.error(f"❌ [CRYSTAL EVOLUTION] Critical error evolving crystal: {str(e)}")
-            # Graceful fallback: return existing crystal with minimal updates
+            logger.error(f"[EVOLUTION] Error evolving crystal: {str(e)}", exc_info=True)
             try:
                 fallback_crystal = existing_crystal.model_copy(deep=True)
                 fallback_crystal.observation_count = (existing_crystal.observation_count or 0) + len(source_shards)
                 fallback_crystal.last_used = int(datetime.now().timestamp() * 1000)
-                logger.warning(f"🚨 [CRYSTAL EVOLUTION] Returning fallback crystal due to error")
+                logger.warning(f"[EVOLUTION] Returning fallback crystal")
                 return fallback_crystal
             except Exception as fallback_error:
-                logger.error(f"💥 [CRYSTAL EVOLUTION] Even fallback failed: {str(fallback_error)}")
-                # Last resort: return original crystal
+                logger.error(f"[EVOLUTION] Fallback failed: {str(fallback_error)}", exc_info=True)
                 return existing_crystal
     
     def _create_evolution_entry(
@@ -312,11 +292,9 @@ class CrystalEvolutionTracker:
         try:
             timestamps = []
             
-            # Add existing creation time
             if crystal.createdAt:
                 timestamps.append(crystal.createdAt)
             
-            # Add new shard timestamps
             for shard in new_shards:
                 if hasattr(shard, 'createdAt') and shard.createdAt:
                     timestamps.append(shard.createdAt)
@@ -329,28 +307,11 @@ class CrystalEvolutionTracker:
             min_time = min(timestamps)
             max_time = max(timestamps)
             
-            # Convert to days
             return max(1, int((max_time - min_time) / (1000 * 60 * 60 * 24)))
             
         except Exception as e:
             logger.error(f"Error calculating time span: {str(e)}")
             return crystal.time_span_days or 1
-    
-    
-    def _calculate_confidence_improvement(self, new_crystal: Crystal, existing_crystal: Crystal) -> float:
-        """Calculate confidence level improvement."""
-        from app.agents.persona_crystallization.crystal_intelligence.crystal_helpers import calculate_confidence_improvement
-        return calculate_confidence_improvement(new_crystal, existing_crystal)
-    
-    def _calculate_strength_improvement(self, new_crystal: Crystal, existing_crystal: Crystal) -> float:
-        """Calculate evidence strength improvement."""
-        from app.agents.persona_crystallization.crystal_intelligence.crystal_helpers import calculate_strength_improvement
-        return calculate_strength_improvement(new_crystal, existing_crystal)
-    
-    def _text_similarity(self, text1: str, text2: str) -> float:
-        """Calculate text similarity using word overlap."""
-        from app.agents.persona_crystallization.crystal_intelligence.crystal_helpers import text_similarity
-        return text_similarity(text1, text2)
     
     async def _track_evolution_in_formation(
         self,

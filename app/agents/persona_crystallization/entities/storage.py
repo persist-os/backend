@@ -71,7 +71,7 @@ class CrystalStorage(EntityStorage):
         if convex_id:
             return convex_id
         else:
-            raise Exception(f"Failed to create crystal: {response.get('error', 'Unknown error')}")
+            raise Exception(f"Failed to create crystal: {response.error or 'Unknown error'}")
     
     async def update(self, entity_id: str, updates: Dict[str, Any]) -> bool:
         from app.convex_toolkit.api.crystal_convex import update_crystal
@@ -81,7 +81,7 @@ class CrystalStorage(EntityStorage):
             crystal_data=updates
         )
         
-        return response.get("success", False)
+        return response.success
     
     async def get(self, entity_id: str) -> Optional[Dict[str, Any]]:
         from app.convex_toolkit.api.crystal_convex import get_crystals
@@ -92,8 +92,8 @@ class CrystalStorage(EntityStorage):
             filters={"id": entity_id}
         )
         
-        if response.get("success") and response.get("data"):
-            data = response["data"]
+        if response.success and response.data:
+            data = response.data
             if isinstance(data, list) and len(data) > 0:
                 return data[0]
             elif isinstance(data, dict):
@@ -106,8 +106,8 @@ class CrystalStorage(EntityStorage):
         
         result = await get_crystals(user_id, limit=filters.get("limit", 1000) if filters else 1000)
         
-        if result.get("success"):
-            return result.get("data", [])
+        if result.success:
+            return result.data or []
         return []
     
     async def batch_create(self, entities: List[IntelligenceEntity]) -> List[str]:
@@ -125,17 +125,17 @@ class CrystalStorage(EntityStorage):
                 response = await create_crystal(
                     crystal_data=entity.to_convex_dict()
                 )
-                if response.get("success"):
-                    created_ids.append(response.get("data", {}).get("id"))
+                if response.success:
+                    created_ids.append(response.data.get("id") if response.data else None)
                 else:
-                    logger.error(f"Failed to create crystal: {response.get('error')}")
+                    logger.error(f"Failed to create crystal: {response.error}")
             
-            batch_response = {"success": len(created_ids) == len(entities), "data": created_ids}
+            batch_success = len(created_ids) == len(entities)
             
-            if batch_response.success:
-                return batch_response.data
+            if batch_success:
+                return created_ids
             else:
-                logger.error(f"Batch create failed: {batch_response.error}")
+                logger.error(f"Batch create failed: {len(created_ids)}/{len(entities)} created")
                 return []
                 
         except Exception as e:
@@ -157,7 +157,7 @@ class CrystalStorage(EntityStorage):
             crystal_id=entity_id
         )
         
-        return response.get("success", False)
+        return response.success
 
 
 class StardustStorage(EntityStorage):
@@ -177,10 +177,10 @@ class StardustStorage(EntityStorage):
         
         result = await create_stardust(entity.user_id, stardust_create)
         
-        if result.get("success"):
-            return result.get("data")
+        if result.success:
+            return result.data
         else:
-            raise Exception(f"Failed to create stardust: {result.get('error')}")
+            raise Exception(f"Failed to create stardust: {result.error}")
     
     async def update(self, entity_id: str, updates: Dict[str, Any]) -> bool:
         from app.convex_toolkit.api.stardust_convex import update_stardust
@@ -190,15 +190,15 @@ class StardustStorage(EntityStorage):
         stardust_update = StardustUpdate(**updates)
         
         result = await update_stardust(entity_id, stardust_update)
-        return result.get("success", False)
+        return result.success
     
     async def get(self, entity_id: str) -> Optional[Dict[str, Any]]:
         from app.convex_toolkit.api.stardust_convex import get_stardust
         
         result = await get_stardust(entity_id)
         
-        if result.get("success"):
-            return result.get("data")
+        if result.success:
+            return result.data
         return None
     
     async def list(self, user_id: str, filters: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
@@ -210,8 +210,8 @@ class StardustStorage(EntityStorage):
         
         result = await list_stardust(user_id, min_confidence=min_confidence, include_promoted=include_promoted, limit=limit)
         
-        if result.get("success"):
-            return result.get("data", [])
+        if result.success:
+            return result.data or []
         return []
     
     async def batch_create(self, entities: List[IntelligenceEntity]) -> List[str]:
@@ -230,15 +230,15 @@ class StardustStorage(EntityStorage):
         
         result = await save_stardust_batch(entities[0].user_id if entities else "", stardust_creates)
         
-        if result.get("success"):
-            return result.get("stardust_ids", [])
+        if result.success:
+            return result.data.get("stardust_ids", []) if result.data else []
         return []
     
     async def delete(self, entity_id: str) -> bool:
         from app.convex_toolkit.api.stardust_convex import delete_stardust
         
         result = await delete_stardust(entity_id)
-        return result.get("success", False)
+        return result.success
 
 
 def get_storage_for_entity_type(entity_type: str) -> EntityStorage:
