@@ -7,10 +7,11 @@ import time
 import uuid
 from typing import List, Optional
 from app.models.crystal_models import (
-    CrystalShard, CrystalShardAI,
-    SourceType, ExtractionMethod, ShardStatus,
+    SourceType, ExtractionMethod,
     ConfidenceLevel, LinguisticIntensity, EmotionalWeight, Specificity
 )
+
+from app.models.shard_models import CrystalShard, CrystalShardAI, ShardStatus
 
 
 class ShardFactory:

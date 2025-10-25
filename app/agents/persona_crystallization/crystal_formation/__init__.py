@@ -19,12 +19,6 @@ from .shard_clustering import (
     apply_constraint_refinement
 )
 
-from .shard_collector import (
-    pre_filter_shards_for_clustering,
-    extract_shard_features,
-    days_since_created
-)
-
 from .shard_embedding import (
     semantic_split_cluster,
     refine_cluster_with_constraints,

@@ -30,7 +30,7 @@ from app.convex_toolkit.convex_response_handler import unwrap_convex_response, u
 from app.agents.persona_crystallization.crystal_formation.crystal_formation import (
     complete_crystal_formation_pipeline
 )
-from app.models.crystal_models import CrystalShard
+from app.models.shard_models import CrystalShard
 from app.agents.persona_crystallization.shard_formation import shard_utils
 from app.agents.shared_services.circuit_breaker import CircuitBreaker
 from app.agents.shared_services.distributed_lock_manager import distributed_lock_manager

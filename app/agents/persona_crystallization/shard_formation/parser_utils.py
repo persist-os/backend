@@ -9,7 +9,7 @@ import json
 import logging
 from typing import List, Any
 
-from app.models.crystal_models import CrystalShardAI, ShardResponseAI, DualSpeciesResponseAI
+from app.models.shard_models import CrystalShardAI, ShardResponseAI, DualSpeciesResponseAI
 
 logger = logging.getLogger(__name__)
 

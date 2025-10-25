@@ -10,7 +10,9 @@ import time
 from typing import List, Dict, Tuple, Any, Optional
 from collections import Counter
 
-from app.models.crystal_models import Crystal, CrystalShard
+from app.models.crystal_models import Crystal
+from app.models.shard_models import CrystalShard
+
 # ID extraction helpers - no validation, Convex handles that
 def safe_id_extract(obj):
     """Extract ID from object without validation"""
@@ -727,7 +729,7 @@ async def form_crystals_from_clusters(
                 
         except Exception as e:
             logger.error(f"❌ [CRYSTAL SYNTHESIS] Failed to process cluster '{cluster_name}': {str(e)}")
-            
+
     return crystals, stats
 
 

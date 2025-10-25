@@ -14,7 +14,8 @@ import logging
 from typing import List, Dict, Optional
 from datetime import datetime
 
-from app.models.crystal_models import Crystal, CrystalShard
+from app.models.crystal_models import Crystal
+from app.models.shard_models import CrystalShard
 from app.agents.persona_crystallization.entities.storage import get_storage_for_entity_type
 from app.agents.persona_crystallization.entities.processor import EntityProcessor
 from app.agents.persona_crystallization.crystal_intelligence.crystal_calculator import crystal_calculator

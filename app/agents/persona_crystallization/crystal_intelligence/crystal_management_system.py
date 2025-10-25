@@ -16,7 +16,8 @@ import logging
 import time
 from typing import List, Dict, Optional, Tuple
 
-from app.models.crystal_models import Crystal, CrystalShard
+from app.models.crystal_models import Crystal
+from app.models.shard_models import CrystalShard
 from app.agents.persona_crystallization.crystal_formation.crystal_formation_tracker import formation_tracker
 from app.agents.persona_crystallization.crystal_intelligence.crystal_calculator import crystal_calculator
 from app.agents.persona_crystallization.crystal_processor import crystal_processor
@@ -238,6 +239,7 @@ class CrystalManagementSystem:
             
             for crystal in processed_crystals:
                 try:
+                    # Import here to avoid circular import
                     from app.agents.persona_crystallization.crystal_formation.crystal_processor import save_crystal_with_embedding_only
                     success = await save_crystal_with_embedding_only(user_id, crystal)
                     if success:

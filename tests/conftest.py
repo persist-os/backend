@@ -21,10 +21,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.models.crystal_models import (
-    Crystal, SourceType, ExtractionMethod, ShardStatus,
+    Crystal, SourceType, ExtractionMethod,
     ConfidenceLevel, LinguisticIntensity, EmotionalWeight, Specificity
 )
-from app.models.shard_models import CrystalShard, CrystalShardAI
+from app.models.shard_models import CrystalShard, CrystalShardAI, ShardStatus
 
 # ==================== SESSION FIXTURES ====================
 

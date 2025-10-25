@@ -8,7 +8,8 @@ import logging
 from typing import List, Dict, Optional, Tuple, Any
 from app.convex_toolkit.api.base import call_convex_api
 from app.convex_toolkit.models.base import ConvexResponse
-from app.models.crystal_models import Crystal, CrystalShard
+from app.models.crystal_models import Crystal
+from app.models.shard_models import CrystalShard
 
 logger = logging.getLogger(__name__)
 

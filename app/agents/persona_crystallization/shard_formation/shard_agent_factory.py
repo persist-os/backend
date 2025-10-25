@@ -9,7 +9,7 @@ import logging
 from typing import Optional
 
 from app.agents.agent_factory import create_agent
-from app.models.crystal_models import ShardResponseAI, DualSpeciesResponseAI
+from app.models.shard_models import ShardResponseAI, DualSpeciesResponseAI
 from app.agents.shared.context_enrichment_service import ContextEnrichmentService
 
 logger = logging.getLogger(__name__)

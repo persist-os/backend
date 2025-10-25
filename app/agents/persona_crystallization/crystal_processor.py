@@ -14,8 +14,10 @@ import logging
 from typing import List, Dict, Optional
 from datetime import datetime, timedelta
 
-from app.models.crystal_models import Crystal, CrystalShard
-from app.agents.persona_crystallization.crystal_intelligence.crystal_database_operations import crystal_db_ops
+from app.models.crystal_models import Crystal
+from app.models.shard_models import CrystalShard
+from app.agents.persona_crystallization.entities.storage import get_storage_for_entity_type
+from app.agents.persona_crystallization.entities.processor import EntityProcessor
 from app.agents.persona_crystallization.crystal_intelligence.crystal_calculator import crystal_calculator
 from app.agents.persona_crystallization.crystal_intelligence.crystal_fallback_handler import fallback_handler
 from app.agents.persona_crystallization.crystal_formation.crystal_matching import parse_agent_crystal_recommendation
@@ -49,7 +51,21 @@ class CrystalProcessor:
         
         try:
             # STEP 1: Get ONLY persona crystals (exclude project seeds from limit)
-            existing_crystals = await crystal_db_ops.get_existing_persona_crystals(user_id)
+            storage = get_storage_for_entity_type("crystal")
+            all_crystals_data = await storage.list(user_id)
+            
+            # Convert to Crystal objects and filter persona crystals
+            all_crystals = []
+            for crystal_data in all_crystals_data:
+                try:
+                    crystal = Crystal(**crystal_data)
+                    all_crystals.append(crystal)
+                except Exception as e:
+                    logger.warning(f"⚠️ [PROCESSOR] Failed to parse crystal data: {e}")
+                    continue
+            
+            # Filter persona crystals (exclude project seeds)
+            existing_crystals = [c for c in all_crystals if c.crystal_type != "project_seed"]
             at_crystal_limit = len(existing_crystals) >= self.max_crystals_per_user
             
             if at_crystal_limit:
@@ -61,7 +77,9 @@ class CrystalProcessor:
                 agent_rec = parse_agent_crystal_recommendation(new_crystal)
                 if agent_rec and agent_rec.get("action") in ["UPDATE", "MERGE"]:
                     logger.info(f"🤖 [PROCESSOR] Agent recommendation: {agent_rec}")
-                    target_crystal = await crystal_db_ops.find_crystal_by_id(user_id, agent_rec.get("crystal_id"))
+                    # Find crystal by ID using storage
+                    target_crystal_data = await storage.get(agent_rec.get("crystal_id"))
+                    target_crystal = Crystal(**target_crystal_data) if target_crystal_data else None
                     if target_crystal:
                         return await fallback_handler.safe_update_crystal(user_id, target_crystal, new_crystal, source_shards, formation_run_id, "agent_recommendation")
             except Exception as e:
@@ -96,7 +114,14 @@ class CrystalProcessor:
             if not at_crystal_limit:
                 # Normal creation - below crystal limit
                 created_crystal = await self.create_new_crystal_with_management(user_id, new_crystal, source_shards, formation_run_id)
-                await crystal_db_ops.save_crystal_to_database(user_id, created_crystal)
+                # Save crystal using EntityProcessor
+                processor = EntityProcessor(entity_type="crystal")
+                result = await processor.process_single(
+                    user_id=user_id,
+                    candidate=created_crystal,
+                    check_consolidation=False,
+                    evolve_lifecycle=False
+                )
                 
                 # NOTE: Embedding generation happens in batch AFTER all crystals are processed
                 # This prevents race conditions where embeddings aren't ready for vector search
@@ -131,7 +156,11 @@ class CrystalProcessor:
                         force_evolution=True  # Force since we're at limit
                     )
                     
-                    await crystal_db_ops.update_crystal_in_database(user_id, evolved_crystal)
+                    # Update crystal using EntityStorage
+                    await storage.update(
+                        entity_id=evolved_crystal.convex_id,
+                        updates=evolved_crystal.to_convex_payload()
+                    )
                     
                     return {
                         "crystal": evolved_crystal,

@@ -17,6 +17,7 @@ from enum import Enum
 import time
 from datetime import datetime
 from app.convex_toolkit.models.base import ConvexBaseModel
+from app.models.stardust_models import StardustCandidateAI
 
 # Import shared enums from crystal_models
 from app.models.crystal_models import (

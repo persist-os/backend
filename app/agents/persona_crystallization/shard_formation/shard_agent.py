@@ -21,12 +21,11 @@ import logging
 from typing import List, Optional, Tuple, Dict, Any
 
 from app.models.crystal_models import (
-    CrystalShard,
     SourceType,
     ExtractionMethod,
-    StardustCandidateAI
 )
-from app.models.stardust_models import StardustCreate
+from app.models.shard_models import CrystalShard
+from app.models.stardust_models import StardustCandidateAI
 
 from .shard_agent_factory import create_shard_agent
 from .field_utils import insert_programmatic_fields

@@ -18,7 +18,8 @@ from datetime import datetime, timedelta
 from enum import Enum
 from dataclasses import dataclass
 
-from app.models.crystal_models import Crystal, CrystalShard
+from app.models.crystal_models import Crystal
+from app.models.shard_models import CrystalShard
 from app.convex_toolkit.api.formation_convex import mutate_formation_data
 from app.agents.persona_crystallization.entities.lifecycle import LifecycleManager
 from app.agents.persona_crystallization.entities.consolidation import consolidation_engine

@@ -7,7 +7,7 @@ All functions are pure and stateless, making them easier to test and reason abou
 
 import logging
 from typing import List, Optional, Dict, Any
-from app.models.crystal_models import CrystalShard, ShardStatus
+from app.models.shard_models import CrystalShard, ShardStatus
 from app.convex_toolkit.api import crystal_convex
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list, unwrap_convex_dict, unwrap_convex_response
 

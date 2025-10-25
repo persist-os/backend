@@ -10,13 +10,11 @@ from typing import List, Optional
 from datetime import datetime
 
 from app.models.crystal_models import (
-    CrystalShard,
-    CrystalShardAI,
     SourceType,
     ExtractionMethod,
     RecencyWeight,
-    ShardStatus
 )
+from app.models.shard_models import CrystalShard, CrystalShardAI, ShardStatus
 
 
 def calculate_recency_weight(creation_time: float) -> RecencyWeight:

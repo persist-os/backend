@@ -25,7 +25,8 @@ import re
 import math
 import uuid
 
-from app.models.crystal_models import CrystalShard, Crystal
+from app.models.crystal_models import Crystal
+from app.models.shard_models import CrystalShard
 from app.models.stardust_models import StardustCreate
 
 logger = logging.getLogger(__name__)

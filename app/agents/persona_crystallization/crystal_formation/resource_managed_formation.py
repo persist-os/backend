@@ -9,10 +9,10 @@ timeout handling, and connection pooling.
 import asyncio
 import logging
 from typing import List, Dict, Optional, Tuple
-from app.models.crystal_models import Crystal, CrystalShard
+from app.models.crystal_models import Crystal
+from app.models.shard_models import CrystalShard
 from app.utility.async_resource_manager import (
-    AsyncBatchProcessor, TimeoutManager, get_resource_tracker, 
-    managed_http_client, get_system_stats
+    AsyncBatchProcessor, TimeoutManager, get_resource_tracker, get_system_stats
 )
 from .crystal_formation import complete_crystal_formation_pipeline
 

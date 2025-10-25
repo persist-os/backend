@@ -16,6 +16,8 @@ from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass
 from datetime import datetime
 
+from app.models.crystal_models import Crystal
+
 from app.agents.shared_services.vector_search_service import vector_search_service, VectorSearchRequest
 from app.agents.shared_services.embedding_service import embedding_service
 from app.convex_toolkit.api.crystal_convex import get_crystals
@@ -635,8 +637,6 @@ class CrystalIntelligenceAnalyzer:
         
         Returns: Number of duplicates merged
         """
-        from app.convex_toolkit.api.crystal_convex import delete_crystal_and_release_shards_atomic, update_crystal_with_shards_atomic
-        from app.models.crystal_models import Crystal
         from app.agents.persona_crystallization.entities.consolidation import ConsolidationEngine
         consolidation_engine = ConsolidationEngine()
         

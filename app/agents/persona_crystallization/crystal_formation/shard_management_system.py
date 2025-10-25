@@ -15,8 +15,8 @@ import logging
 from typing import List, Dict, Optional, Set
 from datetime import datetime
 
-from app.models.crystal_models import CrystalShard
-from app.convex_toolkit.api.crystal_convex import mutate_crystal_data
+from app.models.shard_models import CrystalShard
+from app.convex_toolkit.api.shard_convex import update_shard
 from app.convex_toolkit.api.shard_convex import get_shards
 
 logger = logging.getLogger(__name__)
@@ -432,11 +432,9 @@ class ShardManagementSystem:
             now = int(datetime.now().timestamp() * 1000)
             
             # Update shard reference tracking using the Convex document ID directly
-            response = await mutate_crystal_data(
-                table="crystal_shards",
-                operation="update",
-                shardId=convex_shard_id,
-                data={
+            response = await update_shard(
+                shard_id=convex_shard_id,
+                shard_data={
                     "reference_count": "INCREMENT",  # Special operation to increment
                     "last_referenced": now,
                     "updatedAt": now

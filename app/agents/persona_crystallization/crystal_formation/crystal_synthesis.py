@@ -10,8 +10,8 @@ import logging
 import time
 from typing import List, Dict, Tuple, Any, Optional
 
-from app.models.crystal_models import Crystal, CrystalShard
-
+from app.models.crystal_models import Crystal
+from app.models.shard_models import CrystalShard
 logger = logging.getLogger(__name__)
 
 

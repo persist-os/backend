@@ -14,7 +14,8 @@ import logging
 from typing import List
 from datetime import datetime
 
-from app.models.crystal_models import Crystal, CrystalShard
+from app.models.crystal_models import Crystal
+from app.models.shard_models import CrystalShard
 
 logger = logging.getLogger(__name__)
 

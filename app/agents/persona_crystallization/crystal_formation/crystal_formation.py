@@ -21,12 +21,13 @@ import logging
 from typing import List, Dict, Optional, Tuple, Any
 
 from .shard_clustering import cluster_shards_for_crystal_formation
-from app.models.crystal_models import Crystal, CrystalShard
+from app.models.crystal_models import Crystal
+from app.models.shard_models import CrystalShard
 from app.models.stardust_models import StardustCreate
 from app.convex_toolkit.api.crystal_convex import get_crystals
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
 from app.agents.persona_crystallization.crystal_intelligence.crystal_management_system import process_crystals_with_management
-from app.convex_toolkit.api.shards_convex import get_shards
+from app.convex_toolkit.api.shard_convex import get_shards
         
 # ShardLifecycleManager replaced with pure functions in shard_utils
 # FlexibleId type alias - just a string or None

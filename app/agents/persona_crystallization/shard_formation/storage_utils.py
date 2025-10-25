@@ -7,8 +7,8 @@ This module handles saving shards to the database and collecting results.
 import logging
 from typing import List, Tuple
 
-from app.convex_toolkit.api.crystal_shards_convex import save_shard_response
-from app.models.crystal_models import CrystalShard
+from app.convex_toolkit.api.shard_convex import create_shard, batch_mutate_shards
+from app.models.shard_models import CrystalShard
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +20,7 @@ async def save_shards_and_collect_results(
     """
     Save multiple shards to the database atomically and collect their Convex IDs.
     
-    Uses batch operations to ensure atomicity and prevent race conditions.
+    Uses batch_mutate_shards for efficient batch operations with fallback to individual saves.
     
     Args:
         user_id: User identifier
@@ -35,49 +35,60 @@ async def save_shards_and_collect_results(
     if not shards:
         return []
     
-    # Use batch save operation for atomicity
-    from app.convex_toolkit.api.crystal_shards_convex import batch_save_shards
-    
+    # Use batch operations for atomicity and efficiency
     try:
-        # Convert shards to batch format
-        shard_data_list = [shard.to_convex_dict() for shard in shards]
+        # Prepare batch operations for all shards
+        operations = []
+        for shard in shards:
+            operations.append({
+                "type": "create",
+                "data": shard.to_convex_dict()
+            })
         
-        # Single atomic batch operation
-        batch_response = await batch_save_shards(user_id, shard_data_list)
+        # Execute batch operation
+        batch_response = await batch_mutate_shards(operations)
         
-        if not batch_response.success:
-            raise ValueError(f"Batch save failed: {batch_response.error}")
+        if not batch_response.get("success"):
+            raise ValueError(f"Batch save failed: {batch_response.get('error', 'Unknown error')}")
         
         # Extract results from batch response
-        saved_shards = batch_response.data
+        batch_results = batch_response.get("data", {}).get("results", [])
         results = []
         
-        for i, (shard, saved_data) in enumerate(zip(shards, saved_shards)):
-            convex_id = saved_data.get("_id") or saved_data.get("convex_id")
-            if not convex_id:
-                raise ValueError(f"No Convex ID returned for shard {i}")
-            
-            # Set the Convex ID on the shard object
-            shard.convex_id = convex_id
-            results.append((convex_id, shard))
+        for i, (shard, batch_result) in enumerate(zip(shards, batch_results)):
+            if batch_result.get("success"):
+                convex_id = batch_result.get("id")
+                if convex_id:
+                    # Set the Convex ID on the shard object
+                    shard.convex_id = convex_id
+                    results.append((convex_id, shard))
+                else:
+                    raise ValueError(f"No Convex ID returned for shard {i}")
+            else:
+                raise ValueError(f"Failed to create shard {i}: {batch_result.get('error', 'Unknown error')}")
         
         return results
         
     except Exception as e:
-        # Fallback to individual saves if batch operation not available
+        # Fallback to individual saves using create_shard directly
         logger.warning(f"Batch save failed, falling back to individual saves: {str(e)}")
         results = []
         
         for shard in shards:
-            response = await save_shard_response(user_id, shard)
-            if not response.success:
-                raise ValueError(f"Failed to save shard: {response.error}")
-            
-            # CRITICAL FIX: Set the Convex ID on the shard object
-            convex_id = response.data
-            shard.convex_id = convex_id
-            
-            # Collect the Convex ID and updated shard
-            results.append((convex_id, shard))
+            try:
+                # Use create_shard directly as fallback
+                response = await create_shard(shard.to_convex_dict())
+                if response.get("success"):
+                    convex_id = response.get("data", {}).get("_id")
+                    if convex_id:
+                        shard.convex_id = convex_id
+                        results.append((convex_id, shard))
+                    else:
+                        raise ValueError("No Convex ID returned from create_shard")
+                else:
+                    raise ValueError(f"Failed to save shard: {response.get('error', 'Unknown error')}")
+            except Exception as shard_error:
+                logger.error(f"Failed to save individual shard: {shard_error}")
+                raise ValueError(f"Failed to save shard: {shard_error}")
         
         return results
