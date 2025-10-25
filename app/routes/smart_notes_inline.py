@@ -176,21 +176,36 @@ async def ask_ai_anything(
             f"Found {len(matched_shards)} relevant shards from full corpus"
         )
         
-        # Fetch basic user info (without shards - we already have them)
-        user_info = await CrystalService.get_user_crystals_and_shards(user_id, shard_limit=0, crystal_limit=5)
+        # Use ContextEnrichmentService for proper user info and shard search
+        from app.agents.shared.context_enrichment_service import context_enrichment_service
         
-        # Replace the shards with our dynamically searched ones
-        if user_info and user_info.get("crystals"):
-            user_info["crystals"]["shards"] = matched_shards
-        elif user_info:
-            user_info["crystals"] = {
-                "user_id": user_id,
-                "shards": matched_shards,
-                "crystals": []
-            }
-        else:
+        # Prepare shard search parameters from our extracted search params
+        shard_params = {
+            "limit": 50,  # Get top 50 matches
+            "dimensions": search_params.get("dimensions"),
+            "tags": search_params.get("tags"), 
+            "keywords": search_params.get("keywords"),
+            "min_confidence": None  # No confidence filter
+        }
+        
+        # Use context enrichment service with vector search for shards
+        enrichment_result = await context_enrichment_service.enrich_context(
+            user_id=user_id,
+            user_message=body.userPrompt,  # Use user's prompt for vector search
+            use_vector_search=True,
+            vector_search_limit=5,
+            vector_search_threshold=0.35,
+            content_types=["note", "crystal", "conversation", "shard"],
+            include_user_info=True,
+            shard_params=shard_params
+        )
+        
+        # Extract user info from enrichment result
+        user_info = enrichment_result.get("user_data_raw")
+        if not user_info:
+            # Fallback if enrichment fails
             user_info = {
-                "user": {"userId": user_id},
+                "user": None,
                 "crystals": {
                     "user_id": user_id,
                     "shards": matched_shards,
@@ -232,21 +247,10 @@ async def ask_ai_anything(
         # Combine context into user message
         user_message = "\n\n".join(context_parts)
         
-        # Add user context if available
-        if user_info:
-            # Format user info directly
-            user_section = ""
-            if user_info.get("user"):
-                user = user_info["user"]
-                user_section = f"User: {user.get('name', 'N/A')} ({user.get('email', 'N/A')})\n\n"
-            
-            crystal_data = user_info.get("crystals")
-            if crystal_data:
-                crystal_formatted = CrystalService.format_crystal_context("", crystal_data)
-                crystal_formatted = crystal_formatted.replace("\n\n=== USER MESSAGE ===\n", "")
-                user_message = f"{user_section}{crystal_formatted}\n\n=== USER MESSAGE ===\n{user_message}"
-            else:
-                user_message = f"{user_section}=== USER MESSAGE ===\n{user_message}"
+        # Use the enriched context from the service
+        enriched_context = enrichment_result.get("user_info_formatted", "")
+        if enriched_context:
+            user_message = f"{enriched_context}\n\n=== USER MESSAGE ===\n{user_message}"
         
         # === DEBUG LOGGING (LOCAL ONLY) ===
         # Log complete context compilation for debugging
@@ -258,32 +262,32 @@ async def ask_ai_anything(
             logger.info("📋 [DEBUG - LOCAL ONLY] COMPLETE CONTEXT COMPILATION")
             logger.info("=" * 80)
             
-            # Log user info structure
-            if user_info:
-                user_data = user_info.get("user", {})
-                crystal_data = user_info.get("crystals", {})
-                
-                logger.info(f"👤 USER INFO:")
-                logger.info(f"   - User ID: {user_data.get('userId', 'N/A')}")
-                logger.info(f"   - Name Length: {len(user_data.get('name', ''))} chars")
-                logger.info(f"   - Email Length: {len(user_data.get('email', ''))} chars")
-                
-                logger.info(f"🔮 CRYSTAL DATA:")
-                logger.info(f"   - Crystals: {len(crystal_data.get('crystals', []))}")
-                logger.info(f"   - Shards: {len(crystal_data.get('shards', []))}")
-                
-                # Log shard details
-                shards = crystal_data.get('shards', [])
-                if shards:
-                    logger.info(f"📝 SHARD DETAILS (showing first 3):")
-                    for idx, shard in enumerate(shards[:3], 1):
-                        logger.info(f"   Shard {idx}:")
-                        logger.info(f"      - Dimension: {shard.get('dimension', 'N/A')}")
-                        logger.info(f"      - Quote Length: {len(shard.get('exact_quote', ''))} chars")
-                        logger.info(f"      - Confidence: {shard.get('confidence_level', 'N/A')}")
-                        logger.info(f"      - Tags: {shard.get('tags', [])}")
+            # Log enrichment result structure
+            metadata = enrichment_result.get("enrichment_metadata", {})
+            
+            logger.info(f"👤 USER INFO:")
+            logger.info(f"   - User Info Fetched: {metadata.get('user_info_fetched', False)}")
+            logger.info(f"   - Crystal Count: {metadata.get('crystal_count', 0)}")
+            logger.info(f"   - Shard Count: {metadata.get('shard_count', 0)}")
+            
+            logger.info(f"🔍 SEARCH RESULTS:")
+            logger.info(f"   - Vector Search: {metadata.get('vector_search_performed', False)}")
+            logger.info(f"   - Shard Search: {metadata.get('shard_search_performed', False)}")
+            logger.info(f"   - Relevant Content: {metadata.get('relevant_content_count', 0)}")
+            logger.info(f"   - Relevant Shards: {metadata.get('relevant_shard_count', 0)}")
+            
+            # Log shard details from enrichment
+            shard_results = enrichment_result.get("shard_results", [])
+            if shard_results:
+                logger.info(f"📝 ENRICHED SHARD DETAILS (showing first 3):")
+                for idx, shard in enumerate(shard_results[:3], 1):
+                    logger.info(f"   Shard {idx}:")
+                    logger.info(f"      - Dimension: {shard.get('dimension', 'N/A')}")
+                    logger.info(f"      - Quote Length: {len(shard.get('exact_quote', ''))} chars")
+                    logger.info(f"      - Confidence: {shard.get('confidence_level', 'N/A')}")
+                    logger.info(f"      - Tags: {shard.get('tags', [])}")
             else:
-                logger.info("⚠️  No user info available")
+                logger.info("⚠️  No enriched shard results available")
             
             # Log note context
             logger.info(f"📄 NOTE CONTEXT:")

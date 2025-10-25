@@ -19,7 +19,8 @@ def create_generic_writing_agent(user_id: str, user_info: str = None, notepad_co
         provider=ModelProvider.AZURE,
         debug_mode=False,
         add_dependencies_to_context=True,
-        add_datetime_to_context=True
+        add_datetime_to_context=True,
+        required_prompts=["system", "description", "instructions"]  # Include system prompt for first-person rules
     )
     
     return create_agent(

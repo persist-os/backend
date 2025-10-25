@@ -219,6 +219,14 @@ def create_agent(
             ]
         }
     }
+    
+    # Add prompts to agent kwargs if they exist
+    if 'system' in prompts:
+        agent_kwargs['system'] = prompts['system']
+    if 'description' in prompts:
+        agent_kwargs['description'] = prompts['description']
+    if 'instructions' in prompts:
+        agent_kwargs['instructions'] = prompts['instructions']
 
     # Map response_model convenience argument to Agno's output_schema + parsing flags
     if response_model is not None:
