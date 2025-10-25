@@ -25,7 +25,7 @@ from app.convex_toolkit.api.formation_convex import (
     get_formation_status
 )
 from app.convex_toolkit.api import crystal_convex
-from app.convex_toolkit.api.crystal_shards_convex import get_shards
+from app.convex_toolkit.api.shard_convex import get_shards
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_list
 from app.agents.persona_crystallization.crystal_formation.crystal_formation import (
     complete_crystal_formation_pipeline
@@ -34,6 +34,7 @@ from app.models.crystal_models import CrystalShard
 from app.agents.persona_crystallization.shard_formation import shard_utils
 from app.agents.shared_services.circuit_breaker import CircuitBreaker
 from app.agents.shared_services.distributed_lock_manager import distributed_lock_manager
+from app.background_jobs.crystal_thresholds_mab import get_formation_threshold
 
 logger = logging.getLogger(__name__)
 
@@ -77,20 +78,11 @@ class CrystalFormationOrchestrator:
         formation_start_time = time.time()
         
         try:
-            
             # Get unprocessed shards count - these are the raw materials for formation
             unprocessed_shards = await shard_utils.get_unprocessed_shards(user_id, limit=20)
             
             # Get personalized min_shards threshold via MAB
-            from app.background_jobs.crystal_thresholds_mab import get_formation_threshold
             min_shards_required, formation_decision_id = await get_formation_threshold(user_id)
-            
-            logger.info(
-                f"📊 [FORMATION ORCHESTRATOR] ELIGIBILITY CHECK - user: {user_id} | "
-                f"Unprocessed shards: {len(unprocessed_shards)} | Required: {min_shards_required} (MAB) | "
-                f"Decision: {'ELIGIBLE ✅' if len(unprocessed_shards) >= min_shards_required else 'NOT ELIGIBLE ⏳'} | "
-                f"decision_id: {formation_decision_id}"
-            )
             
             if len(unprocessed_shards) < min_shards_required:
                 return {
@@ -128,25 +120,16 @@ class CrystalFormationOrchestrator:
         formation_start_time = time.time()  # Initialize at method start to avoid scope issues
         
         try:
-            logger.info(f"🚀 [FORMATION ORCHESTRATOR] DIRECT FORMATION: Starting direct formation for user {user_id}")
-            logger.info(f"🚀 [FORMATION ORCHESTRATOR] Formation parameters:")
-            logger.info(f"  • User ID: {user_id}")
-            logger.info(f"  • Formation version: {self.formation_version}")
-            
             # Quick validation: ensure user has at least one shard before proceeding
             # This prevents wasted formation runs on users with no data
             logger.info(f"📡 [FORMATION ORCHESTRATOR] Quick shard count check...")
             shards_response = await get_shards(user_id, limit=1)
+         
+            if not shards_response.success:
+                logger.error(f"❌ [FORMATION ORCHESTRATOR] Failed to check shards: {shards_response.error}")
+                return {"success": False, "error": f"Failed to check user shards: {shards_response.error}"}
             
-            # Use centralized response handler to check shards properly
-            from app.convex_toolkit.convex_response_handler import unwrap_convex_response
-            wrapped_response = unwrap_convex_response(shards_response, context="quick_shard_check")
-            
-            if not wrapped_response.success:
-                logger.error(f"❌ [FORMATION ORCHESTRATOR] Failed to check shards: {wrapped_response.error}")
-                return {"success": False, "error": f"Failed to check user shards: {wrapped_response.error}"}
-            
-            if not wrapped_response.data:
+            if not shards_response.data:
                 logger.warning(f"⚠️ [FORMATION ORCHESTRATOR] No shards found for user {user_id}")
                 return {
                     "success": True,
@@ -160,7 +143,7 @@ class CrystalFormationOrchestrator:
             
             formation_result = await self.start_formation_run(
                 user_id, 
-                len(wrapped_response.data or []),
+                len(shards_response.data or []),
                 mab_decision_id
             )
             
@@ -225,7 +208,6 @@ class CrystalFormationOrchestrator:
                 
                 # Step 1: Create formation run in Convex for tracking and audit trail
                 # This ensures we have a record even if the pipeline fails
-                logger.info(f"📝 [FORMATION ORCHESTRATOR] Step 1: Creating formation run in Convex")
                 convex_start_time = time.time()
                 
                 run_data = {
@@ -251,8 +233,6 @@ class CrystalFormationOrchestrator:
                 if not isinstance(run_id, str):
                     logger.error(f"📝 [FORMATION ORCHESTRATOR] INVALID RUN_ID TYPE: Expected string, got {type(run_id)}: {run_id}")
                     raise Exception(f"Invalid run_id returned from start_formation: expected string, got {type(run_id)}")
-                
-                logger.info(f"📝 [FORMATION ORCHESTRATOR] CONVEX SUCCESS: Formation run {run_id} started in {convex_duration:.2f}s")
                 
                 # Step 2: Execute the actual crystal formation pipeline
                 # This is where the heavy computational work happens
@@ -352,13 +332,11 @@ class CrystalFormationOrchestrator:
         shard_ids = []  # Track reserved shards for cleanup on failure
         
         try:
-            logger.info(f"🔮 [FORMATION ORCHESTRATOR] Executing pipeline - run: {run_id}, user: {user_id}")
+            logger.info(f"🔮 [FORMATION ORCHESTRATOR] Executing pipeline - run: {run_id}")
             
             # Step 1: Retrieve and analyze user shards
             shards_response = await crystal_convex.get_unprocessed_shards(user_id, limit=1000)
-            
-            # Use centralized response handler to extract shards data properly
-            from app.convex_toolkit.convex_response_handler import unwrap_convex_list, unwrap_convex_response
+
             wrapped_shards = unwrap_convex_response(shards_response, context="unprocessed_shards")
             
             if not wrapped_shards.success:

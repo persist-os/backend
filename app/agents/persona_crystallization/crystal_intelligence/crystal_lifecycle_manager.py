@@ -16,7 +16,7 @@ from typing import List, Dict
 from datetime import datetime
 
 from app.models.crystal_models import Crystal
-from app.agents.persona_crystallization.crystal_intelligence.crystal_database_operations import crystal_db_ops
+from app.agents.persona_crystallization.entities.storage import get_storage_for_entity_type
 from app.agents.persona_crystallization.crystal_intelligence.crystal_calculator import crystal_calculator
 from app.agents.persona_crystallization.crystal_formation.crystal_formation_tracker import formation_tracker
 
@@ -37,11 +37,23 @@ class CrystalLifecycleManager:
         own lifecycle and promotion system.
         """
         try:
-            # Get ONLY persona crystals (exclude project seeds)
-            existing_crystals = await crystal_db_ops.get_existing_persona_crystals(user_id)
+            # Get crystals using EntityStorage
+            storage = get_storage_for_entity_type("crystal")
+            all_crystals_data = await storage.list(user_id)
             
-            # Get project seeds for logging (not counted in limit)
-            project_seeds = await crystal_db_ops.get_existing_project_seeds(user_id)
+            # Convert to Crystal objects and filter by type
+            all_crystals = []
+            for crystal_data in all_crystals_data:
+                try:
+                    crystal = Crystal(**crystal_data)
+                    all_crystals.append(crystal)
+                except Exception as e:
+                    logger.warning(f"⚠️ [LIFECYCLE] Failed to parse crystal data: {e}")
+                    continue
+            
+            # Filter persona crystals (exclude project seeds)
+            existing_crystals = [c for c in all_crystals if c.crystal_type != "project_seed"]
+            project_seeds = [c for c in all_crystals if c.crystal_type == "project_seed"]
             
             if len(existing_crystals) <= self.max_crystals_per_user:
                 logger.debug(f"📊 [LIFECYCLE] User {user_id}: {len(existing_crystals)}/{self.max_crystals_per_user} persona crystals, "
@@ -101,7 +113,12 @@ class CrystalLifecycleManager:
     async def archive_crystal(self, user_id: str, crystal: Crystal, formation_run_id: str):
         """Archive a crystal and track the event."""
         try:
-            await crystal_db_ops.archive_crystal(user_id, crystal, formation_run_id)
+            # Archive crystal using EntityStorage
+            storage = get_storage_for_entity_type("crystal")
+            await storage.update(
+                entity_id=crystal.convex_id,
+                updates={"archived": True, "archived_at": int(datetime.now().timestamp() * 1000)}
+            )
             
             # Track archival in formation system
             await formation_tracker.track_formation_event(user_id, formation_run_id, "crystal_archived", {
@@ -185,19 +202,6 @@ class CrystalLifecycleManager:
         except Exception as e:
             logger.error(f"Error analyzing crystal health: {str(e)}")
             return {"health_status": "unknown", "error": str(e)}
-
-    # =========================================================================
-    # 🌟 STARDUST LIFECYCLE MANAGEMENT MOVED TO SEPARATE SYSTEM
-    # =========================================================================
-    # Stardust promotion logic has been moved to maintain clean species separation:
-    #   - Crystal Lifecycle Manager: Manages consciousness crystals ("Who You Are")
-    #   - Stardust Lifecycle Manager: Manages star organisms ("What You Do")
-    #
-    # For stardust promotion, use:
-    #   from app.agents.stardust_system.stardust_lifecycle_manager import stardust_lifecycle_manager
-    #   await stardust_lifecycle_manager.check_stardust_promotion(user_id)
-    # =========================================================================
-
 
 # Global instance
 lifecycle_manager = CrystalLifecycleManager()

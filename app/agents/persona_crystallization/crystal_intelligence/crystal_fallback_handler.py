@@ -15,7 +15,8 @@ from typing import List, Dict, Optional
 from datetime import datetime
 
 from app.models.crystal_models import Crystal, CrystalShard
-from app.agents.persona_crystallization.crystal_intelligence.crystal_database_operations import crystal_db_ops
+from app.agents.persona_crystallization.entities.storage import get_storage_for_entity_type
+from app.agents.persona_crystallization.entities.processor import EntityProcessor
 from app.agents.persona_crystallization.crystal_intelligence.crystal_calculator import crystal_calculator
 
 logger = logging.getLogger(__name__)
@@ -56,8 +57,22 @@ class CrystalFallbackHandler:
     async def simple_text_matching_fallback(self, user_id: str, new_crystal: Crystal) -> List:
         """Simple text-based matching as fallback when vector search fails."""
         try:
-            # Only match against persona crystals (exclude project seeds)
-            existing_crystals = await crystal_db_ops.get_existing_persona_crystals(user_id)
+            # Get crystals using EntityStorage and filter persona crystals
+            storage = get_storage_for_entity_type("crystal")
+            all_crystals_data = await storage.list(user_id)
+            
+            # Convert to Crystal objects and filter persona crystals
+            all_crystals = []
+            for crystal_data in all_crystals_data:
+                try:
+                    crystal = Crystal(**crystal_data)
+                    all_crystals.append(crystal)
+                except Exception as e:
+                    logger.warning(f"⚠️ [FALLBACK] Failed to parse crystal data: {e}")
+                    continue
+            
+            # Filter persona crystals (exclude project seeds)
+            existing_crystals = [c for c in all_crystals if c.crystal_type != "project_seed"]
             if not existing_crystals:
                 return []
             
@@ -99,8 +114,22 @@ class CrystalFallbackHandler:
         Only matches against persona crystals (excludes project seeds).
         """
         try:
-            # Only match against persona crystals (exclude project seeds)
-            existing_crystals = await crystal_db_ops.get_existing_persona_crystals(user_id)
+            # Get crystals using EntityStorage and filter persona crystals
+            storage = get_storage_for_entity_type("crystal")
+            all_crystals_data = await storage.list(user_id)
+            
+            # Convert to Crystal objects and filter persona crystals
+            all_crystals = []
+            for crystal_data in all_crystals_data:
+                try:
+                    crystal = Crystal(**crystal_data)
+                    all_crystals.append(crystal)
+                except Exception as e:
+                    logger.warning(f"⚠️ [FALLBACK] Failed to parse crystal data: {e}")
+                    continue
+            
+            # Filter persona crystals (exclude project seeds)
+            existing_crystals = [c for c in all_crystals if c.crystal_type != "project_seed"]
             
             # Look for crystals in the same dimension
             dimension_matches = [
@@ -141,7 +170,12 @@ class CrystalFallbackHandler:
             evolved_crystal = await evolve_existing_crystal(
                 user_id, target_crystal, new_crystal, source_shards, formation_run_id, "strengthened"
             )
-            await crystal_db_ops.update_crystal_in_database(user_id, evolved_crystal)
+            # Update crystal using EntityStorage
+            storage = get_storage_for_entity_type("crystal")
+            await storage.update(
+                entity_id=evolved_crystal.convex_id,
+                updates=evolved_crystal.to_convex_payload()
+            )
             
             # NOTE: Embedding regeneration happens in batch AFTER all crystals are processed
             logger.info(f"✅ [FALLBACK] Successfully updated crystal via {match_type}: '{evolved_crystal.name}' (embedding will be regenerated in batch)")
@@ -185,7 +219,12 @@ class CrystalFallbackHandler:
             merged_crystal.last_evolution = int(datetime.now().timestamp() * 1000)
             merged_crystal.updatedAt = int(datetime.now().timestamp() * 1000)
             
-            await crystal_db_ops.update_crystal_in_database(user_id, merged_crystal)
+            # Update crystal using EntityStorage
+            storage = get_storage_for_entity_type("crystal")
+            await storage.update(
+                entity_id=merged_crystal.convex_id,
+                updates=merged_crystal.to_convex_payload()
+            )
             
             logger.info(f"✅ [FALLBACK] Simple merge successful for {match_type}")
             return {
@@ -248,13 +287,32 @@ class CrystalFallbackHandler:
                 if weakest_crystal:
                     logger.info(f"🔄 [EMERGENCY] Replacing weakest crystal: '{weakest_crystal.name}'")
                     emergency_crystal.crystal_id = weakest_crystal.crystal_id
-                    await crystal_db_ops.update_crystal_in_database(user_id, emergency_crystal)
+                    # Update crystal using EntityStorage
+                    storage = get_storage_for_entity_type("crystal")
+                    await storage.update(
+                        entity_id=emergency_crystal.convex_id,
+                        updates=emergency_crystal.to_convex_payload()
+                    )
                     action = "emergency_replaced"
                 else:
-                    await crystal_db_ops.save_crystal_to_database(user_id, emergency_crystal)
+                    # Create crystal using EntityProcessor
+                    processor = EntityProcessor(entity_type="crystal")
+                    result = await processor.process_single(
+                        user_id=user_id,
+                        candidate=emergency_crystal,
+                        check_consolidation=False,
+                        evolve_lifecycle=False
+                    )
                     action = "emergency_created"
             else:
-                await crystal_db_ops.save_crystal_to_database(user_id, emergency_crystal)
+                # Create crystal using EntityProcessor
+                processor = EntityProcessor(entity_type="crystal")
+                result = await processor.process_single(
+                    user_id=user_id,
+                    candidate=emergency_crystal,
+                    check_consolidation=False,
+                    evolve_lifecycle=False
+                )
                 action = "emergency_created"
             
             logger.warning(f"⚠️ [FALLBACK] Emergency save completed: {action}")

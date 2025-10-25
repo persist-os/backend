@@ -21,7 +21,6 @@ from .consolidation import ConsolidationEngine, HybridConsolidationStrategy
 from .lifecycle import LifecycleManager
 from .storage import EntityStorage, CrystalStorage, StardustStorage
 from .processor import EntityProcessor
-from .crystal_entity import CrystalEntity
 from .stardust_entity import StardustEntity
 from app.models.entity_models import LifecycleStage
 
@@ -35,7 +34,6 @@ __all__ = [
     "CrystalStorage",
     "StardustStorage",
     "EntityProcessor",
-    "CrystalEntity",
     "StardustEntity",
 ]
 

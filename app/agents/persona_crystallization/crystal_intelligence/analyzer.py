@@ -19,7 +19,6 @@ from datetime import datetime
 from app.agents.shared_services.vector_search_service import vector_search_service, VectorSearchRequest
 from app.agents.shared_services.embedding_service import embedding_service
 from app.convex_toolkit.api.crystal_convex import get_crystals
-from app.convex_toolkit.api.crystal_shards_convex import get_shards
 from app.convex_toolkit.api.intelligence_convex import update_crystal_intelligence
 from app.agents.persona_crystallization.crystal_intelligence.contradiction_detector import detect_contradictions
 
@@ -637,7 +636,7 @@ class CrystalIntelligenceAnalyzer:
         Returns: Number of duplicates merged
         """
         from app.convex_toolkit.api.crystal_convex import delete_crystal_and_release_shards_atomic, update_crystal_with_shards_atomic
-        from app.agents.persona_crystallization.entities.crystal_entity import CrystalEntity
+        from app.models.crystal_models import Crystal
         from app.agents.persona_crystallization.entities.consolidation import ConsolidationEngine
         consolidation_engine = ConsolidationEngine()
         
@@ -646,11 +645,11 @@ class CrystalIntelligenceAnalyzer:
         
         logger.info(f"🔄 [CONSOLIDATION] Starting consolidation for {len(crystals)} crystals")
         
-        # Convert dict crystals to CrystalEntity for consolidation
+        # Convert dict crystals to Crystal entities for consolidation
         crystal_entities = []
         for crystal_data in crystals:
             try:
-                entity = CrystalEntity.from_dict(crystal_data)
+                entity = Crystal.from_dict(crystal_data)
                 crystal_entities.append(entity)
             except Exception as e:
                 logger.warning(f"⚠️ [CONSOLIDATION] Failed to convert crystal to entity: {e}")

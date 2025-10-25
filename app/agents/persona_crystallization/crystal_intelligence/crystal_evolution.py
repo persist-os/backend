@@ -20,6 +20,8 @@ from dataclasses import dataclass
 
 from app.models.crystal_models import Crystal, CrystalShard
 from app.convex_toolkit.api.formation_convex import mutate_formation_data
+from app.agents.persona_crystallization.entities.lifecycle import LifecycleManager
+from app.agents.persona_crystallization.entities.consolidation import consolidation_engine
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +61,9 @@ class EvolutionDecision:
 class CrystalEvolutionTracker:
     """Handles intelligent crystal evolution with sophisticated decision-making and content merging."""
     
-    def __init__(self):
+    def __init__(self, user_id: str):
+        self.user_id = user_id
+        self.lifecycle_manager = LifecycleManager()
         # Evolution type definitions (human-readable descriptions)
         self.evolution_types = {
             "created": "This insight was first discovered",
@@ -91,113 +95,60 @@ class CrystalEvolutionTracker:
         similarity_score: float = 0.0,
         user_id: Optional[str] = None
     ) -> EvolutionDecision:
-        """Intelligent decision-making for crystal evolution."""
-        triggers = []
-        mab_decision_id = None
-        
+        """Intelligent decision-making for crystal evolution using LifecycleManager."""
         try:
-            # Get personalized similarity threshold via MAB (if user_id provided)
-            if user_id:
-                from app.background_jobs.crystal_thresholds_mab import get_evolution_threshold
-                similarity_threshold, mab_decision_id = await get_evolution_threshold(user_id)
-                logger.info(
-                    f"[EVOLUTION_MAB] Selected threshold={similarity_threshold} "
-                    f"(decision_id={mab_decision_id})"
-                )
-            else:
-                # Fallback to default if no user_id
-                similarity_threshold = 0.55
-                logger.warning("[EVOLUTION_MAB] No user_id provided, using default threshold=0.55")
+            # Use LifecycleManager to determine if crystal should evolve
+            new_stage = await self.lifecycle_manager.determine_stage(
+                entity=existing_crystal,
+                user_id=user_id,
+                additional_context={
+                    "new_evidence_count": len(source_shards),
+                    "similarity_score": similarity_score,
+                    "new_crystal_confidence": new_crystal.confidence
+                }
+            )
             
-            # 1. High Similarity Trigger
-            if similarity_score >= similarity_threshold:
-                triggers.append(EvolutionTrigger(
-                    trigger_type=EvolutionTriggerType.HIGH_SIMILARITY,
-                    threshold_value=similarity_threshold,
-                    actual_value=similarity_score,
-                    description=f"This new insight is very similar to an existing one (similarity: {similarity_score:.1%})"
-                ))
+            # Determine if evolution should occur
+            should_evolve = new_stage != existing_crystal.lifecycle_stage
             
-            # 2. Dimension Overlap Trigger
-            dimension_overlap = self._calculate_dimension_overlap(existing_crystal, new_crystal)
-            if dimension_overlap >= self.dimension_overlap_threshold:
-                triggers.append(EvolutionTrigger(
-                    trigger_type=EvolutionTriggerType.DIMENSION_OVERLAP,
-                    threshold_value=self.dimension_overlap_threshold,
-                    actual_value=dimension_overlap,
-                    description=f"These insights share common themes and can be combined (overlap: {dimension_overlap:.1%})"
-                ))
-            
-            # 3. Evidence Accumulation Trigger
-            evidence_count = len(source_shards)
-            if evidence_count >= self.evidence_accumulation_threshold:
-                evidence_word = "pieces of evidence" if evidence_count > 1 else "piece of evidence"
-                triggers.append(EvolutionTrigger(
-                    trigger_type=EvolutionTriggerType.EVIDENCE_ACCUMULATION,
-                    threshold_value=self.evidence_accumulation_threshold,
-                    actual_value=evidence_count,
-                    description=f"You've shared {evidence_count} {evidence_word} that support this insight"
-                ))
-            
-            # 4. Confidence Boost Trigger
-            confidence_improvement = self._calculate_confidence_improvement(new_crystal, existing_crystal)
-            if confidence_improvement >= self.confidence_boost_threshold:
-                confidence_levels = {1: "slightly", 2: "significantly", 3: "dramatically"}
-                improvement_word = confidence_levels.get(int(confidence_improvement), "noticeably")
-                triggers.append(EvolutionTrigger(
-                    trigger_type=EvolutionTriggerType.CONFIDENCE_BOOST,
-                    threshold_value=self.confidence_boost_threshold,
-                    actual_value=confidence_improvement,
-                    description=f"Your confidence in this insight has {improvement_word} increased"
-                ))
-            
-            # 5. Strength Update Trigger
-            strength_improvement = self._calculate_strength_improvement(new_crystal, existing_crystal)
-            if strength_improvement >= self.strength_boost_threshold:
-                strength_levels = {1: "slightly", 2: "significantly", 3: "dramatically"}
-                improvement_word = strength_levels.get(int(strength_improvement), "noticeably")
-                triggers.append(EvolutionTrigger(
-                    trigger_type=EvolutionTriggerType.STRENGTH_UPDATE,
-                    threshold_value=self.strength_boost_threshold,
-                    actual_value=strength_improvement,
-                    description=f"The evidence supporting this insight has become {improvement_word} stronger"
-                ))
-            
-            # Calculate overall confidence score
-            confidence_score = min(1.0, len(triggers) * 0.25 + similarity_score * 0.5)
-            
-            # Decision logic with human-readable reasons
-            should_evolve = len(triggers) > 0
+            # Create evolution triggers based on the decision
+            triggers = []
             if should_evolve:
-                if len(triggers) == 1:
-                    reason = "This insight should be updated because one important condition was met"
-                else:
-                    reason = f"This insight should be updated because {len(triggers)} important conditions were met"
+                # Create a trigger based on the stage change
+                trigger = EvolutionTrigger(
+                    trigger_type=EvolutionTriggerType.CONFIDENCE_BOOST,
+                    threshold_value=0.5,  # Default threshold
+                    actual_value=similarity_score,
+                    description=f"Lifecycle stage evolution: {existing_crystal.lifecycle_stage} → {new_stage}"
+                )
+                triggers.append(trigger)
+            
+            # Calculate confidence score based on similarity and evidence
+            confidence_score = min(1.0, similarity_score + (len(source_shards) * 0.1))
+            
+            # Generate reason for the decision
+            if should_evolve:
+                reason = f"LifecycleManager recommends evolution from {existing_crystal.lifecycle_stage} to {new_stage} based on {len(source_shards)} new evidence pieces"
             else:
-                reason = "This insight doesn't need updating right now - no significant changes detected"
+                reason = f"LifecycleManager recommends staying at {existing_crystal.lifecycle_stage} - insufficient evidence for evolution"
             
             return EvolutionDecision(
                 should_evolve=should_evolve,
                 triggers=triggers,
                 confidence_score=confidence_score,
                 reason=reason,
-                mab_decision_id=mab_decision_id
+                mab_decision_id=None  # MAB integration handled separately
             )
             
         except Exception as e:
-            logger.error(f"Error in evolution decision logic: {str(e)}")
-            # Fallback to safe evolution
+            logger.error(f"Error in should_evolve_crystal: {str(e)}", exc_info=True)
+            # Fallback: return decision to not evolve
             return EvolutionDecision(
-                should_evolve=True,
-                triggers=[EvolutionTrigger(
-                    trigger_type=EvolutionTriggerType.FORCED_EVOLUTION,
-                    threshold_value=0.0,
-                    actual_value=1.0,
-                    description="This insight was updated as a safety measure to preserve your information"
-                )],
-                confidence_score=0.5,
-                reason="This insight was updated to ensure your information is safely preserved",
-                mab_decision_id=None  # No MAB decision on error
+                should_evolve=False,
+                triggers=[],
+                confidence_score=0.0,
+                reason=f"Error determining evolution: {str(e)}",
+                mab_decision_id=None
             )
     
     async def evolve_crystal(
@@ -228,8 +179,6 @@ class CrystalEvolutionTracker:
             Evolved crystal with enhanced content and tracking
         """
         try:
-            logger.info(f"🔄 [CRYSTAL EVOLUTION] Analyzing evolution for crystal '{existing_crystal.name}' ({evolution_type})")
-            
             # Step 1: Intelligent evolution decision (unless forced)
             mab_decision_id = None
             if not force_evolution:
@@ -240,12 +189,7 @@ class CrystalEvolutionTracker:
                 logger.info(f"🧠 [EVOLUTION DECISION] {decision.reason} (confidence: {decision.confidence_score:.3f})")
                 
                 if not decision.should_evolve:
-                    logger.info(f"⏭️ [CRYSTAL EVOLUTION] Skipping evolution - no triggers met")
                     return existing_crystal
-                
-                # Log triggered conditions
-                for trigger in decision.triggers:
-                    logger.info(f"  ✓ {trigger.description}")
             else:
                 logger.info(f"🚀 [CRYSTAL EVOLUTION] Forced evolution - bypassing decision logic")
             
@@ -355,107 +299,17 @@ class CrystalEvolutionTracker:
             "triggering_shard_id": triggering_shard_id  # Required field - single shard ID
         }
     
-    def _merge_crystal_content(self, existing: Crystal, new: Crystal) -> Crystal:
-        """Intelligently merge crystal content."""
+    async def _merge_crystal_content(self, existing: Crystal, new: Crystal) -> Crystal:
+        """Intelligently merge crystal content using Crystal.absorb() method."""
         try:
-            # Start with existing crystal as base, but exclude archival fields
-            # Evolution means the crystal is active and relevant, so it should never be archived
-            existing_dict = existing.__dict__.copy()
-            existing_dict.pop('archived', None)
-            existing_dict.pop('archived_at', None)
-            evolved = Crystal(**existing_dict)
-            
-            # Merge core insight (most critical)
-            evolved.core_insight = self._merge_core_insights(existing.core_insight, new.core_insight)
-            
-            # Merge detailed analysis
-            evolved.detailed_analysis = self._merge_detailed_analysis(
-                existing.detailed_analysis, new.detailed_analysis
-            )
-            
-            # Merge supporting quotes
-            evolved.supporting_quotes = self._merge_supporting_quotes(
-                existing.supporting_quotes, new.supporting_quotes
-            )
-            
-            # Update dimensions if new ones are more comprehensive
-            if new.secondary_dimensions and len(new.secondary_dimensions) > len(existing.secondary_dimensions or []):
-                evolved.secondary_dimensions = list(set((existing.secondary_dimensions or []) + new.secondary_dimensions))
-            
-            # Update contradiction analysis if new one is provided
-            if new.contradiction_analysis:
-                evolved.contradiction_analysis = new.contradiction_analysis
-            
-            # Update confidence if new one is higher
-            confidence_levels = {"developing": 1, "moderate": 2, "high": 3, "very_high": 4}
-            existing_level = confidence_levels.get(existing.confidence_score, 1)
-            new_level = confidence_levels.get(new.confidence_score, 1)
-            
-            if new_level > existing_level:
-                evolved.confidence_score = new.confidence_score
-            
-            return evolved
+            # Use Crystal's built-in absorb method for intelligent merging
+            # The absorb method handles LLM guidance and evidence merging internally
+            return existing.absorb(new)
             
         except Exception as e:
             logger.error(f"Error merging crystal content: {str(e)}")
             return existing
     
-    def _merge_core_insights(self, existing: str, new: str) -> str:
-        """Intelligently merge core insights."""
-        if not existing:
-            return new or ""
-        if not new:
-            return existing
-        
-        # If new insight is significantly longer and different, it might be an evolution
-        if len(new) > len(existing) * 1.5 and self._text_similarity(existing, new) < 0.8:
-            return f"{new} (evolved from: {existing[:100]}...)"
-        
-        # If they're similar, keep the longer/more detailed one
-        if len(new) > len(existing):
-            return new
-        else:
-            return existing
-    
-    def _merge_detailed_analysis(self, existing: str, new: str) -> str:
-        """Merge detailed analysis sections with bounds checking."""
-        if not existing:
-            return (new or "")[:self.max_detailed_analysis_length]
-        if not new:
-            return existing[:self.max_detailed_analysis_length]
-        
-        # Add new analysis as an evolution section
-        timestamp = datetime.now().strftime("%Y-%m-%d")
-        merged = f"{existing}\n\n--- Evolution Update ({timestamp}) ---\n{new}"
-        
-        # Enforce maximum length to prevent unbounded growth
-        if len(merged) > self.max_detailed_analysis_length:
-            # Truncate from the beginning, keeping recent evolution updates
-            truncated = merged[-self.max_detailed_analysis_length:]
-            # Try to start from a complete section if possible
-            section_start = truncated.find("--- Evolution Update")
-            if section_start > 0:
-                truncated = "...\n\n" + truncated[section_start:]
-            logger.debug(f"📝 [DETAILED ANALYSIS] Truncated analysis to {len(truncated)} characters")
-            return truncated
-        
-        return merged
-    
-    def _merge_supporting_quotes(self, existing: List[str], new: List[str]) -> List[str]:
-        """Merge supporting quotes, removing duplicates."""
-        if not existing:
-            return new or []
-        if not new:
-            return existing
-        
-        # Combine and deduplicate
-        combined = list(set(existing + new))
-        
-        # Limit to configurable maximum to prevent unbounded growth
-        if len(combined) > self.max_supporting_quotes:
-            logger.debug(f"💬 [SUPPORTING QUOTES] Trimmed quotes from {len(combined)} to {self.max_supporting_quotes}")
-        
-        return combined[:self.max_supporting_quotes]
     
     def _update_programmatic_fields(
         self,
@@ -501,14 +355,8 @@ class CrystalEvolutionTracker:
     
     def _calculate_evidence_strength(self, observation_count: int) -> str:
         """Calculate evidence strength based on observation count."""
-        if observation_count >= 20:
-            return "overwhelming"
-        elif observation_count >= 10:
-            return "strong"
-        elif observation_count >= 5:
-            return "moderate"
-        else:
-            return "weak"
+        from app.agents.persona_crystallization.crystal_intelligence.crystal_helpers import calculate_evidence_strength
+        return calculate_evidence_strength(observation_count)
     
     def _calculate_time_span(self, crystal: Crystal, new_shards: List[CrystalShard]) -> int:
         """Calculate time span covered by crystal evidence."""
@@ -539,57 +387,21 @@ class CrystalEvolutionTracker:
             logger.error(f"Error calculating time span: {str(e)}")
             return crystal.time_span_days or 1
     
-    def _detect_dimension_changes(self, new_crystal: Crystal) -> Dict[str, Any]:
-        """Detect changes in crystal dimensions."""
-        return {
-            "primary_dimension": new_crystal.dimension,
-            "secondary_dimensions": new_crystal.secondary_dimensions or [],
-            "dimension_count": 1 + len(new_crystal.secondary_dimensions or [])
-        }
-    
-    def _calculate_dimension_overlap(self, crystal1: Crystal, crystal2: Crystal) -> float:
-        """Calculate overlap between crystal dimensions."""
-        dims1 = {crystal1.dimension} | set(crystal1.secondary_dimensions or [])
-        dims2 = {crystal2.dimension} | set(crystal2.secondary_dimensions or [])
-        
-        intersection = dims1.intersection(dims2)
-        union = dims1.union(dims2)
-        
-        return len(intersection) / len(union) if union else 0.0
     
     def _calculate_confidence_improvement(self, new_crystal: Crystal, existing_crystal: Crystal) -> float:
         """Calculate confidence level improvement."""
-        confidence_map = {"developing": 1, "moderate": 2, "high": 3, "very_high": 4}
-        
-        existing_score = confidence_map.get(existing_crystal.confidence_score or "moderate", 2)
-        new_score = confidence_map.get(new_crystal.confidence_score or "moderate", 2)
-        
-        return max(0, new_score - existing_score)
+        from app.agents.persona_crystallization.crystal_intelligence.crystal_helpers import calculate_confidence_improvement
+        return calculate_confidence_improvement(new_crystal, existing_crystal)
     
     def _calculate_strength_improvement(self, new_crystal: Crystal, existing_crystal: Crystal) -> float:
         """Calculate evidence strength improvement."""
-        strength_map = {"weak": 1, "moderate": 2, "strong": 3, "overwhelming": 4}
-        
-        existing_score = strength_map.get(existing_crystal.evidence_strength or "moderate", 2)
-        new_score = strength_map.get(new_crystal.evidence_strength or "moderate", 2)
-        
-        return max(0, new_score - existing_score)
+        from app.agents.persona_crystallization.crystal_intelligence.crystal_helpers import calculate_strength_improvement
+        return calculate_strength_improvement(new_crystal, existing_crystal)
     
     def _text_similarity(self, text1: str, text2: str) -> float:
         """Calculate text similarity using word overlap."""
-        if not text1 or not text2:
-            return 0.0
-            
-        words1 = set(text1.lower().split())
-        words2 = set(text2.lower().split())
-        
-        if not words1 or not words2:
-            return 0.0
-            
-        intersection = words1.intersection(words2)
-        union = words1.union(words2)
-        
-        return len(intersection) / len(union) if union else 0.0
+        from app.agents.persona_crystallization.crystal_intelligence.crystal_helpers import text_similarity
+        return text_similarity(text1, text2)
     
     async def _track_evolution_in_formation(
         self,
@@ -639,8 +451,8 @@ class CrystalEvolutionTracker:
             logger.warning(f"Failed to track evolution in formation system: {str(e)}")
             # Don't fail the whole operation if tracking fails
 
-# Global instance
-crystal_evolution_tracker = CrystalEvolutionTracker()
+# Global instance - will be initialized per user when needed
+crystal_evolution_tracker = None
 
 # Convenience functions
 async def evolve_existing_crystal(
@@ -654,7 +466,9 @@ async def evolve_existing_crystal(
     force_evolution: bool = False
 ) -> Crystal:
     """Evolve an existing crystal with intelligent decision-making and sophisticated content merging."""
-    return await crystal_evolution_tracker.evolve_crystal(
+    # Create tracker instance for this user
+    tracker = CrystalEvolutionTracker(user_id)
+    return await tracker.evolve_crystal(
         user_id, existing_crystal, new_crystal, source_shards, formation_run_id, 
         evolution_type, similarity_score, force_evolution
     )

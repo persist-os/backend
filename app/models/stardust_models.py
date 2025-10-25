@@ -24,7 +24,7 @@ from app.convex_toolkit.models.base import ConvexBaseModel
 
 
 # =========================================================================
-# 🌟 STARDUST ENUMS (FLEXIBLE, LLM-DRIVEN)
+# 🌟 STARDUST ENUMS (STRUCTURAL FIELDS)
 # =========================================================================
 
 class StardustEvidenceStrength(str, Enum):
@@ -118,7 +118,7 @@ class Stardust(ConvexBaseModel):
 
 
 # =========================================================================
-# 🌟 STARDUST REQUEST/RESPONSE MODELS
+# 🌟 REQUEST/RESPONSE MODELS
 # =========================================================================
 
 class StardustCreate(BaseModel):
@@ -171,3 +171,33 @@ class StardustUpdate(BaseModel):
         use_enum_values=True,
         populate_by_name=True
     )
+
+
+# =========================================================================
+# 🌟 AI-GENERATED MODELS
+# =========================================================================
+
+class StardustCandidateAI(BaseModel):
+    """
+    AI-generated stardust candidate - detected project/goal/task from content.
+    
+    This represents the "What You Do" parallel species to shards ("Who You Are").
+    Lightweight detection from same LLM call that extracts shards.
+    """
+    
+    model_config = ConfigDict(use_enum_values=True)
+    
+    # === PROJECT IDENTIFICATION (AI-generated) ===
+    project_name: str = Field(..., description="Short, clear project name (e.g., 'Guitar Learning', 'Website Development')")
+    description: str = Field(..., description="What they said about this project/goal")
+    keywords: List[str] = Field(..., description="3-5 key terms defining this project")
+    relevant_quote: str = Field(..., description="The exact text where they mention this project")
+    
+    # === CLASSIFICATION (AI-generated) ===
+    domain: str = Field(..., description="Project domain: creative|technical|personal|business|academic|skill_development")
+    dimension: str = Field(default="unknown", description="Related dimension (work_style, personal_growth, etc.)")
+    
+    # === QUALITY INDICATORS (AI-generated) ===
+    confidence: float = Field(..., description="How sure we are this is a real project intent (0.0-1.0)")
+    specificity: str = Field(default="specific", description="How concrete: vague|specific|very_specific")
+    temporal_context: str = Field(default="future", description="When: immediate|soon|someday|ongoing")

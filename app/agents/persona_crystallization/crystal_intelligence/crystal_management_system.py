@@ -23,6 +23,7 @@ from app.agents.persona_crystallization.crystal_processor import crystal_process
 from app.agents.persona_crystallization.crystal_intelligence.crystal_lifecycle_manager import lifecycle_manager
 from app.convex_toolkit.api.crystal_convex import get_crystals
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
+from app.agents.persona_crystallization.entities.consolidation import ConsolidationEngine
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,8 @@ class CrystalManagementSystem:
         crystal_processor.max_crystals_per_user = self.max_crystals_per_user
         crystal_processor.similarity_threshold = self.similarity_threshold
         lifecycle_manager.max_crystals_per_user = self.max_crystals_per_user
+
+        self.consolidation_engine = ConsolidationEngine()
     
     def _cosine_similarity(self, vec1: List[float], vec2: List[float]) -> float:
         """Calculate cosine similarity between two vectors."""
@@ -74,52 +77,24 @@ class CrystalManagementSystem:
         DO NOT use source_shards to override crystal.shardIds - only use as fallback if missing.
         """
         try:
-            # Step 0: Deduplicate using unified ConsolidationEngine
-            from app.agents.persona_crystallization.entities.crystal_entity import CrystalEntity
-            from app.agents.persona_crystallization.entities.consolidation import ConsolidationEngine
-            consolidation_engine = ConsolidationEngine()
-            
-            logger.info(f"🔄 [CRYSTAL MGMT] Starting consolidation for {len(new_crystals)} crystals")
-            
-            # Convert Crystal models to CrystalEntity for consolidation
-            crystal_entities = []
-            for crystal in new_crystals:
-                # Convert Crystal model to dict format expected by from_dict
-                crystal_dict = {
-                    'crystal_id': crystal.crystal_id or '',
-                    'userId': crystal.user_id,
-                    'name': crystal.name,
-                    'description': crystal.description or '',
-                    'crystal_type': crystal.crystal_type,
-                    'dimension': crystal.dimension,
-                    'core_insight': crystal.core_insight or '',
-                    'behavioral_implications': crystal.behavioral_implications or [],
-                    'interaction_guidance': crystal.interaction_guidance or [],
-                    'confidence_score': getattr(crystal, 'confidence_score', 0.5),
-                    'evidence_strength': getattr(crystal, 'evidence_strength', 'weak'),
-                    'shardIds': crystal.shardIds or [],
-                    'observation_count': crystal.observation_count or 0,
-                    'source_ids': getattr(crystal, 'source_ids', []),
-                    'source_count': getattr(crystal, 'source_count', 0),
-                }
-                crystal_entities.append(CrystalEntity.from_dict(crystal_dict))
+            crystal_entities = new_crystals
             
             # Get existing crystals for consolidation comparison
             existing_crystals_response = await get_crystals(user_id, limit=100)
             existing_crystals = unwrap_convex_list(existing_crystals_response, context="existing_crystals_for_consolidation")
             
-            # Convert existing crystals to CrystalEntity objects for consolidation
+            # Convert existing crystals to Crystal objects for consolidation
             existing_entities = []
             for crystal_dict in existing_crystals:
                 try:
-                    existing_entities.append(CrystalEntity.from_dict(crystal_dict))
+                    existing_entities.append(Crystal.from_dict(crystal_dict))
                 except Exception as e:
                     logger.warning(f"[CONSOLIDATION] Failed to convert existing crystal: {str(e)}")
             
             logger.info(f"[CONSOLIDATION] Found {len(existing_entities)} existing crystals for comparison")
             
             # Run consolidation using new batch method
-            consolidation_result = await consolidation_engine.consolidate_batch(
+            consolidation_result = await self.consolidation_engine.consolidate_batch(
                 user_id=user_id,
                 candidates=crystal_entities,
                 existing=existing_entities

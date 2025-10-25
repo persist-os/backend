@@ -164,10 +164,21 @@ class CrystalMatcher:
             logger.info(f"🔄 [CRYSTAL MATCHER] Using fallback search for crystal '{new_crystal.name}'")
             
             # Import here to avoid circular imports
-            from app.agents.persona_crystallization.crystal_intelligence.crystal_database_operations import crystal_db_ops
+            from app.agents.persona_crystallization.entities.storage import get_storage_for_entity_type
             
-            # Get all existing crystals for the user (simple database query)
-            existing_crystals = await crystal_db_ops.get_existing_crystals_with_fallback(user_id)
+            # Get all existing crystals for the user using EntityStorage
+            storage = get_storage_for_entity_type("crystal")
+            existing_crystals_data = await storage.list(user_id)
+            
+            # Convert to Crystal objects
+            existing_crystals = []
+            for crystal_data in existing_crystals_data:
+                try:
+                    crystal = Crystal(**crystal_data)
+                    existing_crystals.append(crystal)
+                except Exception as e:
+                    logger.warning(f"⚠️ [CRYSTAL MATCHER] Failed to parse crystal data: {e}")
+                    continue
             
             if not existing_crystals:
                 logger.info(f"🔄 [CRYSTAL MATCHER] No existing crystals found for fallback search")
@@ -297,45 +308,18 @@ class CrystalMatcher:
             Tuple of (match_score, match_reason)
         """
         try:
-            from app.agents.persona_crystallization.entities.crystal_entity import CrystalEntity
             from app.agents.persona_crystallization.entities.consolidation import consolidation_engine
             
-            # Convert to CrystalEntity for consolidation check
-            new_entity_dict = {
-                'crystal_id': new_crystal.crystal_id or '',
-                'userId': new_crystal.user_id,
-                'name': new_crystal.name,
-                'description': new_crystal.description or '',
-                'crystal_type': new_crystal.crystal_type,
-                'dimension': new_crystal.dimension,
-                'core_insight': new_crystal.core_insight or '',
-                'confidence_score': getattr(new_crystal, 'confidence_score', 0.5),
-                'evidence_strength': getattr(new_crystal, 'evidence_strength', 'weak'),
-            }
-            new_entity = CrystalEntity.from_dict(new_entity_dict)
-            
-            existing_entity_dict = {
-                'crystal_id': existing_crystal.crystal_id or '',
-                'userId': existing_crystal.user_id,
-                'name': existing_crystal.name,
-                'description': existing_crystal.description or '',
-                'crystal_type': existing_crystal.crystal_type,
-                'dimension': existing_crystal.dimension,
-                'core_insight': existing_crystal.core_insight or '',
-                'confidence_score': getattr(existing_crystal, 'confidence_score', 0.5),
-                'evidence_strength': getattr(existing_crystal, 'evidence_strength', 'weak'),
-            }
-            existing_entity = CrystalEntity.from_dict(existing_entity_dict)
-            
+            # Crystal now extends IntelligenceEntity - use directly
             # Use ConsolidationEngine's keyword pre-filter
-            keywords_match = consolidation_engine._keywords_match(new_entity, existing_entity)
+            keywords_match = consolidation_engine._keywords_match(new_crystal, existing_crystal)
             
             if not keywords_match:
                 return 0.0, "no keyword overlap"
             
             # Use ConsolidationEngine's LLM semantic check
             semantic_match, llm_reason = await consolidation_engine._llm_semantic_check(
-                new_entity, existing_entity, llm_threshold=0.80
+                new_crystal, existing_crystal, llm_threshold=0.80
             )
             
             if semantic_match:
@@ -350,23 +334,9 @@ class CrystalMatcher:
             return vector_similarity * 0.5, f"fallback vector similarity ({vector_similarity:.3f})"
     
     def _text_similarity(self, text1: str, text2: str) -> float:
-        """
-        Calculate text similarity using word overlap.
-        In production, could use more sophisticated methods.
-        """
-        if not text1 or not text2:
-            return 0.0
-            
-        words1 = set(text1.lower().split())
-        words2 = set(text2.lower().split())
-        
-        if not words1 or not words2:
-            return 0.0
-            
-        intersection = words1.intersection(words2)
-        union = words1.union(words2)
-        
-        return len(intersection) / len(union) if union else 0.0
+        """Calculate text similarity using word overlap."""
+        from app.agents.persona_crystallization.crystal_intelligence.crystal_helpers import text_similarity
+        return text_similarity(text1, text2)
     
     def parse_agent_recommendation(self, crystal: Crystal) -> Optional[Dict]:
         """

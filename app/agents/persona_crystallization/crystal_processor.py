@@ -117,10 +117,11 @@ class CrystalProcessor:
                 
                 if merge_target:
                     logger.info(f"🔀 [PROCESSOR] Merging '{new_crystal.name}' into '{merge_target.name}'")
-                    from app.agents.persona_crystallization.crystal_intelligence.crystal_evolution import crystal_evolution_tracker
+                    from app.agents.persona_crystallization.crystal_intelligence.crystal_evolution import CrystalEvolutionTracker
                     
                     # Use sophisticated evolution/merge logic with LLM
-                    evolved_crystal = await crystal_evolution_tracker.evolve_crystal(
+                    tracker = CrystalEvolutionTracker(user_id)
+                    evolved_crystal = await tracker.evolve_crystal(
                         user_id=user_id,
                         existing_crystal=merge_target,
                         new_crystal=new_crystal,

@@ -26,6 +26,8 @@ from app.models.stardust_models import StardustCreate
 from app.convex_toolkit.api.crystal_convex import get_crystals
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
 from app.agents.persona_crystallization.crystal_intelligence.crystal_management_system import process_crystals_with_management
+from app.convex_toolkit.api.shards_convex import get_shards
+        
 # ShardLifecycleManager replaced with pure functions in shard_utils
 # FlexibleId type alias - just a string or None
 FlexibleId = Optional[str]
@@ -443,9 +445,6 @@ async def process_user_shards_to_crystals(
         Tuple of (created_crystals, formation_stats)
     """
     try:
-        # Fetch user shards from database with detailed logging
-        from app.convex_toolkit.api.crystal_shards_convex import get_shards
-        
         logger.info(f"📡 [PROCESS SHARDS TO CRYSTALS] ===== SHARD RETRIEVAL =====")
         logger.info(f"📡 [PROCESS SHARDS TO CRYSTALS] Fetching shards for user {user_id} (limit: {max_shards or 1000})")
         

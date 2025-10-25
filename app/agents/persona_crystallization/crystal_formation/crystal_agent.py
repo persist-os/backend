@@ -1,7 +1,7 @@
 """ Agent for crystallizing a shard into a crystal """
 
 from app.agents.agent_factory import create_agent
-from app.convex_toolkit.api.crystal_convex import save_crystal_response
+from app.convex_toolkit.api.crystal_convex import create_crystal
 from app.models.crystal_models import Crystal
 from typing import List
 from pydantic import BaseModel
@@ -21,10 +21,13 @@ def create_crystal_agent(user_id: str):
     )
     return crystal_agent
 
-def crystal_agent_runner(user_id: str):
+async def crystal_agent_runner(user_id: str):
     crystal_agent = create_crystal_agent(user_id)
     # run the agent
     response = crystal_agent.run(user_id)
-    # save the response to the database
-    save_crystal_response(user_id, response)
+    # save each crystal to the database
+    for crystal in response.crystals:
+        await create_crystal(
+            crystal_data={**crystal.dict(), "userId": user_id}
+        )
     return response

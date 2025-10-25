@@ -56,16 +56,14 @@ class CrystalStorage(EntityStorage):
     """Storage implementation for crystals using existing crystal_convex toolkit."""
     
     async def create(self, entity: IntelligenceEntity) -> str:
-        from app.convex_toolkit.api.crystal_convex import mutate_crystal_data
+        from app.convex_toolkit.api.crystal_convex import create_crystal
         from app.convex_toolkit.convex_response_handler import unwrap_convex_id
         
         entity_dict = entity.to_dict()
         entity_dict["userId"] = entity.user_id
         
-        response = await mutate_crystal_data(
-            table="crystals",
-            operation="create",
-            data=entity_dict
+        response = await create_crystal(
+            crystal_data=entity_dict
         )
         
         convex_id = unwrap_convex_id(response, context="crystal_creation")
@@ -76,24 +74,22 @@ class CrystalStorage(EntityStorage):
             raise Exception(f"Failed to create crystal: {response.get('error', 'Unknown error')}")
     
     async def update(self, entity_id: str, updates: Dict[str, Any]) -> bool:
-        from app.convex_toolkit.api.crystal_convex import mutate_crystal_data
+        from app.convex_toolkit.api.crystal_convex import update_crystal
         
-        response = await mutate_crystal_data(
-            table="crystals",
-            operation="update",
-            crystalId=entity_id,
-            data=updates
+        response = await update_crystal(
+            crystal_id=entity_id,
+            crystal_data=updates
         )
         
         return response.get("success", False)
     
     async def get(self, entity_id: str) -> Optional[Dict[str, Any]]:
-        from app.convex_toolkit.api.crystal_convex import query_crystal_data
+        from app.convex_toolkit.api.crystal_convex import get_crystals
         
-        response = await query_crystal_data(
-            user_id="",
-            table="crystals",
-            crystalId=entity_id
+        # Get crystal by ID using filters
+        response = await get_crystals(
+            user_id="",  # This might need to be fixed - we need the actual user_id
+            filters={"id": entity_id}
         )
         
         if response.get("success") and response.get("data"):
@@ -120,14 +116,21 @@ class CrystalStorage(EntityStorage):
             return []
         
         try:
-            # Use batch create operation for atomicity
-            from app.convex_toolkit.api.crystal_convex import batch_create_crystals
+            # Create crystals individually (batch operations removed)
+            from app.convex_toolkit.api.crystal_convex import create_crystal
             
-            # Convert entities to batch format
-            crystal_data_list = [entity.to_convex_dict() for entity in entities]
+            # Create each crystal individually
+            created_ids = []
+            for entity in entities:
+                response = await create_crystal(
+                    crystal_data=entity.to_convex_dict()
+                )
+                if response.get("success"):
+                    created_ids.append(response.get("data", {}).get("id"))
+                else:
+                    logger.error(f"Failed to create crystal: {response.get('error')}")
             
-            # Single atomic batch operation
-            batch_response = await batch_create_crystals(crystal_data_list)
+            batch_response = {"success": len(created_ids) == len(entities), "data": created_ids}
             
             if batch_response.success:
                 return batch_response.data
@@ -148,12 +151,10 @@ class CrystalStorage(EntityStorage):
             return ids
     
     async def delete(self, entity_id: str) -> bool:
-        from app.convex_toolkit.api.crystal_convex import mutate_crystal_data
+        from app.convex_toolkit.api.crystal_convex import delete_crystal
         
-        response = await mutate_crystal_data(
-            table="crystals",
-            operation="delete",
-            crystalId=entity_id
+        response = await delete_crystal(
+            crystal_id=entity_id
         )
         
         return response.get("success", False)

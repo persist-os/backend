@@ -211,7 +211,7 @@ async def save_crystal_with_embedding(
     Returns:
         Tuple of (crystal_saved_success, embedding_generated_success)
     """
-    from app.convex_toolkit.api.crystal_convex import save_crystal_response
+    from app.convex_toolkit.api.crystal_convex import create_crystal
     from app.agents.shared_services.embedding_service import EmbeddingRequest, embedding_service
     from app.convex_toolkit.convex_response_handler import check_response_success, get_response_error
     
@@ -220,7 +220,9 @@ async def save_crystal_with_embedding(
     
     try:
         # Step 1: Save crystal to Convex database
-        save_response = await save_crystal_response(user_id, crystal)
+        save_response = await create_crystal(
+            crystal_data={**crystal.dict(), "userId": user_id}
+        )
         
         if check_response_success(save_response, context="crystal_save"):
             crystal_saved = True
@@ -725,22 +727,7 @@ async def form_crystals_from_clusters(
                 
         except Exception as e:
             logger.error(f"❌ [CRYSTAL SYNTHESIS] Failed to process cluster '{cluster_name}': {str(e)}")
-    
-    # 🌱 LOG SEED DETECTION SUMMARY
-    project_seeds = [c for c in crystals if c.crystal_type == "project_seed"]
-    persona_crystals = [c for c in crystals if c.crystal_type != "project_seed"]
-    
-    logger.info(f"🔮 [CRYSTAL SYNTHESIS] Complete: {len(crystals)} total crystals created")
-    logger.info(f"   • Project Seeds: {len(project_seeds)}")
-    logger.info(f"   • Persona Crystals: {len(persona_crystals)}")
-    
-    if len(project_seeds) > 0:
-        logger.info(f"🌱 [SEED DETECTION] Seeds detected:")
-        for seed in project_seeds:
-            logger.info(f"      - '{seed.name}' (suggested project: {seed.suggested_project_name})")
-    else:
-        logger.info(f"🌱 [SEED DETECTION] No project seeds detected in this formation run")
-    
+            
     return crystals, stats
 
 

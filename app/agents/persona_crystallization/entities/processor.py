@@ -194,8 +194,8 @@ class EntityProcessor:
         Uses entity-specific from_dict methods.
         """
         if self.entity_type == "crystal":
-            from .crystal_entity import CrystalEntity
-            return CrystalEntity.from_dict(d)
+            from app.models.crystal_models import Crystal
+            return Crystal.from_dict(d)
         elif self.entity_type == "stardust":
             from .stardust_entity import StardustEntity
             return StardustEntity.from_dict(d)

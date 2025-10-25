@@ -146,14 +146,7 @@ def log_formation_summary(
 ) -> None:
     """Log a comprehensive formation summary."""
     duration = formation_stats.get("total_duration", 0)
-    
-    logger.info(f"🔮 [CRYSTAL FORMATION] PIPELINE COMPLETE:")
-    logger.info(f"  • Duration: {duration:.2f}s")
-    logger.info(f"  • Unprocessed shards: {formation_stats['unprocessed_shards']}")
-    logger.info(f"  • Clusters formed: {formation_stats['clusters_formed']}")
-    logger.info(f"  • Crystals created: {len(crystals)}")
-    logger.info(f"  • Shards consumed: {formation_stats['shards_consumed']}")
-    
+
     if formation_stats.get("errors"):
         logger.warning(f"  • Errors encountered: {len(formation_stats['errors'])}")
 
