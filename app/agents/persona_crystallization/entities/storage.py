@@ -62,8 +62,12 @@ class CrystalStorage(EntityStorage):
         entity_dict = entity.to_dict()
         entity_dict["userId"] = entity.user_id
         
+        # Extract shardIds from entity data
+        shard_ids = entity_dict.pop("shardIds", [])
+        
         response = await create_crystal(
-            crystal_data=entity_dict
+            crystal_data=entity_dict,
+            shard_ids=shard_ids
         )
         
         convex_id = unwrap_convex_id(response, context="crystal_creation")
@@ -122,8 +126,15 @@ class CrystalStorage(EntityStorage):
             # Create each crystal individually
             created_ids = []
             for entity in entities:
+                entity_dict = entity.to_dict()
+                entity_dict["userId"] = entity.user_id
+                
+                # Extract shardIds from entity data
+                shard_ids = entity_dict.pop("shardIds", [])
+                
                 response = await create_crystal(
-                    crystal_data=entity.to_convex_dict()
+                    crystal_data=entity_dict,
+                    shard_ids=shard_ids
                 )
                 if response.success:
                     created_ids.append(response.data.get("id") if response.data else None)

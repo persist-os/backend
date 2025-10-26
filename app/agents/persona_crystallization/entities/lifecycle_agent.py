@@ -11,16 +11,9 @@ from pydantic import BaseModel
 
 from app.agents.agent_factory import create_agent, AgentConfig
 from .base import IntelligenceEntity, LifecycleStage
+from app.models.entity_models import LifecycleTransitionRecommendation
 
 logger = logging.getLogger(__name__)
-
-
-class LifecycleRecommendation(BaseModel):
-    """Response model for lifecycle stage recommendations."""
-    recommended_stage: str
-    confidence_in_recommendation: float
-    reasoning: str
-    should_transition: bool
 
 
 def create_lifecycle_agent(user_id: str) -> Any:
@@ -35,7 +28,7 @@ def create_lifecycle_agent(user_id: str) -> Any:
     """
     config = AgentConfig(
         agent_type="lifecycle",
-        response_model=LifecycleRecommendation,
+        response_model=LifecycleTransitionRecommendation,
         debug_mode=False
     )
     
@@ -92,10 +85,10 @@ Analyze this entity and provide your recommendation."""
         content = extract_content_from_runoutput(response)
         
         # Parse the structured response
-        if isinstance(content, LifecycleRecommendation):
+        if isinstance(content, LifecycleTransitionRecommendation):
             result = content
         elif isinstance(content, dict):
-            result = LifecycleRecommendation(**content)
+            result = LifecycleTransitionRecommendation(**content)
         else:
             # Validate content before JSON parsing
             if not content or content.strip() == "":
@@ -107,17 +100,17 @@ Analyze this entity and provide your recommendation."""
             try:
                 # Try to parse as JSON first
                 parsed_content = json.loads(content)
-                result = LifecycleRecommendation(**parsed_content)
+                result = LifecycleTransitionRecommendation(**parsed_content)
             except json.JSONDecodeError as e:
                 logger.warning(f"[LIFECYCLE] JSON parse error for entity '{entity.name}': {str(e)}, keeping current stage")
                 logger.debug(f"[LIFECYCLE] Raw content: {content[:200]}...")
                 return entity.lifecycle_stage
             except Exception as e:
-                logger.warning(f"[LIFECYCLE] Error creating LifecycleRecommendation for entity '{entity.name}': {str(e)}, keeping current stage")
+                logger.warning(f"[LIFECYCLE] Error creating LifecycleTransitionRecommendation for entity '{entity.name}': {str(e)}, keeping current stage")
                 logger.debug(f"[LIFECYCLE] Raw content: {content[:200]}...")
                 return entity.lifecycle_stage
         
-        recommended_stage = LifecycleStage(result.recommended_stage)
+        recommended_stage = result.recommended_stage
         should_transition = result.should_transition
         
         if should_transition:

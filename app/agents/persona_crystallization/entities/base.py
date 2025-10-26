@@ -8,7 +8,7 @@ Both crystals (personality insights) and stardust (project potentials) extend th
 import time
 from abc import ABC, abstractmethod
 from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from app.models.entity_models import LifecycleStage
 
 
@@ -28,10 +28,17 @@ class IntelligenceEntity(ABC, BaseModel):
     - to_dict(): For storage serialization
     """
     
+    model_config = ConfigDict(
+        populate_by_name=True,  # Allow both field names and aliases
+        use_enum_values=True,
+        validate_assignment=True,
+        extra="allow"  # Allow additional fields not defined in the model
+    )
+    
     # === Universal Identity ===
     entity_id: str = Field(..., description="Unique entity identifier")
     entity_type: str = Field(..., description="Type: 'crystal' or 'stardust'")
-    user_id: str = Field(..., description="Owner user ID")
+    user_id: str = Field(..., alias="userId", description="Owner user ID")
     
     # === Core Content ===
     name: str = Field(..., description="Entity name")

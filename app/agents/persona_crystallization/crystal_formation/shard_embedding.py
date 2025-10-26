@@ -32,6 +32,10 @@ async def _fetch_embeddings_from_db(user_id: str, shard_ids: List[str]) -> Dict[
         Dict mapping shard_id -> embedding vector
     """
     try:
+        # DEBUG: Log the exact shard IDs being requested
+        logger.info(f"[SHARD EMBEDDING] Requesting embeddings for {len(shard_ids)} shards")
+        logger.info(f"[SHARD EMBEDDING] Shard IDs: {shard_ids[:5]}{'...' if len(shard_ids) > 5 else ''}")
+        
         # Use updated vector_search_convex function
         response = await get_embeddings_by_content_ids(
             user_id=user_id,
@@ -47,11 +51,56 @@ async def _fetch_embeddings_from_db(user_id: str, shard_ids: List[str]) -> Dict[
         embeddings_map = {}
         data = response.data or []
         
+        # DEBUG: Log what we actually got back
+        logger.info(f"[SHARD EMBEDDING] Raw response data: {len(data)} items")
+        if data:
+            sample_item = data[0]
+            logger.info(f"[SHARD EMBEDDING] Sample item keys: {list(sample_item.keys())}")
+            logger.info(f"[SHARD EMBEDDING] Sample contentId: {sample_item.get('contentId')}")
+            logger.info(f"[SHARD EMBEDDING] Sample contentType: {sample_item.get('contentType')}")
+        
         for item in data:
             content_id = item.get("contentId")
             embedding = item.get("embedding")
             if content_id and embedding:
                 embeddings_map[content_id] = embedding
+        
+        # DEBUG: Log the mapping results
+        logger.info(f"[SHARD EMBEDDING] Built embeddings map with {len(embeddings_map)} entries")
+        logger.info(f"[SHARD EMBEDDING] Map keys: {list(embeddings_map.keys())[:5]}{'...' if len(embeddings_map) > 5 else ''}")
+        
+        # DEBUG: Check for missing IDs
+        missing_ids = set(shard_ids) - set(embeddings_map.keys())
+        if missing_ids:
+            logger.warning(f"[SHARD EMBEDDING] Missing embeddings for {len(missing_ids)} shards: {list(missing_ids)[:3]}{'...' if len(missing_ids) > 3 else ''}")
+            
+            # RACE CONDITION FIX: If we're missing many embeddings, wait and retry once
+            # This handles the case where embeddings are still being generated
+            if len(missing_ids) > len(shard_ids) * 0.5:  # If more than 50% are missing
+                logger.info(f"[SHARD EMBEDDING] ⏳ High missing rate ({len(missing_ids)}/{len(shard_ids)}) - retrying after delay...")
+                await asyncio.sleep(3.0)  # Wait 3 seconds for embeddings to be stored
+                
+                # Retry the fetch
+                retry_response = await get_embeddings_by_content_ids(
+                    user_id=user_id,
+                    content_type="shard",
+                    content_ids=shard_ids
+                )
+                
+                if retry_response.success and retry_response.data:
+                    # Rebuild the map with retry data
+                    embeddings_map = {}
+                    for item in retry_response.data:
+                        content_id = item.get("contentId")
+                        embedding = item.get("embedding")
+                        if content_id and embedding:
+                            embeddings_map[content_id] = embedding
+                    
+                    # Log retry results
+                    retry_missing = set(shard_ids) - set(embeddings_map.keys())
+                    logger.info(f"[SHARD EMBEDDING] Retry result: {len(embeddings_map)}/{len(shard_ids)} embeddings found")
+                    if retry_missing:
+                        logger.warning(f"[SHARD EMBEDDING] Still missing after retry: {len(retry_missing)} shards")
         
         logger.info(f"[SHARD EMBEDDING] Fetched {len(embeddings_map)}/{len(shard_ids)} embeddings from database")
         return embeddings_map

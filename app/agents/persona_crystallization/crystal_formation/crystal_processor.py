@@ -414,6 +414,40 @@ def create_crystal_from_response(
                 crystal_tags.append("chatgpt_import")
             logger.info(f"🏷️ Crystal tagged with 'chatgpt_import' (all {len(cluster_shards)} shards from import)")
     
+    # Extract supporting quotes from shards if LLM didn't provide any
+    supporting_quotes = llm_response.supporting_quotes or []
+    if not supporting_quotes and cluster_shards:
+        # Extract up to 3 most relevant quotes from shards
+        supporting_quotes = [
+            shard.exact_quote for shard in cluster_shards[:3]
+            if hasattr(shard, 'exact_quote') and shard.exact_quote
+        ]
+        if supporting_quotes:
+            logger.info(f"🔖 [CRYSTAL PROCESSOR] Extracted {len(supporting_quotes)} supporting quotes from shards")
+    
+    # Extract relationship IDs from source shards
+    related_note_ids = []
+    related_conversation_ids = []
+    for shard in cluster_shards:
+        if hasattr(shard, 'source_type'):
+            if shard.source_type == 'note' and hasattr(shard, 'sourceIds') and shard.sourceIds:
+                for source_id in shard.sourceIds:
+                    if source_id and source_id not in related_note_ids:
+                        related_note_ids.append(source_id)
+            elif shard.source_type == 'conversation' and hasattr(shard, 'conversation_id') and shard.conversation_id:
+                if shard.conversation_id not in related_conversation_ids:
+                    related_conversation_ids.append(shard.conversation_id)
+    
+    # Map LLM field names to schema field names (backward compatibility)
+    # LLM might use old field names from prompts, handle gracefully
+    stability_trend = getattr(llm_response, 'stability_trend', None) or \
+                     getattr(llm_response, 'stability_rating', None) or "stable"
+    
+    review_priority = getattr(llm_response, 'review_priority', None) or \
+                     getattr(llm_response, 'update_priority', None) or "medium"
+    
+    consistency_rating = getattr(llm_response, 'consistency_rating', None) or "mostly_consistent"
+    
     # Create crystal with LLM content + metadata
     crystal = Crystal(
         user_id=user_id,
@@ -429,12 +463,12 @@ def create_crystal_from_response(
         
         # Supporting evidence
         shardIds=shard_ids,
-        supporting_quotes=llm_response.supporting_quotes or [],
+        supporting_quotes=supporting_quotes,  # Use extracted or LLM-provided quotes
         
         # Confidence and reliability
         confidence_score=llm_response.confidence_score,
         evidence_strength=llm_response.evidence_strength,
-        consistency_rating=llm_response.consistency_rating,
+        consistency_rating=consistency_rating,  # Use mapped value with default
         
         # Pattern metadata
         secondary_dimensions=llm_response.secondary_dimensions or [],
@@ -450,6 +484,10 @@ def create_crystal_from_response(
         related_crystals=llm_response.related_crystals or [],
         conflicting_crystals=llm_response.conflicting_crystals or [],
         
+        # Relationship tracking (extracted from shards)
+        related_note_ids=related_note_ids,
+        related_conversation_ids=related_conversation_ids,
+        
         # Programmatic metadata
         observation_count=len(cluster_shards),
         time_span_days=calculate_time_span_days(cluster_shards),
@@ -459,13 +497,14 @@ def create_crystal_from_response(
         
         # Evolution tracking
         evolution_history=[],
-        stability_trend=llm_response.stability_trend or "stable",
+        stability_trend=stability_trend,  # Use mapped value with default
         
         # Usage metadata
         usage_count=0,
         usage_frequency=0.0,
         last_used=None,
-        review_priority=llm_response.review_priority or "medium"
+        review_priority=review_priority,  # Use mapped value with default
+        auto_promoted=False  # Default to False for new crystals
     )
     
     return crystal

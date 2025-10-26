@@ -174,3 +174,49 @@ async def search_with_context_grading(
     except Exception as e:
         logger.error(f"❌ [VECTOR_SEARCH_CONVEX] search_with_context_grading failed: {e}", exc_info=True)
         return ConvexResponse.error_response(f"search_with_context_grading failed: {str(e)}")
+
+async def get_average_embedding(
+    user_id: str,
+    content_type: str,
+    content_ids: List[str]
+) -> ConvexResponse[List[float]]:
+    """Get average embedding for content items (uses existing embeddings, no generation)"""
+    try:
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/getAverageEmbedding",
+            method="POST",
+            args={
+                "userId": user_id,
+                "contentType": content_type,
+                "contentIds": content_ids
+            }
+        )
+        return unwrap_convex_response(raw_response, context="get_average_embedding")
+    except Exception as e:
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] get_average_embedding failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"get_average_embedding failed: {str(e)}")
+
+async def search_by_embedding(
+    user_id: str,
+    embedding: List[float],
+    content_types: Optional[List[str]] = None,
+    limit: int = 10,
+    threshold: float = 0.35
+) -> ConvexResponse[List[Dict[str, Any]]]:
+    """Search using pre-computed embedding (no generation, for attachment detection)"""
+    try:
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/searchByEmbedding",
+            method="POST",
+            args={
+                "userId": user_id,
+                "embedding": embedding,
+                "contentTypes": content_types or ["crystal"],
+                "limit": limit,
+                "threshold": threshold
+            }
+        )
+        return unwrap_convex_response(raw_response, context="search_by_embedding")
+    except Exception as e:
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] search_by_embedding failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"search_by_embedding failed: {str(e)}")

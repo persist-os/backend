@@ -65,6 +65,33 @@ def extract_context_from_batch(batch_content: List[DamContent]) -> Dict[str, Opt
     }
 
 
+def extract_source_ids_from_batch(batch_content: List[DamContent]) -> List[str]:
+    """
+    Extract all source IDs from batch content for shard linkage.
+    
+    Args:
+        batch_content: List of DamContent objects
+        
+    Returns:
+        List of unique source IDs (conversation_id, note_id, etc.)
+    """
+    if not batch_content:
+        return []
+    
+    # Collect all source IDs, filtering out None values
+    source_ids = [item.source_id for item in batch_content if item.source_id]
+    
+    # Return unique source IDs (preserve order)
+    unique_source_ids = []
+    seen = set()
+    for source_id in source_ids:
+        if source_id not in seen:
+            unique_source_ids.append(source_id)
+            seen.add(source_id)
+    
+    return unique_source_ids
+
+
 class TaskStatus(Enum):
     """Task execution status for monitoring."""
     PENDING = "pending"
@@ -395,8 +422,9 @@ async def process_batch_to_shards_unified(
         content_type = "dict" if batch_content and isinstance(batch_content[0], dict) else "DamContent"
         logger.debug(f"[BATCH_PROCESSOR] 📋 Content type detected - user: {user_id}, type: {content_type}")
         
-        # Extract context for project/widget linkage
+        # Extract context for project/widget linkage and source IDs for shard linkage
         context = {"project_id": None, "widget_id": None, "conversation_id": None}
+        source_ids = []
         
         if batch_content and isinstance(batch_content[0], dict):
             # Raw dict content - extract 'content' field or stringify entire dict
@@ -420,7 +448,8 @@ async def process_batch_to_shards_unified(
             
             # Extract context from DamContent objects
             context = extract_context_from_batch(batch_content)
-            logger.info(f"[BATCH_PROCESSOR] 🏷️ Context extracted - user: {user_id}, context: {context}")
+            source_ids = extract_source_ids_from_batch(batch_content)
+            logger.info(f"[BATCH_PROCESSOR] 🏷️ Context extracted - user: {user_id}, context: {context}, source_ids: {source_ids}")
         
         text_length = len(combined_text)
         word_count = len(combined_text.split())
@@ -470,6 +499,7 @@ async def process_batch_to_shards_unified(
                     user_id=user_id,
                     batch_content=formatted_chunk,
                     source=chunk_source,  # Pass through source metadata (e.g. "chatgpt_import")
+                    source_ids=source_ids,  # Pass through source IDs for shard linkage
                     project_id=context["project_id"],
                     widget_id=context["widget_id"],
                     conversation_id=context["conversation_id"]
@@ -505,6 +535,7 @@ async def process_batch_to_shards_unified(
                 user_id=user_id,
                 batch_content=formatted_content,
                 source=batch_source,  # Pass through source metadata (e.g. "chatgpt_import")
+                source_ids=source_ids,  # Pass through source IDs for shard linkage
                 project_id=context["project_id"],
                 widget_id=context["widget_id"],
                 conversation_id=context["conversation_id"]
@@ -541,6 +572,14 @@ async def process_batch_to_shards_unified(
         if enable_formation_check and success_count > 0:
             logger.info(f"[BATCH_PROCESSOR] 🔄 Starting formation eligibility check - user: {user_id}, success_count: {success_count}")
             
+            # CRITICAL FIX: Wait for embeddings to be generated before triggering formation
+            # This prevents race conditions where formation tries to fetch embeddings that don't exist yet
+            logger.info(f"[BATCH_PROCESSOR] ⏳ Waiting for embeddings to be generated before triggering formation...")
+            
+            # Add a small delay to ensure embeddings are fully stored in the database
+            # This is a temporary fix - in production, we should use proper async coordination
+            await asyncio.sleep(2.0)  # 2 second delay to allow embedding storage to complete
+            
             # Enqueue formation job to async queue (non-blocking)
             try:
                 from app.background_jobs.job_triggers import trigger_crystal_formation
@@ -552,7 +591,7 @@ async def process_batch_to_shards_unified(
                         trigger_source="dam"
                     )
                 )
-                logger.info(f"[BATCH_PROCESSOR] ✅ Formation job enqueued - user: {user_id}")
+                logger.info(f"[BATCH_PROCESSOR] ✅ Formation job enqueued after embedding delay - user: {user_id}")
             except Exception as e:
                 logger.error(f"[BATCH_PROCESSOR] ❌ Failed to enqueue formation job - user: {user_id}, error: {e}")
                 

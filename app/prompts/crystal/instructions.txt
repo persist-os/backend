@@ -29,10 +29,9 @@ For each crystal you identify, provide:
 - system_implications: How HeyContext should adapt its behavior based on this pattern
 
 **EVIDENCE & SUPPORT:**
-- supporting_quotes: Most relevant quotes that demonstrate this pattern (max 3)
+- supporting_quotes: REQUIRED - Extract 1-3 most relevant direct quotes from the shards that demonstrate this pattern. These must be actual quotes from the user's content.
 - behavioral_implications: How this pattern manifests in the user's behavior across contexts
 - interaction_guidance: Specific ways HeyContext should adapt its behavior based on this pattern
-- data_sources: Types of interactions or data that contributed to this pattern
 
 **QUALITY ASSESSMENT:**
 - confidence_score: How confident are you in this crystal's accuracy?
@@ -45,30 +44,31 @@ For each crystal you identify, provide:
   * moderate: Clear supporting evidence
   * strong: Multiple strong, consistent observations
   * overwhelming: Extensive evidence across time and contexts
-- stability_rating: How stable is this pattern?
+- consistency_rating: How consistent is this pattern across different contexts?
+  * inconsistent: Varies significantly across contexts
+  * mostly_consistent: Generally reliable with some variation
+  * very_consistent: Highly reliable across most contexts
+  * always_consistent: Invariant across all observed contexts
+- stability_trend: What is the stability trajectory of this pattern?
   * emerging: New pattern that may evolve
   * solid: Established but may have minor variations
+  * stable: Consistent and reliable over time
   * core: Deeply ingrained aspect of personality
   * evolving: Currently undergoing change
 
 **PATTERN ANALYSIS:**
 - observation_count: Number of supporting observations
 - time_span_days: How long this pattern has been observed
-- tags: Semantic tags for connecting to other patterns and content
+- tags: REQUIRED - Generate 3-7 specific, descriptive tags that help connect this pattern to related content (e.g., "problem-solving", "creative thinking", "social dynamics")
+- secondary_dimensions: REQUIRED - List 1-3 related psychological dimensions this pattern extends to beyond the primary dimension
 - contradiction_analysis: How any contradictory evidence is understood or resolved
-- last_updated: Timestamp of most recent supporting evidence
-- source_variety: Types of sources supporting this pattern (e.g., chat, notes, behavior)
+- related_note_ids: Empty array for now (will be populated from source tracking)
+- related_conversation_ids: Empty array for now (will be populated from source tracking)
 
 **SYSTEM INTEGRATION:**
-- related_crystals: Other crystal IDs with related or complementary patterns
-- conflicting_crystals: Crystal IDs that may contradict or compete with this pattern
-- evolution_status: Current state of this pattern
-  * emerging: New pattern being established
-  * stable: Consistent over time
-  * evolving: Currently changing or developing
-  * integrating: Merging with other patterns
-  * resolving: Contradictions being resolved
-- update_priority: How urgently this crystal needs review (low/medium/high)
+- related_crystals: Other crystal IDs with related or complementary patterns (empty array if none known)
+- conflicting_crystals: Crystal IDs that may contradict or compete with this pattern (empty array if none known)
+- review_priority: How urgently this crystal needs review (low/medium/high)
 
 **EXISTING CRYSTAL CONSIDERATION:**
 When evaluating existing crystals, consider:
@@ -114,30 +114,26 @@ Return as JSON object with a crystals array.
       "name": "Pattern Name",
       "crystal_type": "behavioral_pattern",
       "dimension": "primary_dimension",
-      "secondary_dimensions": ["secondary1", "secondary2"],
-      "system_importance": "medium",
-      "evolution_potential": "medium",
-      "description": "Overview of the pattern's significance",
-      "core_insight": "Key understanding in one sentence",
-      "detailed_analysis": "Comprehensive exploration of the pattern",
-      "system_implications": "How HeyContext should adapt",
-      "supporting_quotes": ["quote1", "quote2"],
-      "behavioral_implications": ["implication1", "implication2"],
-      "interaction_guidance": ["guidance1", "guidance2"],
-      "data_sources": ["chat", "notes", "behavioral_data"],
+      "secondary_dimensions": ["related_dimension1", "related_dimension2"],
+      "description": "Overview of the pattern's significance in 4-6 sentences",
+      "core_insight": "Key understanding in one powerful, actionable sentence",
+      "detailed_analysis": "Comprehensive exploration of the pattern in 6-8 sentences",
+      "supporting_quotes": ["Direct quote from user 1", "Direct quote from user 2", "Direct quote from user 3"],
+      "behavioral_implications": ["How this manifests in behavior 1", "How this manifests in behavior 2"],
+      "interaction_guidance": ["How HeyContext should adapt 1", "How HeyContext should adapt 2"],
       "confidence_score": "high",
       "evidence_strength": "strong",
-      "stability_rating": "solid",
+      "consistency_rating": "very_consistent",
+      "stability_trend": "stable",
       "observation_count": 5,
       "time_span_days": 30,
-      "tags": ["tag1", "tag2"],
-      "contradiction_analysis": "How contradictions are resolved",
-      "last_updated": "2025-10-23T00:00:00Z",
-      "source_variety": ["direct_input", "behavioral_analysis"],
-      "related_crystals": ["crystal_id_1", "crystal_id_2"],
-      "conflicting_crystals": ["crystal_id_3"],
-      "evolution_status": "stable",
-      "update_priority": "low"
+      "tags": ["specific_tag1", "descriptive_tag2", "connecting_tag3", "semantic_tag4"],
+      "contradiction_analysis": "How any contradictory evidence is understood",
+      "related_note_ids": [],
+      "related_conversation_ids": [],
+      "related_crystals": [],
+      "conflicting_crystals": [],
+      "review_priority": "medium"
     }
   ]
 }

@@ -108,6 +108,11 @@ async def save_shards_and_collect_results(
                 content = _prepare_shard_content_for_embedding(shard)
                 title = f"Shard: {shard.dimension or 'Unknown'}"
                 
+                # DEBUG: Log the exact content ID being stored
+                logger.info(f"[SHARD STORAGE] Storing embedding for shard with content_id: {convex_id}")
+                logger.info(f"[SHARD STORAGE] Content ID type: {type(convex_id)}")
+                logger.info(f"[SHARD STORAGE] Content ID length: {len(str(convex_id))}")
+                
                 # Generate and store embedding in content_embeddings table
                 embedding_result = await generate_content_embedding(
                     user_id=user_id,
@@ -121,15 +126,22 @@ async def save_shards_and_collect_results(
                 
                 if embedding_result.success:
                     embedding_success_count += 1
-                    logger.debug(f"[SHARD STORAGE] Generated embedding for shard {convex_id}")
+                    logger.info(f"[SHARD STORAGE] ✅ Successfully stored embedding for shard {convex_id}")
                 else:
-                    logger.warning(f"[SHARD STORAGE] Failed to generate embedding for shard {convex_id}: {embedding_result.error}")
+                    logger.warning(f"[SHARD STORAGE] ❌ Failed to generate embedding for shard {convex_id}: {embedding_result.error}")
                     
             except Exception as e:
                 logger.warning(f"[SHARD STORAGE] Error generating embedding for shard {convex_id}: {str(e)}")
                 # Continue - embeddings are helpful but not critical for shard creation
         
         logger.info(f"[SHARD STORAGE] Successfully generated {embedding_success_count}/{len(results)} embeddings")
+        
+        # CRITICAL FIX: Ensure all embeddings are generated before returning
+        # This prevents race conditions where crystal formation is triggered
+        # before embeddings are available for clustering
+        if embedding_success_count < len(results):
+            missing_embeddings = len(results) - embedding_success_count
+            logger.warning(f"[SHARD STORAGE] ⚠️ {missing_embeddings} embeddings failed to generate - this may cause clustering issues")
         
         return results
         

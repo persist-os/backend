@@ -30,7 +30,10 @@ from app.models.crystal_models import Crystal
 from app.models.shard_models import CrystalShard
 from app.convex_toolkit.api.crystal_convex import get_crystals
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
-from app.convex_toolkit.api.vector_search_convex import similarity_search
+from app.convex_toolkit.api.vector_search_convex import (
+    get_average_embedding,
+    search_by_embedding
+)
 from app.agents.shared_services.embedding_service import EmbeddingRequest, embedding_service
 
 logger = logging.getLogger(__name__)
@@ -190,12 +193,9 @@ class CrystalAttachmentDetector:
         user_id: str
     ) -> Optional[Crystal]:
         """Find best match using vector similarity + metadata validation."""
-        # Step 1: Prepare cluster content for vector search
-        cluster_content = self._prepare_cluster_content_for_embedding(cluster_shards)
-        
-        # Step 2: Find semantically similar crystals using vector search
+        # Step 1: Find semantically similar crystals using PRE-COMPUTED embeddings
         similar_crystals = await self._find_similar_crystals_by_vector(
-            cluster_content, user_id, existing_crystals
+            cluster_shards, user_id, existing_crystals
         )
         
         if not similar_crystals:
@@ -260,59 +260,63 @@ class CrystalAttachmentDetector:
         
         return best_match
     
-    def _prepare_cluster_content_for_embedding(self, cluster_shards: List[CrystalShard]) -> str:
-        """Prepare cluster content for embedding generation."""
-        content_parts = []
-        
-        for shard in cluster_shards:
-            shard_parts = []
-            
-            if shard.exact_quote:
-                shard_parts.append(f"Quote: {shard.exact_quote}")
-            
-            if shard.what_it_reveals:
-                shard_parts.append(f"Reveals: {shard.what_it_reveals}")
-                
-            if shard.situation_context:
-                shard_parts.append(f"Context: {shard.situation_context}")
-            
-            if shard.dimension:
-                shard_parts.append(f"Dimension: {shard.dimension}")
-            
-            if shard_parts:
-                content_parts.append(" | ".join(shard_parts))
-        
-        return " || ".join(content_parts) if content_parts else "Empty cluster"
-    
-    
     async def _find_similar_crystals_by_vector(
         self, 
-        cluster_content: str,
+        cluster_shards: List[CrystalShard],
         user_id: str,
         existing_crystals: List[Crystal]
     ) -> List[Tuple[Crystal, float]]:
-        """Find crystals similar to cluster using vector similarity."""
+        """Find crystals similar to cluster using PRE-COMPUTED embeddings (no generation)."""
         try:
-            # Use vector search to find similar crystals based on cluster content
-            response = await similarity_search(
+            # 1. Get shard IDs from cluster
+            shard_ids = []
+            for shard in cluster_shards:
+                shard_id = shard.shard_id if hasattr(shard, 'shard_id') and shard.shard_id else None
+                if not shard_id and hasattr(shard, 'convex_id'):
+                    shard_id = shard.convex_id
+                if shard_id:
+                    shard_ids.append(shard_id)
+            
+            if not shard_ids:
+                logger.warning("⚠️ [ATTACHMENT DETECTOR] No valid shard IDs found in cluster")
+                return []
+            
+            logger.debug(f"🔍 [ATTACHMENT DETECTOR] Getting average embedding for {len(shard_ids)} shards")
+            
+            # 2. Get average embedding for cluster (uses existing shard embeddings)
+            embedding_response = await get_average_embedding(
                 user_id=user_id,
-                query=cluster_content,
+                content_type="shard",
+                content_ids=shard_ids
+            )
+            
+            if not embedding_response.success or not embedding_response.data:
+                logger.warning(f"⚠️ [ATTACHMENT DETECTOR] Failed to get cluster embedding: {embedding_response.error}")
+                return []
+            
+            cluster_embedding = embedding_response.data
+            logger.debug(f"✅ [ATTACHMENT DETECTOR] Got cluster embedding (dim={len(cluster_embedding)})")
+            
+            # 3. Search crystals using cluster embedding (no generation needed)
+            search_response = await search_by_embedding(
+                user_id=user_id,
+                embedding=cluster_embedding,
                 content_types=["crystal"],
                 limit=len(existing_crystals),
                 threshold=self.vector_similarity_threshold
             )
             
-            if not response.success or not response.data:
-                logger.warning("⚠️ [ATTACHMENT DETECTOR] Vector search failed or returned no results")
+            if not search_response.success or not search_response.data:
+                logger.warning("⚠️ [ATTACHMENT DETECTOR] Vector search by embedding failed or returned no results")
                 return []
             
-            # Map search results to crystals and calculate similarity scores
+            # 4. Map search results to crystals
             similar_crystals = []
-            crystal_map = {crystal.crystal_id: crystal for crystal in existing_crystals}
+            crystal_map = {crystal.convex_id or crystal.crystal_id: crystal for crystal in existing_crystals}
             
-            for result in response.data:
+            for result in search_response.data:
                 crystal_id = result.get("contentId")
-                similarity_score = result.get("similarity", 0.0)
+                similarity_score = result.get("score", 0.0)
                 
                 if crystal_id in crystal_map and similarity_score >= self.vector_similarity_threshold:
                     similar_crystals.append((crystal_map[crystal_id], similarity_score))
@@ -324,7 +328,7 @@ class CrystalAttachmentDetector:
             return similar_crystals
             
         except Exception as e:
-            logger.error(f"❌ [ATTACHMENT DETECTOR] Error in vector similarity search: {str(e)}")
+            logger.error(f"❌ [ATTACHMENT DETECTOR] Error in vector similarity search: {str(e)}", exc_info=True)
             return []
     
     def _calculate_metadata_validation_score(
