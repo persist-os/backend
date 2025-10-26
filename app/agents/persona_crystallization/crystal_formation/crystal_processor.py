@@ -430,8 +430,8 @@ def create_crystal_from_response(
     related_conversation_ids = []
     for shard in cluster_shards:
         if hasattr(shard, 'source_type'):
-            if shard.source_type == 'note' and hasattr(shard, 'sourceIds') and shard.sourceIds:
-                for source_id in shard.sourceIds:
+            if shard.source_type == 'note' and hasattr(shard, 'source_ids') and shard.source_ids:
+                for source_id in shard.source_ids:
                     if source_id and source_id not in related_note_ids:
                         related_note_ids.append(source_id)
             elif shard.source_type == 'conversation' and hasattr(shard, 'conversation_id') and shard.conversation_id:

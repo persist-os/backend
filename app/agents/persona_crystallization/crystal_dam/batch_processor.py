@@ -81,6 +81,13 @@ def extract_source_ids_from_batch(batch_content: List[DamContent]) -> List[str]:
     # Collect all source IDs, filtering out None values
     source_ids = [item.source_id for item in batch_content if item.source_id]
     
+    # Log warning if we have content but no source IDs (this should never happen)
+    if batch_content and not source_ids:
+        logger.warning(
+            f"[BATCH_PROCESSOR] ⚠️ CRITICAL: {len(batch_content)} items in batch but NO source IDs found! "
+            f"This will result in shards with blank sourceIds. Items: {[item.source.value for item in batch_content]}"
+        )
+    
     # Return unique source IDs (preserve order)
     unique_source_ids = []
     seen = set()
@@ -89,6 +96,7 @@ def extract_source_ids_from_batch(batch_content: List[DamContent]) -> List[str]:
             unique_source_ids.append(source_id)
             seen.add(source_id)
     
+    logger.info(f"[BATCH_PROCESSOR] ✅ Extracted {len(unique_source_ids)} unique source IDs from {len(batch_content)} items")
     return unique_source_ids
 
 
@@ -433,6 +441,17 @@ async def process_batch_to_shards_unified(
                 content.get('content', str(content)) 
                 for content in batch_content
             ])
+            
+            # Extract source IDs from serialized dict content (CRITICAL FIX)
+            source_ids = [item.get('source_id') for item in batch_content if item.get('source_id')]
+            logger.info(f"[BATCH_PROCESSOR] 🏷️ Source IDs extracted from dicts - user: {user_id}, source_ids: {source_ids}")
+            
+            # Extract context from serialized dict content
+            context = {
+                "project_id": batch_content[0].get('project_id') if batch_content else None,
+                "widget_id": batch_content[0].get('widget_id') if batch_content else None,
+                "conversation_id": batch_content[0].get('conversation_id') if batch_content else None
+            }
             
             # Create simple metadata for raw dict content
             batch_metadata = {

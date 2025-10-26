@@ -210,6 +210,18 @@ async def process_content_to_shards(
             conversation_id=conversation_id
         )
         
+        # Validate that source IDs were properly set
+        if not shard_with_basic_fields.source_ids and (source_ids or conversation_id):
+            logger.warning(
+                f"[SHARD_AGENT] ⚠️ CRITICAL: Shard created with empty source_ids but source data available! "
+                f"source_ids: {source_ids}, conversation_id: {conversation_id}, source_type: {source_type}"
+            )
+            # Fix the issue by setting source_ids from available data
+            if source_ids:
+                shard_with_basic_fields.source_ids = source_ids
+            elif conversation_id:
+                shard_with_basic_fields.source_ids = [conversation_id]
+        
         # Then, process with management system for advanced field management
         managed_shard = await process_shard_with_management(
             user_id=user_id,

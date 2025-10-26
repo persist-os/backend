@@ -79,9 +79,9 @@ class ShardManagementSystem:
             
             # Source tracking
             if source_id:
-                shard.sourceIds = shard.sourceIds or []
-                if source_id not in shard.sourceIds:
-                    shard.sourceIds.append(source_id)
+                shard.source_ids = shard.source_ids or []
+                if source_id not in shard.source_ids:
+                    shard.source_ids.append(source_id)
             
             if source_type:
                 shard.source_type = source_type

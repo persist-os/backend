@@ -62,6 +62,7 @@ async def trigger_shard_extraction(
                 "content": item.content,
                 "timestamp": item.timestamp,
                 "source": item.source.value if hasattr(item.source, 'value') else item.source,
+                "source_id": item.source_id,  # CRITICAL: Include source_id for shard linkage
                 "project_id": item.project_id,
                 "widget_id": item.widget_id,
                 "conversation_id": item.conversation_id

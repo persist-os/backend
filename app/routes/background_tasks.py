@@ -42,7 +42,7 @@ async def trigger_crystal_formation_cycle() -> BackgroundTaskResponse:
     trigger the process automatically.
     """
     try:
-        logger.info("🔄 [BACKGROUND TASKS] Crystal formation cycle triggered via API")
+        logger.info("[BACKGROUND TASKS] Crystal formation cycle triggered via API")
         
         result = await run_background_formation_cycle()
         
@@ -52,7 +52,7 @@ async def trigger_crystal_formation_cycle() -> BackgroundTaskResponse:
             duration = result.get("duration_seconds", 0)
             
             message = f"Background cycle completed: {formations_triggered}/{users_processed} formations triggered"
-            logger.info(f"✅ [BACKGROUND TASKS] {message} in {duration:.2f}s")
+            logger.info(f"[BACKGROUND TASKS] {message} in {duration:.2f}s")
             
             return BackgroundTaskResponse(
                 success=True,
@@ -64,7 +64,7 @@ async def trigger_crystal_formation_cycle() -> BackgroundTaskResponse:
             )
         else:
             error_msg = result.get("error", "Unknown error occurred")
-            logger.error(f"❌ [BACKGROUND TASKS] Crystal formation cycle failed: {error_msg}")
+            logger.error(f"[BACKGROUND TASKS] Crystal formation cycle failed: {error_msg}")
             
             return BackgroundTaskResponse(
                 success=False,
@@ -77,7 +77,7 @@ async def trigger_crystal_formation_cycle() -> BackgroundTaskResponse:
             )
             
     except Exception as e:
-        logger.error(f"❌ [BACKGROUND TASKS] Error in crystal formation cycle: {str(e)}")
+        logger.error(f"[BACKGROUND TASKS] Error in crystal formation cycle: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to run crystal formation cycle: {str(e)}"
@@ -93,7 +93,7 @@ async def trigger_formation_maintenance() -> BackgroundTaskResponse:
     for the crystal formation system.
     """
     try:
-        logger.info("🔧 [BACKGROUND TASKS] Formation maintenance triggered via API")
+        logger.info("[BACKGROUND TASKS] Formation maintenance triggered via API")
         
         result = await run_formation_maintenance()
         
@@ -101,7 +101,7 @@ async def trigger_formation_maintenance() -> BackgroundTaskResponse:
             duration = result.get("duration_seconds", 0)
             
             message = "Formation maintenance completed successfully"
-            logger.info(f"✅ [BACKGROUND TASKS] {message} in {duration:.2f}s")
+            logger.info(f"[BACKGROUND TASKS] {message} in {duration:.2f}s")
             
             return BackgroundTaskResponse(
                 success=True,
@@ -113,7 +113,7 @@ async def trigger_formation_maintenance() -> BackgroundTaskResponse:
             )
         else:
             error_msg = result.get("error", "Unknown error occurred")
-            logger.error(f"❌ [BACKGROUND TASKS] Formation maintenance failed: {error_msg}")
+            logger.error(f"[BACKGROUND TASKS] Formation maintenance failed: {error_msg}")
             
             return BackgroundTaskResponse(
                 success=False,
@@ -126,7 +126,7 @@ async def trigger_formation_maintenance() -> BackgroundTaskResponse:
             )
             
     except Exception as e:
-        logger.error(f"❌ [BACKGROUND TASKS] Error in formation maintenance: {str(e)}")
+        logger.error(f"[BACKGROUND TASKS] Error in formation maintenance: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to run formation maintenance: {str(e)}"
@@ -142,7 +142,7 @@ async def trigger_active_user_formations(hours_lookback: int = 24) -> Background
     active within the specified time window.
     """
     try:
-        logger.info(f"🎯 [BACKGROUND TASKS] Active user formations triggered (lookback: {hours_lookback}h)")
+        logger.info(f"[BACKGROUND TASKS] Active user formations triggered (lookback: {hours_lookback}h)")
         
         result = await check_active_user_formations(hours_lookback)
         
@@ -151,7 +151,7 @@ async def trigger_active_user_formations(hours_lookback: int = 24) -> Background
             formations_triggered = result.get("formations_triggered", 0)
             
             message = f"Active user check completed: {formations_triggered}/{users_processed} formations triggered"
-            logger.info(f"✅ [BACKGROUND TASKS] {message}")
+            logger.info(f"[BACKGROUND TASKS] {message}")
             
             return BackgroundTaskResponse(
                 success=True,
@@ -163,7 +163,7 @@ async def trigger_active_user_formations(hours_lookback: int = 24) -> Background
             )
         else:
             error_msg = result.get("error", "Unknown error occurred")
-            logger.error(f"❌ [BACKGROUND TASKS] Active user formations failed: {error_msg}")
+            logger.error(f"[BACKGROUND TASKS] Active user formations failed: {error_msg}")
             
             return BackgroundTaskResponse(
                 success=False,
@@ -176,7 +176,7 @@ async def trigger_active_user_formations(hours_lookback: int = 24) -> Background
             )
             
     except Exception as e:
-        logger.error(f"❌ [BACKGROUND TASKS] Error in active user formations: {str(e)}")
+        logger.error(f"[BACKGROUND TASKS] Error in active user formations: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to run active user formations: {str(e)}"
@@ -214,7 +214,7 @@ async def get_background_tasks_status() -> Dict[str, Any]:
         }
         
     except Exception as e:
-        logger.error(f"❌ [BACKGROUND TASKS] Error getting status: {str(e)}")
+        logger.error(f"[BACKGROUND TASKS] Error getting status: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to get background tasks status: {str(e)}"
