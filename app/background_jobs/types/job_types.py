@@ -18,6 +18,7 @@ class JobType(str, Enum):
     WIDGET_EXECUTION = "widget_execution"  # Background execution of widgets
     CHAT_POST_MESSAGE_TASKS = "chat_post_message_tasks"  # Post-message background operations for chat
     CONVERSATION_TITLE_GENERATION = "conversation_title_generation"  # Generate conversation titles
+    SHARD_RETRY = "shard_retry"  # Retry failed shard creation attempts
 class JobStatus(str, Enum):
     """Job execution status"""
     QUEUED = "queued"

@@ -55,20 +55,3 @@ async def execute_shard_extraction(user_id: str, payload: Dict[str, Any]) -> Dic
         "shards_created": len(shard_ids),
         "shard_ids": shard_ids,
     }
-
-
-@register_hook(JobType.SHARD_EXTRACTION)
-async def shard_extraction_hook(user_id: str, result: Dict[str, Any]):
-    """
-    After shard extraction: Check if formation threshold met (activity-based trigger).
-    
-    Uses MAB to learn optimal timing - no time-based scheduling needed.
-    """
-    from app.agents.persona_crystallization.crystal_formation.formation_orchestrator import formation_orchestrator
-    
-    if result.get("shards_created", 0) > 0:
-        try:
-            logger.info(f"[HOOK:SHARD] Checking formation eligibility for {user_id}")
-            await formation_orchestrator.check_and_trigger_formation(user_id)
-        except Exception as e:
-            logger.error(f"[HOOK:SHARD] Formation check failed: {e}", exc_info=True)

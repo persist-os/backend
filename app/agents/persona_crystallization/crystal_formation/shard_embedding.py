@@ -72,35 +72,9 @@ async def _fetch_embeddings_from_db(user_id: str, shard_ids: List[str]) -> Dict[
         # DEBUG: Check for missing IDs
         missing_ids = set(shard_ids) - set(embeddings_map.keys())
         if missing_ids:
-            logger.warning(f"[SHARD EMBEDDING] Missing embeddings for {len(missing_ids)} shards: {list(missing_ids)[:3]}{'...' if len(missing_ids) > 3 else ''}")
-            
-            # RACE CONDITION FIX: If we're missing many embeddings, wait and retry once
-            # This handles the case where embeddings are still being generated
-            if len(missing_ids) > len(shard_ids) * 0.5:  # If more than 50% are missing
-                logger.info(f"[SHARD EMBEDDING] ⏳ High missing rate ({len(missing_ids)}/{len(shard_ids)}) - retrying after delay...")
-                await asyncio.sleep(3.0)  # Wait 3 seconds for embeddings to be stored
-                
-                # Retry the fetch
-                retry_response = await get_embeddings_by_content_ids(
-                    user_id=user_id,
-                    content_type="shard",
-                    content_ids=shard_ids
-                )
-                
-                if retry_response.success and retry_response.data:
-                    # Rebuild the map with retry data
-                    embeddings_map = {}
-                    for item in retry_response.data:
-                        content_id = item.get("contentId")
-                        embedding = item.get("embedding")
-                        if content_id and embedding:
-                            embeddings_map[content_id] = embedding
-                    
-                    # Log retry results
-                    retry_missing = set(shard_ids) - set(embeddings_map.keys())
-                    logger.info(f"[SHARD EMBEDDING] Retry result: {len(embeddings_map)}/{len(shard_ids)} embeddings found")
-                    if retry_missing:
-                        logger.warning(f"[SHARD EMBEDDING] Still missing after retry: {len(retry_missing)} shards")
+            logger.error(f"[SHARD EMBEDDING] ❌ CRITICAL: Missing embeddings for {len(missing_ids)} shards: {list(missing_ids)[:3]}{'...' if len(missing_ids) > 3 else ''}")
+            logger.error(f"[SHARD EMBEDDING] ❌ This indicates a synchronization failure - shards should have been created with embeddings")
+            logger.error(f"[SHARD EMBEDDING] ❌ Crystal formation cannot proceed with missing embeddings")
         
         logger.info(f"[SHARD EMBEDDING] Fetched {len(embeddings_map)}/{len(shard_ids)} embeddings from database")
         return embeddings_map
@@ -195,51 +169,20 @@ async def semantic_split_cluster(shards, user_id: str = "unknown") -> Dict[str, 
             # Use pre-computed embedding from database (FAST PATH)
             embeddings.append(embeddings_map[shard_id])
         else:
-            # Missing embedding - generate as fallback
+            # Missing embedding - this should not happen with proper synchronization
             missing_count += 1
-            try:
-                content_parts = []
-                
-                if shard.exact_quote:
-                    content_parts.append(f"Quote: {shard.exact_quote}")
-                
-                if shard.what_it_reveals:
-                    content_parts.append(f"Reveals: {shard.what_it_reveals}")
-                    
-                if shard.situation_context:
-                    content_parts.append(f"Context: {shard.situation_context}")
-                
-                if not content_parts and shard.dimension:
-                    content_parts.append(f"Dimension: {shard.dimension}")
-                
-                content = " | ".join(content_parts) if content_parts else "Empty shard"
-                
-                # Generate embedding as fallback
-                content_id = shard_id or f"shard_temp_{len(embeddings)}"
-                request = EmbeddingRequest(
-                    text=content,
-                    content_id=content_id,
-                    content_type="shard",
-                    user_id=user_id,
-                    title=f"Shard {content_id}"
-                )
-                
-                embedding_result = await embedding_service.generate_embedding(request)
-                if embedding_result and embedding_result.success and embedding_result.embedding:
-                    embeddings.append(embedding_result.embedding)
-                else:
-                    logger.warning(f"[SHARD EMBEDDING] Failed to generate fallback embedding, using zero vector")
-                    embeddings.append([0.0] * 768)
-                    
-            except Exception as e:
-                logger.warning(f"[SHARD EMBEDDING] Error generating fallback embedding: {str(e)}, using zero vector")
-                embeddings.append([0.0] * 768)
+            logger.error(f"[SHARD EMBEDDING] ❌ CRITICAL: Missing embedding for shard {shard_id} - this indicates a synchronization failure")
+            logger.error(f"[SHARD EMBEDDING] ❌ Shard should have been created with embedding - crystal formation cannot proceed")
+            
+            # Use zero vector as placeholder - this will cause clustering to fail gracefully
+            embeddings.append([0.0] * 768)
     
     # Log performance metrics
     if missing_count == 0:
         logger.info(f"✅ [SHARD EMBEDDING] Using {len(embeddings)} pre-computed embeddings from database (0 API calls)")
     else:
-        logger.warning(f"⚠️ [SHARD EMBEDDING] {missing_count}/{len(shards)} embeddings missing, generated as fallback")
+        logger.error(f"❌ [SHARD EMBEDDING] CRITICAL: {missing_count}/{len(shards)} embeddings missing - synchronization failure")
+        logger.error(f"❌ [SHARD EMBEDDING] Crystal formation will fail due to missing embeddings")
     
     # Step 3: Semantic clustering using embeddings (simplified)
     try:

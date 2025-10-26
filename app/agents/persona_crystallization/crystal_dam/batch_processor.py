@@ -572,13 +572,8 @@ async def process_batch_to_shards_unified(
         if enable_formation_check and success_count > 0:
             logger.info(f"[BATCH_PROCESSOR] 🔄 Starting formation eligibility check - user: {user_id}, success_count: {success_count}")
             
-            # CRITICAL FIX: Wait for embeddings to be generated before triggering formation
-            # This prevents race conditions where formation tries to fetch embeddings that don't exist yet
-            logger.info(f"[BATCH_PROCESSOR] ⏳ Waiting for embeddings to be generated before triggering formation...")
-            
-            # Add a small delay to ensure embeddings are fully stored in the database
-            # This is a temporary fix - in production, we should use proper async coordination
-            await asyncio.sleep(2.0)  # 2 second delay to allow embedding storage to complete
+            # Embeddings are now guaranteed to be available due to shard creation synchronization
+            logger.info(f"[BATCH_PROCESSOR] ✅ Shards created with embeddings - triggering formation...")
             
             # Enqueue formation job to async queue (non-blocking)
             try:

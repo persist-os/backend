@@ -70,23 +70,23 @@ async def save_stardust_candidates(
         try:
             # Create StardustCreate model from candidate
             stardust_create = StardustCreate(
-                userId=user_id,
-                stardustId=f"stardust_{uuid.uuid4().hex[:12]}",
+                user_id=user_id,
+                stardust_id=f"stardust_{uuid.uuid4().hex[:12]}",
                 name=f"{candidate.project_name} Project",
                 description=candidate.description,
                 confidence=candidate.confidence,
-                sourceShardIds=[],  # Will be populated if needed
+                source_shard_ids=[],  # Will be populated if needed
                 keywords=candidate.keywords[:10],
                 dimension=candidate.dimension,
-                suggestedProjectName=candidate.project_name,
-                suggestedProjectDescription=candidate.description,
-                suggestedDomain=candidate.domain,
-                suggestedComplexity=5,
-                suggestedTimeHorizon=candidate.temporal_context,
-                relatedNoteIds=list(source_ids) if source_ids else [],
-                relatedConversationIds=[conversation_id] if conversation_id else [],
-                shardCount=1,
-                evidenceStrength="weak"
+                suggested_project_name=candidate.project_name,
+                suggested_project_description=candidate.description,
+                suggested_domain=candidate.domain,
+                suggested_complexity=5,
+                suggested_time_horizon=candidate.temporal_context,
+                related_note_ids=list(source_ids) if source_ids else [],
+                related_conversation_ids=[conversation_id] if conversation_id else [],
+                shard_count=1,
+                evidence_strength="weak"
             )
             
             # Convert to StardustEntity

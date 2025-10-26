@@ -130,11 +130,14 @@ class SmartNoteProcessor:
                 logger.info(f"   📝 Content length: {len(request_data.note_content)} chars")
                 logger.info(f"   👤 User: {user_id[:8]}...")
                 
+                # Ensure title is not empty for embedding validation
+                embedding_title = metadata.title if metadata.title and metadata.title.strip() else f"Note: {returned_note_id[:8]}"
+                
                 asyncio.create_task(generate_content_embedding(
                     user_id=user_id,
                     content_id=returned_note_id,  # Use raw Convex ID without prefix
                     content_type="note",
-                    title=metadata.title,
+                    title=embedding_title,
                     content=request_data.note_content,
                     store_in_db=True
                 ))

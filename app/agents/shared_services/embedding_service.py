@@ -352,17 +352,35 @@ class EmbeddingService:
             if not result.success:
                 return ConvexResponse.error_response(f"Failed to generate embedding: {result.error}")
             
+            # Validate required fields before storing
+            if not title or not title.strip():
+                logger.error(f"[EmbeddingService] ❌ Empty title provided for {content_type} {content_id}")
+                return ConvexResponse.error_response("Title cannot be empty for embedding storage")
+            
+            if not content or not content.strip():
+                logger.error(f"[EmbeddingService] ❌ Empty content provided for {content_type} {content_id}")
+                return ConvexResponse.error_response("Content cannot be empty for embedding storage")
+            
             # Store in database via Convex
+            logger.info(f"[EmbeddingService] 🔄 Storing embedding for {content_type} {content_id}")
+            logger.info(f"[EmbeddingService] Embedding dimension: {len(result.embedding)}")
+            logger.info(f"[EmbeddingService] Content preview: {content[:100]}...")
+            logger.info(f"[EmbeddingService] Title: {title}")
+            
             store_response = await mutate_vector_search_data(
                 operation="create_embedding_record",
                 user_id=user_id,
                 contentId=content_id,
                 contentType=content_type,
                 embedding=result.embedding,
-                title=title,
-                content=content,
+                title=title.strip(),
+                content=content.strip(),
                 metadata=metadata or {}
             )
+            
+            logger.info(f"[EmbeddingService] Store response: success={store_response.success}, error={store_response.error}")
+            if store_response.data:
+                logger.info(f"[EmbeddingService] Store response data: {store_response.data}")
             
             if store_response.success:
                 embedding_id = store_response.data.get("id") if store_response.data else None

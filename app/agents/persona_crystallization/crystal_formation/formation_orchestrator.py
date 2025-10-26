@@ -74,11 +74,73 @@ class CrystalFormationOrchestrator:
                     "mab_decision_id": formation_decision_id
                 }
             
+            # CRITICAL: Verify that shards have embeddings before triggering formation
+            logger.info(f"[FORMATION] Verifying shards have embeddings before formation - user: {user_id}")
+            shards_with_embeddings = await self._verify_shards_have_embeddings(user_id, unprocessed_shards)
+            
+            if shards_with_embeddings < len(unprocessed_shards):
+                missing_embeddings = len(unprocessed_shards) - shards_with_embeddings
+                logger.error(f"[FORMATION] ❌ CRITICAL: {missing_embeddings} shards missing embeddings - formation cannot proceed")
+                return {
+                    "success": False,
+                    "triggered": False,
+                    "reason": "missing_embeddings",
+                    "shard_count": len(unprocessed_shards),
+                    "shards_with_embeddings": shards_with_embeddings,
+                    "missing_embeddings": missing_embeddings,
+                    "mab_decision_id": formation_decision_id
+                }
+            
+            logger.info(f"[FORMATION] ✅ All {len(unprocessed_shards)} shards have embeddings - proceeding with formation")
             return await self.trigger_formation_directly(user_id, formation_decision_id)
             
         except Exception as e:
             logger.error(f"[FORMATION] Eligibility check failed for {user_id}: {str(e)}")
             return {"success": False, "error": str(e)}
+    
+    async def _verify_shards_have_embeddings(self, user_id: str, shards: List) -> int:
+        """
+        Verify that shards have embeddings in the database.
+        
+        Args:
+            user_id: User identifier
+            shards: List of shard objects
+            
+        Returns:
+            Number of shards that have embeddings
+        """
+        try:
+            # Extract shard IDs
+            shard_ids = []
+            for shard in shards:
+                convex_id = getattr(shard, 'convex_id', None)
+                if convex_id:
+                    shard_ids.append(convex_id)
+            
+            if not shard_ids:
+                logger.warning(f"[FORMATION] No shard IDs found for verification - user: {user_id}")
+                return 0
+            
+            # Check embeddings in database
+            from app.convex_toolkit.api.vector_search_convex import get_embeddings_by_content_ids
+            
+            response = await get_embeddings_by_content_ids(
+                user_id=user_id,
+                content_type="shard",
+                content_ids=shard_ids
+            )
+            
+            if response.success:
+                embeddings_count = len(response.data or [])
+                logger.info(f"[FORMATION] Embedding verification: {embeddings_count}/{len(shard_ids)} shards have embeddings")
+                return embeddings_count
+            else:
+                logger.error(f"[FORMATION] Failed to verify embeddings: {response.error}")
+                return 0
+                
+        except Exception as e:
+            logger.error(f"[FORMATION] Error verifying shard embeddings: {str(e)}")
+            return 0
     
     async def trigger_formation_directly(
         self, 
