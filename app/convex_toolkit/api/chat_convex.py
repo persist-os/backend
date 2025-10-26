@@ -216,7 +216,8 @@ async def update_conversation_title(
 
 async def get_conversation_by_id(user_id: str, conversation_id: str) -> Dict[str, Any]:
     """
-    Get a specific conversation by ID from Convex.
+    Get a specific conversation with messages from Convex.
+    Uses getConversation query which properly joins the messages table.
     
     Args:
         user_id (str): The ID of the user who owns the conversation
@@ -228,124 +229,37 @@ async def get_conversation_by_id(user_id: str, conversation_id: str) -> Dict[str
     try:
         logger.info(f"[get_conversation_by_id] Fetching conversation {conversation_id} for user {user_id}")
         
-        # PRIMARY APPROACH: Get user conversations and find the specific one
-        # This is more reliable than assuming a direct endpoint exists
-        logger.info(f"[get_conversation_by_id] Fetching user conversations to find conversation {conversation_id}")
-        conversations_result = await get_user_conversations(user_id)
+        # Call the new endpoint that properly fetches messages from separate table
+        result = await call_convex_api(
+            path="api/chat/conversation/get",
+            method="POST",
+            args={"userId": user_id, "conversationId": conversation_id}
+        )
         
-        conversations_unwrapped = unwrap_convex_response(conversations_result, context="get_user_conversations")
-        if not conversations_unwrapped.success:
-            logger.error(f"[get_conversation_by_id] Failed to fetch user conversations: {conversations_unwrapped.error}")
-            return {"success": False, "error": f"Failed to fetch user conversations: {conversations_unwrapped.error}"}
+        # Handle null response (conversation not found or unauthorized)
+        if result is None:
+            logger.warning(f"[get_conversation_by_id] Conversation {conversation_id} not found or unauthorized")
+            return {"success": False, "error": "Conversation not found or unauthorized"}
         
-        conversations = conversations_unwrapped.data or []
+        # Convex getConversation returns conversation object directly (not wrapped)
+        if isinstance(result, dict) and "messages" in result:
+            message_count = len(result.get("messages", []))
+            logger.info(f"[get_conversation_by_id] Successfully fetched conversation with {message_count} messages")
+            return {"success": True, "conversation": result}
         
-        # Ensure conversations is a list
-        if not isinstance(conversations, list):
-            logger.warning(f"[get_conversation_by_id] Conversations data is not a list: {type(conversations)}")
-            conversations = []
+        # Fallback: handle wrapped response
+        unwrapped = unwrap_convex_response(result, context="get_conversation_by_id")
+        if unwrapped.success and unwrapped.data:
+            message_count = len(unwrapped.data.get("messages", []))
+            logger.info(f"[get_conversation_by_id] Successfully fetched wrapped conversation with {message_count} messages")
+            return {"success": True, "conversation": unwrapped.data}
         
-        logger.info(f"[get_conversation_by_id] Found {len(conversations)} conversations for user {user_id}")
-        
-        if not conversations:
-            logger.warning(f"[get_conversation_by_id] No conversations found for user {user_id}")
-            return {"success": False, "error": f"No conversations found for user {user_id}"}
-        
-        # Debug: Check the type of conversations data
-        logger.info(f"[get_conversation_by_id] Type of first conversation: {type(conversations[0]) if conversations else 'No conversations'}")
-        if conversations:
-            logger.info(f"[get_conversation_by_id] First conversation type: {type(conversations[0])}, size: {len(str(conversations[0]))} chars")
-        
-        # Handle different response formats from Convex
-        target_conversation = None
-        
-        # Case 1: conversations is a list of conversation objects
-        for conv in conversations:
-            if isinstance(conv, dict):
-                if conv.get("_id") == conversation_id:
-                    messages = conv.get("messages", [])
-                    logger.info(f"[get_conversation_by_id] Found conversation {conversation_id} with {len(messages)} messages")
-                    return {"success": True, "conversation": conv}
-            elif isinstance(conv, str):
-                # Case 2: conversations is a list of conversation IDs (strings)
-                if conv == conversation_id:
-                    logger.info(f"[get_conversation_by_id] Found conversation ID {conversation_id}, but need to fetch full conversation data")
-                    target_conversation = conv
-                    break
-            else:
-                logger.warning(f"[get_conversation_by_id] Unexpected conversation type: {type(conv)}")
-        
-        # If we found a conversation ID but not the full data, try direct API call
-        if target_conversation:
-            logger.info(f"[get_conversation_by_id] Attempting direct API call for conversation {target_conversation}")
-            try:
-                result = await call_convex_api(
-                    path=f"api/users/{user_id}/conversations/{target_conversation}",
-                    method="GET"
-                )
-                
-                # Handle various response formats
-                if result and isinstance(result, dict):
-                    # Direct conversation object
-                    if "messages" in result:
-                        logger.info(f"[get_conversation_by_id] Direct API returned conversation with {len(result.get('messages', []))} messages")
-                        return {"success": True, "conversation": result}
-                    
-                    # Wrapped response
-                    result_unwrapped = unwrap_convex_response(result, context="get_conversation_direct")
-                    if result_unwrapped.success:
-                        conversation = result_unwrapped.data
-                        if conversation:
-                            logger.info(f"[get_conversation_by_id] Direct API returned wrapped conversation with {len(conversation.get('messages', []))} messages")
-                            return {"success": True, "conversation": conversation}
-                    
-                    # Error response
-                    if result.get("error"):
-                        logger.warning(f"[get_conversation_by_id] Direct API returned error: {result.get('error')}")
-            
-            except Exception as direct_api_error:
-                logger.warning(f"[get_conversation_by_id] Direct API call failed: {str(direct_api_error)}")
-        
-        # If we still haven't found it, try alternative approaches
-        logger.warning(f"[get_conversation_by_id] Conversation {conversation_id} not found in standard approaches")
-        
-        # Try alternative endpoint patterns
-        alternative_endpoints = [
-            f"api/conversations/{conversation_id}",
-            f"api/chat/conversations/{conversation_id}",
-            f"api/users/{user_id}/chat/conversations/{conversation_id}"
-        ]
-        
-        for endpoint in alternative_endpoints:
-            try:
-                logger.info(f"[get_conversation_by_id] Trying alternative endpoint: {endpoint}")
-                result = await call_convex_api(path=endpoint, method="GET")
-                
-                if result and isinstance(result, dict):
-                    if "messages" in result:
-                        logger.info(f"[get_conversation_by_id] Alternative endpoint returned conversation with {len(result.get('messages', []))} messages")
-                        return {"success": True, "conversation": result}
-                    
-                    if result.get("success"):
-                        conversation = result.get("data") or result.get("conversation")
-                        if conversation:
-                            logger.info(f"[get_conversation_by_id] Alternative endpoint returned wrapped conversation")
-                            return {"success": True, "conversation": conversation}
-            
-            except Exception as alt_error:
-                logger.debug(f"[get_conversation_by_id] Alternative endpoint {endpoint} failed: {str(alt_error)}")
-                continue
-        
-        # Conversation not found
-        logger.error(f"[get_conversation_by_id] Conversation {conversation_id} not found for user {user_id}")
-        return {"success": False, "error": f"Conversation {conversation_id} not found"}
+        logger.error(f"[get_conversation_by_id] Failed to fetch conversation: {unwrapped.error}")
+        return {"success": False, "error": unwrapped.error or "Failed to fetch conversation"}
         
     except Exception as e:
-        error_msg = f"[get_conversation_by_id] Exception while fetching conversation: {str(e)}"
-        logger.error(error_msg)
-        import traceback
-        traceback.print_exc()
-        return {"success": False, "error": error_msg}
+        logger.error(f"[get_conversation_by_id] Exception: {str(e)}", exc_info=True)
+        return {"success": False, "error": str(e)}
 
 
 async def test_get_conversation_by_id(user_id: str, conversation_id: str) -> Dict[str, Any]:
