@@ -193,7 +193,7 @@ async def form_crystals_from_clusters(
     Returns raw Crystal objects (not saved) for EntityProcessor to handle.
     """
     from .crystal_agent import create_crystal_agent
-    from app.convex_toolkit.api.batch_operations import BatchOperationsManager
+    # BatchOperationsManager removed - not used in this file
     from app.agents.shared.context_enrichment_service import ContextEnrichmentService
     
     crystals = []
@@ -236,8 +236,17 @@ async def form_crystals_from_clusters(
         if not isinstance(shard_results, list):
             shard_results = []
     
-    batch_manager = BatchOperationsManager(user_id)
-    cluster_contexts = await batch_manager.optimize_crystal_formation_context(shard_clusters)
+    # Simplified approach - get existing crystals once for all clusters
+    from app.convex_toolkit.api.crystal_convex import get_crystals
+    from app.convex_toolkit.convex_response_handler import unwrap_convex_list
+    from app.models.crystal_models import Crystal
+    
+    existing_crystals_response = await get_crystals(user_id, limit=50)
+    existing_crystals_data = unwrap_convex_list(existing_crystals_response, context="existing_crystals")
+    existing_crystals = [Crystal(**data) for data in existing_crystals_data]
+    
+    # Use same crystals for all clusters
+    cluster_contexts = {cluster_name: existing_crystals for cluster_name in shard_clusters.keys()}
     
     formation_run_crystals_by_dimension = {}
     

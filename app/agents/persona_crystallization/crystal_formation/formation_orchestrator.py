@@ -47,10 +47,22 @@ class CrystalFormationOrchestrator:
     
         
     async def check_and_trigger_formation(self, user_id: str) -> Dict[str, Any]:
-        """Check shard threshold and trigger formation if eligible."""
+        """
+        Check shard threshold and trigger formation if eligible.
+        
+        Activity-based triggering: Uses MAB to learn optimal shard count threshold per user.
+        """
         try:
-            unprocessed_shards = await shard_utils.get_unprocessed_shards(user_id, limit=20)
+            # Get ALL unprocessed shards (large limit to get accurate count)
+            unprocessed_shards = await shard_utils.get_unprocessed_shards(user_id, limit=1000)
+            
+            # Use MAB to get optimal threshold for this user
             min_shards_required, formation_decision_id = await get_formation_threshold(user_id)
+            
+            logger.info(
+                f"[FORMATION] Threshold check - user {user_id}: "
+                f"{len(unprocessed_shards)} shards (need {min_shards_required})"
+            )
             
             if len(unprocessed_shards) < min_shards_required:
                 return {

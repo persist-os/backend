@@ -201,7 +201,7 @@ Assistant: {result.get('response')}"""
                 
                 asyncio.create_task(generate_content_embedding(
                     user_id=request.user_id,
-                    content_id=f"conversations:{conversation_id}",
+                    content_id=conversation_id,  # Use raw Convex ID without prefix
                     content_type="conversation",
                     title=f"Conversation {conversation_id[:8]}" if conversation_id else "New Conversation",
                     content=conversation_text,

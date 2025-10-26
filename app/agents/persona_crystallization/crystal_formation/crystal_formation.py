@@ -23,7 +23,7 @@ from typing import List, Dict, Optional, Tuple, Any
 from .shard_clustering import cluster_shards_for_crystal_formation
 from app.models.crystal_models import Crystal
 from app.models.shard_models import CrystalShard
-from app.models.stardust_models import StardustCreate
+# StardustCreate import removed - stardust detection moved to background jobs
 from app.convex_toolkit.api.crystal_convex import get_crystals
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
 from app.agents.persona_crystallization.crystal_intelligence.crystal_management_system import process_crystals_with_management
@@ -34,6 +34,12 @@ from app.convex_toolkit.api.shard_convex import get_shards
 FlexibleId = Optional[str]
 
 logger = logging.getLogger(__name__)
+
+
+def _ensure_user_id_in_crystal_data(crystal_data: Dict, user_id: str) -> Dict:
+    """Insert user_id into crystal data for Pydantic validation."""
+    crystal_data['user_id'] = user_id
+    return crystal_data
 
 
 async def complete_crystal_formation_pipeline(
@@ -100,99 +106,51 @@ async def complete_crystal_formation_pipeline(
         
         logger.info(f"🔮 [CRYSTAL FORMATION] Formed {len(shard_clusters)} clusters")
         
-        # Step 1.5: Detect and consolidate stardust from same clusters (parallel analysis to crystals)
-        try:
-            from app.agents.stardust_system.stardust_intelligence import stardust_intelligence
-            from app.agents.persona_crystallization.entities.consolidation import ConsolidationEngine
-            from app.agents.persona_crystallization.entities.stardust_entity import StardustEntity
-            from app.convex_toolkit.api.stardust_convex import list_stardust
-            
-            logger.info(f"🌟 [STARDUST DETECTION] Analyzing {len(shard_clusters)} clusters for project patterns")
-            
-            # Get existing crystals for personality-informed detection
-            existing_crystals_response = await get_crystals(user_id, limit=10)
-            existing_crystals = unwrap_convex_list(existing_crystals_response, context="existing_crystals_for_stardust")
-            
-            # Detect stardust using same clusters as crystals (zero extra cost)
-            stardust_candidates = await stardust_intelligence.detect_intelligent_stardust(
-                shard_clusters=shard_clusters,
-                user_id=user_id,
-                user_crystals=existing_crystals
+        # Step 2: ATTACHMENT-FIRST APPROACH - Check for attachment opportunities
+        logger.info(f"🔮 [CRYSTAL FORMATION] Checking attachment opportunities for {len(shard_clusters)} clusters")
+        
+        from .attachment_detector import attachment_detector
+        from .crystal_attacher import crystal_attacher
+        
+        # Find which clusters can be attached vs need new crystals
+        attachment_mappings, remaining_clusters = await attachment_detector.find_attachment_opportunities(
+            user_id, shard_clusters
+        )
+        
+        logger.info(f"🔮 [CRYSTAL FORMATION] Attachment analysis: {len(attachment_mappings)} can attach, {len(remaining_clusters)} need new crystals")
+        
+        # Step 2a: Attach clusters to existing crystals
+        attached_crystals = []
+        attachment_stats = {}
+        
+        if attachment_mappings:
+            logger.info(f"🔗 [CRYSTAL FORMATION] Attaching {len(attachment_mappings)} clusters to existing crystals")
+            attached_crystals, attachment_stats = await crystal_attacher.attach_clusters_to_crystals(
+                user_id, attachment_mappings, shard_clusters
             )
-            
-            if stardust_candidates:
-                # Use EntityProcessor for stardust operations
-                from app.agents.persona_crystallization.entities.processor import EntityProcessor
-                
-                # Convert candidates to StardustEntity objects
-                entity_candidates = []
-                for candidate_data in stardust_candidates:
-                    try:
-                        if isinstance(candidate_data, StardustCreate):
-                            entity = StardustEntity.from_stardust_create(candidate_data)
-                        else:
-                            # Fallback for dict format - convert to dict if it's a Pydantic model
-                            if hasattr(candidate_data, 'model_dump'):
-                                # Pydantic v2 model
-                                data_dict = candidate_data.model_dump()
-                            elif hasattr(candidate_data, 'dict'):
-                                # Pydantic v1 model
-                                data_dict = candidate_data.dict()
-                            else:
-                                # Already a dict
-                                data_dict = candidate_data
-                            
-                            entity = StardustEntity.from_dict({**data_dict, "userId": user_id})
-                        entity_candidates.append(entity)
-                    except Exception as e:
-                        logger.error(f"❌ [STARDUST] Error creating entity: {str(e)}", exc_info=True)
-                
-                if entity_candidates:
-                    # Use EntityProcessor for unified processing
-                    processor = EntityProcessor(entity_type="stardust")
-                    
-                    logger.info(f"🌟 [STARDUST] Processing {len(entity_candidates)} candidates using EntityProcessor")
-                    
-                    result = await processor.process_batch(
-                        user_id=user_id,
-                        candidates=entity_candidates,
-                        check_consolidation=True,
-                        evolve_lifecycle=True
-                    )
-                    
-                    saved_ids = result["created_ids"] + result["updated_ids"]
-                    
-                    logger.info(
-                        f"✅ [STARDUST] Complete: {result['created_count']} created, {result['updated_count']} updated "
-                        f"({result['consolidation_rate']:.0%} consolidation rate)"
-                    )
-                
-                logger.info(f"🌟 [STARDUST DETECTION] Saved/consolidated {len(saved_ids)} stardust for user {user_id}")
-                formation_stats["stardust_detected"] = len(saved_ids)
-            else:
-                logger.info(f"🌟 [STARDUST DETECTION] No project patterns detected")
-                formation_stats["stardust_detected"] = 0
-                
-        except Exception as stardust_error:
-            logger.warning(f"⚠️ [STARDUST DETECTION] Detection failed (non-critical): {str(stardust_error)}")
-            formation_stats["stardust_detection_error"] = str(stardust_error)
+            logger.info(f"🔗 [CRYSTAL FORMATION] Attached {len(attached_crystals)} crystals successfully")
         
-        # Step 2: Transform clusters into crystals using LLM
-        logger.info(f"🔮 [CRYSTAL FORMATION] Attempting to import form_crystals_from_clusters")
-        try:
-            from .crystal_processor import form_crystals_from_clusters
-            logger.info(f"🔮 [CRYSTAL FORMATION] Successfully imported form_crystals_from_clusters")
-        except ImportError as import_error:
-            logger.error(f"🔮 [CRYSTAL FORMATION] IMPORT ERROR: {import_error}")
-            logger.error(f"🔮 [CRYSTAL FORMATION] Full import traceback:", exc_info=True)
-            raise
+        # Step 2b: Create new crystals only for remaining clusters
+        raw_crystals = []
+        cluster_stats = {}
         
-        logger.info(f"🔮 [CRYSTAL FORMATION] Calling form_crystals_from_clusters with {len(shard_clusters)} clusters")
-        raw_crystals, cluster_stats = await form_crystals_from_clusters(user_id, shard_clusters)
-        logger.info(f"🔮 [CRYSTAL FORMATION] form_crystals_from_clusters completed, generated {len(raw_crystals)} crystals")
+        if remaining_clusters:
+            logger.info(f"🔮 [CRYSTAL FORMATION] Creating new crystals for {len(remaining_clusters)} remaining clusters")
+            try:
+                from .crystal_processor import form_crystals_from_clusters
+                raw_crystals, cluster_stats = await form_crystals_from_clusters(user_id, remaining_clusters)
+                logger.info(f"🔮 [CRYSTAL FORMATION] Created {len(raw_crystals)} new crystals")
+            except ImportError as import_error:
+                logger.error(f"🔮 [CRYSTAL FORMATION] IMPORT ERROR: {import_error}")
+                raise
         
-        # Step 3: Process crystals with management system (UPDATE vs CREATE)
-        crystals, management_stats = await process_crystals_with_management(user_id, raw_crystals, working_shards, formation_run_id)
+        # Step 3: Process new crystals with management system (attached crystals are already processed)
+        crystals = attached_crystals.copy()
+        management_stats = {}
+        
+        if raw_crystals:
+            new_crystals, management_stats = await process_crystals_with_management(user_id, raw_crystals, working_shards, formation_run_id)
+            crystals.extend(new_crystals)
         
         logger.info(f"🔮 [CRYSTAL FORMATION] Processed {len(crystals)} final crystals")
         
@@ -201,6 +159,12 @@ async def complete_crystal_formation_pipeline(
         
         # Step 5: Finalize and return results
         formation_stats = finalize_formation_stats(formation_stats, crystals, cluster_stats, management_stats)
+        
+        # Add attachment stats to formation stats
+        if attachment_stats:
+            formation_stats["attachment_stats"] = attachment_stats
+            formation_stats["crystals_attached"] = len(attached_crystals)
+            formation_stats["crystals_created"] = len(crystals) - len(attached_crystals)
         log_formation_summary(formation_stats, crystals)
         
         logger.info(f"🔮 [CRYSTAL FORMATION] PIPELINE SUCCESS: {len(crystals)} crystals created in {formation_stats['duration_seconds']:.2f}s (run_id: {formation_run_id})")
@@ -331,6 +295,8 @@ async def get_existing_crystals_for_context(user_id: str, context_query: str = "
                     # Ensure the Convex ID is properly mapped before creating the Crystal
                     if "_id" in data and "convex_id" not in data:
                         data["convex_id"] = data["_id"]
+                    # Ensure user_id is present for Pydantic validation
+                    data = _ensure_user_id_in_crystal_data(data, user_id)
                     crystals.append(Crystal(**data))
                 except Exception as e:
                     logger.warning(f"Failed to parse crystal data: {str(e)}")

@@ -55,7 +55,7 @@ async def ask_ai_anything(
             user_id=user_id,
             user_message=body.userPrompt,  # Use user's prompt for vector search
             use_vector_search=True,
-            content_types=["shard"],
+            content_types=["shard"],  # Vector search specifically for shards
             vector_search_limit=15,
             include_user_info=True
         )
@@ -73,14 +73,22 @@ async def ask_ai_anything(
                 }
             }
         
-        # Ensure shard results from enrichment are included in user_info
-        shard_results = enrichment_result.get("shard_results", [])
+        # Extract shards from vector search results
+        vector_results = enrichment_result.get("vector_search_results", [])
+        shard_results = [item for item in vector_results if item.get("contentType") == "shard"]
+        
+        # Ensure shard results from vector search are included in user_info
         if shard_results and user_info.get("crystals"):
             user_info["crystals"]["shards"] = shard_results
         
+        # Log detailed enrichment results for debugging
+        metadata = enrichment_result.get("enrichment_metadata", {})
         logger.info(
             f"✅ [InlineWriting] Context enrichment COMPLETE for user {user_id}: "
-            f"Found {len(shard_results)} relevant shards from enrichment service"
+            f"Found {len(shard_results)} relevant shards from vector search | "
+            f"Vector search: {metadata.get('vector_search_performed', False)} | "
+            f"Total vector results: {len(vector_results)} | "
+            f"User info: {metadata.get('user_info_fetched', False)}"
         )
         
         # Prepare notepad context for the agent
@@ -126,7 +134,8 @@ async def ask_ai_anything(
         metadata = enrichment_result.get("enrichment_metadata", {})
         logger.info(
             f"📋 [InlineWriting] Context compiled - "
-            f"Shards: {len(shard_results)}, "
+            f"Shards from vector search: {len(shard_results)}, "
+            f"Total vector results: {len(vector_results)}, "
             f"User info: {metadata.get('user_info_fetched', False)}, "
             f"Message length: {len(user_message)} chars"
         )

@@ -364,8 +364,8 @@ class EmbeddingService:
                 metadata=metadata or {}
             )
             
-            if store_response.get("success"):
-                embedding_id = store_response.get("data", {}).get("id")
+            if store_response.success:
+                embedding_id = store_response.data.get("id") if store_response.data else None
                 logger.info(f"[EmbeddingService] Stored {content_type} - ID: {embedding_id}")
                 return ConvexResponse.success_response({
                     "embeddingId": embedding_id,
@@ -374,7 +374,7 @@ class EmbeddingService:
                     "processingTimeMs": result.processing_time_ms
                 })
             else:
-                error_msg = store_response.get("error", "Failed to store embedding")
+                error_msg = store_response.error or "Failed to store embedding"
                 logger.error(f"[EmbeddingService] Storage failed: {error_msg}")
                 return ConvexResponse.error_response(error_msg)
                 
@@ -382,6 +382,41 @@ class EmbeddingService:
             logger.error(f"[EmbeddingService] Operation failed: {str(e)}", exc_info=True)
             return ConvexResponse.error_response(f"Embedding operation failed: {str(e)}")
     
+    async def get_embeddings_by_content_ids(
+        self,
+        user_id: str,
+        content_type: str,
+        content_ids: List[str]
+    ) -> ConvexResponse:
+        """
+        Get existing embeddings by content IDs.
+        
+        Used by clustering to reuse pre-computed shard embeddings instead of regenerating them.
+        
+        Args:
+            user_id: User ID for data isolation
+            content_type: Type of content (shard, crystal, note, conversation)
+            content_ids: List of content IDs to fetch embeddings for
+            
+        Returns:
+            ConvexResponse with list of embeddings
+        """
+        try:
+            from app.convex_toolkit.api.vector_search_convex import get_vector_search_data
+            
+            response = await get_vector_search_data(
+                operation="get_by_content_ids",
+                user_id=user_id,
+                contentType=content_type,
+                contentIds=content_ids
+            )
+            
+            return response
+            
+        except Exception as e:
+            logger.error(f"[EmbeddingService] Failed to get embeddings by content IDs: {str(e)}")
+            return ConvexResponse.error_response(f"Failed to get embeddings by content IDs: {str(e)}")
+
     def get_stats(self) -> Dict[str, Any]:
         """Get service statistics."""
         return {

@@ -1,19 +1,64 @@
 """
 Semantic embedding-based clustering for shards.
 
-This module handles the expensive embedding operations that come after traditional ML clustering.
-Only use embeddings for clusters that pass the quality gate.
+This module uses pre-computed embeddings from the content_embeddings table.
+Embeddings are generated when shards are created and stored in the database.
 """
 
 import asyncio
 import gc
+import logging
 from typing import List, Dict, Any
 from collections import defaultdict
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.metrics.pairwise import cosine_similarity
 from app.agents.shared_services.embedding_service import EmbeddingRequest, embedding_service
+from app.convex_toolkit.api.vector_search_convex import get_embeddings_by_content_ids
 from .memory_manager import get_embedding_manager, get_resource_manager, setup_memory_callbacks
+
+logger = logging.getLogger(__name__)
+
+
+async def _fetch_embeddings_from_db(user_id: str, shard_ids: List[str]) -> Dict[str, List[float]]:
+    """
+    Fetch pre-computed embeddings from content_embeddings table.
+    
+    Args:
+        user_id: User ID
+        shard_ids: List of shard Convex IDs
+        
+    Returns:
+        Dict mapping shard_id -> embedding vector
+    """
+    try:
+        # Use updated vector_search_convex function
+        response = await get_embeddings_by_content_ids(
+            user_id=user_id,
+            content_type="shard",
+            content_ids=shard_ids
+        )
+        
+        if not response.success:
+            logger.warning(f"[SHARD EMBEDDING] Failed to fetch embeddings from DB: {response.error}")
+            return {}
+        
+        # Build mapping of content_id -> embedding
+        embeddings_map = {}
+        data = response.data or []
+        
+        for item in data:
+            content_id = item.get("contentId")
+            embedding = item.get("embedding")
+            if content_id and embedding:
+                embeddings_map[content_id] = embedding
+        
+        logger.info(f"[SHARD EMBEDDING] Fetched {len(embeddings_map)}/{len(shard_ids)} embeddings from database")
+        return embeddings_map
+        
+    except Exception as e:
+        logger.error(f"[SHARD EMBEDDING] Error fetching embeddings: {str(e)}")
+        return {}
 
 
 def _validate_shard_preservation(input_shards, output_clusters) -> bool:
@@ -31,7 +76,7 @@ def _validate_shard_preservation(input_shards, output_clusters) -> bool:
     output_count = sum(len(cluster) for cluster in output_clusters.values())
     
     if input_count != output_count:
-        print(f"SHARD PRESERVATION ERROR: Input={input_count}, Output={output_count}")
+        logger.error(f"[SHARD EMBEDDING] Shard preservation error: Input={input_count}, Output={output_count}")
         return False
     
     # Create sets of shard IDs for comparison
@@ -51,11 +96,11 @@ def _validate_shard_preservation(input_shards, output_clusters) -> bool:
     extra_ids = output_shard_ids - input_shard_ids
     
     if missing_ids:
-        print(f"MISSING SHARDS: {len(missing_ids)} shards lost")
+        logger.error(f"[SHARD EMBEDDING] Missing shards: {len(missing_ids)} shards lost")
         return False
     
     if extra_ids:
-        print(f"EXTRA SHARDS: {len(extra_ids)} unexpected shards")
+        logger.error(f"[SHARD EMBEDDING] Extra shards: {len(extra_ids)} unexpected shards")
         return False
     
     return True
@@ -63,13 +108,15 @@ def _validate_shard_preservation(input_shards, output_clusters) -> bool:
 
 async def semantic_split_cluster(shards, user_id: str = "unknown") -> Dict[str, List]:
     """
-    Split a large cluster using semantic embeddings with simplified approach and timeout protection.
+    Split a large cluster using semantic embeddings.
     
-    This is the expensive step that uses API calls, so we only do it for clusters 
-    that passed the ML clustering quality gate.
+    ARCHITECTURE: Fetches pre-computed embeddings from content_embeddings table.
+    Embeddings are generated when shards are created and stored in the database.
+    Falls back to generation only if embeddings are missing.
     
     Args:
         shards: List of shards from a single ML cluster
+        user_id: User identifier
         
     Returns:
         Dict of semantic subclusters: {"semantic_cluster_0": [shard1, shard2], ...}
@@ -78,89 +125,72 @@ async def semantic_split_cluster(shards, user_id: str = "unknown") -> Dict[str, 
         # Too small to split further
         return {"semantic_cluster_0": shards}
     
-    # Step 1: Prepare content for embedding (simplified approach)
-    embedding_content = []
+    # Step 1: Fetch pre-computed embeddings from content_embeddings table
+    shard_ids = [getattr(s, 'convex_id', None) for s in shards]
+    shard_ids = [sid for sid in shard_ids if sid]  # Filter out None values
+    
+    if len(shard_ids) != len(shards):
+        logger.warning(f"[SHARD EMBEDDING] {len(shards) - len(shard_ids)} shards missing convex_id, cannot fetch embeddings")
+    
+    # Fetch embeddings from database
+    embeddings_map = await _fetch_embeddings_from_db(user_id, shard_ids)
+    
+    # Build embeddings list matching shards order
+    embeddings = []
+    missing_count = 0
     
     for shard in shards:
-        # Combine the most meaningful content for embedding
-        content_parts = []
+        shard_id = getattr(shard, 'convex_id', None)
         
-        if shard.exact_quote:
-            content_parts.append(f"Quote: {shard.exact_quote}")
-        
-        if shard.what_it_reveals:
-            content_parts.append(f"Reveals: {shard.what_it_reveals}")
-            
-        if shard.situation_context:
-            content_parts.append(f"Context: {shard.situation_context}")
-        
-        # Fall back to dimension if no content
-        if not content_parts and shard.dimension:
-            content_parts.append(f"Dimension: {shard.dimension}")
-        
-        content = " | ".join(content_parts) if content_parts else "Empty shard"
-        embedding_content.append(content)
+        if shard_id and shard_id in embeddings_map:
+            # Use pre-computed embedding from database (FAST PATH)
+            embeddings.append(embeddings_map[shard_id])
+        else:
+            # Missing embedding - generate as fallback
+            missing_count += 1
+            try:
+                content_parts = []
+                
+                if shard.exact_quote:
+                    content_parts.append(f"Quote: {shard.exact_quote}")
+                
+                if shard.what_it_reveals:
+                    content_parts.append(f"Reveals: {shard.what_it_reveals}")
+                    
+                if shard.situation_context:
+                    content_parts.append(f"Context: {shard.situation_context}")
+                
+                if not content_parts and shard.dimension:
+                    content_parts.append(f"Dimension: {shard.dimension}")
+                
+                content = " | ".join(content_parts) if content_parts else "Empty shard"
+                
+                # Generate embedding as fallback
+                content_id = shard_id or f"shard_temp_{len(embeddings)}"
+                request = EmbeddingRequest(
+                    text=content,
+                    content_id=content_id,
+                    content_type="shard",
+                    user_id=user_id,
+                    title=f"Shard {content_id}"
+                )
+                
+                embedding_result = await embedding_service.generate_embedding(request)
+                if embedding_result and embedding_result.success and embedding_result.embedding:
+                    embeddings.append(embedding_result.embedding)
+                else:
+                    logger.warning(f"[SHARD EMBEDDING] Failed to generate fallback embedding, using zero vector")
+                    embeddings.append([0.0] * 768)
+                    
+            except Exception as e:
+                logger.warning(f"[SHARD EMBEDDING] Error generating fallback embedding: {str(e)}, using zero vector")
+                embeddings.append([0.0] * 768)
     
-    # Step 2: Generate embeddings with timeout protection
-    try:
-        # Set a reasonable timeout for the entire embedding operation
-        timeout_seconds = 45  # Reduced from default to prevent hanging
-        
-        async def generate_all_embeddings():
-            embeddings = []
-            for i, content in enumerate(embedding_content):
-                try:
-                    # Add a small delay between requests to avoid overwhelming the API
-                    if i > 0:
-                        await asyncio.sleep(0.1)
-                    
-                    # Generate embedding with required parameters using the new service
-                    shard = shards[i] if i < len(shards) else None
-                    content_id = getattr(shard, 'convex_id', None) or f"shard_{i}"
-                    
-                    # Create embedding request
-                    request = EmbeddingRequest(
-                        text=content,
-                        content_id=content_id,
-                        content_type="crystal",  # Use crystal type for shard content
-                        user_id=user_id,
-                        title=f"Shard {i}"
-                    )
-                    
-                    embedding_result = await embedding_service.generate_embedding(request)
-                    if embedding_result and embedding_result.success and embedding_result.embedding:
-                        embeddings.append(embedding_result.embedding)
-                    else:
-                        error_msg = embedding_result.error if embedding_result else "No result returned"
-                        print(f"Warning: Invalid embedding response for shard {i}: {error_msg}")
-                        # Use a zero vector as fallback
-                        embeddings.append([0.0] * 768)  # Google embedding dimension
-                except Exception as e:
-                    print(f"Warning: Embedding failed for shard {i}: {e}")
-                    # Use a zero vector as fallback
-                    embeddings.append([0.0] * 768)  # Google embedding dimension
-            return embeddings
-        
-        # Apply timeout to the entire embedding generation process
-        embeddings = await asyncio.wait_for(generate_all_embeddings(), timeout=timeout_seconds)
-        
-        # Clear embedding content after successful generation
-        embedding_content.clear()
-        
-    except asyncio.TimeoutError:
-        print(f"Embedding generation timed out after {timeout_seconds}s, falling back to single cluster")
-        # Log the fallback for monitoring
-        import logging
-        logger = logging.getLogger(__name__)
-        logger.warning(f"🔄 [SHARD EMBEDDING] Embedding timeout fallback: returning single cluster with {len(shards)} shards")
-        return {"semantic_cluster_0": shards}
-    except Exception as e:
-        print(f"Embedding generation failed: {e}")
-        # Log the fallback for monitoring
-        import logging
-        logger = logging.getLogger(__name__)
-        logger.warning(f"🔄 [SHARD EMBEDDING] Embedding failure fallback: {str(e)} - returning single cluster with {len(shards)} shards")
-        return {"semantic_cluster_0": shards}
+    # Log performance metrics
+    if missing_count == 0:
+        logger.info(f"✅ [SHARD EMBEDDING] Using {len(embeddings)} pre-computed embeddings from database (0 API calls)")
+    else:
+        logger.warning(f"⚠️ [SHARD EMBEDDING] {missing_count}/{len(shards)} embeddings missing, generated as fallback")
     
     # Step 3: Semantic clustering using embeddings (simplified)
     try:
@@ -170,16 +200,14 @@ async def semantic_split_cluster(shards, user_id: str = "unknown") -> Dict[str, 
         embeddings.clear()
         
     except Exception as e:
-        print(f"Clustering operation failed: {e}")
+        logger.error(f"[SHARD EMBEDDING] Clustering operation failed: {e}")
         # Log the fallback for monitoring
-        import logging
-        logger = logging.getLogger(__name__)
-        logger.warning(f"🔄 [SHARD EMBEDDING] Clustering failure fallback: {str(e)} - returning single cluster with {len(shards)} shards")
+        logger.warning(f"[SHARD EMBEDDING] Clustering failure fallback: {str(e)} - returning single cluster with {len(shards)} shards")
         return {"semantic_cluster_0": shards}
     
     # Step 4: Validate shard preservation
     if not _validate_shard_preservation(shards, result_clusters):
-        print("CRITICAL: Shard preservation failed, returning single cluster as fallback")
+        logger.error("[SHARD EMBEDDING] Critical: Shard preservation failed, returning single cluster as fallback")
         return {"semantic_cluster_0": shards}
     
     return result_clusters
@@ -276,7 +304,7 @@ def _cluster_by_embeddings(shards, embeddings) -> Dict[str, List]:
         total_preserved = sum(len(cluster) for cluster in valid_clusters.values())
         if total_preserved != len(shards):
             # Fallback: if shard count doesn't match, return all as single cluster
-            print(f"WARNING: Shard preservation failed ({total_preserved}/{len(shards)}), falling back to single cluster")
+            logger.warning(f"[SHARD EMBEDDING] Shard preservation failed ({total_preserved}/{len(shards)}), falling back to single cluster")
             try:
                 del valid_clusters
             except Exception:
@@ -287,7 +315,7 @@ def _cluster_by_embeddings(shards, embeddings) -> Dict[str, List]:
         return valid_clusters
         
     except Exception as e:
-        print(f"Semantic clustering failed: {e}")
+        logger.error(f"[SHARD EMBEDDING] Semantic clustering failed: {e}")
         # Clean up any partial state on error
         try:
             del embeddings_array
@@ -372,7 +400,7 @@ def calculate_cluster_coherence(shards, embeddings) -> float:
         return max(0.0, min(1.0, average_similarity))  # Clamp to 0-1
         
     except Exception as e:
-        print(f"Coherence calculation failed: {e}")
+        logger.error(f"[SHARD EMBEDDING] Coherence calculation failed: {e}")
         # Clean up on error
         try:
             del embeddings_array
@@ -414,37 +442,37 @@ def setup_embedding_memory_management(enable_leak_alerts: bool = True, enable_pr
     """
     def memory_leak_callback(operation_id: str, memory_growth_mb: float):
         """Handle memory leak alerts."""
-        print(f"🚨 MEMORY LEAK DETECTED in {operation_id}: {memory_growth_mb:.1f}MB growth")
+        logger.warning(f"[SHARD EMBEDDING] Memory leak detected in {operation_id}: {memory_growth_mb:.1f}MB growth")
         
         # Get resource manager for cleanup
         resource_manager = get_resource_manager()
         summary = resource_manager.get_operation_summary()
         
-        print(f"📊 Memory Summary: {summary['current_memory_mb']:.1f}MB current, "
-              f"{summary['pressure_level']} pressure ({summary['system_memory_percent']:.1f}%)")
+        logger.info(f"[SHARD EMBEDDING] Memory summary: {summary['current_memory_mb']:.1f}MB current, "
+                   f"{summary['pressure_level']} pressure ({summary['system_memory_percent']:.1f}%)")
         
         # Force cleanup if memory growth is significant
         if memory_growth_mb > 100.0:
-            print("🧹 Forcing comprehensive cleanup due to significant memory growth...")
+            logger.info("[SHARD EMBEDDING] Forcing comprehensive cleanup due to significant memory growth")
             resource_manager.force_cleanup()
     
     def memory_pressure_callback(context: str, pressure_percent: float):
         """Handle memory pressure alerts."""
         if pressure_percent >= 90.0:
-            print(f"🔴 CRITICAL MEMORY PRESSURE: {pressure_percent:.1f}% - {context}")
+            logger.error(f"[SHARD EMBEDDING] Critical memory pressure: {pressure_percent:.1f}% - {context}")
         elif pressure_percent >= 80.0:
-            print(f"🟡 HIGH MEMORY PRESSURE: {pressure_percent:.1f}% - {context}")
+            logger.warning(f"[SHARD EMBEDDING] High memory pressure: {pressure_percent:.1f}% - {context}")
         
         # Get operation summary
         resource_manager = get_resource_manager()
         summary = resource_manager.get_operation_summary()
         
-        print(f"📊 Active operations: {summary['active_operations']}, "
-              f"Memory growth: {summary['memory_growth_mb']:.1f}MB")
+        logger.info(f"[SHARD EMBEDDING] Active operations: {summary['active_operations']}, "
+                   f"Memory growth: {summary['memory_growth_mb']:.1f}MB")
         
         # Suggest cleanup if pressure is critical
         if pressure_percent >= 90.0:
-            print("💡 Consider calling force_cleanup() or reducing concurrent operations")
+            logger.info("[SHARD EMBEDDING] Consider calling force_cleanup() or reducing concurrent operations")
     
     # Setup callbacks based on preferences
     leak_cb = memory_leak_callback if enable_leak_alerts else None
@@ -452,13 +480,13 @@ def setup_embedding_memory_management(enable_leak_alerts: bool = True, enable_pr
     
     setup_memory_callbacks(leak_callback=leak_cb, pressure_callback=pressure_cb)
     
-    print("✅ Memory management setup complete for embedding operations")
+    logger.info("[SHARD EMBEDDING] Memory management setup complete for embedding operations")
     
-    # Print initial memory state
+    # Log initial memory state
     resource_manager = get_resource_manager()
     summary = resource_manager.get_operation_summary()
-    print(f"📊 Initial state: {summary['current_memory_mb']:.1f}MB, "
-          f"{summary['pressure_level']} pressure ({summary['system_memory_percent']:.1f}%)")
+    logger.info(f"[SHARD EMBEDDING] Initial state: {summary['current_memory_mb']:.1f}MB, "
+               f"{summary['pressure_level']} pressure ({summary['system_memory_percent']:.1f}%)")
 
 
 def get_memory_summary() -> Dict[str, Any]:

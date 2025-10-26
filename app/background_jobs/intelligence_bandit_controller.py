@@ -332,7 +332,7 @@ async def _execute_mab_decision(user_id: str, event_type: str) -> BanditDecision
             from app.convex_toolkit.api.intelligence_convex import update_intelligence_config
             
             config_response = await get_user_intelligence_config(user_id)
-            config = config_response.data or {} if config_response.success else {}
+            config = config_response.get("data") or {} if config_response.get("success") else {}
             
             last_triggered = config.get("last_analysis_triggered_at", 0)
             cooldown_minutes = 10
@@ -491,7 +491,7 @@ async def compute_user_state(user_id: str) -> UserState:
     
     # Get intelligence config (contains last analysis time)
     config_response = await get_user_intelligence_config(user_id)
-    config = config_response.data or {} if config_response.success else {}
+    config = config_response.get("data") or {} if config_response.get("success") else {}
     
     last_analysis = config.get("last_analysis", 0)
     hours_since_last = (time.time() * 1000 - last_analysis) / (1000 * 60 * 60) if last_analysis else 999
@@ -510,7 +510,7 @@ async def compute_user_state(user_id: str) -> UserState:
     
     # Get crystal statistics
     crystals_response = await get_crystals(user_id, limit=1000)
-    crystals = crystals_response.data or [] if crystals_response.success else []
+    crystals = crystals_response.get("data") or [] if crystals_response.get("success") else []
     
     crystal_count = len(crystals)
     active_crystals = sum(1 for c in crystals if c.get("status") == "active")
@@ -595,10 +595,10 @@ async def update_arm_reward(
             value_score=value_score
         )
         
-        if result.success:
+        if result.get("success"):
             logger.info(f"[MAB] Successfully updated arm performance for user {user_id}")
         else:
-            logger.error(f"[MAB] Failed to update arm: {result.message or result.error}", exc_info=True)
+            logger.error(f"[MAB] Failed to update arm: {result.get('message') or result.get('error')}", exc_info=True)
             
     except Exception as e:
         logger.error(f"[MAB] Error updating arm reward: {e}", exc_info=True)

@@ -9,8 +9,38 @@ from typing import List, Tuple
 
 from app.convex_toolkit.api.shard_convex import create_shard, batch_mutate_shards
 from app.models.shard_models import CrystalShard
+from app.agents.shared_services.embedding_service import generate_content_embedding
 
 logger = logging.getLogger(__name__)
+
+
+def _prepare_shard_content_for_embedding(shard: CrystalShard) -> str:
+    """
+    Prepare shard content for embedding generation.
+    Uses same logic as clustering to ensure consistency.
+    
+    Args:
+        shard: CrystalShard object
+        
+    Returns:
+        Formatted content string for embedding
+    """
+    content_parts = []
+    
+    if shard.exact_quote:
+        content_parts.append(f"Quote: {shard.exact_quote}")
+    
+    if shard.what_it_reveals:
+        content_parts.append(f"Reveals: {shard.what_it_reveals}")
+        
+    if shard.situation_context:
+        content_parts.append(f"Context: {shard.situation_context}")
+    
+    # Fall back to dimension if no content
+    if not content_parts and shard.dimension:
+        content_parts.append(f"Dimension: {shard.dimension}")
+    
+    return " | ".join(content_parts) if content_parts else "Empty shard"
 
 
 async def save_shards_and_collect_results(
@@ -21,6 +51,7 @@ async def save_shards_and_collect_results(
     Save multiple shards to the database atomically and collect their Convex IDs.
     
     Uses batch_mutate_shards for efficient batch operations with fallback to individual saves.
+    Embeddings are handled by the existing content_embeddings system separately.
     
     Args:
         user_id: User identifier
@@ -67,6 +98,39 @@ async def save_shards_and_collect_results(
             else:
                 raise ValueError(f"Failed to create shard {i}: {batch_result.get('error', 'Unknown error')}")
         
+        # Generate embeddings for all saved shards (stored in content_embeddings table)
+        logger.info(f"[SHARD STORAGE] Generating embeddings for {len(results)} saved shards")
+        embedding_success_count = 0
+        
+        for convex_id, shard in results:
+            try:
+                # Prepare content for embedding (same logic as clustering)
+                content = _prepare_shard_content_for_embedding(shard)
+                title = f"Shard: {shard.dimension or 'Unknown'}"
+                
+                # Generate and store embedding in content_embeddings table
+                embedding_result = await generate_content_embedding(
+                    user_id=user_id,
+                    content_id=convex_id,  # Use shard's Convex ID
+                    content_type="shard",
+                    title=title,
+                    content=content,
+                    store_in_db=True,  # Store in content_embeddings table
+                    metadata={"dimension": shard.dimension}
+                )
+                
+                if embedding_result.success:
+                    embedding_success_count += 1
+                    logger.debug(f"[SHARD STORAGE] Generated embedding for shard {convex_id}")
+                else:
+                    logger.warning(f"[SHARD STORAGE] Failed to generate embedding for shard {convex_id}: {embedding_result.error}")
+                    
+            except Exception as e:
+                logger.warning(f"[SHARD STORAGE] Error generating embedding for shard {convex_id}: {str(e)}")
+                # Continue - embeddings are helpful but not critical for shard creation
+        
+        logger.info(f"[SHARD STORAGE] Successfully generated {embedding_success_count}/{len(results)} embeddings")
+        
         return results
         
     except Exception as e:
@@ -90,5 +154,34 @@ async def save_shards_and_collect_results(
             except Exception as shard_error:
                 logger.error(f"Failed to save individual shard: {shard_error}")
                 raise ValueError(f"Failed to save shard: {shard_error}")
+        
+        # Generate embeddings for all saved shards (fallback path)
+        logger.info(f"[SHARD STORAGE] Generating embeddings for {len(results)} saved shards (fallback)")
+        embedding_success_count = 0
+        
+        for convex_id, shard in results:
+            try:
+                content = _prepare_shard_content_for_embedding(shard)
+                title = f"Shard: {shard.dimension or 'Unknown'}"
+                
+                embedding_result = await generate_content_embedding(
+                    user_id=user_id,
+                    content_id=convex_id,
+                    content_type="shard",
+                    title=title,
+                    content=content,
+                    store_in_db=True,
+                    metadata={"dimension": shard.dimension}
+                )
+                
+                if embedding_result.success:
+                    embedding_success_count += 1
+                else:
+                    logger.warning(f"[SHARD STORAGE] Failed to generate embedding for shard {convex_id}: {embedding_result.error}")
+                    
+            except Exception as e:
+                logger.warning(f"[SHARD STORAGE] Error generating embedding for shard {convex_id}: {str(e)}")
+        
+        logger.info(f"[SHARD STORAGE] Successfully generated {embedding_success_count}/{len(results)} embeddings (fallback)")
         
         return results

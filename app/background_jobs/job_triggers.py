@@ -35,7 +35,6 @@ async def trigger_shard_extraction(
     user_id: str,
     batch_content: Union[List[Dict], List[DamContent]],
     priority: JobPriority = JobPriority.NORMAL,
-    enable_formation_check: bool = True,
     validate_convex_ids: bool = True
 ) -> Optional[str]:
     """
@@ -49,7 +48,6 @@ async def trigger_shard_extraction(
         user_id: User ID
         batch_content: List of DamContent objects or dicts to process
         priority: Job priority
-        enable_formation_check: Whether to trigger formation after extraction
         validate_convex_ids: Whether to validate shard IDs
     
     Returns:
@@ -82,7 +80,6 @@ async def trigger_shard_extraction(
         "batch_size": len(serialized_content),
         "total_chars": total_chars,
         "total_words": total_words,
-        "enable_formation_check": enable_formation_check,
         "validate_convex_ids": validate_convex_ids,
         "content_preview": serialized_content[0].get("content", "")[:200] if serialized_content else ""
     }
@@ -91,7 +88,6 @@ async def trigger_shard_extraction(
     redis_payload = {
         "batch_content": serialized_content,
         "batch_size": len(serialized_content),
-        "enable_formation_check": enable_formation_check,
         "validate_convex_ids": validate_convex_ids
     }
     

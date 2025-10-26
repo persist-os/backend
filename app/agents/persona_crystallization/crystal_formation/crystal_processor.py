@@ -12,6 +12,7 @@ from collections import Counter
 
 from app.models.crystal_models import Crystal
 from app.models.shard_models import CrystalShard
+from app.convex_toolkit.convex_response_handler import unwrap_convex_list   
 
 # ID extraction helpers - no validation, Convex handles that
 def safe_id_extract(obj):
@@ -71,6 +72,12 @@ def extract_dimension_from_cluster_name(cluster_name: str) -> str:
     return cluster_name
 
 logger = logging.getLogger(__name__)
+
+
+def _ensure_user_id_in_crystal_data(crystal_data: Dict, user_id: str) -> Dict:
+    """Insert user_id into crystal data for Pydantic validation."""
+    crystal_data['user_id'] = user_id
+    return crystal_data
 
 
 def extract_crystal_data_from_agent_response(run_output: Any) -> Crystal:
@@ -458,19 +465,7 @@ def create_crystal_from_response(
         usage_count=0,
         usage_frequency=0.0,
         last_used=None,
-        review_priority=llm_response.review_priority or "medium",
-        
-        # 🌱 Project seed specific fields (only populated for project_seed crystal_type)
-        suggested_project_name=llm_response.suggested_project_name if hasattr(llm_response, 'suggested_project_name') else None,
-        suggested_project_description=llm_response.suggested_project_description if hasattr(llm_response, 'suggested_project_description') else None,
-        suggested_domain=llm_response.suggested_domain if hasattr(llm_response, 'suggested_domain') else None,
-        suggested_complexity=llm_response.suggested_complexity if hasattr(llm_response, 'suggested_complexity') else None,
-        suggested_time_horizon=llm_response.suggested_time_horizon if hasattr(llm_response, 'suggested_time_horizon') else None,
-        related_note_ids=llm_response.related_note_ids if hasattr(llm_response, 'related_note_ids') else [],
-        related_conversation_ids=llm_response.related_conversation_ids if hasattr(llm_response, 'related_conversation_ids') else [],
-        auto_promoted=False,  # Not yet promoted
-        promoted_to_project_id=None,  # Will be set when promoted
-        confidence_at_promotion=None  # Will be set when promoted
+        review_priority=llm_response.review_priority or "medium"
     )
     
     return crystal
@@ -576,13 +571,7 @@ async def form_crystals_from_clusters(
         logger.error(f"🔮 [CRYSTAL PROCESSOR] Failed to import crystal_agent: {e}")
         raise
     
-    logger.info(f"🔮 [CRYSTAL PROCESSOR] Attempting to import BatchOperationsManager")
-    try:
-        from app.convex_toolkit.api.batch_operations import BatchOperationsManager
-        logger.info(f"🔮 [CRYSTAL PROCESSOR] Successfully imported BatchOperationsManager")
-    except ImportError as e:
-        logger.error(f"🔮 [CRYSTAL PROCESSOR] Failed to import BatchOperationsManager: {e}")
-        raise
+    # BatchOperationsManager removed - using simple crystal fetch instead
     
     crystals = []
     stats = {
@@ -593,68 +582,18 @@ async def form_crystals_from_clusters(
     
     logger.info(f"🔮 [CRYSTAL SYNTHESIS] Processing {len(shard_clusters)} clusters")
     
-    # Get user context enrichment for crystal formation
-    from app.agents.shared.context_enrichment_service import ContextEnrichmentService
+    # Context enrichment removed - using simple crystal list instead
+    logger.info(f"🔮 [CRYSTAL PROCESSOR] Using simplified context approach for {user_id}")
     
-    logger.info(f"🔮 [CRYSTAL PROCESSOR] Fetching user context for {user_id}")
+    # Get existing crystals for context - SIMPLIFIED APPROACH
+    from app.convex_toolkit.api.crystal_convex import get_crystals
+    existing_crystals_response = await get_crystals(user_id, limit=50)
+    existing_crystals_data = unwrap_convex_list(existing_crystals_response, context="existing_crystals")
+    existing_crystals = [_ensure_user_id_in_crystal_data(data, user_id) for data in existing_crystals_data]
+    existing_crystals = [Crystal(**data) for data in existing_crystals]
     
-    # Build a search query from all cluster names and themes
-    cluster_themes = list(shard_clusters.keys())
-    search_query = " ".join(cluster_themes[:5])  # Use first 5 cluster names as search query
-    logger.info(f"🔍 [CRYSTAL PROCESSOR] Context search query length: {len(search_query)} chars")
-    
-    # Get rich context: vector search + shard search for maximum context
-    user_context_result = await ContextEnrichmentService.enrich_context(
-        user_id=user_id,
-        user_message=search_query,  # Search for content related to cluster themes
-        use_vector_search=True,  # Enable vector search to find similar existing content
-        vector_search_limit=10,  # Get up to 10 relevant items
-        vector_search_threshold=0.3,  # Lower threshold for broader context
-        content_types=["crystal", "note", "conversation"],  # Search across all content types
-        include_user_info=True,
-        shard_params={
-            "limit": 15,  # Get up to 15 related shards
-            "dimensions": None,  # All dimensions
-            "min_confidence": "medium"  # Medium+ confidence shards
-        }
-    )
-    
-    # Safely extract results with None checks
-    user_info_formatted = ""
-    vector_results = []
-    shard_results = []
-    
-    if user_context_result and isinstance(user_context_result, dict):
-        user_info_formatted = user_context_result.get("user_info_formatted", "")
-        vector_results = user_context_result.get("vector_search_results", [])
-        shard_results = user_context_result.get("shard_results", [])
-        
-        # Ensure results are lists
-        if not isinstance(vector_results, list):
-            vector_results = []
-        if not isinstance(shard_results, list):
-            shard_results = []
-    else:
-        logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Invalid enrichment result type: {type(user_context_result)}")
-    
-    if user_info_formatted:
-        logger.info(f"✅ [CRYSTAL PROCESSOR] User context fetched successfully for {user_id}")
-    else:
-        logger.warning(f"⚠️ [CRYSTAL PROCESSOR] No user context available for {user_id}")
-    
-    if vector_results:
-        logger.info(f"🔍 [CRYSTAL PROCESSOR] Found {len(vector_results)} similar items via vector search")
-    else:
-        logger.info(f"🔍 [CRYSTAL PROCESSOR] No similar content found via vector search")
-    
-    if shard_results:
-        logger.info(f"💎 [CRYSTAL PROCESSOR] Found {len(shard_results)} related shards for context")
-    else:
-        logger.info(f"💎 [CRYSTAL PROCESSOR] No related shards found")
-    
-    # Get existing crystals for context
-    batch_manager = BatchOperationsManager(user_id)
-    cluster_contexts = await batch_manager.optimize_crystal_formation_context(shard_clusters)
+    # Use same crystals for all clusters - no need to distribute
+    cluster_contexts = {cluster_name: existing_crystals for cluster_name in shard_clusters.keys()}
     
     # PRODUCTION FIX: Track crystals created in THIS formation run PER DIMENSION
     # This prevents context pollution across different dimensions
@@ -688,10 +627,7 @@ async def form_crystals_from_clusters(
             cluster_context = prepare_cluster_for_llm_with_context(
                 cluster_shards, 
                 cluster_name, 
-                all_context_crystals,
-                user_info_formatted,  # Pass user context to LLM
-                vector_results,  # Pass vector search results for broader context
-                shard_results  # Pass related shards for granular context
+                all_context_crystals
             )
             
             # Get LLM response (RunOutput object)
@@ -736,10 +672,7 @@ async def form_crystals_from_clusters(
 def prepare_cluster_for_llm_with_context(
     cluster_shards: List[CrystalShard], 
     cluster_name: str,
-    existing_crystals: List[Crystal],
-    user_info_formatted: str = "",
-    vector_search_results: List[Dict[str, Any]] = None,
-    shard_search_results: List[Dict[str, Any]] = None
+    existing_crystals: List[Crystal]
 ) -> str:
     """
     Prepare cluster context for LLM crystal synthesis.
@@ -748,42 +681,12 @@ def prepare_cluster_for_llm_with_context(
         cluster_shards: Shards in this cluster
         cluster_name: Name of the cluster
         existing_crystals: Existing crystals for context
-        user_info_formatted: Formatted user information (name, preferences, etc.)
-        vector_search_results: Similar content from vector search (crystals, notes, conversations)
-        shard_search_results: Related shards from Convex search (additional context shards)
         
     Returns:
         Formatted context string for LLM
     """
-    # Start with user context if available
+    # Start with cluster context
     context_parts = []
-    
-    if user_info_formatted:
-        context_parts.append("=== USER CONTEXT ===")
-        context_parts.append(user_info_formatted)
-        context_parts.append("")  # Empty line for spacing
-    
-    # Add vector search results for broader context (no truncation)
-    if vector_search_results:
-        from app.agents.shared.context_enrichment_service import ContextEnrichmentService
-        vector_context = ContextEnrichmentService.format_vector_search_context(
-            vector_search_results
-            # No limits - uses generous defaults (all items, 10k chars/item)
-        )
-        if vector_context:
-            context_parts.append(vector_context)
-            context_parts.append("")  # Empty line for spacing
-    
-    # Add related shards for additional granular context (no truncation)
-    if shard_search_results:
-        from app.agents.shared.context_enrichment_service import ContextEnrichmentService
-        shard_context = ContextEnrichmentService.format_shard_context(
-            shard_search_results
-            # No limits - uses generous defaults (all items, 8k chars/item)
-        )
-        if shard_context:
-            context_parts.append(shard_context)
-            context_parts.append("")  # Empty line for spacing
     
     # Base context about the cluster
     base_context = f"""

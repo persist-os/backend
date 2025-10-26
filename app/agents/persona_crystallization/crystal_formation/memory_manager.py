@@ -17,10 +17,10 @@ Usage Example:
     from .memory_manager import setup_memory_callbacks, get_resource_manager
     
     def leak_alert(op_id, growth_mb):
-        print(f"Leak detected in {op_id}: {growth_mb}MB")
+        logger.warning(f"[MEMORY MANAGER] Leak detected in {op_id}: {growth_mb}MB")
     
     def pressure_alert(context, percent):
-        print(f"Memory pressure: {percent}% - {context}")
+        logger.warning(f"[MEMORY MANAGER] Memory pressure: {percent}% - {context}")
     
     setup_memory_callbacks(leak_alert, pressure_alert)
     
@@ -57,7 +57,7 @@ Usage Example:
     
     # Get memory statistics
     summary = resource_manager.get_operation_summary()
-    print(f"Memory: {summary['current_memory_mb']}MB, Pressure: {summary['pressure_level']}")
+    logger.info(f"[MEMORY MANAGER] Memory: {summary['current_memory_mb']}MB, Pressure: {summary['pressure_level']}")
     
     # Force cleanup when needed
     resource_manager.force_cleanup()
@@ -65,12 +65,15 @@ Usage Example:
 
 import asyncio
 import gc
+import logging
 import psutil
 import time
 import threading
 import weakref
 from typing import Dict, Optional, Callable, Any
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -236,7 +239,7 @@ class ResourceManager:
         
         if memory_growth > self._leak_threshold_mb:
             leak_msg = f"Potential memory leak in {operation_id}: {memory_growth:.1f}MB growth"
-            print(f"MEMORY LEAK ALERT: {leak_msg}")
+            logger.warning(f"[MEMORY MANAGER] Memory leak alert: {leak_msg}")
             
             if self._leak_callback:
                 self._leak_callback(operation_id, memory_growth)
@@ -291,7 +294,7 @@ class ResourceManager:
             return result
             
         except Exception as e:
-            print(f"Operation {operation_id} failed: {e}")
+            logger.error(f"[MEMORY MANAGER] Operation {operation_id} failed: {e}")
             raise
             
         finally:
@@ -324,7 +327,7 @@ class ResourceManager:
     
     def force_cleanup(self):
         """Force comprehensive cleanup and garbage collection."""
-        print("Forcing comprehensive memory cleanup...")
+        logger.info("[MEMORY MANAGER] Forcing comprehensive memory cleanup")
         
         # Clear operation stats
         self._operation_stats.clear()
@@ -332,11 +335,11 @@ class ResourceManager:
         # Force garbage collection of all generations
         for generation in range(3):
             collected = gc.collect(generation)
-            print(f"GC generation {generation}: collected {collected} objects")
+            logger.debug(f"[MEMORY MANAGER] GC generation {generation}: collected {collected} objects")
         
         # Get final memory stats
         final_stats = self.get_memory_stats()
-        print(f"Memory after cleanup: {final_stats.process_memory_mb:.1f}MB ({final_stats.memory_percent:.1f}% system)")
+        logger.info(f"[MEMORY MANAGER] Memory after cleanup: {final_stats.process_memory_mb:.1f}MB ({final_stats.memory_percent:.1f}% system)")
     
     def get_operation_summary(self) -> Dict[str, Any]:
         """Get summary of current operations and memory state."""

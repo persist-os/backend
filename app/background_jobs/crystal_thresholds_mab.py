@@ -55,31 +55,31 @@ EVOLUTION_SIMILARITY_ARMS = [
 
 FORMATION_MIN_SHARDS_ARMS = [
     {
-        "arm_id": "form_shards_08",
+        "arm_id": "threshold_shards_08",
         "arm_name": "Formation Min Shards 8",
         "description": "Low threshold - frequent formation (8 shards)",
         "params": {"min_shards": 8}
     },
     {
-        "arm_id": "form_shards_10",
+        "arm_id": "threshold_shards_10",
         "arm_name": "Formation Min Shards 10",
         "description": "Moderate-low threshold - regular formation (10 shards)",
         "params": {"min_shards": 10}
     },
     {
-        "arm_id": "form_shards_12",
+        "arm_id": "threshold_shards_12",
         "arm_name": "Formation Min Shards 12",
         "description": "Balanced threshold - current default (12 shards)",
         "params": {"min_shards": 12}
     },
     {
-        "arm_id": "form_shards_15",
+        "arm_id": "threshold_shards_15",
         "arm_name": "Formation Min Shards 15",
         "description": "Moderate-high threshold - selective formation (15 shards)",
         "params": {"min_shards": 15}
     },
     {
-        "arm_id": "form_shards_20",
+        "arm_id": "threshold_shards_20",
         "arm_name": "Formation Min Shards 20",
         "description": "High threshold - conservative formation (20 shards)",
         "params": {"min_shards": 20}
@@ -207,15 +207,15 @@ async def get_formation_threshold(user_id: str) -> Tuple[int, Optional[str]]:
         # Get user's arms for formation thresholds
         arms = await get_user_arms(user_id)
         
-        # Filter to only formation arms (arms with prefix "form_shards_")
-        formation_arms = [arm for arm in arms if arm.get("armId", "").startswith("form_shards_")]
+        # Filter to only formation arms (arms with prefix "threshold_shards_")
+        formation_arms = [arm for arm in arms if arm.get("armId", "").startswith("threshold_shards_")]
         
         if not formation_arms:
             # Initialize with uniform priors (alpha=1, beta=1)
             logger.info(f"[CrystalMAB] Initializing formation arms for user {user_id}")
             await initialize_user_arms(user_id, FORMATION_MIN_SHARDS_ARMS)
             arms = await get_user_arms(user_id)
-            formation_arms = [arm for arm in arms if arm.get("armId", "").startswith("form_shards_")]
+            formation_arms = [arm for arm in arms if arm.get("armId", "").startswith("threshold_shards_")]
         
         if not formation_arms:
             # Fallback to default if initialization failed

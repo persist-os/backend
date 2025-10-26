@@ -132,7 +132,7 @@ class SmartNoteProcessor:
                 
                 asyncio.create_task(generate_content_embedding(
                     user_id=user_id,
-                    content_id=f"notes:{returned_note_id}",
+                    content_id=returned_note_id,  # Use raw Convex ID without prefix
                     content_type="note",
                     title=metadata.title,
                     content=request_data.note_content,

@@ -10,6 +10,7 @@ from typing import Union, List, Optional, Dict, Any
 from .base import call_convex_api
 from app.convex_toolkit.models.base import ConvexResponse
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+from .vector_search_convex import similarity_search
 
 logger = logging.getLogger(__name__)
 
@@ -109,19 +110,14 @@ async def get_unprocessed_shards(user_id: str, limit: int = 1000) -> ConvexRespo
 async def search_shards_for_inline_writing(user_id: str, query: str, limit: int = 10) -> ConvexResponse[List[Dict[str, Any]]]:
     """Search shards using vector search for inline writing context"""
     try:
-        raw_response = await call_convex_api(
-            path="api/vectorSearch/action",
-            method="POST",
-            args={
-                "userId": user_id, 
-                "operation": "similarity_search",
-                "query": query, 
-                "contentTypes": ["shard"],
-                "limit": limit,
-                "threshold": 0.35
-            }
+        # Use updated vector_search_convex function
+        return await similarity_search(
+            user_id=user_id,
+            query=query,
+            content_types=["shard"],
+            limit=limit,
+            threshold=0.35
         )
-        return unwrap_convex_response(raw_response, context="search_shards_for_inline_writing")
     except Exception as e:
         logger.error(f"❌ [SHARD_CONVEX] search_shards_for_inline_writing failed: {e}", exc_info=True)
         return ConvexResponse.error_response(f"search_shards_for_inline_writing failed: {str(e)}")

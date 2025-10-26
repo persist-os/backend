@@ -20,7 +20,6 @@ from dataclasses import dataclass
 from collections import defaultdict
 from app.convex_toolkit.api.vector_search_convex import (
     search_similar_content as convex_search_similar_content,
-    generate_embedding as convex_generate_embedding,
     search_with_context_grading as convex_search_with_context_grading
 )
 from app.convex_toolkit.models.base import ConvexResponse
@@ -165,29 +164,20 @@ class VectorSearchService:
         try:
             logger.debug(f"[VectorSearchService] Generating embedding for text length: {len(request.text)}")
             
-            # Generate embedding using proper convex wrapper
-            convex_response = await asyncio.wait_for(
-                convex_generate_embedding(
-                    text=request.text,
-                    content_id=request.content_id,
-                    content_type=request.content_type,
-                    user_id=request.user_id
-                ),
-                timeout=self.timeout_seconds
-            )
+            # Use backend embedding service instead of Convex
+            result = await embedding_service.generate_embedding(request)
             
-            if not convex_response.success:
+            if not result.success:
                 return EmbeddingResult(
                     embedding=[],
                     content_id=request.content_id,
                     content_type=request.content_type,
                     success=False,
-                    error=convex_response.error
+                    error=result.error
                 )
             
-            embedding_data = convex_response.data.get("embedding", [])
             return EmbeddingResult(
-                embedding=embedding_data,
+                embedding=result.embedding,
                 content_id=request.content_id,
                 content_type=request.content_type,
                 success=True

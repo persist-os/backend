@@ -354,21 +354,18 @@ class CrystalDam:
                 
                 try:
                     # Enqueue to job queue for async processing
-                    # Disable formation auto-trigger during bulk imports (prevents job explosion)
                     job_id = await trigger_shard_extraction(
                         user_id=user_id,
                         batch_content=batch_content,
-                        enable_formation_check=not is_bulk_import,  # Disable for bulk imports
                         validate_convex_ids=True
                     )
                     
                     duration = time.time() - start_time
                     if job_id:
-                        formation_note = " (formation disabled)" if is_bulk_import else ""
                         logger.info(
                             f"[CRYSTAL_DAM] ✅ JOB ENQUEUED {mode_label} - {user_id} | "
                             f"Enqueued {len(batch_content)} items in {duration:.1f}s | "
-                            f"job_id: {job_id}{formation_note}"
+                            f"job_id: {job_id}"
                         )
                         # Note: Frontend now queries background_jobs table directly to track jobs
                     else:

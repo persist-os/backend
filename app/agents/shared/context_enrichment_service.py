@@ -159,8 +159,7 @@ class ContextEnrichmentService:
                         query=user_message,
                         content_types=search_content_types,
                         limit=vector_search_limit,
-                        threshold=vector_search_threshold,
-                        include_metadata=True
+                        threshold=vector_search_threshold
                     )
                 
                 # Use cache service
