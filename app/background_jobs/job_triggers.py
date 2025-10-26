@@ -469,6 +469,16 @@ async def trigger_convergence_optimization(
         "algorithm": algorithm
     }
     
+    # Reddit-specific payload adjustments
+    if system_name == "reddit_agent":
+        payload.update({
+            "timeout_seconds": 120,  # Reddit API can be slow
+            "max_retries": 3,        # Reddit API rate limits
+            "parallel_workers": 1,   # Respect Reddit rate limits
+            "retry_delay_seconds": 2  # Wait between Reddit calls
+        })
+        logger.info(f"[TRIGGER:Convergence] Applied Reddit-specific settings: timeout=120s, workers=1, retries=3")
+    
     logger.info(
         f"[TRIGGER:Convergence] Creating convergence optimization job | "
         f"user: {user_id} | system: {system_name} | "

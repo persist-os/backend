@@ -82,6 +82,22 @@ async def trigger_optimization(
         logger.info(f"[CONVERGENCE] Optimization trigger request from user {current_user_id}")
         logger.info(f"[CONVERGENCE] System: {request.system_name}, Algorithm: {request.algorithm}")
         
+        # Reddit-specific validation
+        if request.system_name == "reddit_agent":
+            import os
+            required_env_vars = ["REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET", "REDDIT_USERNAME", "REDDIT_PASSWORD"]
+            missing_vars = [var for var in required_env_vars if not os.getenv(var)]
+            
+            if missing_vars:
+                logger.error(f"[CONVERGENCE] Missing Reddit API credentials: {missing_vars}")
+                return OptimizationTriggerResponse(
+                    success=False,
+                    message=f"Missing Reddit API credentials: {', '.join(missing_vars)}",
+                    error=f"Missing Reddit API credentials: {', '.join(missing_vars)}"
+                )
+            else:
+                logger.info(f"[CONVERGENCE] ✅ All Reddit API credentials available")
+        
         # Import here to avoid circular imports
         from app.background_jobs.job_triggers import trigger_convergence_optimization
         

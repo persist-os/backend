@@ -3,6 +3,13 @@ Convergence Convex API - Configuration Management
 
 Toolkit for loading and saving Convergence-optimized configurations.
 Universal interface for MAB parameters, tool workflows, and agent configs.
+
+ORGANIZATION:
+=============
+1. PRESET CONFIGURATIONS - Preset templates (ConvergenceConvex class)
+2. CURRENT CONFIG - User's active configuration
+3. BEST CONFIG MANAGEMENT - Single best config per system type
+4. OPTIMIZATION RUN HISTORY - All optimization run records
 """
 
 import logging
@@ -25,453 +32,10 @@ from app.agents.shared_services.embedding_service import embedding_service, Embe
 logger = logging.getLogger(__name__)
 
 
-def _generate_context_tag(params: Dict[str, Any]) -> str:
-    """
-    Generate hybrid context tag: deterministic hash + semantic label.
-    
-    Args:
-        params: Configuration parameters
-        
-    Returns:
-        Context tag string (e.g., "ctx_abc123_high_confidence")
-    """
-    # Deterministic hash from params
-    param_str = json.dumps(params, sort_keys=True)
-    param_hash = hashlib.md5(param_str.encode()).hexdigest()[:8]
-    
-    # Simple semantic label based on params
-    semantic_label = "config"
-    if isinstance(params, dict):
-        if "threshold" in params:
-            threshold = params.get("threshold", 0.0)
-            if threshold >= 0.4:
-                semantic_label = "high_confidence"
-            elif threshold >= 0.3:
-                semantic_label = "medium_confidence"
-            else:
-                semantic_label = "low_confidence"
-        elif "tools" in params:
-            # Tool workflow
-            tools = params.get("tools", [])
-            semantic_label = f"{len(tools)}_tools" if tools else "workflow"
-    
-    return f"ctx_{param_hash}_{semantic_label}"
-
-
-async def get_top_configs(
-    system_name: str,
-    limit: int = 3,
-    status: str = "active"
-) -> Dict[str, Any]:
-    """
-    Get top N configs for a system (ranked by score).
-    
-    Args:
-        system_name: System identifier (e.g., "context_enrichment")
-        limit: Number of configs to return (default 3)
-        status: Config status filter ("candidate", "active", "archived")
-    
-    Returns:
-        Dict with success flag and configs data
-    """
-    try:
-        response = await call_convex_api(
-            path=f"api/convergence/configs/{system_name}",
-            method="GET",
-            args={"limit": limit, "status": status},
-            timeout=10
-        )
-        
-        if response.get("success"):
-            # Use response handler to properly unwrap the data
-            unwrapped = unwrap_convex_response(response, context="get_top_configs")
-            if unwrapped.success:
-                return format_api_response(True, data=unwrapped.data or [])
-            else:
-                logger.error(f"Failed to unwrap configs response: {unwrapped.error}")
-                return format_api_response(False, error=unwrapped.error)
-        else:
-            error_msg = response.get("error", "Unknown error")
-            logger.error(f"Failed to get configs for {system_name}: {error_msg}")
-            return format_api_response(False, error=error_msg)
-            
-    except Exception as e:
-        logger.error(f"Exception getting configs: {e}", exc_info=True)
-        return format_api_response(False, error=str(e))
-
-
-async def get_config_by_rank(
-    system_name: str,
-    rank: int = 1,
-    status: str = "active"
-) -> Dict[str, Any]:
-    """
-    Get a specific config by rank.
-    
-    Args:
-        system_name: System identifier
-        rank: Config rank (1 = best)
-        status: Config status filter
-    
-    Returns:
-        Dict with success flag and config data
-    """
-    try:
-        response = await call_convex_api(
-            path=f"api/convergence/configs/{system_name}/rank/{rank}",
-            method="GET",
-            args={"status": status},
-            timeout=10
-        )
-        
-        if response.get("success"):
-            # Use response handler to properly unwrap the data
-            unwrapped = unwrap_convex_response(response, context="get_config_by_rank")
-            if unwrapped.success:
-                return format_api_response(True, data=unwrapped.data)
-            else:
-                logger.error(f"Failed to unwrap config response: {unwrapped.error}")
-                return format_api_response(False, error=unwrapped.error)
-        else:
-            error_msg = response.get("error", "Unknown error")
-            logger.error(f"Failed to get config rank {rank} for {system_name}: {error_msg}")
-            return format_api_response(False, error=error_msg)
-            
-    except Exception as e:
-        logger.error(f"Exception getting config by rank: {e}", exc_info=True)
-        return format_api_response(False, error=str(e))
-
-
-async def get_system_stats(system_name: str) -> Dict[str, Any]:
-    """
-    Get statistics for a system's configs.
-    
-    Args:
-        system_name: System identifier
-    
-    Returns:
-        Dict with success flag and stats data
-    """
-    try:
-        response = await call_convex_api(
-            path=f"api/convergence/stats/{system_name}",
-            method="GET",
-            timeout=10
-        )
-        
-        if response.get("success"):
-            # Use response handler to properly unwrap the data
-            unwrapped = unwrap_convex_response(response, context="get_system_stats")
-            if unwrapped.success:
-                return format_api_response(True, data=unwrapped.data)
-            else:
-                logger.error(f"Failed to unwrap stats response: {unwrapped.error}")
-                return format_api_response(False, error=unwrapped.error)
-        else:
-            error_msg = response.get("error", "Unknown error")
-            logger.error(f"Failed to get stats for {system_name}: {error_msg}")
-            return format_api_response(False, error=error_msg)
-            
-    except Exception as e:
-        logger.error(f"Exception getting system stats: {e}", exc_info=True)
-        return format_api_response(False, error=str(e))
-
-
-async def save_config(
-    system_name: str,
-    config_type: str,
-    params: Dict[str, Any],
-    score: float,
-    rank: int,
-    test_cases_passed: int,
-    test_cases_total: int,
-    optimization_run_id: str,
-    algorithm_used: str,
-    version: str,
-    generation: Optional[int] = None,
-    metrics: Optional[Dict[str, Any]] = None,
-    status: str = "candidate",
-    replaces_config_id: Optional[str] = None,
-    generate_embedding: bool = True
-) -> Dict[str, Any]:
-    """
-    Save a new Convergence config to Convex.
-    
-    Uses Pydantic model for type validation and schema alignment.
-    
-    Args:
-        system_name: System identifier
-        config_type: Type of config ("mab_params", "tool_workflow", etc.)
-        params: The actual configuration parameters
-        score: Performance score (0-1)
-        rank: Rank among configs (1 = best)
-        test_cases_passed: Number of test cases passed
-        test_cases_total: Total test cases evaluated
-        optimization_run_id: ID of the optimization run
-        algorithm_used: Algorithm used ("mab_evolution", etc.)
-        version: Config version
-        generation: Generation number (for evolutionary algorithms)
-        metrics: Detailed metrics breakdown
-        status: Config status ("candidate", "active", "archived")
-        replaces_config_id: ID of config being replaced
-        generate_embedding: Whether to generate embedding for vector search
-    
-    Returns:
-        Dict with success flag and config ID
-    """
-    try:
-        # Build config using Pydantic model for validation
-        config_data = {
-            "system_name": system_name,
-            "config_type": config_type,
-            "params": params,
-            "score": score,
-            "rank": rank,
-            "test_cases_passed": test_cases_passed,
-            "test_cases_total": test_cases_total,
-            "optimization_run_id": optimization_run_id,
-            "algorithm_used": algorithm_used,
-            "version": version,
-            "generation": generation,
-            "metrics": metrics,
-            "status": status,
-            "replaces_config_id": replaces_config_id,
-        }
-        
-        # Generate embedding if requested
-        if generate_embedding:
-            try:
-                # Generate context tag
-                context_tag = _generate_context_tag(params)
-                config_data["contextTag"] = context_tag
-                
-                # Generate embedding
-                param_text = f"{system_name}: {json.dumps(params)}"
-                embedding_result = await embedding_service.generate_embedding(
-                    EmbeddingRequest(
-                        text=param_text,
-                        content_type="convergence_config",
-                        content_id=context_tag
-                    )
-                )
-                
-                if embedding_result.success:
-                    config_data["embedding"] = embedding_result.embedding
-                    logger.info(f"Generated embedding for config: {context_tag}")
-                else:
-                    logger.warning(f"Failed to generate embedding: {embedding_result.error}")
-            except Exception as e:
-                logger.warning(f"Embedding generation failed, continuing without it: {e}")
-        
-        # Validate using Pydantic model
-        config = ConvergenceConfig(**config_data)
-        
-        # Convert to dict for API call (exclude None values)
-        args = config.model_dump(exclude_none=True, by_alias=False)
-        
-        response = await call_convex_api(
-            path="api/convergence/configs",
-            method="POST",
-            args=args,
-            timeout=15
-        )
-        
-        if response.get("success"):
-            # Use response handler to properly unwrap the data
-            unwrapped = unwrap_convex_response(response, context="save_config")
-            if unwrapped.success:
-                return format_api_response(True, data=unwrapped.data)
-            else:
-                logger.error(f"Failed to unwrap save response: {unwrapped.error}")
-                return format_api_response(False, error=unwrapped.error)
-        else:
-            error_msg = response.get("error", "Unknown error")
-            logger.error(f"Failed to save config for {system_name}: {error_msg}")
-            return format_api_response(False, error=error_msg)
-            
-    except Exception as e:
-        logger.error(f"Exception saving config: {e}", exc_info=True)
-        return format_api_response(False, error=str(e))
-
-
-async def batch_save_configs(
-    configs: List[Dict[str, Any]]
-) -> Dict[str, Any]:
-    """
-    Batch save multiple configs (for optimization runs).
-    
-    Args:
-        configs: List of config dictionaries with all required fields
-    
-    Returns:
-        Dict with success flag, config IDs, and count
-    """
-    try:
-        response = await call_convex_api(
-            path="api/convergence/configs/batch",
-            method="POST",
-            args={"configs": configs},
-            timeout=30
-        )
-        
-        if response.get("success"):
-            # Use response handler to properly unwrap the data
-            unwrapped = unwrap_convex_response(response, context="batch_save_configs")
-            if unwrapped.success:
-                return format_api_response(True, data=unwrapped.data)
-            else:
-                logger.error(f"Failed to unwrap batch save response: {unwrapped.error}")
-                return format_api_response(False, error=unwrapped.error)
-        else:
-            error_msg = response.get("error", "Unknown error")
-            logger.error(f"Failed to batch save configs: {error_msg}")
-            return format_api_response(False, error=error_msg)
-            
-    except Exception as e:
-        logger.error(f"Exception batch saving configs: {e}", exc_info=True)
-        return format_api_response(False, error=str(e))
-
-
-async def update_config_status(
-    config_id: str,
-    status: str
-) -> Dict[str, Any]:
-    """
-    Update a config's status.
-    
-    Args:
-        config_id: Convex config ID
-        status: New status ("candidate", "active", "archived")
-    
-    Returns:
-        Dict with success flag
-    """
-    try:
-        response = await call_convex_api(
-            path=f"api/convergence/configs/{config_id}/status",
-            method="PATCH",
-            args={"status": status},
-            timeout=10
-        )
-        
-        if response.get("success"):
-            # Use response handler to properly unwrap the data
-            unwrapped = unwrap_convex_response(response, context="update_config_status")
-            if unwrapped.success:
-                return format_api_response(True, data=unwrapped.data)
-            else:
-                logger.error(f"Failed to unwrap update status response: {unwrapped.error}")
-                return format_api_response(False, error=unwrapped.error)
-        else:
-            error_msg = response.get("error", "Unknown error")
-            logger.error(f"Failed to update config status: {error_msg}")
-            return format_api_response(False, error=error_msg)
-            
-    except Exception as e:
-        logger.error(f"Exception updating config status: {e}", exc_info=True)
-        return format_api_response(False, error=str(e))
-
-
-async def record_config_usage(
-    config_id: str,
-    success: bool
-) -> Dict[str, Any]:
-    """
-    Record usage of a config and track success rate.
-    
-    Args:
-        config_id: Convex config ID
-        success: Whether the config usage was successful
-    
-    Returns:
-        Dict with success flag
-    """
-    try:
-        response = await call_convex_api(
-            path=f"api/convergence/configs/{config_id}/usage",
-            method="POST",
-            args={"success": success},
-            timeout=10
-        )
-        
-        if response.get("success"):
-            # Use response handler to properly unwrap the data
-            unwrapped = unwrap_convex_response(response, context="record_config_usage")
-            if unwrapped.success:
-                return format_api_response(True, data=unwrapped.data)
-            else:
-                logger.error(f"Failed to unwrap usage response: {unwrapped.error}")
-                return format_api_response(False, error=unwrapped.error)
-        else:
-            error_msg = response.get("error", "Unknown error")
-            logger.error(f"Failed to record config usage: {error_msg}")
-            return format_api_response(False, error=error_msg)
-            
-    except Exception as e:
-        logger.error(f"Exception recording config usage: {e}", exc_info=True)
-        return format_api_response(False, error=str(e))
-
-
-async def promote_configs(
-    system_name: str,
-    new_config_ids: List[str],
-    promotion_id: Optional[str] = None
-) -> Dict[str, Any]:
-    """
-    Promote new configs to active (archives old active configs).
-    
-    IDEMPOTENT: Safe to call multiple times with same promotion_id.
-    
-    Args:
-        system_name: System identifier
-        new_config_ids: List of config IDs to promote
-        promotion_id: Optional idempotency key (auto-generated if not provided)
-    
-    Returns:
-        Dict with success flag and counts (includes already_promoted flag)
-    """
-    import uuid
-    
-    # Generate promotion_id if not provided
-    if not promotion_id:
-        promotion_id = f"promo_{uuid.uuid4().hex[:12]}"
-    
-    try:
-        response = await call_convex_api(
-            path="api/convergence/configs/promote",
-            method="POST",
-            args={
-                "system_name": system_name,
-                "new_config_ids": new_config_ids,
-                "promotion_id": promotion_id,
-            },
-            timeout=15
-        )
-        
-        if response.get("success"):
-            # Use response handler to properly unwrap the data
-            unwrapped = unwrap_convex_response(response, context="promote_configs")
-            if unwrapped.success:
-                # Log if this was an idempotent call
-                if unwrapped.data and unwrapped.data.get("already_promoted"):
-                    logger.info(
-                        f"[CONVERGENCE] Promotion {promotion_id} already executed for {system_name} "
-                        f"(idempotent - skipped duplicate)"
-                    )
-                
-                return format_api_response(True, data=unwrapped.data)
-            else:
-                logger.error(f"Failed to unwrap promote response: {unwrapped.error}")
-                return format_api_response(False, error=unwrapped.error)
-        else:
-            error_msg = response.get("error", "Unknown error")
-            logger.error(f"Failed to promote configs for {system_name}: {error_msg}")
-            return format_api_response(False, error=error_msg)
-            
-    except Exception as e:
-        logger.error(f"Exception promoting configs: {e}", exc_info=True)
-        return format_api_response(False, error=str(e))
-
+# ============================================================================
+# SECTION 1: PRESET CONFIGURATIONS
+# ============================================================================
+# Functions for managing preset configuration templates
 
 class ConvergenceConvex:
     """Convergence Convex API client for preset configurations"""
@@ -562,6 +126,11 @@ class ConvergenceConvex:
             logger.error(f"Failed to create preset config {preset_id}: {e}")
             raise
 
+# ============================================================================
+# SECTION 2: CURRENT CONFIG
+# ============================================================================
+# Managed within ConvergenceConvex class (get_current_config, set_current_config, etc.)
+
     async def set_current_config(
         self,
         user_id: str,
@@ -651,52 +220,231 @@ class ConvergenceConvex:
             raise
 
 
-async def search_configs_by_context(
+
+# ============================================================================
+# SECTION 3: BEST CONFIG MANAGEMENT
+# ============================================================================
+# Functions for managing the single best configuration per system type
+# Follows Convergence SDK logic for comparing and updating best configs
+
+async def compare_and_save_best_config(
     system_name: str,
-    context_query: str,
-    limit: int = 5
+    new_best_config: Dict[str, Any],
+    new_best_score: float,
+    optimization_run_id: str
 ) -> Dict[str, Any]:
     """
-    Search configs by context.
+    Compare new best config with current best and save if better.
     
-    Currently returns top configs by rank. Vector similarity search
-    will be implemented when Convex vector search API is integrated.
+    This follows the Convergence SDK pattern from store.py _update_winners():
+    - Compare scores (higher is better)
+    - Track improvement amount
+    - Only replace if new score is better
     
     Args:
-        system_name: System identifier
-        context_query: Context query text (currently unused, ready for future vector search)
-        limit: Number of results to return
-    
+        system_name: The optimization system (e.g., "reddit_agent", "openai")
+        new_best_config: The best config from current run
+        new_best_score: The best score from current run
+        optimization_run_id: ID of the run that produced this config
+        
     Returns:
-        Dict with success flag and matching configs
+        Dict with comparison result and action taken
     """
     try:
-        # For now, just return top configs by rank
-        # Vector search will be added once Convex vector search API is integrated
+        # Get current best config from Convex via HTTP
         response = await call_convex_api(
-            path="api/convergence/configs/search-by-embedding",
+            path=f"api/convergence/best-configs/{system_name}",
+            method="GET",
+            timeout=10
+        )
+        
+        current_best = None
+        if response.get("success"):
+            inner_response = response.get("data", {})
+            if inner_response.get("success"):
+                current_best = inner_response.get("data")
+        
+        improvement = 0.0
+        action = "unchanged"
+        
+        if not current_best:
+            # No existing best config - save the new one
+            logger.info(f"No existing best config for {system_name}, saving new config")
+            improvement = new_best_score
+            action = "saved_new"
+            
+            await call_convex_api(
+                path="api/convergence/best-configs",
+                method="POST",
+                args={
+                    "system_name": system_name,
+                    "config_params": new_best_config,
+                    "score": new_best_score,
+                    "optimization_run_id": optimization_run_id,
+                },
+                timeout=15
+            )
+            
+        elif new_best_score > current_best.get("score", 0):
+            # New config is better - replace existing
+            logger.info(f"New best config for {system_name}: {new_best_score:.4f} > {current_best.get('score', 0):.4f}")
+            improvement = new_best_score - current_best.get("score", 0)
+            action = "replaced"
+            
+            await call_convex_api(
+                path="api/convergence/best-configs",
+                method="POST",
+                args={
+                    "system_name": system_name,
+                    "config_params": new_best_config,
+                    "score": new_best_score,
+                    "optimization_run_id": optimization_run_id,
+                },
+                timeout=15
+            )
+        else:
+            # Current best is still better
+            logger.info(f"Current best config for {system_name} is still optimal: {current_best.get('score', 0):.4f}")
+            improvement = new_best_score - current_best.get("score", 0)
+            action = "unchanged"
+        
+        return {
+            "action": action,
+            "improvement": improvement,
+            "new_score": new_best_score,
+            "previous_score": current_best.get("score", 0) if current_best else None,
+            "system_name": system_name
+        }
+        
+    except Exception as e:
+        logger.error(f"Exception comparing and saving best config: {e}", exc_info=True)
+        return {
+            "action": "error",
+            "improvement": 0.0,
+            "new_score": new_best_score,
+            "previous_score": None,
+            "system_name": system_name,
+            "error": str(e)
+        }
+
+
+# ============================================================================
+# SECTION 4: OPTIMIZATION RUN HISTORY
+# ============================================================================
+# Functions for storing all optimization run records
+
+async def save_optimization_run_history(
+    system_name: str,
+    optimization_run_id: str,
+    best_config: Dict[str, Any],
+    best_score: float,
+    algorithm_used: str,
+    configs_generated: int,
+    started_at: int,
+    completed_at: int
+) -> Dict[str, Any]:
+    """
+    Save optimization run history to Convex.
+    
+    This tracks all runs for historical analysis and filtering by system type.
+    
+    Args:
+        system_name: The optimization system (e.g., "reddit_agent", "openai")
+        optimization_run_id: ID of the optimization run
+        best_config: The best configuration from the run
+        best_score: The best score from the run
+        algorithm_used: The optimization algorithm used
+        configs_generated: Number of configurations generated
+        started_at: Start timestamp (Unix epoch)
+        completed_at: Completion timestamp (Unix epoch)
+    
+    Returns:
+        Dict with success flag
+    """
+    try:
+        response = await call_convex_api(
+            path="api/convergence/optimization-runs",
             method="POST",
             args={
+                "run_id": optimization_run_id,
                 "system_name": system_name,
-                "contextTag": context_query,  # Use context_query as contextTag for filtering
-                "limit": limit
+                "algorithm": algorithm_used,
+                "best_score": best_score,
+                "best_config": best_config,
+                "total_experiments": configs_generated,
+                "started_at": started_at,
+                "completed_at": completed_at,
             },
             timeout=15
         )
         
         if response.get("success"):
-            unwrapped = unwrap_convex_response(response, context="search_configs_by_context")
-            if unwrapped.success:
-                return format_api_response(True, data=unwrapped.data)
-            else:
-                logger.error(f"Failed to unwrap search response: {unwrapped.error}")
-                return format_api_response(False, error=unwrapped.error)
+            return format_api_response(True, data=response.get("data"))
         else:
             error_msg = response.get("error", "Unknown error")
-            logger.error(f"Failed to search configs for {system_name}: {error_msg}")
+            logger.error(f"Failed to save optimization run history: {error_msg}")
             return format_api_response(False, error=error_msg)
             
     except Exception as e:
-        logger.error(f"Exception searching configs by context: {e}", exc_info=True)
+        logger.error(f"Exception saving optimization run history: {e}", exc_info=True)
+        return format_api_response(False, error=str(e))
+
+
+async def get_all_best_configs() -> Dict[str, Any]:
+    """
+    Get all best configs (one per system type).
+    
+    Returns:
+        Dict with success flag and list of best configs
+    """
+    try:
+        response = await call_convex_api(
+            path="api/convergence/best-configs",
+            method="GET",
+            timeout=10
+        )
+        
+        if response.get("success"):
+            inner_response = response.get("data", {})
+            if inner_response.get("success"):
+                return format_api_response(True, data=inner_response.get("data", []))
+            else:
+                return format_api_response(False, error=inner_response.get("error"))
+        else:
+            return format_api_response(False, error=response.get("error"))
+            
+    except Exception as e:
+        logger.error(f"Exception getting all best configs: {e}", exc_info=True)
+        return format_api_response(False, error=str(e))
+
+
+async def get_best_config(system_name: str) -> Dict[str, Any]:
+    """
+    Get best config for a specific system.
+    
+    Args:
+        system_name: The optimization system identifier
+    
+    Returns:
+        Dict with success flag and best config data
+    """
+    try:
+        response = await call_convex_api(
+            path=f"api/convergence/best-configs/{system_name}",
+            method="GET",
+            timeout=10
+        )
+        
+        if response.get("success"):
+            inner_response = response.get("data", {})
+            if inner_response.get("success"):
+                return format_api_response(True, data=inner_response.get("data"))
+            else:
+                return format_api_response(False, error=inner_response.get("error"))
+        else:
+            return format_api_response(False, error=response.get("error"))
+            
+    except Exception as e:
+        logger.error(f"Exception getting best config for {system_name}: {e}", exc_info=True)
         return format_api_response(False, error=str(e))
 

@@ -18,127 +18,21 @@ from app.agents.shared_services.distributed_lock_manager import get_distributed_
 logger = logging.getLogger(__name__)
 
 
-def _build_convergence_config(payload: Dict[str, Any]) -> Dict[str, Any]:
+async def _get_convergence_config(user_id: str) -> Dict[str, Any]:
     """
-    Build Convergence config from job payload.
-    
-    Args:
-        payload: Job payload with:
-            - system_name: str
-            - config_type: ConfigType (e.g., ConfigType.MAB_PARAMS)
-            - yaml_path: str (optional, path to Convergence YAML)
-            - test_cases_path: str (optional, path to test cases JSON)
-            - evaluator_module: str (optional, path to custom evaluator)
-            - algorithm: str (optional, optimization algorithm, default "mab_evolution")
-            - generations: int (optional, evolution generations, default 3)
-            - population_size: int (optional, population size, default 10)
-            - mutation_rate: float (optional, mutation rate, default 0.1)
-            - crossover_rate: float (optional, crossover rate, default 0.5)
-            - elite_size: int (optional, elite size, default 2)
-            - parallel_workers: int (optional, parallel workers, default 1)
-            - max_retries: int (optional, max retries, default 2)
-            - early_stopping_enabled: bool (optional, enable early stopping, default True)
-            - early_stopping_patience: int (optional, early stopping patience, default 2)
-            - mock_mode: bool (optional, enable mock mode, default False)
-            - timeout_seconds: int (optional, request timeout, default 30)
-            - auth_type: str (optional, auth type, default "none")
-    
-    Returns:
-        Convergence configuration dictionary
-    """
-    system_name = payload.get("system_name")
-    yaml_path = payload.get("yaml_path")
-    test_cases_path = payload.get("test_cases_path")
-    evaluator_module = payload.get("evaluator_module")
-    
-    # If YAML path provided, we'll use that directly in run_optimization
-    # Otherwise, build config from payload parameters
-    config = {
-        "api": {
-            "name": system_name,
-            "endpoint": payload.get("endpoint", "http://localhost:8000/optimize"),
-            "mock_mode": payload.get("mock_mode", False),  # Real mode by default
-            "request": {
-                "method": "POST",
-                "headers": {"Content-Type": "application/json"},
-                "timeout_seconds": payload.get("timeout_seconds", 30)
-            },
-            "auth": {
-                "type": payload.get("auth_type", "none")
-            }
-        },
-        "search_space": {
-            "parameters": payload.get("parameters", {
-                "threshold": {"type": "float", "min": 0.1, "max": 0.5},
-                "limit": {"type": "int", "min": 5, "max": 20}
-            })
-        },
-        "evaluation": {
-            "test_cases": {
-                "path": test_cases_path if test_cases_path else None,
-                "inline": payload.get("test_cases", [
-                    {
-                        "id": "test_1",
-                        "input": {"query": "test"},
-                        "expected": {"score": 0.8}
-                    }
-                ]) if not test_cases_path else None
-            },
-            "metrics": payload.get("metrics", {
-                "accuracy": {"weight": 1.0, "type": "exact_match"}
-            }),
-            "custom_evaluator": {
-                "module": evaluator_module,
-                "class": "CustomEvaluator"
-            } if evaluator_module else None
-        },
-        "optimization": {
-            "algorithm": payload.get("algorithm", "mab_evolution"),
-            "evolution": {
-                "generations": payload.get("generations", 3),
-                "population_size": payload.get("population_size", 10),
-                "mutation_rate": payload.get("mutation_rate", 0.1),
-                "crossover_rate": payload.get("crossover_rate", 0.5),
-                "elite_size": payload.get("elite_size", 2)
-            },
-            "execution": {
-                "parallel_workers": payload.get("parallel_workers", 1),
-                "max_retries": payload.get("max_retries", 2),
-                "early_stopping": {
-                    "enabled": payload.get("early_stopping_enabled", True),
-                    "patience": payload.get("early_stopping_patience", 2),
-                    "min_improvement": payload.get("early_stopping_min_improvement", 0.01)
-                }
-            }
-        },
-        "output": {
-            "save_path": "./convergence_results",
-            "formats": ["json"]
-        },
-        "legacy": {
-            "enabled": False  # Disable legacy for backend jobs
-        },
-        "society": {
-            "enabled": False  # Disable agent society for simple jobs
-        }
-    }
-    
-    return config
-
-
-async def _get_convergence_config(user_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Get Convergence config from current config (preferred) or build from payload (fallback).
+    Get Convergence config from current config.
     
     Args:
         user_id: User ID to get current config for
-        payload: Job payload for fallback config building
     
     Returns:
         Convergence configuration dictionary
+        
+    Raises:
+        ValueError: If no current config is found
     """
     try:
-        # Try to get current config from Convex first
+        # Get current config from Convex
         from app.convex_toolkit.api.convergence_convex import ConvergenceConvex
         
         convergence_convex = ConvergenceConvex()
@@ -160,13 +54,11 @@ async def _get_convergence_config(user_id: str, payload: Dict[str, Any]) -> Dict
             # Use the prepared config from current config
             return config
         else:
-            logger.info("[EXECUTOR:CONVERGENCE] ⚠️ No current config found, building from payload")
-            return _build_convergence_config(payload)
+            raise ValueError("No current config found in Convex. Please load a configuration first.")
             
     except Exception as e:
-        logger.warning(f"[EXECUTOR:CONVERGENCE] Failed to get current config: {e}")
-        logger.info("[EXECUTOR:CONVERGENCE] 🔄 Falling back to payload-based config")
-        return _build_convergence_config(payload)
+        logger.error(f"[EXECUTOR:CONVERGENCE] Failed to get current config: {e}")
+        raise ValueError(f"Failed to load configuration: {e}")
 
 
 async def _create_custom_evaluator_file(convergence_config: Dict[str, Any], user_id: str) -> None:
@@ -209,6 +101,11 @@ async def _create_custom_evaluator_file(convergence_config: Dict[str, Any], user
         convergence_config['_evaluator_code'] = evaluator_code
         convergence_config['_evaluator_module'] = module_name
         
+        # For Reddit presets, also prepare the agent runner file
+        if "reddit" in convergence_config.get("api", {}).get("name", "").lower():
+            logger.info("[EXECUTOR:CONVERGENCE] Reddit preset detected, preparing agent runner file")
+            convergence_config['_reddit_runner_needed'] = True
+        
         logger.info(f"[EXECUTOR:CONVERGENCE] ✅ Prepared custom evaluator: {module_name}.{function_name}")
         
     except Exception as e:
@@ -241,17 +138,49 @@ async def _run_convergence_with_custom_evaluator(convergence_config: Dict[str, A
     with tempfile.TemporaryDirectory(prefix="convergence_") as temp_dir:
         temp_path = Path(temp_dir)
         
+        # Update evaluator module name in config to "evaluator" (SDK expects evaluator.py in same dir)
+        # The config from presets has the original module name, but when we copy the evaluator
+        # we need to name it "evaluator.py" in the temp directory to match what the SDK expects
+        clean_config = {k: v for k, v in convergence_config.items() if not k.startswith('_')}
+        
+        # Update the evaluator module name in the config to "evaluator"
+        # This ensures the SDK looks for evaluator.py in the same directory as the config
+        if 'evaluation' in clean_config and 'custom_evaluator' in clean_config['evaluation']:
+            clean_config['evaluation']['custom_evaluator']['module'] = 'evaluator'
+        
         # Create config YAML file
         config_file = temp_path / "optimization.yaml"
         with open(config_file, 'w') as f:
-            # Remove our internal fields before writing
-            clean_config = {k: v for k, v in convergence_config.items() if not k.startswith('_')}
             yaml.dump(clean_config, f)
         
-        # Create evaluator file
-        evaluator_file = temp_path / f"{evaluator_module}.py"
+        # Create evaluator file as evaluator.py (SDK convention)
+        evaluator_file = temp_path / "evaluator.py"
         with open(evaluator_file, 'w') as f:
             f.write(evaluator_code)
+        
+        # For Reddit presets, also copy the agent runner file
+        if convergence_config.get('_reddit_runner_needed'):
+            logger.info("[EXECUTOR:CONVERGENCE] Copying Reddit agent runner file")
+            # Use absolute path from the backend directory
+            # Go up from backend/app/background_jobs/executors to PersistOS root
+            # __file__ is at: backend/app/background_jobs/executors/convergence_optimization.py
+            # We need to go up 4 levels: executors -> background_jobs -> app -> backend -> PersistOS root
+            backend_dir = Path(__file__).parent.parent.parent.parent.parent
+            runner_source = backend_dir / "the-convergence/examples/agno_agents/reddit/reddit_agent_runner.py"
+            runner_dest = temp_path / "reddit_agent_runner.py"
+            
+            logger.info(f"[EXECUTOR:CONVERGENCE] Looking for runner at: {runner_source}")
+            logger.info(f"[EXECUTOR:CONVERGENCE] Current working directory: {Path.cwd()}")
+            logger.info(f"[EXECUTOR:CONVERGENCE] Executor file location: {Path(__file__)}")
+            
+            if runner_source.exists():
+                runner_dest.write_text(runner_source.read_text())
+                logger.info(f"[EXECUTOR:CONVERGENCE] ✅ Copied runner file: {runner_dest}")
+            else:
+                logger.error(f"[EXECUTOR:CONVERGENCE] ❌ Runner source not found: {runner_source}")
+                logger.error(f"[EXECUTOR:CONVERGENCE] Backend dir: {backend_dir}")
+                logger.error(f"[EXECUTOR:CONVERGENCE] Backend dir exists: {backend_dir.exists()}")
+                raise FileNotFoundError(f"Reddit agent runner not found at {runner_source}")
         
         logger.info(f"[EXECUTOR:CONVERGENCE] ✅ Created files: {config_file}, {evaluator_file}")
         
@@ -368,7 +297,7 @@ async def _execute_optimization_locked(
         logger.info(f"[EXECUTOR:CONVERGENCE] Config Type: {config_type}")
         
         # Get current config from Convex (preferred) or build from payload (fallback)
-        convergence_config = await _get_convergence_config(user_id, payload)
+        convergence_config = await _get_convergence_config(user_id)
         
         # Create custom evaluator file if needed (before running optimization)
         await _create_custom_evaluator_file(convergence_config, user_id)
@@ -396,14 +325,16 @@ async def _execute_optimization_locked(
             
             logger.info("[EXECUTOR:CONVERGENCE] ✅ Convex storage backend available")
             
-            # Update config to use Convex storage
-            convergence_config["society"] = {
-                "enabled": True,
-                "storage": {
-                    "backend": "convex",
-                    "path": "./data/convergence",  # Not used by Convex but required by config
-                }
+            # Update config to use Convex storage while preserving existing society.llm config
+            if "society" not in convergence_config:
+                convergence_config["society"] = {}
+            
+            convergence_config["society"]["enabled"] = True
+            convergence_config["society"]["storage"] = {
+                "backend": "convex",
+                "path": "./data/convergence",  # Not used by Convex but required by config
             }
+            # Preserve existing society.llm config (e.g., Gemini 2.0 Flash)
             
             logger.info("[EXECUTOR:CONVERGENCE] ✅ Convex storage configured successfully")
             logger.info(f"[EXECUTOR:CONVERGENCE] Storage backend: convex")
@@ -443,17 +374,33 @@ async def _execute_optimization_locked(
         logger.info(f"[EXECUTOR:CONVERGENCE] Run ID: {optimization_run_id}")
         logger.info(f"[EXECUTOR:CONVERGENCE] Best Config: {best_config}")
         
-        # Save the winning configuration to convergence_configs table
-        await _save_winning_config_to_convex(
+        # Compare and save best config using Convergence SDK logic
+        from app.convex_toolkit.api import convergence_convex
+        
+        comparison_result = await convergence_convex.compare_and_save_best_config(
+            system_name=system_name,
+            new_best_config=best_config,
+            new_best_score=best_score,
+            optimization_run_id=optimization_run_id
+        )
+        
+        logger.info(f"[EXECUTOR:CONVERGENCE] 🏆 Best config comparison: {comparison_result['action']}")
+        logger.info(f"[EXECUTOR:CONVERGENCE] Improvement: {comparison_result['improvement']:+.4f}")
+        
+        if comparison_result['action'] == 'replaced':
+            logger.info(f"[EXECUTOR:CONVERGENCE] ✨ NEW BEST CONFIG! Previous: {comparison_result['previous_score']:.4f}")
+        
+        # Save run history to Convex
+        await _save_run_history_to_convex(
             system_name=system_name,
             optimization_run_id=optimization_run_id,
             best_config=best_config,
             best_score=best_score,
-            algorithm_used=convergence_config.get('optimization', {}).get('algorithm', 'mab_evolution')
+            algorithm_used=convergence_config.get('optimization', {}).get('algorithm', 'mab_evolution'),
+            configs_generated=configs_generated
         )
         
         # Convergence framework has already saved all results to Convex storage
-        # No need for manual Convex writes - Convergence handles its own data persistence
         logger.info(f"[EXECUTOR:CONVERGENCE] 📊 All optimization data saved to Convex by Convergence framework")
         logger.info(f"[EXECUTOR:CONVERGENCE] 🎯 HeyContext agents can now retrieve proven configs from Convex")
         
@@ -474,53 +421,42 @@ async def _execute_optimization_locked(
         raise
 
 
-async def _save_winning_config_to_convex(
+async def _save_run_history_to_convex(
     system_name: str,
     optimization_run_id: str,
     best_config: dict,
     best_score: float,
-    algorithm_used: str
+    algorithm_used: str,
+    configs_generated: int
 ) -> None:
     """
-    Save the winning configuration to convergence_configs table in Convex.
+    Save optimization run history to Convex.
     
-    This creates a production-ready config that can be retrieved by agents.
+    This tracks all runs for historical analysis and filtering by system type.
     """
     try:
-        from app.convex_toolkit.api.convergence_convex import save_config
+        from app.convex_toolkit.api import convergence_convex
         
-        # Save to Convex via HTTP API using standalone save_config function
-        result = await save_config(
+        # Save run history to Convex using toolkit function
+        result = await convergence_convex.save_optimization_run_history(
             system_name=system_name,
-            config_type="preset_optimized",  # Type for preset-based optimizations
-            params=best_config,  # The actual configuration parameters
-            score=best_score,
-            rank=1,  # This is the best config from this run
-            test_cases_passed=3,  # Assuming 3 test cases based on the output
-            test_cases_total=3,
             optimization_run_id=optimization_run_id,
+            best_config=best_config,
+            best_score=best_score,
             algorithm_used=algorithm_used,
-            version=f"v1.0.{int(time.time())}",  # Version with timestamp
-            metrics={
-                "best_score": best_score,
-                "algorithm": algorithm_used,
-                "optimization_run": optimization_run_id
-            },
-            status="active",  # Ready for production use
-            replaces_config_id=None,
-            generate_embedding=False  # Skip embedding for now
+            configs_generated=configs_generated,
+            started_at=int(time.time()) - 3600,  # Approximate start time
+            completed_at=int(time.time()),
         )
         
-        config_id = result.get("config_id") if result.get("success") else None
-        
-        logger.info(f"[EXECUTOR:CONVERGENCE] ✅ Saved winning config to convergence_configs")
-        logger.info(f"[EXECUTOR:CONVERGENCE] Config ID: {config_id}")
-        logger.info(f"[EXECUTOR:CONVERGENCE] System: {system_name}")
-        logger.info(f"[EXECUTOR:CONVERGENCE] Score: {best_score:.4f}")
-        logger.info(f"[EXECUTOR:CONVERGENCE] Status: active (ready for production)")
+        if result.get("success"):
+            logger.info(f"[EXECUTOR:CONVERGENCE] ✅ Saved run history to Convex")
+            logger.info(f"[EXECUTOR:CONVERGENCE] Run ID: {optimization_run_id}")
+            logger.info(f"[EXECUTOR:CONVERGENCE] System: {system_name}")
+        else:
+            logger.error(f"[EXECUTOR:CONVERGENCE] ❌ Failed to save run history: {result.get('error')}")
         
     except Exception as e:
-        logger.error(f"[EXECUTOR:CONVERGENCE] ❌ Failed to save winning config to Convex: {e}")
-        logger.error(f"[EXECUTOR:CONVERGENCE] System: {system_name}, Score: {best_score:.4f}, Run ID: {optimization_run_id}")
+        logger.error(f"[EXECUTOR:CONVERGENCE] ❌ Failed to save run history: {e}")
         # Don't raise - this is not critical for the optimization to succeed
 

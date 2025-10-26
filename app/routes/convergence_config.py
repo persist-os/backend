@@ -15,7 +15,6 @@ import os
 import time
 from app.auth.auth_service import auth_service
 from app.convex_toolkit.api.convergence_convex import ConvergenceConvex
-from app.agents.shared_services.convergence_service import ConvergenceService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -41,11 +40,29 @@ async def _setup_api_keys(user_id: str, config: dict):
     # Use backend .env (all keys are already provided)
     if api_key_env in os.environ:
         logger.info(f"[CONVERGENCE] Using {api_key_env} from backend .env")
-        return True
+    else:
+        logger.error(f"[CONVERGENCE] No API key found for {api_key_env}")
+        logger.error(f"[CONVERGENCE] Available env vars: {list(os.environ.keys())}")
+        return False
     
-    logger.error(f"[CONVERGENCE] No API key found for {api_key_env}")
-    logger.error(f"[CONVERGENCE] Available env vars: {list(os.environ.keys())}")
-    return False
+    # For Reddit presets, also validate Reddit API credentials
+    if "reddit" in config.get("api", {}).get("name", "").lower() and "agent" in config:
+        reddit_auth = config["agent"].get("reddit_auth", {})
+        required_reddit_vars = [
+            reddit_auth.get("client_id_env"),
+            reddit_auth.get("client_secret_env"), 
+            reddit_auth.get("username_env"),
+            reddit_auth.get("password_env")
+        ]
+        
+        missing_vars = [var for var in required_reddit_vars if var and var not in os.environ]
+        if missing_vars:
+            logger.error(f"[CONVERGENCE] Missing Reddit API credentials: {missing_vars}")
+            return False
+        else:
+            logger.info(f"[CONVERGENCE] ✅ All Reddit API credentials available")
+    
+    return True
 
 def _get_preset_evaluator_config(preset_id: str) -> dict:
     """Get evaluator configuration for specific preset"""
@@ -67,8 +84,13 @@ def _get_preset_evaluator_config(preset_id: str) -> dict:
         },
         "azure": {
             "enabled": True,
-            "module": "azure_o4_mini_evaluator",
-            "function": "score_o4_mini_response"
+            "module": "azure_multi_model_evaluator",
+            "function": "score_azure_response"
+        },
+        "reddit": {
+            "enabled": True,
+            "module": "reddit_evaluator",
+            "function": "score_reddit_agent_response"
         }
     }
     
@@ -93,6 +115,11 @@ def _prepare_convergence_config(preset: dict, preset_id: str, overrides: Optiona
         logger.info(f"[CONVERGENCE] Custom evaluator enabled: {evaluator_config['function']}")
     else:
         logger.info(f"[CONVERGENCE] Custom evaluator disabled for preset: {preset_id}")
+    
+    # Handle agent-specific configurations
+    if preset_id == "reddit" and "agent" in config:
+        logger.info(f"[CONVERGENCE] Agent config detected for Reddit preset")
+        logger.info(f"[CONVERGENCE] Adapter enabled: {config.get('adapter_enabled', False)}")
     
     # Apply user overrides
     if overrides:
@@ -135,8 +162,7 @@ async def generate_preset_config(
         # Authenticate the request
         auth_result = await auth_service.authenticate_request(http_request)
         current_user_id = auth_result["user_id"]
-        # Initialize Convergence service and Convex client
-        convergence_service = ConvergenceService()
+        # Initialize Convergence Convex client
         convergence_convex = ConvergenceConvex()
 
         # Fetch preset from Convex
