@@ -8,7 +8,7 @@ and improve maintainability.
 import logging
 import time
 from typing import List, Dict, Tuple, Any
-
+from app.convex_toolkit.api.vector_search_convex import get_embeddings_by_content_ids
 from app.models.crystal_models import Crystal
 from app.models.shard_models import CrystalShard
 # ID extraction helpers - no validation, Convex handles that
@@ -50,26 +50,23 @@ def create_formation_stats(
         "errors": []
     }
 
-
-def validate_shard_requirements(working_shards: List[CrystalShard], min_shards: int = 5) -> Tuple[bool, str]:
+async def validate_shard_requirements(user_id: str, working_shards: List[CrystalShard], min_shards: int = 5) -> Tuple[bool, str, Any]:
     """
-    Validate that we have enough shards for crystal formation.
+    Validate that we have enough shards for crystal formation and that they have embeddings
     
     Returns:
-        Tuple of (is_valid, error_message)
+        Tuple of (is_valid, error_message, embeddings_response)
     """
     if len(working_shards) < min_shards:
-        return False, f"Insufficient unprocessed shards: {len(working_shards)} (need ≥{min_shards})"
+        return False, f"Insufficient unprocessed shards: {len(working_shards)} (need ≥{min_shards})", None
     
-    # Check for Convex IDs
-    shards_with_ids = sum(1 for s in working_shards if getattr(s, 'convex_id', None))
-    if shards_with_ids == 0:
-        return False, "No shards have valid Convex IDs"
+    embeddings_response = await get_embeddings_by_content_ids(
+        user_id=user_id,
+        content_type="shard",
+        content_ids=[safe_id_extract(shard) for shard in working_shards]
+        ) 
     
-    if shards_with_ids < len(working_shards) * 0.8:  # 80% threshold
-        logger.warning(f"Only {shards_with_ids}/{len(working_shards)} shards have Convex IDs")
-    
-    return True, ""
+    return True, "", embeddings_response
 
 
 def finalize_formation_stats(

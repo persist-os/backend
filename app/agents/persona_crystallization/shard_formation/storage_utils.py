@@ -51,10 +51,10 @@ async def save_shards_and_collect_results(
     shards: List[CrystalShard]
 ) -> List[Tuple[str, CrystalShard]]:
     """
-    Save multiple shards to the database atomically and collect their Convex IDs.
+    Save multiple shards to the database atomically with embeddings.
     
-    Uses batch_mutate_shards for efficient batch operations with fallback to individual saves.
-    Embeddings are handled by the existing content_embeddings system separately.
+    STRUCTURAL FIX: Eliminates race condition by creating shards and embeddings atomically.
+    No separate embedding generation step - embeddings are created BEFORE shard creation.
     
     Args:
         user_id: User identifier
@@ -69,23 +69,59 @@ async def save_shards_and_collect_results(
     if not shards:
         return []
     
-    # Use batch operations for atomicity and efficiency
+    logger.info(f"[SHARD STORAGE] Creating {len(shards)} shards atomically with embeddings")
+    
     try:
-        # Prepare batch operations for all shards
-        operations = []
-        for shard in shards:
-            operations.append({
-                "type": "create",
-                "data": shard.to_convex_dict()
-            })
+        # STRUCTURAL FIX: Generate embeddings FIRST, then create shards atomically
+        shard_operations = []
         
-        # Execute batch operation
-        batch_response = await batch_mutate_shards(operations)
+        for shard in shards:
+            try:
+                # 1. Generate embedding FIRST (before shard creation)
+                content = _prepare_shard_content_for_embedding(shard)
+                title = f"Shard: {shard.dimension or 'Unknown'}"
+                
+                logger.info(f"[SHARD STORAGE] Generating embedding for shard: {shard.dimension}")
+                
+                embedding_result = await generate_content_embedding(
+                    user_id=user_id,
+                    content_id=None,  # Will be set after shard creation
+                    content_type="shard",
+                    title=title,
+                    content=content,
+                    store_in_db=False,  # Don't store yet - we'll store with shard
+                    metadata={"dimension": shard.dimension}
+                )
+                
+                if not embedding_result.success:
+                    logger.error(f"[SHARD STORAGE] Failed to generate embedding for shard: {embedding_result.error}")
+                    raise ValueError(f"Embedding generation failed: {embedding_result.error}")
+                
+                # 2. Prepare shard data with embedding
+                shard_data = shard.to_convex_dict()
+                shard_data["embedding"] = embedding_result.embedding
+                
+                # 3. Add to batch operations
+                shard_operations.append({
+                    "type": "create",
+                    "data": shard_data
+                })
+                
+                logger.info(f"[SHARD STORAGE] ✅ Prepared shard with embedding: {shard.dimension}")
+                
+            except Exception as e:
+                logger.error(f"[SHARD STORAGE] Failed to prepare shard {shard.dimension}: {str(e)}")
+                raise ValueError(f"Shard preparation failed: {str(e)}")
+        
+        # 4. Execute atomic batch operation (all shards created with embeddings)
+        logger.info(f"[SHARD STORAGE] Executing atomic batch creation for {len(shard_operations)} shards")
+        
+        batch_response = await batch_mutate_shards(shard_operations)
         
         if not batch_response.success:
-            raise ValueError(f"Batch save failed: {batch_response.error or 'Unknown error'}")
+            raise ValueError(f"Atomic batch creation failed: {batch_response.error or 'Unknown error'}")
         
-        # Extract results from batch response
+        # 5. Extract results and set Convex IDs
         batch_results = batch_response.data.get("results", []) if batch_response.data else []
         results = []
         
@@ -96,111 +132,18 @@ async def save_shards_and_collect_results(
                     # Set the Convex ID on the shard object
                     shard.convex_id = convex_id
                     results.append((convex_id, shard))
+                    logger.info(f"[SHARD STORAGE] ✅ Created shard {convex_id} with embedding")
                 else:
                     raise ValueError(f"No Convex ID returned for shard {i}")
             else:
                 raise ValueError(f"Failed to create shard {i}: {batch_result.get('error', 'Unknown error')}")
         
-        # Generate embeddings for all saved shards (stored in content_embeddings table)
-        logger.info(f"[SHARD STORAGE] Generating embeddings for {len(results)} saved shards")
-        embedding_success_count = 0
-        
-        for convex_id, shard in results:
-            try:
-                # Prepare content for embedding (same logic as clustering)
-                content = _prepare_shard_content_for_embedding(shard)
-                title = f"Shard: {shard.dimension or 'Unknown'}"
-                
-                # DEBUG: Log the exact content ID being stored
-                logger.info(f"[SHARD STORAGE] Storing embedding for shard with content_id: {convex_id}")
-                logger.info(f"[SHARD STORAGE] Content ID type: {type(convex_id)}")
-                logger.info(f"[SHARD STORAGE] Content ID length: {len(str(convex_id))}")
-                
-                # Generate and store embedding in content_embeddings table
-                logger.info(f"[SHARD STORAGE] 🔄 Calling generate_content_embedding for shard {convex_id}")
-                logger.info(f"[SHARD STORAGE] Content preview: {content[:100]}...")
-                
-                embedding_result = await generate_content_embedding(
-                    user_id=user_id,
-                    content_id=convex_id,  # Use shard's Convex ID
-                    content_type="shard",
-                    title=title,
-                    content=content,
-                    store_in_db=True,  # Store in content_embeddings table
-                    metadata={"dimension": shard.dimension}
-                )
-                
-                logger.info(f"[SHARD STORAGE] Embedding result for {convex_id}: success={embedding_result.success}, error={getattr(embedding_result, 'error', None)}")
-                
-                if embedding_result.success:
-                    embedding_success_count += 1
-                    logger.info(f"[SHARD STORAGE] ✅ Successfully stored embedding for shard {convex_id}")
-                else:
-                    logger.error(f"[SHARD STORAGE] ❌ CRITICAL: Failed to generate embedding for shard {convex_id}: {embedding_result.error}")
-                    logger.error(f"[SHARD STORAGE] ❌ This will cause crystal formation to fail - embedding is required")
-                    
-            except Exception as e:
-                logger.warning(f"[SHARD STORAGE] Error generating embedding for shard {convex_id}: {str(e)}")
-                # Continue - embeddings are helpful but not critical for shard creation
-        
-        logger.info(f"[SHARD STORAGE] Successfully generated {embedding_success_count}/{len(results)} embeddings")
-        
-        # CRITICAL FIX: Ensure all embeddings are generated and stored before returning
-        # This prevents race conditions where crystal formation is triggered
-        # before embeddings are available for clustering
-        if embedding_success_count < len(results):
-            missing_embeddings = len(results) - embedding_success_count
-            logger.error(f"[SHARD STORAGE] ❌ {missing_embeddings} embeddings failed to generate - CRITICAL: Crystal formation will fail")
-            
-            # Try to retry failed embeddings before giving up
-            logger.info(f"[SHARD STORAGE] 🔄 Attempting to retry failed embeddings...")
-            retry_success_count = await _retry_failed_embeddings(user_id, results, embedding_success_count)
-            
-            if retry_success_count > 0:
-                embedding_success_count += retry_success_count
-                logger.info(f"[SHARD STORAGE] ✅ Retry successful: {retry_success_count} additional embeddings stored")
-            
-            # Wait for embeddings to be stored and verify they're available
-            logger.info(f"[SHARD STORAGE] ⏳ Waiting for embeddings to be stored and verifying availability...")
-            await asyncio.sleep(3.0)  # Wait for database consistency
-            
-            # Verify embeddings are actually stored
-            from app.convex_toolkit.api.vector_search_convex import get_embeddings_by_content_ids
-            convex_ids = [convex_id for convex_id, _ in results]
-            verification_response = await get_embeddings_by_content_ids(
-                user_id=user_id,
-                content_type="shard",
-                content_ids=convex_ids
-            )
-            
-            if verification_response.success:
-                stored_count = len(verification_response.data or [])
-                logger.info(f"[SHARD STORAGE] ✅ Verification: {stored_count}/{len(convex_ids)} embeddings confirmed in database")
-                
-                if stored_count < len(convex_ids):
-                    missing_verified = len(convex_ids) - stored_count
-                    logger.error(f"[SHARD STORAGE] ❌ CRITICAL: {missing_verified} embeddings still missing after verification - crystal formation will fail")
-                    # Don't return results if embeddings are missing - this will cause crystal formation to fail
-                    raise ValueError(f"Failed to store {missing_verified} shard embeddings - crystal formation cannot proceed")
-            else:
-                logger.error(f"[SHARD STORAGE] ❌ Failed to verify embeddings: {verification_response.error}")
-                raise ValueError("Failed to verify shard embeddings - crystal formation cannot proceed")
-        
-        logger.info(f"[SHARD STORAGE] ✅ All {len(results)} shard embeddings successfully stored and verified")
+        logger.info(f"[SHARD STORAGE] ✅ Successfully created {len(results)} shards atomically with embeddings")
         return results
         
     except Exception as e:
-        # CRITICAL: Shards should NEVER be created without embeddings
-        # But we must preserve the data for retry instead of losing it
-        logger.error(f"[SHARD STORAGE] ❌ CRITICAL: Batch save failed - shards cannot be created without embeddings")
-        logger.error(f"[SHARD STORAGE] ❌ Batch error: {str(e)}")
-        
-        # PRESERVE DATA: Store failed shards for retry instead of losing them
-        logger.info(f"[SHARD STORAGE] 💾 Preserving {len(shards)} shards for retry to prevent data loss")
-        await _store_failed_shards_for_retry(user_id, shards, str(e))
-        
-        # Fail the operation but data is preserved
-        raise ValueError(f"Shard creation failed - data preserved for retry: {str(e)}")
+        logger.error(f"[SHARD STORAGE] ❌ Atomic shard creation failed: {str(e)}")
+        raise ValueError(f"Atomic shard creation failed: {str(e)}")
 
 
 async def _retry_failed_embeddings(user_id: str, results: List[Tuple[str, CrystalShard]], current_success_count: int) -> int:

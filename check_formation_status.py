@@ -35,8 +35,8 @@ async def check_formation_status(user_id: str):
             minDaysSinceLastRun=0.25
         )
         
-        if eligibility_response.get("success"):
-            eligibility_data = eligibility_response.get("data", {})
+        if eligibility_response.success:
+            eligibility_data = eligibility_response.data or {}
             print(f"✅ Eligible: {eligibility_data.get('eligible', False)}")
             print(f"📊 Shard Count: {eligibility_data.get('shardCount', 0)}")
             print(f"⏰ Days Since Last Run: {eligibility_data.get('daysSinceLastRun', 'N/A')}")
@@ -46,7 +46,7 @@ async def check_formation_status(user_id: str):
                 reasons = eligibility_data.get('reasons', {})
                 print(f"❌ Reasons: {reasons}")
         else:
-            print(f"❌ Failed to check eligibility: {eligibility_response.get('error', 'Unknown error')}")
+            print(f"❌ Failed to check eligibility: {eligibility_response.error or 'Unknown error'}")
         
         # Check recent formation runs
         print("\n2. RECENT FORMATION RUNS")
@@ -58,8 +58,8 @@ async def check_formation_status(user_id: str):
             limit=5
         )
         
-        if runs_response.get("success"):
-            runs = runs_response.get("data", [])
+        if runs_response.success:
+            runs = runs_response.data or []
             if runs:
                 for i, run in enumerate(runs, 1):
                     status = run.get('status', 'unknown')
@@ -77,7 +77,7 @@ async def check_formation_status(user_id: str):
             else:
                 print("No recent formation runs found")
         else:
-            print(f"❌ Failed to get recent runs: {runs_response.get('error', 'Unknown error')}")
+            print(f"❌ Failed to get recent runs: {runs_response.error or 'Unknown error'}")
         
         # Check shard status
         print("\n3. SHARD STATUS")
@@ -88,14 +88,14 @@ async def check_formation_status(user_id: str):
             operation="get_shard_stats"
         )
         
-        if shards_response.get("success"):
-            shard_stats = shards_response.get("data", {})
+        if shards_response.success:
+            shard_stats = shards_response.data or {}
             print(f"📊 Total Shards: {shard_stats.get('total', 0)}")
             print(f"🆕 Unprocessed: {shard_stats.get('unprocessed', 0)}")
             print(f"✅ Used for Crystals: {shard_stats.get('used_for_crystal', 0)}")
             print(f"⏳ Reserved: {shard_stats.get('reserved', 0)}")
         else:
-            print(f"❌ Failed to get shard stats: {shards_response.get('error', 'Unknown error')}")
+            print(f"❌ Failed to get shard stats: {shards_response.error or 'Unknown error'}")
         
         print("\n" + "=" * 60)
         print("✅ Status check complete!")

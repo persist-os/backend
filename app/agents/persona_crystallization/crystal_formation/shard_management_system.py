@@ -413,13 +413,30 @@ class ShardManagementSystem:
         try:
             now = int(datetime.now().timestamp() * 1000)
             
-            # Use batch operation for atomicity
-            from app.convex_toolkit.api.crystal_shards_convex import batch_increment_shard_reference_counts
-            await batch_increment_shard_reference_counts(user_id, convex_shard_ids, now)
+            # Use existing batch_mutate_shards function for atomicity
+            operations = [
+                {
+                    "type": "update",
+                    "id": convex_shard_id,
+                    "data": {
+                        "reference_count": "INCREMENT",  # Special operation to increment
+                        "last_referenced": now,
+                        "updatedAt": now
+                    }
+                }
+                for convex_shard_id in convex_shard_ids
+            ]
             
+            from app.convex_toolkit.api.shard_convex import batch_mutate_shards
+            response = await batch_mutate_shards(operations)
+            
+            if not response.success:
+                raise Exception(f"Batch operation failed: {response.error}")
+                
         except Exception as e:
             logger.error(f"Error in batch reference count update: {str(e)}")
             # Fallback to individual updates if batch operation fails
+            logger.warning(f"Batch operation failed, using individual updates: {str(e)}")
             for convex_shard_id in convex_shard_ids:
                 try:
                     await self._increment_shard_reference_count(user_id, convex_shard_id)

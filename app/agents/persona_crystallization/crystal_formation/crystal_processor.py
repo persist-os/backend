@@ -84,6 +84,9 @@ def extract_crystal_data_from_agent_response(run_output: Any) -> Crystal:
     """
     Safely extract Crystal data from RunOutput object returned by agent.run().
     
+    Uses robust JSON parsing with cleaning and fallback handling to prevent
+    malformed JSON from causing processing failures.
+    
     Args:
         run_output: RunOutput object from crystal_agent.run()
         
@@ -95,62 +98,164 @@ def extract_crystal_data_from_agent_response(run_output: Any) -> Crystal:
     """
     logger.debug(f"🔍 [CRYSTAL EXTRACTOR] Processing RunOutput type: {type(run_output)}")
     
-    # Handle RunOutput object with content attribute (Agno v2.0 pattern)
-    if hasattr(run_output, 'content'):
-        content = run_output.content
-        logger.debug(f"🔍 [CRYSTAL EXTRACTOR] Extracted content type: {type(content)}")
-        
-        # Handle CrystalListResponse wrapper
-        if hasattr(content, 'crystals'):
-            crystals_list = content.crystals
-            if crystals_list and len(crystals_list) > 0:
-                # Return the first crystal from the list
-                crystal = crystals_list[0]
-                return crystal
-            else:
-                raise ValueError("CrystalListResponse contains no crystals")
-                
-        # Handle direct Crystal object
-        elif isinstance(content, Crystal):
-            return content
-            
-        # Handle dictionary that needs to be converted to Crystal
-        elif isinstance(content, dict):
-            try:
-                crystal = Crystal(**content)
-                return crystal
-            except Exception as e:
-                raise ValueError(f"Failed to convert dict to Crystal: {e}")
-                
-        # Handle JSON string
-        elif isinstance(content, str):
-            try:
-                import json
-                parsed = json.loads(content)
-                crystal = Crystal(**parsed)
-                logger.info(f"✅ [CRYSTAL EXTRACTOR] Parsed JSON string to Crystal: '{crystal.name}'")
-                return crystal
-            except Exception as e:
-                raise ValueError(f"Failed to parse JSON string to Crystal: {e}")
-        else:
-            raise ValueError(f"Unexpected content type in RunOutput: {type(content)}")
+    # Use the robust extract_agent_output utility (same as other agents)
+    from app.utility.util_functions import extract_agent_output
+    content = extract_agent_output(run_output)
+    logger.debug(f"🔍 [CRYSTAL EXTRACTOR] Extracted content type: {type(content)}")
     
-    # Handle direct Crystal object (fallback)
-    elif isinstance(run_output, Crystal):
-        logger.info(f"✅ [CRYSTAL EXTRACTOR] Direct Crystal object: '{run_output.name}'")
-        return run_output
+    # Handle CrystalListResponse wrapper
+    if hasattr(content, 'crystals'):
+        crystals_list = content.crystals
+        if crystals_list and len(crystals_list) > 0:
+            # Return the first crystal from the list
+            crystal = crystals_list[0]
+            logger.info(f"✅ [CRYSTAL EXTRACTOR] Extracted crystal from CrystalListResponse: '{crystal.name}'")
+            return crystal
+        else:
+            raise ValueError("CrystalListResponse contains no crystals")
+            
+    # Handle direct Crystal object
+    elif isinstance(content, Crystal):
+        logger.info(f"✅ [CRYSTAL EXTRACTOR] Direct Crystal object: '{content.name}'")
+        return content
         
-    # Handle dictionary (fallback)
-    elif isinstance(run_output, dict):
+    # Handle dictionary that needs to be converted to Crystal
+    elif isinstance(content, dict):
         try:
-            crystal = Crystal(**run_output)
+            crystal = Crystal(**content)
             logger.info(f"✅ [CRYSTAL EXTRACTOR] Converted dict to Crystal: '{crystal.name}'")
             return crystal
         except Exception as e:
+            logger.error(f"❌ [CRYSTAL EXTRACTOR] Failed to convert dict to Crystal: {e}")
             raise ValueError(f"Failed to convert dict to Crystal: {e}")
+            
+    # Handle JSON string with robust parsing
+    elif isinstance(content, str):
+        return _parse_crystal_from_json_string(content)
     
     else:
-        raise ValueError(f"Unrecognized agent response type: {type(run_output)}")
+        raise ValueError(f"Unexpected content type in RunOutput: {type(content)}")
+
+
+def _parse_crystal_from_json_string(content: str) -> Crystal:
+    """
+    Parse Crystal from JSON string with robust error handling and cleaning.
+    
+    Args:
+        content: JSON string content
+        
+    Returns:
+        Crystal object
+        
+    Raises:
+        ValueError: If JSON cannot be parsed or Crystal cannot be created
+    """
+    import json
+    import re
+    
+    # Clean and validate content
+    content = content.strip()
+    if not content:
+        raise ValueError("Empty content string")
+    
+    # Try direct JSON parsing first
+    try:
+        parsed = json.loads(content)
+        crystal = Crystal(**parsed)
+        logger.info(f"✅ [CRYSTAL EXTRACTOR] Parsed JSON string to Crystal: '{crystal.name}'")
+        return crystal
+    except json.JSONDecodeError as json_error:
+        logger.warning(f"⚠️ [CRYSTAL EXTRACTOR] Direct JSON parsing failed: {json_error}")
+    except Exception as e:
+        logger.warning(f"⚠️ [CRYSTAL EXTRACTOR] Crystal creation failed: {e}")
+    
+    # Try to extract JSON from markdown code blocks
+    try:
+        json_blocks = re.findall(r'```json\s*(.*?)\s*```', content, re.DOTALL)
+        if json_blocks:
+            json_str = json_blocks[0].strip()
+            parsed = json.loads(json_str)
+            crystal = Crystal(**parsed)
+            logger.info(f"✅ [CRYSTAL EXTRACTOR] Parsed JSON from code block to Crystal: '{crystal.name}'")
+            return crystal
+    except (json.JSONDecodeError, Exception) as e:
+        logger.warning(f"⚠️ [CRYSTAL EXTRACTOR] Code block JSON parsing failed: {e}")
+    
+    # Try to find JSON object boundaries
+    try:
+        json_start = content.find('{')
+        json_end = content.rfind('}') + 1
+        
+        if json_start >= 0 and json_end > json_start:
+            json_str = content[json_start:json_end]
+            parsed = json.loads(json_str)
+            crystal = Crystal(**parsed)
+            logger.info(f"✅ [CRYSTAL EXTRACTOR] Parsed JSON from boundaries to Crystal: '{crystal.name}'")
+            return crystal
+    except (json.JSONDecodeError, Exception) as e:
+        logger.warning(f"⚠️ [CRYSTAL EXTRACTOR] Boundary JSON parsing failed: {e}")
+    
+    # Try to clean malformed JSON (fix common issues)
+    try:
+        cleaned_content = _clean_malformed_json(content)
+        if cleaned_content != content:
+            parsed = json.loads(cleaned_content)
+            crystal = Crystal(**parsed)
+            logger.info(f"✅ [CRYSTAL EXTRACTOR] Parsed cleaned JSON to Crystal: '{crystal.name}'")
+            return crystal
+    except (json.JSONDecodeError, Exception) as e:
+        logger.warning(f"⚠️ [CRYSTAL EXTRACTOR] Cleaned JSON parsing failed: {e}")
+    
+    # All parsing attempts failed - log detailed error
+    logger.error(f"❌ [CRYSTAL EXTRACTOR] All JSON parsing attempts failed")
+    logger.error(f"❌ [CRYSTAL EXTRACTOR] Content length: {len(content)} chars")
+    logger.error(f"❌ [CRYSTAL EXTRACTOR] Content preview: {content[:200]}...")
+    if len(content) > 200:
+        logger.error(f"❌ [CRYSTAL EXTRACTOR] Content end: ...{content[-200:]}")
+    
+    raise ValueError(f"Failed to parse JSON string to Crystal: All parsing attempts failed")
+
+
+def _clean_malformed_json(content: str) -> str:
+    """
+    Clean common JSON malformation issues.
+    
+    Args:
+        content: Potentially malformed JSON string
+        
+    Returns:
+        Cleaned JSON string
+    """
+    import re
+    
+    # Remove any text before the first {
+    json_start = content.find('{')
+    if json_start > 0:
+        content = content[json_start:]
+    
+    # Remove any text after the last }
+    json_end = content.rfind('}')
+    if json_end >= 0 and json_end < len(content) - 1:
+        content = content[:json_end + 1]
+    
+    # Fix unterminated strings (common issue)
+    # Count quotes and fix if odd number
+    quote_count = content.count('"')
+    if quote_count % 2 == 1:
+        # Find the last unescaped quote and add a closing quote
+        last_quote_pos = content.rfind('"')
+        if last_quote_pos >= 0:
+            # Check if it's escaped
+            if last_quote_pos == 0 or content[last_quote_pos - 1] != '\\':
+                content = content[:last_quote_pos + 1] + '"'
+    
+    # Fix trailing commas before closing braces/brackets
+    content = re.sub(r',(\s*[}\]])', r'\1', content)
+    
+    # Fix missing commas between object properties
+    content = re.sub(r'"\s*\n\s*"', r'",\n"', content)
+    
+    return content
 
 
 def extract_crystals_list_from_agent_response(run_output: Any) -> List[Crystal]:
@@ -286,7 +391,8 @@ async def save_crystal_with_embedding(
 
 async def save_crystal_with_embedding_only(
     user_id: str, 
-    crystal: Crystal
+    crystal: Crystal,
+    pre_computed_embedding: Optional[List[float]] = None
 ) -> bool:
     """
     Generate embedding for an already-saved crystal.
@@ -298,6 +404,7 @@ async def save_crystal_with_embedding_only(
     Args:
         user_id: User identifier
         crystal: Crystal object that's already saved (must have convex_id)
+        pre_computed_embedding: Optional pre-computed embedding to avoid redundant API calls
         
     Returns:
         bool: True if embedding was generated successfully
@@ -309,24 +416,33 @@ async def save_crystal_with_embedding_only(
             logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Cannot generate embedding - crystal '{crystal.name}' has no Convex ID")
             return False
         
-        # Generate embedding for crystal content
-        crystal_content = create_crystal_embedding_content(crystal)
-        
-        # Create embedding request
-        request = EmbeddingRequest(
-            text=crystal_content,
-            content_id=crystal.convex_id,
-            content_type="crystal",
-            user_id=user_id,
-            title=crystal.name
-        )
-        
-        # Generate embedding with timeout protection
-        import asyncio
-        embedding_result = await asyncio.wait_for(
-            embedding_service.generate_embedding(request),
-            timeout=30.0
-        )
+        # Use pre-computed embedding if available, otherwise generate new one
+        if pre_computed_embedding:
+            logger.debug(f"🔗 [CRYSTAL PROCESSOR] Using pre-computed embedding for crystal '{crystal.name}'")
+            embedding_result = type('EmbeddingResult', (), {
+                'success': True,
+                'embedding': pre_computed_embedding
+            })()
+        else:
+            logger.debug(f"🔄 [CRYSTAL PROCESSOR] Generating new embedding for crystal '{crystal.name}'")
+            # Generate embedding for crystal content
+            crystal_content = create_crystal_embedding_content(crystal)
+            
+            # Create embedding request
+            request = EmbeddingRequest(
+                text=crystal_content,
+                content_id=crystal.convex_id,
+                content_type="crystal",
+                user_id=user_id,
+                title=crystal.name
+            )
+            
+            # Generate embedding with timeout protection
+            import asyncio
+            embedding_result = await asyncio.wait_for(
+                embedding_service.generate_embedding(request),
+                timeout=30.0
+            )
         
         if embedding_result and embedding_result.success:
             logger.info(f"✅ [CRYSTAL PROCESSOR] Embedding generated for crystal '{crystal.name}'")
@@ -673,12 +789,14 @@ async def form_crystals_from_clusters(
             agent_response = crystal_agent.run(cluster_context)
             
             if agent_response:
-                # Extract Crystal object from RunOutput
+                # Extract Crystal object from RunOutput with robust error handling
                 try:
                     extracted_crystal = extract_crystal_data_from_agent_response(agent_response)
                     logger.info(f"✅ [CRYSTAL PROCESSOR] Successfully extracted crystal '{extracted_crystal.name}' from agent response")
                 except Exception as e:
-                    logger.error(f"❌ [CRYSTAL PROCESSOR] Failed to extract crystal from agent response for cluster '{cluster_name}': {str(e)}")
+                    logger.error(f"[CRYSTAL PROCESSOR] Failed to extract crystal from agent response for cluster '{cluster_name}': {str(e)}")
+                    # Remove stats tracking to prevent race conditions
+                    stats["errors"].append(f"Cluster '{cluster_name}': {str(e)}")
                     continue
                 
                 # Create complete crystal object (RAW - not saved yet)
@@ -703,8 +821,14 @@ async def form_crystals_from_clusters(
                 logger.warning(f"❌ [CRYSTAL PROCESSOR] LLM failed to generate crystal for cluster '{cluster_name}'")
                 
         except Exception as e:
-            logger.error(f"❌ [CRYSTAL SYNTHESIS] Failed to process cluster '{cluster_name}': {str(e)}")
+            logger.error(f"[CRYSTAL SYNTHESIS] Failed to process cluster '{cluster_name}': {str(e)}")
+            # Remove stats tracking to prevent race conditions
+            stats["errors"].append(f"Cluster '{cluster_name}': {str(e)}")
 
+    logger.info(f"[CRYSTAL PROCESSOR] Completed processing: {len(crystals)} crystals created")
+    if stats["errors"]:
+        logger.warning(f"[CRYSTAL PROCESSOR] Errors encountered: {len(stats['errors'])} total")
+    
     return crystals, stats
 
 

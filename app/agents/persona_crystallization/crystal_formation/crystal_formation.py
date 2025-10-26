@@ -45,6 +45,7 @@ def _ensure_user_id_in_crystal_data(crystal_data: Dict, user_id: str) -> Dict:
 async def complete_crystal_formation_pipeline(
     user_id: str, 
     user_shards: List[CrystalShard],
+    embeddings_dict: Optional[Dict[str, List[float]]] = None,
     formation_run_id: Optional[FlexibleId] = None
 ) -> Tuple[List[Crystal], Dict[str, Any]]:
     """
@@ -65,18 +66,18 @@ async def complete_crystal_formation_pipeline(
         Tuple of (created_crystals, formation_stats)
     """
     from .formation_helpers import (
-        create_formation_stats, validate_shard_requirements,
+        create_formation_stats,
         create_insufficient_shards_response, finalize_formation_stats, log_formation_summary
     )
     
-    # PHASE 1: Use the shards passed in (already reserved by orchestrator)
-    # DO NOT re-query - the shards are already reserved and won't appear in unprocessed queries
+    # PHASE 1: Use the shards passed in (already validated by orchestrator)
+    # NO validation here - orchestrator already validated and fetched embeddings
     unprocessed_shards = user_shards
     
-    # Validate shard requirements
-    is_valid, error_message = validate_shard_requirements(unprocessed_shards)
-    if not is_valid:
-        logger.warning(f"⚠️ [CRYSTAL FORMATION] {error_message}")
+    # Embeddings should be provided by orchestrator - if not, we can't proceed
+    if not embeddings_dict:
+        error_message = "No embeddings provided - orchestrator should fetch embeddings before calling pipeline"
+        logger.error(f"❌ [CRYSTAL FORMATION] {error_message}")
         return create_insufficient_shards_response(
             len(user_shards), len(unprocessed_shards), formation_run_id, error_message
         )
@@ -87,18 +88,13 @@ async def complete_crystal_formation_pipeline(
     logger.info(f"🔮 [CRYSTAL FORMATION] Starting pipeline: {len(unprocessed_shards)} unprocessed shards (already reserved)")
     
     try:
-        # Step 1: Cluster shards using sophisticated ML + embedding pipeline with fallback
+        # Step 1: Cluster shards using pre-fetched embeddings (no redundant fetching!)
         try:
-            shard_clusters = await cluster_shards_for_crystal_formation(working_shards, user_id)
+            shard_clusters = await cluster_shards_for_crystal_formation(working_shards, embeddings_dict, user_id)
             formation_stats["clusters_formed"] = len(shard_clusters)
         except Exception as clustering_error:
             logger.warning(f"🔄 [CRYSTAL FORMATION] Clustering failed: {str(clustering_error)} - using fallback single cluster")
-            # Fallback: create a single cluster with all shards
-            shard_clusters = {"fallback_cluster_0": working_shards}
-            formation_stats["clusters_formed"] = 1
-            formation_stats["clustering_fallback_used"] = True
-            formation_stats["clustering_error"] = str(clustering_error)
-        
+            return [], formation_stats
         if not shard_clusters:
             logger.warning(f"🔮 [CRYSTAL FORMATION] No clusters formed from {len(working_shards)} shards")
             formation_stats["end_time"] = time.time()
@@ -114,7 +110,7 @@ async def complete_crystal_formation_pipeline(
         
         # Find which clusters can be attached vs need new crystals
         attachment_mappings, remaining_clusters = await attachment_detector.find_attachment_opportunities(
-            user_id, shard_clusters
+            user_id, shard_clusters, embeddings_dict
         )
         
         logger.info(f"🔮 [CRYSTAL FORMATION] Attachment analysis: {len(attachment_mappings)} can attach, {len(remaining_clusters)} need new crystals")
@@ -149,7 +145,7 @@ async def complete_crystal_formation_pipeline(
         management_stats = {}
         
         if raw_crystals:
-            new_crystals, management_stats = await process_crystals_with_management(user_id, raw_crystals, working_shards, formation_run_id)
+            new_crystals, management_stats = await process_crystals_with_management(user_id, raw_crystals, working_shards, formation_run_id, embeddings_dict)
             crystals.extend(new_crystals)
         
         logger.info(f"🔮 [CRYSTAL FORMATION] Processed {len(crystals)} final crystals")

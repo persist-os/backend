@@ -39,7 +39,8 @@ class CrystalManagementSystem:
         user_id: str, 
         new_crystals: List[Crystal],
         source_shards: List[CrystalShard],
-        formation_run_id: Optional[str]
+        formation_run_id: Optional[str],
+        embeddings_dict: Optional[Dict[str, List[float]]] = None
     ) -> Tuple[List[Crystal], Dict[str, any]]:
         """
         Process crystal formation using EntityProcessor for unified entity management.
@@ -47,11 +48,12 @@ class CrystalManagementSystem:
         Pipeline:
         1. EntityProcessor handles consolidation, lifecycle evolution, and storage
         2. Formation tracking (crystal-specific)
-        3. Embedding generation (crystal-specific)
+        3. Embedding generation (crystal-specific) - reuses pre-computed embeddings if provided
         4. Cap enforcement (crystal-specific)
         
         CRITICAL: source_shards parameter contains ALL formation shards.
         Crystals arriving here ALREADY have correct cluster-specific shardIds set.
+        embeddings_dict: Pre-computed embeddings to avoid redundant API calls.
         """
         try:
             processing_start_time = time.time()
@@ -96,15 +98,23 @@ class CrystalManagementSystem:
                 except Exception as e:
                     logger.warning(f"Failed to fetch processed crystal {crystal_id}: {str(e)}")
             
-            # Step 4: Generate embeddings (crystal-specific)
+            # Step 4: Generate embeddings (crystal-specific) - reuse pre-computed if available
             logger.info(f"[CRYSTAL MGMT] Generating embeddings for {len(processed_crystals)} crystals")
             embeddings_generated = 0
             embeddings_failed = 0
             
             for crystal in processed_crystals:
                 try:
+                    # Check if we have pre-computed embeddings for this crystal
+                    crystal_embedding = None
+                    if embeddings_dict and crystal.id in embeddings_dict:
+                        crystal_embedding = embeddings_dict[crystal.id]
+                        logger.debug(f"[CRYSTAL MGMT] Using pre-computed embedding for crystal '{crystal.name}'")
+                    else:
+                        logger.debug(f"[CRYSTAL MGMT] No pre-computed embedding for crystal '{crystal.name}', generating new one")
+                    
                     from app.agents.persona_crystallization.crystal_formation.crystal_processor import save_crystal_with_embedding_only
-                    success = await save_crystal_with_embedding_only(user_id, crystal)
+                    success = await save_crystal_with_embedding_only(user_id, crystal, pre_computed_embedding=crystal_embedding)
                     if success:
                         embeddings_generated += 1
                     else:
@@ -114,10 +124,7 @@ class CrystalManagementSystem:
                     embeddings_failed += 1
             
             logger.info(f"[CRYSTAL MGMT] Embeddings: {embeddings_generated} generated, {embeddings_failed} failed")
-            
-            # Step 5: Enforce caps (crystal-specific)
-            await lifecycle_manager.enforce_crystal_caps(user_id, actual_run_id)
-            
+
             # Step 6: Track formation completion
             processing_duration = time.time() - processing_start_time
             
@@ -169,9 +176,10 @@ async def process_crystals_with_management(
     user_id: str, 
     new_crystals: List[Crystal],
     source_shards: List[CrystalShard],
-    formation_run_id: Optional[str]
+    formation_run_id: Optional[str],
+    embeddings_dict: Optional[Dict[str, List[float]]] = None
 ) -> Tuple[List[Crystal], Dict[str, any]]:
     """Process crystals with proper management using vector search and modular components."""
     return await crystal_management_system.process_crystal_formation_with_management(
-        user_id, new_crystals, source_shards, formation_run_id
+        user_id, new_crystals, source_shards, formation_run_id, embeddings_dict
     )

@@ -402,7 +402,7 @@ async def record_formation_outcome(
         # Get formation run details
         formation_status = await get_formation_status(user_id, formation_run_id)
         
-        if not formation_status or not formation_status.get("success"):
+        if not formation_status.success:
             # Formation failed - penalize heavily
             reward = 0.1
             logger.warning(
@@ -410,7 +410,7 @@ async def record_formation_outcome(
                 f"user: {user_id} | formation: {formation_run_id}"
             )
         else:
-            formation_data = formation_status.get("data", {})
+            formation_data = formation_status.data or {}
             crystals_created = formation_data.get("crystals_created", 0)
             crystals_failed = formation_data.get("crystals_failed", 0)
             

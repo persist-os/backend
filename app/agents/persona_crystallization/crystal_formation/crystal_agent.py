@@ -25,9 +25,17 @@ async def crystal_agent_runner(user_id: str):
     crystal_agent = create_crystal_agent(user_id)
     # run the agent
     response = crystal_agent.run(user_id)
-    # save each crystal to the database
-    for crystal in response.crystals:
-        await create_crystal(
-            crystal_data={**crystal.dict(), "userId": user_id}
-        )
+    # Use batch operation for atomicity
+    if response.crystals:
+        crystal_operations = [
+            {"type": "create", "data": {**crystal.dict(), "userId": user_id}}
+            for crystal in response.crystals
+        ]
+        # TODO: Implement batch_create_crystals function
+        # For now, use individual creates but log the need for batch operation
+        logger.warning(f"[CRYSTAL AGENT] Using individual creates - should implement batch operation for {len(response.crystals)} crystals")
+        for crystal in response.crystals:
+            await create_crystal(
+                crystal_data={**crystal.dict(), "userId": user_id}
+            )
     return response

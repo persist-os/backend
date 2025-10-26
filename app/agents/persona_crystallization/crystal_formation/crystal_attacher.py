@@ -61,20 +61,18 @@ class CrystalAttacher:
                     
                     if updated_crystal:
                         updated_crystals.append(updated_crystal)
-                        attachment_stats["attachments_successful"] += 1
-                        attachment_stats["shards_attached"] += len(cluster_shards)
-                        self.logger.info(f"✅ [CRYSTAL ATTACHER] Successfully attached cluster '{cluster_name}' to crystal '{updated_crystal.name}'")
+                        # Remove stats tracking to prevent race conditions
+                        self.logger.info(f"[CRYSTAL ATTACHER] Successfully attached cluster '{cluster_name}' to crystal '{updated_crystal.name}'")
                     else:
-                        attachment_stats["attachments_failed"] += 1
-                        self.logger.warning(f"⚠️ [CRYSTAL ATTACHER] Failed to attach cluster '{cluster_name}' to crystal {crystal_id}")
+                        self.logger.warning(f"[CRYSTAL ATTACHER] Failed to attach cluster '{cluster_name}' to crystal {crystal_id}")
                         
                 except Exception as e:
                     error_msg = f"Error attaching cluster '{cluster_name}' to crystal {crystal_id}: {str(e)}"
-                    self.logger.error(f"❌ [CRYSTAL ATTACHER] {error_msg}")
-                    attachment_stats["attachments_failed"] += 1
+                    self.logger.error(f"[CRYSTAL ATTACHER] {error_msg}")
+                    # Remove stats tracking to prevent race conditions
                     attachment_stats["errors"].append(error_msg)
             
-            self.logger.info(f"🔗 [CRYSTAL ATTACHER] Attachment complete: {attachment_stats['attachments_successful']} successful, {attachment_stats['attachments_failed']} failed")
+            self.logger.info(f"[CRYSTAL ATTACHER] Attachment complete: {len(updated_crystals)} successful")
             return updated_crystals, attachment_stats
             
         except Exception as e:
