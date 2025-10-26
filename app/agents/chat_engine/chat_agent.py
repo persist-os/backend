@@ -227,7 +227,7 @@ class ChatAgent:
             # Add AI response to memory
             await self.memory.append(memory_key, "Assistant", response_content, safe_user_id)
             
-            # Generate title after 3 message exchanges (6 messages total)
+            # Generate title after first AI response (2 messages total: user + assistant)
             # Note: Conversation keeps generic title "New Conversation" until title is generated
             conversation_title = None
             if safe_session_id:
@@ -239,9 +239,9 @@ class ChatAgent:
                         conversation = conversation_result.get("conversation", {})
                         message_count = conversation.get("messageCount", 0)
                         
-                        # Only trigger title generation at exactly 6 messages (3 exchanges)
-                        # If < 6 messages: conversation keeps frontend-created title "New Conversation"
-                        if message_count == 6:
+                        # Trigger title generation after first AI response (2 messages: user + assistant)
+                        # This ensures we have both user message and AI response for title generation
+                        if message_count == 2:
                             title_job_id = await trigger_background_job(
                                 job_type=JobType.CONVERSATION_TITLE_GENERATION,
                                 user_id=safe_user_id,
@@ -256,11 +256,11 @@ class ChatAgent:
                             )
                             
                             if title_job_id:
-                                logger.debug(f"[ChatAgent] Title generation enqueued after 3 exchanges: {title_job_id}")
+                                logger.debug(f"[ChatAgent] Title generation enqueued after first AI response: {title_job_id}")
                             else:
                                 logger.warning("[ChatAgent] Failed to enqueue title generation")
-                        # If message_count < 6: No action, title remains "New Conversation"
-                        # If message_count > 6: Title already generated, no action needed
+                        # If message_count < 2: No action, title remains "New Conversation"
+                        # If message_count > 2: Title already generated, no action needed
                 except Exception as e:
                     logger.warning(f"[ChatAgent] Failed to check message count for title generation: {str(e)}")
                     # On error: conversation keeps frontend-created title "New Conversation"
@@ -569,7 +569,7 @@ class ChatAgent:
         try:
             logger.debug(f"[ChatAgent:Stream:Background] Starting post-stream ops - user: {user_id}")
             
-            # 1. Generate title after 3 message exchanges (6 messages total)
+            # 1. Generate title after first AI response (2 messages total: user + assistant)
             if session_id:
                 try:
                     from app.convex_toolkit.api.chat_convex import get_conversation_by_id
@@ -579,8 +579,9 @@ class ChatAgent:
                         conversation = conversation_result.get("conversation", {})
                         message_count = conversation.get("messageCount", 0)
                         
-                        # Only trigger title generation at exactly 6 messages (3 exchanges)
-                        if message_count == 6:
+                        # Trigger title generation after first AI response (2 messages: user + assistant)
+                        # This ensures we have both user message and AI response for title generation
+                        if message_count == 2:
                             title_job_id = await trigger_background_job(
                                 job_type=JobType.CONVERSATION_TITLE_GENERATION,
                                 user_id=user_id,
@@ -595,11 +596,11 @@ class ChatAgent:
                             )
                             
                             if title_job_id:
-                                logger.debug(f"[ChatAgent:Stream:Background] Title generation enqueued after 3 exchanges: {title_job_id}")
+                                logger.debug(f"[ChatAgent:Stream:Background] Title generation enqueued after first AI response: {title_job_id}")
                             else:
                                 logger.warning("[ChatAgent:Stream:Background] Failed to enqueue title generation")
-                        # If message_count < 6: No action, title remains "New Conversation"
-                        # If message_count > 6: Title already generated, no action needed
+                        # If message_count < 2: No action, title remains "New Conversation"
+                        # If message_count > 2: Title already generated, no action needed
                 except Exception as e:
                     logger.warning(f"[ChatAgent:Stream:Background] Failed to check message count for title generation: {str(e)}")
                     # On error: conversation keeps frontend-created title "New Conversation"
