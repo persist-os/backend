@@ -21,7 +21,6 @@ from app.agents.chat_engine.services.intent_analysis_service import intent_analy
 from app.agents.chat_engine.services.context_grading_service import context_grading_service
 from app.agents.chat_engine.chat_utilities.chat_request_builder import ChatRequestBuilder
 from app.agents.chat_engine.chat_orchestrator import ChatOrchestrator
-from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_chat_content
 from app.utility.log_sanitizer import log_request_metadata, sanitize_user_id_for_log
 
 
@@ -175,27 +174,18 @@ class ChatAPIService:
             # Process the chat request using the orchestrator
             result = await self.chat_orchestrator.process_chat_request(request)
             
-            # Format the conversation with both user message and assistant response
-            conversation_text = f"""User: {request.query}
-
-Assistant: {result.get('response')}"""
-            
-            # Add the complete conversation to the crystal dam (fire-and-forget to avoid blocking response)
-            conversation_id = result.get('session_id') or request.session_id
-            asyncio.create_task(add_chat_content(
-                request.user_id, 
-                conversation_text, 
-                conversation_id,
-                project_id=request.project_id,
-                widget_id=request.widget_id
-            ))
-            
             # Generate embedding for the conversation (fire-and-forget)
             try:
                 from app.agents.shared_services.embedding_service import generate_content_embedding
                 
                 conversation_id = result.get('session_id') or request.session_id
                 user_hash = sanitize_user_id_for_log(request.user_id)
+                
+                # Format the conversation for embedding generation
+                conversation_text = f"""User: {request.query}
+
+Assistant: {result.get('response')}"""
+                
                 logger.info(f"🚀 [CHAT SERVICE] Triggering embedding generation (user_hash: {user_hash})")
                 logger.info(f"   💬 Conversation length: {len(conversation_text)} chars")
                 

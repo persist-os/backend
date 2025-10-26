@@ -414,9 +414,10 @@ class CrystalIntelligenceAnalyzer:
         limit: int = 5
     ) -> List[Dict[str, Any]]:
         """
-        Find related crystals using vector similarity.
+        Find related crystals using enhanced embedding-based similarity.
         
-        Searches for crystals with similar content/patterns.
+        Uses vector search service for semantic similarity detection with
+        fallback to direct embedding comparison for more accurate results.
         """
         try:
             crystal_content = self._extract_crystal_content(crystal)
@@ -424,7 +425,7 @@ class CrystalIntelligenceAnalyzer:
             if not crystal_content:
                 return []
             
-            # Use vector search to find similar crystals
+            # Primary method: Use vector search service
             search_request = VectorSearchRequest(
                 query=crystal_content,
                 user_id=user_id,
@@ -443,14 +444,122 @@ class CrystalIntelligenceAnalyzer:
                         "id": result.content_id,
                         "name": result.title,
                         "score": result.score,
-                        "type": "similar_content"
+                        "type": "vector_search"
                     })
+            
+            # If we have fewer results than requested, try direct embedding comparison
+            if len(related) < limit:
+                additional_related = await self._find_related_crystals_direct_embedding(
+                    user_id, crystal, all_crystals, limit - len(related)
+                )
+                related.extend(additional_related)
             
             return related[:limit]
             
         except Exception as e:
             logger.debug(f"[ANALYZER] Failed to find related crystals: {e}")
             return []
+    
+    async def _find_related_crystals_direct_embedding(
+        self,
+        user_id: str,
+        crystal: Dict[str, Any],
+        all_crystals: List[Dict[str, Any]],
+        limit: int = 3
+    ) -> List[Dict[str, Any]]:
+        """
+        Find related crystals using direct embedding comparison.
+        
+        Fallback method that generates embeddings and compares them directly
+        for more accurate similarity detection.
+        """
+        try:
+            crystal_content = self._extract_crystal_content(crystal)
+            if not crystal_content:
+                return []
+            
+            # Generate embedding for the target crystal
+            from app.agents.shared_services.embedding_service import EmbeddingRequest
+            
+            target_request = EmbeddingRequest(
+                text=crystal_content,
+                content_id=f"analyzer_{crystal.get('_id', 'unknown')}",
+                content_type="crystal",
+                user_id=user_id,
+                title=crystal.get("name", "Unknown")
+            )
+            
+            target_embedding_result = await self.embedding_service.generate_embedding(target_request)
+            if not target_embedding_result.success:
+                return []
+            
+            target_embedding = target_embedding_result.embedding
+            
+            # Compare with other crystals
+            similarities = []
+            crystal_id = crystal.get("_id")
+            
+            for other_crystal in all_crystals:
+                if other_crystal.get("_id") == crystal_id:
+                    continue
+                
+                other_content = self._extract_crystal_content(other_crystal)
+                if not other_content:
+                    continue
+                
+                # Generate embedding for other crystal
+                other_request = EmbeddingRequest(
+                    text=other_content,
+                    content_id=f"analyzer_{other_crystal.get('_id', 'unknown')}",
+                    content_type="crystal",
+                    user_id=user_id,
+                    title=other_crystal.get("name", "Unknown")
+                )
+                
+                other_embedding_result = await self.embedding_service.generate_embedding(other_request)
+                if not other_embedding_result.success:
+                    continue
+                
+                # Calculate cosine similarity
+                similarity = self._cosine_similarity(target_embedding, other_embedding_result.embedding)
+                
+                if similarity > 0.7:  # Same threshold as vector search
+                    similarities.append({
+                        "id": other_crystal.get("_id"),
+                        "name": other_crystal.get("name", "Unknown"),
+                        "score": similarity,
+                        "type": "direct_embedding"
+                    })
+            
+            # Sort by similarity and return top results
+            similarities.sort(key=lambda x: x["score"], reverse=True)
+            return similarities[:limit]
+            
+        except Exception as e:
+            logger.debug(f"[ANALYZER] Direct embedding comparison failed: {e}")
+            return []
+    
+    def _cosine_similarity(self, embedding1: List[float], embedding2: List[float]) -> float:
+        """Calculate cosine similarity between two embeddings."""
+        try:
+            import numpy as np
+            
+            vec1 = np.array(embedding1)
+            vec2 = np.array(embedding2)
+            
+            # Calculate cosine similarity
+            dot_product = np.dot(vec1, vec2)
+            norm1 = np.linalg.norm(vec1)
+            norm2 = np.linalg.norm(vec2)
+            
+            if norm1 == 0 or norm2 == 0:
+                return 0.0
+            
+            return dot_product / (norm1 * norm2)
+            
+        except Exception as e:
+            logger.debug(f"[ANALYZER] Cosine similarity calculation failed: {e}")
+            return 0.0
     
     def _extract_crystal_content(self, crystal: Dict[str, Any]) -> str:
         """Extract searchable content from crystal."""

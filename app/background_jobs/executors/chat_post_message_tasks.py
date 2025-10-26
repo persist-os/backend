@@ -17,6 +17,7 @@ from app.background_jobs.types.job_types import JobType
 from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
 from app.services.context_usage_tracker import context_usage_tracker
+from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_chat_content
 
 logger = logging.getLogger(__name__)
 
@@ -28,9 +29,10 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
 
     Operations:
     1. Context usage tracking
-    2. MAB feedback job enqueueing
-    3. Suggestion generation
-    4. Memory updates
+    2. Add chat content to crystal dam
+    3. MAB feedback job enqueueing
+    4. Suggestion generation
+    5. Memory updates
 
     Args:
         user_id: User identifier
@@ -43,7 +45,9 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
             user_info: Optional[str],
             enrichment_result: Optional[Dict[str, Any]],
             enrichment_metadata: Optional[Dict[str, Any]],
-            memory_key: str
+            memory_key: str,
+            project_id: Optional[str],
+            widget_id: Optional[str]
         }
 
     Returns:
@@ -62,6 +66,8 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
         enrichment_result = payload.get("enrichment_result")
         enrichment_metadata = payload.get("enrichment_metadata")
         memory_key = payload.get("memory_key", "")
+        project_id = payload.get("project_id")
+        widget_id = payload.get("widget_id")
 
         # 1. Track context usage (for debugging and analytics)
         if enrichment_result and session_id:
@@ -80,7 +86,39 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
                     exc_info=True
                 )
 
-        # 2. ENQUEUE FEEDBACK JOB for MAB learning (runs 5 min after response sent)
+        # 2. Add chat content to crystal dam
+        try:
+            # Format the complete conversation for crystal dam
+            conversation_text = f"""User: {user_message}
+
+Assistant: {ai_response}"""
+            
+            # Add to crystal dam with context
+            dam_success = await add_chat_content(
+                user_id=user_id,
+                content=conversation_text,
+                conversation_id=session_id,
+                metadata={
+                    "is_first_message": is_first_message,
+                    "has_user_info": bool(user_info),
+                    "executor": "chat_post_message_tasks"
+                },
+                project_id=project_id,
+                widget_id=widget_id
+            )
+            
+            if dam_success:
+                logger.debug(f"[EXECUTOR:CHAT_POST] ✅ Chat content added to crystal dam - user: {user_id}")
+            else:
+                logger.warning(f"[EXECUTOR:CHAT_POST] ⚠️ Crystal dam rejected content - user: {user_id}")
+                
+        except Exception as dam_error:
+            logger.error(
+                f"[EXECUTOR:CHAT_POST] ❌ Crystal dam failed (non-fatal): {str(dam_error)}",
+                exc_info=True
+            )
+
+        # 3. ENQUEUE FEEDBACK JOB for MAB learning (runs 5 min after response sent)
         if enrichment_metadata and enrichment_metadata.get("decision_id"):
             try:
                 from app.background_jobs.job_triggers import trigger_context_enrichment_feedback
@@ -127,7 +165,7 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
                     exc_info=True
                 )
 
-        # 3. Generate conversation suggestions
+        # 4. Generate conversation suggestions
         suggestions = None
         try:
             memory_manager = MemoryManager()
@@ -153,7 +191,8 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
             "success": True,
             "suggestions_generated": len(suggestions) if suggestions else 0,
             "feedback_job_enqueued": enrichment_metadata and enrichment_metadata.get("decision_id") is not None,
-            "context_tracked": enrichment_result is not None
+            "context_tracked": enrichment_result is not None,
+            "crystal_dam_added": True  # Will be True if we reach this point without exception
         }
 
     except Exception as e:

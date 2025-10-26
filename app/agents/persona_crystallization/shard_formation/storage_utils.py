@@ -8,9 +8,9 @@ import asyncio
 import json
 import logging
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Tuple, Optional
 
-from app.convex_toolkit.api.shard_convex import create_shard, batch_mutate_shards
+from app.convex_toolkit.api.shard_convex import batch_mutate_shards, get_unprocessed_shards, get_shards, update_shard
 from app.models.shard_models import CrystalShard
 from app.agents.shared_services.embedding_service import generate_content_embedding
 
@@ -99,7 +99,13 @@ async def save_shards_and_collect_results(
                 
                 # 2. Prepare shard data with embedding
                 shard_data = shard.to_convex_dict()
-                shard_data["embedding"] = embedding_result.embedding
+                # Extract embedding from ConvexResponse data
+                embedding_data = embedding_result.data
+                if embedding_data and "embedding" in embedding_data:
+                    shard_data["embedding"] = embedding_data["embedding"]
+                else:
+                    logger.error(f"[SHARD STORAGE] No embedding data found in response: {embedding_result.data}")
+                    raise ValueError("No embedding data found in response")
                 
                 # 3. Add to batch operations
                 shard_operations.append({
@@ -291,7 +297,7 @@ async def retry_failed_shards(user_id: str) -> Dict[str, Any]:
                 
                 # Convert back to shard objects
                 shard_dicts = retry_data.get("shards", [])
-                shards = [CrystalShard.from_dict(shard_dict) for shard_dict in shard_dicts]
+                shards = [CrystalShard(**shard_dict) for shard_dict in shard_dicts]
                 
                 # Retry shard creation
                 logger.info(f"[SHARD RETRY] Retrying {len(shards)} shards for user {user_id}")
@@ -324,3 +330,103 @@ async def retry_failed_shards(user_id: str) -> Dict[str, Any]:
     except Exception as e:
         logger.error(f"[SHARD RETRY] Failed to retry shards for user {user_id}: {str(e)}")
         return {"success": False, "error": str(e)}
+
+
+# === UTILITY FUNCTIONS ALIGNED WITH SHARD_CONVEX.PY ===
+
+async def get_user_shards(user_id: str, limit: int = 1000) -> List[CrystalShard]:
+    """
+    Get all shards for a user using shard_convex.py function.
+    
+    Args:
+        user_id: User identifier
+        limit: Maximum number of shards to return
+        
+    Returns:
+        List of CrystalShard objects
+    """
+    try:
+        response = await get_shards(user_id, limit=limit)
+        if response.success and response.data:
+            return [CrystalShard(**shard_data) for shard_data in response.data if isinstance(shard_data, dict)]
+        return []
+    except Exception as e:
+        logger.error(f"[SHARD STORAGE] Error getting user shards: {str(e)}")
+        return []
+
+
+async def get_user_unprocessed_shards(user_id: str, limit: int = 1000) -> List[CrystalShard]:
+    """
+    Get unprocessed shards for a user using shard_convex.py function.
+    
+    Args:
+        user_id: User identifier
+        limit: Maximum number of shards to return
+        
+    Returns:
+        List of unprocessed CrystalShard objects
+    """
+    try:
+        response = await get_unprocessed_shards(user_id, limit=limit)
+        if response.success and response.data:
+            return [CrystalShard(**shard_data) for shard_data in response.data if isinstance(shard_data, dict)]
+        return []
+    except Exception as e:
+        logger.error(f"[SHARD STORAGE] Error getting unprocessed shards: {str(e)}")
+        return []
+
+
+async def update_shard_status(shard_id: str, status: str, metadata: Optional[Dict[str, Any]] = None) -> bool:
+    """
+    Update shard status using shard_convex.py function.
+    
+    Args:
+        shard_id: Shard identifier
+        status: New status
+        metadata: Optional metadata to update
+        
+    Returns:
+        True if update successful, False otherwise
+    """
+    try:
+        update_data = {"shard_status": status, "updatedAt": int(time.time() * 1000)}
+        if metadata:
+            update_data.update(metadata)
+            
+        response = await update_shard(shard_id, update_data)
+        return response.success
+    except Exception as e:
+        logger.error(f"[SHARD STORAGE] Error updating shard status: {str(e)}")
+        return False
+
+
+async def mark_shards_as_processed(shard_ids: List[str]) -> int:
+    """
+    Mark multiple shards as processed using batch operations.
+    
+    Args:
+        shard_ids: List of shard IDs to mark as processed
+        
+    Returns:
+        Number of shards successfully marked as processed
+    """
+    try:
+        operations = [
+            {
+                "type": "update",
+                "id": shard_id,
+                "data": {
+                    "shard_status": "processed",
+                    "updatedAt": int(time.time() * 1000)
+                }
+            }
+            for shard_id in shard_ids
+        ]
+        
+        response = await batch_mutate_shards(operations)
+        if response.success:
+            return len(shard_ids)
+        return 0
+    except Exception as e:
+        logger.error(f"[SHARD STORAGE] Error marking shards as processed: {str(e)}")
+        return 0

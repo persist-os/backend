@@ -7,16 +7,17 @@ Main entry points:
 - complete_crystal_formation_pipeline: End-to-end crystal formation orchestrator
 - form_crystals_from_clusters: LLM-powered crystal synthesis from clusters
 - cluster_shards_for_crystal_formation: Multi-stage clustering pipeline
-- hybrid_clustering_pipeline: Core clustering algorithm
+- check_formation_eligibility: Eligibility checking for crystal formation
+
+Available functions:
+- Clustering: cluster_shards_for_crystal_formation
+- Embedding: semantic_split_cluster, refine_cluster_with_constraints, calculate_cluster_coherence
+- Crystal processing: prepare_cluster_for_llm, save_crystal_with_embedding
+- Eligibility: check_formation_eligibility, EligibilityResponse
 """
 
 from .shard_clustering import (
-    cluster_shards_for_crystal_formation,
-    hybrid_clustering_pipeline,
-    cluster_shards_with_ml,
-    should_embed_cluster,
-    extract_relationship_constraints,
-    apply_constraint_refinement
+    cluster_shards_for_crystal_formation
 )
 
 from .shard_embedding import (
@@ -49,16 +50,6 @@ __all__ = [
     
     # Clustering pipeline
     'cluster_shards_for_crystal_formation',
-    'hybrid_clustering_pipeline',
-    'cluster_shards_with_ml',
-    'should_embed_cluster',
-    'extract_relationship_constraints',
-    'apply_constraint_refinement',
-    
-    # Shard processing
-    'pre_filter_shards_for_clustering',
-    'extract_shard_features',
-    'days_since_created',
     
     # Semantic embedding
     'semantic_split_cluster',

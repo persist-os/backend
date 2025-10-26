@@ -303,3 +303,208 @@ def calculate_strength_improvement(new_crystal, existing_crystal) -> float:
     new_score = strength_map.get(getattr(new_crystal, 'evidence_strength', 'moderate'), 2)
     
     return max(0, new_score - existing_score)
+
+
+# =========================================================================
+# 🧠 EMBEDDING-BASED SIMILARITY FUNCTIONS
+# =========================================================================
+
+def cosine_similarity(embedding1: List[float], embedding2: List[float]) -> float:
+    """
+    Calculate cosine similarity between two embeddings.
+    
+    Args:
+        embedding1: First embedding vector
+        embedding2: Second embedding vector
+    
+    Returns:
+        Cosine similarity score (0-1)
+    """
+    try:
+        import numpy as np
+        
+        vec1 = np.array(embedding1)
+        vec2 = np.array(embedding2)
+        
+        # Calculate cosine similarity
+        dot_product = np.dot(vec1, vec2)
+        norm1 = np.linalg.norm(vec1)
+        norm2 = np.linalg.norm(vec2)
+        
+        if norm1 == 0 or norm2 == 0:
+            return 0.0
+        
+        return dot_product / (norm1 * norm2)
+        
+    except Exception as e:
+        logger.debug(f"[CRYSTAL HELPERS] Cosine similarity calculation failed: {e}")
+        return 0.0
+
+
+async def calculate_crystal_similarity(
+    crystal1: Crystal, 
+    crystal2: Crystal, 
+    user_id: str,
+    embedding_service=None
+) -> float:
+    """
+    Calculate semantic similarity between two crystals using embeddings.
+    
+    Args:
+        crystal1: First crystal
+        crystal2: Second crystal
+        user_id: User ID for embedding generation
+        embedding_service: Optional embedding service instance
+    
+    Returns:
+        Similarity score (0-1)
+    """
+    try:
+        if not embedding_service:
+            from app.agents.shared_services.embedding_service import embedding_service
+        
+        # Extract content for both crystals
+        content1 = extract_crystal_content_for_similarity(crystal1)
+        content2 = extract_crystal_content_for_similarity(crystal2)
+        
+        if not content1 or not content2:
+            return 0.0
+        
+        # Generate embeddings
+        from app.agents.shared_services.embedding_service import EmbeddingRequest
+        
+        request1 = EmbeddingRequest(
+            text=content1,
+            content_id=f"similarity_{crystal1.crystal_id or 'unknown'}",
+            content_type="crystal",
+            user_id=user_id,
+            title=crystal1.name or "Unknown"
+        )
+        
+        request2 = EmbeddingRequest(
+            text=content2,
+            content_id=f"similarity_{crystal2.crystal_id or 'unknown'}",
+            content_type="crystal",
+            user_id=user_id,
+            title=crystal2.name or "Unknown"
+        )
+        
+        embedding1_result = await embedding_service.generate_embedding(request1)
+        embedding2_result = await embedding_service.generate_embedding(request2)
+        
+        if not embedding1_result.success or not embedding2_result.success:
+            logger.debug(f"[CRYSTAL HELPERS] Failed to generate embeddings for similarity calculation")
+            return 0.0
+        
+        # Calculate cosine similarity
+        return cosine_similarity(embedding1_result.embedding, embedding2_result.embedding)
+        
+    except Exception as e:
+        logger.debug(f"[CRYSTAL HELPERS] Crystal similarity calculation failed: {e}")
+        return 0.0
+
+
+def extract_crystal_content_for_similarity(crystal: Crystal) -> str:
+    """
+    Extract comprehensive content from crystal for similarity calculations.
+    
+    Args:
+        crystal: Crystal instance
+    
+    Returns:
+        Combined text content for embedding generation
+    """
+    parts = [
+        crystal.name or "",
+        crystal.core_insight or "",
+        crystal.description or "",
+        crystal.dimension or "",
+        " ".join(crystal.behavioral_implications or []),
+        " ".join(crystal.interaction_guidance or []),
+        " ".join(crystal.tags or [])
+    ]
+    return " ".join(filter(None, parts)).strip()
+
+
+def calculate_semantic_distance(crystal1: Crystal, crystal2: Crystal) -> float:
+    """
+    Calculate semantic distance between crystals (1 - similarity).
+    
+    Args:
+        crystal1: First crystal
+        crystal2: Second crystal
+    
+    Returns:
+        Semantic distance (0-1, where 0 = identical, 1 = completely different)
+    """
+    try:
+        # Use text similarity as fallback
+        content1 = extract_crystal_content_for_similarity(crystal1)
+        content2 = extract_crystal_content_for_similarity(crystal2)
+        
+        similarity = text_similarity(content1, content2)
+        return 1.0 - similarity
+        
+    except Exception as e:
+        logger.debug(f"[CRYSTAL HELPERS] Semantic distance calculation failed: {e}")
+        return 1.0
+
+
+def are_crystals_semantically_similar(
+    crystal1: Crystal, 
+    crystal2: Crystal, 
+    threshold: float = 0.7
+) -> bool:
+    """
+    Check if two crystals are semantically similar based on text analysis.
+    
+    Args:
+        crystal1: First crystal
+        crystal2: Second crystal
+        threshold: Similarity threshold (default 0.7)
+    
+    Returns:
+        True if crystals are similar above threshold
+    """
+    try:
+        content1 = extract_crystal_content_for_similarity(crystal1)
+        content2 = extract_crystal_content_for_similarity(crystal2)
+        
+        similarity = text_similarity(content1, content2)
+        return similarity >= threshold
+        
+    except Exception as e:
+        logger.debug(f"[CRYSTAL HELPERS] Semantic similarity check failed: {e}")
+        return False
+
+
+def calculate_crystal_relationship_strength(
+    crystal1: Crystal, 
+    crystal2: Crystal,
+    similarity_score: float
+) -> str:
+    """
+    Calculate relationship strength between crystals based on similarity.
+    
+    Args:
+        crystal1: First crystal
+        crystal2: Second crystal
+        similarity_score: Pre-calculated similarity score
+    
+    Returns:
+        Relationship strength: "strong", "moderate", "weak", or "none"
+    """
+    try:
+        # Base strength on similarity score
+        if similarity_score >= 0.8:
+            return "strong"
+        elif similarity_score >= 0.6:
+            return "moderate"
+        elif similarity_score >= 0.4:
+            return "weak"
+        else:
+            return "none"
+            
+    except Exception as e:
+        logger.debug(f"[CRYSTAL HELPERS] Relationship strength calculation failed: {e}")
+        return "none"

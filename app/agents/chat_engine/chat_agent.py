@@ -37,6 +37,7 @@ from app.agents.chat_engine.core.response_generator import (
 from app.agents.chat_engine.persistence.conversation_manager import persist_conversation
 from app.background_jobs.job_trigger import trigger_background_job
 from app.background_jobs.types.job_types import JobType, JobPriority
+from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_chat_content
 import logging
 
 logger = logging.getLogger(__name__)
@@ -296,7 +297,9 @@ class ChatAgent:
                     "user_info": user_info,
                     "enrichment_result": context_result.enrichment_result,
                     "enrichment_metadata": context_result.enrichment_metadata,
-                    "memory_key": memory_key
+                    "memory_key": memory_key,
+                    "project_id": self.project_id,
+                    "widget_id": self.widget_id
                 },
                 priority=JobPriority.LOW
             )
@@ -557,9 +560,9 @@ class ChatAgent:
         
         Operations:
         1. Generate and update conversation title (if first message)
-        2. Memory append of AI response
-        3. Context usage tracking
-        4. Suggestion generation
+        2. Add chat content to crystal dam
+        3. Memory append of AI response
+        4. Context usage tracking and suggestion generation
         
         This runs in background after stream completes and user has their response.
         Failures here are non-fatal (though monitored).
@@ -605,7 +608,39 @@ class ChatAgent:
                     logger.warning(f"[ChatAgent:Stream:Background] Failed to check message count for title generation: {str(e)}")
                     # On error: conversation keeps frontend-created title "New Conversation"
             
-            # 2. Add AI response to memory
+            # 2. Add chat content to crystal dam (after title generation)
+            try:
+                # Format the complete conversation for crystal dam
+                conversation_text = f"""User: {user_message}
+
+Assistant: {full_response}"""
+                
+                # Add to crystal dam with context
+                dam_success = await add_chat_content(
+                    user_id=user_id,
+                    content=conversation_text,
+                    conversation_id=session_id,
+                    metadata={
+                        "message_count": message_count if 'message_count' in locals() else 1,
+                        "is_first_message": is_first_message,
+                        "has_user_info": bool(user_info)
+                    },
+                    project_id=self.project_id,
+                    widget_id=self.widget_id
+                )
+                
+                if dam_success:
+                    logger.debug(f"[ChatAgent:Stream:Background] ✅ Chat content added to crystal dam - user: {user_id}")
+                else:
+                    logger.warning(f"[ChatAgent:Stream:Background] ⚠️ Crystal dam rejected content - user: {user_id}")
+                    
+            except Exception as dam_error:
+                logger.error(
+                    f"[ChatAgent:Stream:Background] ❌ Crystal dam failed (non-fatal): {str(dam_error)}",
+                    exc_info=True
+                )
+            
+            # 3. Add AI response to memory
             try:
                 await self.memory.append(memory_key, "Assistant", full_response, user_id)
                 logger.debug(f"[ChatAgent:Stream:Background] Memory appended")
@@ -615,7 +650,7 @@ class ChatAgent:
                     exc_info=True
                 )
 
-            # 3. Trigger post-message background tasks (context tracking, MAB feedback, suggestions)
+            # 4. Trigger post-message background tasks (context tracking, MAB feedback, suggestions)
             if context_result.enrichment_result or context_result.enrichment_metadata:
                 post_tasks_job_id = await trigger_background_job(
                     job_type=JobType.CHAT_POST_MESSAGE_TASKS,
@@ -629,7 +664,9 @@ class ChatAgent:
                         "user_info": user_info,
                         "enrichment_result": context_result.enrichment_result,
                         "enrichment_metadata": context_result.enrichment_metadata,
-                        "memory_key": memory_key
+                        "memory_key": memory_key,
+                        "project_id": self.project_id,
+                        "widget_id": self.widget_id
                     },
                     priority=JobPriority.LOW
                 )

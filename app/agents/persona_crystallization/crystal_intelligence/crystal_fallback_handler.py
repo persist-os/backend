@@ -56,7 +56,7 @@ class CrystalFallbackHandler:
                 return []
 
     async def simple_text_matching_fallback(self, user_id: str, new_crystal: Crystal) -> List:
-        """Simple text-based matching as fallback when vector search fails."""
+        """Enhanced text-based matching with embedding fallback when vector search fails."""
         try:
             # Get crystals using EntityStorage and filter persona crystals
             storage = get_storage_for_entity_type("crystal")
@@ -77,36 +77,189 @@ class CrystalFallbackHandler:
             if not existing_crystals:
                 return []
             
-            # Simple keyword matching
-            new_keywords = set((new_crystal.name or "").lower().split() + 
-                             (new_crystal.core_insight or "").lower().split() +
-                             [new_crystal.dimension or ""])
-            new_keywords = {w for w in new_keywords if len(w) > 2}  # Filter short words
+            # Try embedding-based matching first (if possible)
+            embedding_matches = await self._try_embedding_fallback_matching(user_id, new_crystal, existing_crystals)
+            if embedding_matches:
+                logger.info(f"🧠 [FALLBACK] Embedding-based fallback found {len(embedding_matches)} matches")
+                return embedding_matches
             
-            matches = []
-            for crystal in existing_crystals:
-                existing_keywords = set((crystal.name or "").lower().split() + 
-                                      (crystal.core_insight or "").lower().split() +
-                                      [crystal.dimension or ""])
-                existing_keywords = {w for w in existing_keywords if len(w) > 2}
-                
-                # Simple intersection-based similarity
-                if new_keywords and existing_keywords:
-                    overlap = len(new_keywords.intersection(existing_keywords))
-                    total = len(new_keywords.union(existing_keywords))
-                    similarity = overlap / total if total > 0 else 0
-                    
-                    if similarity > 0.3:  # Lower threshold for text matching
-                        matches.append((crystal, similarity, "text_keyword_match"))
+            # Fallback to enhanced keyword matching
+            matches = await self._enhanced_keyword_matching(new_crystal, existing_crystals)
             
             # Sort by similarity
             matches.sort(key=lambda x: x[1], reverse=True)
-            logger.info(f"🔤 [FALLBACK] Simple text matching found {len(matches)} potential matches")
+            logger.info(f"🔤 [FALLBACK] Enhanced text matching found {len(matches)} potential matches")
             return matches[:3]  # Return top 3 matches
             
         except Exception as e:
             logger.warning(f"⚠️ [FALLBACK] Simple text matching also failed: {str(e)}")
             return []
+    
+    async def _try_embedding_fallback_matching(self, user_id: str, new_crystal: Crystal, existing_crystals: List[Crystal]) -> List:
+        """Try embedding-based matching as fallback when vector search fails."""
+        try:
+            from app.agents.shared_services.embedding_service import EmbeddingRequest, embedding_service
+            
+            # Generate embedding for new crystal
+            new_content = self._extract_crystal_content_for_matching(new_crystal)
+            if not new_content:
+                return []
+            
+            new_request = EmbeddingRequest(
+                text=new_content,
+                content_id=f"fallback_{new_crystal.crystal_id or 'unknown'}",
+                content_type="crystal",
+                user_id=user_id,
+                title=new_crystal.name or "Unknown"
+            )
+            
+            new_embedding_result = await embedding_service.generate_embedding(new_request)
+            if not new_embedding_result.success:
+                return []
+            
+            new_embedding = new_embedding_result.embedding
+            
+            # Compare with existing crystals
+            matches = []
+            for crystal in existing_crystals:
+                try:
+                    existing_content = self._extract_crystal_content_for_matching(crystal)
+                    if not existing_content:
+                        continue
+                    
+                    existing_request = EmbeddingRequest(
+                        text=existing_content,
+                        content_id=f"fallback_{crystal.crystal_id or 'unknown'}",
+                        content_type="crystal",
+                        user_id=user_id,
+                        title=crystal.name or "Unknown"
+                    )
+                    
+                    existing_embedding_result = await embedding_service.generate_embedding(existing_request)
+                    if not existing_embedding_result.success:
+                        continue
+                    
+                    # Calculate cosine similarity
+                    similarity = self._cosine_similarity(new_embedding, existing_embedding_result.embedding)
+                    
+                    if similarity > 0.6:  # Lower threshold for fallback
+                        matches.append((crystal, similarity, "embedding_fallback"))
+                        
+                except Exception as e:
+                    logger.debug(f"[FALLBACK] Failed to process crystal {crystal.name}: {e}")
+                    continue
+            
+            return matches
+            
+        except Exception as e:
+            logger.debug(f"[FALLBACK] Embedding fallback matching failed: {e}")
+            return []
+    
+    async def _enhanced_keyword_matching(self, new_crystal: Crystal, existing_crystals: List[Crystal]) -> List:
+        """Enhanced keyword matching with expanded keyword sets."""
+        try:
+            # Enhanced keyword extraction
+            new_keywords = self._extract_enhanced_keywords(new_crystal)
+            
+            matches = []
+            for crystal in existing_crystals:
+                existing_keywords = self._extract_enhanced_keywords(crystal)
+                
+                # Enhanced similarity calculation
+                if new_keywords and existing_keywords:
+                    # Jaccard similarity (intersection over union)
+                    intersection = new_keywords.intersection(existing_keywords)
+                    union = new_keywords.union(existing_keywords)
+                    jaccard_similarity = len(intersection) / len(union) if union else 0
+                    
+                    # Weighted similarity (more weight to core concepts)
+                    core_weight = self._calculate_core_concept_weight(intersection)
+                    weighted_similarity = jaccard_similarity * (1 + core_weight)
+                    
+                    if weighted_similarity > 0.25:  # Lower threshold for enhanced matching
+                        matches.append((crystal, weighted_similarity, "enhanced_keyword_match"))
+            
+            return matches
+            
+        except Exception as e:
+            logger.debug(f"[FALLBACK] Enhanced keyword matching failed: {e}")
+            return []
+    
+    def _extract_crystal_content_for_matching(self, crystal: Crystal) -> str:
+        """Extract content for embedding generation."""
+        parts = [
+            crystal.name or "",
+            crystal.core_insight or "",
+            crystal.description or "",
+            crystal.dimension or "",
+            " ".join(crystal.behavioral_implications or []),
+            " ".join(crystal.interaction_guidance or [])
+        ]
+        return " ".join(filter(None, parts)).strip()
+    
+    def _extract_enhanced_keywords(self, crystal: Crystal) -> set:
+        """Extract enhanced keyword set from crystal."""
+        import re
+        
+        # Combine all text fields
+        text = " ".join([
+            crystal.name or "",
+            crystal.core_insight or "",
+            crystal.description or "",
+            crystal.dimension or "",
+            " ".join(crystal.behavioral_implications or []),
+            " ".join(crystal.interaction_guidance or [])
+        ]).lower()
+        
+        # Extract meaningful words (3+ chars, alphanumeric)
+        words = re.findall(r'\b[a-z0-9]{3,}\b', text)
+        
+        # Remove common stopwords
+        stopwords = {
+            "the", "and", "for", "are", "but", "not", "you", "all", "can", "had", "her", "was", "one", "our",
+            "out", "day", "get", "has", "him", "his", "how", "its", "may", "new", "now", "old", "see", "two",
+            "who", "boy", "did", "she", "use", "way", "will", "with", "this", "that", "have", "been", "from",
+            "they", "know", "want", "been", "good", "much", "some", "time", "very", "when", "come", "here",
+            "just", "like", "long", "make", "many", "over", "such", "take", "than", "them", "well", "were"
+        }
+        
+        keywords = {w for w in words if w not in stopwords}
+        return keywords
+    
+    def _calculate_core_concept_weight(self, intersection: set) -> float:
+        """Calculate weight based on core concept matches."""
+        # Core concept keywords that indicate strong similarity
+        core_concepts = {
+            "productivity", "creativity", "learning", "communication", "leadership", "teamwork",
+            "problem", "solution", "strategy", "planning", "organization", "focus", "attention",
+            "motivation", "energy", "stress", "anxiety", "confidence", "decision", "choice",
+            "preference", "style", "approach", "method", "technique", "skill", "ability"
+        }
+        
+        core_matches = len(intersection.intersection(core_concepts))
+        return min(0.5, core_matches * 0.1)  # Max 0.5 weight boost
+    
+    def _cosine_similarity(self, embedding1: List[float], embedding2: List[float]) -> float:
+        """Calculate cosine similarity between two embeddings."""
+        try:
+            import numpy as np
+            
+            vec1 = np.array(embedding1)
+            vec2 = np.array(embedding2)
+            
+            # Calculate cosine similarity
+            dot_product = np.dot(vec1, vec2)
+            norm1 = np.linalg.norm(vec1)
+            norm2 = np.linalg.norm(vec2)
+            
+            if norm1 == 0 or norm2 == 0:
+                return 0.0
+            
+            return dot_product / (norm1 * norm2)
+            
+        except Exception as e:
+            logger.debug(f"[FALLBACK] Cosine similarity calculation failed: {e}")
+            return 0.0
 
     async def find_crystal_by_dimension_for_update(self, user_id: str, new_crystal: Crystal) -> Optional[Crystal]:
         """
