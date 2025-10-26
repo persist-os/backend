@@ -32,8 +32,8 @@ class ChatRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=10000)
     
     # Optional parameters
+    is_first_message: bool = Field(default=False)
     session_id: Optional[str] = None
-    is_first_message: bool = Field(default=True)
     store_conversation: bool = Field(default=True)
     
     # Context parameters
@@ -153,11 +153,12 @@ async def stream_message(request: ChatRequest, http_request: Request):
         
     except Exception as e:
         user_hash = sanitize_user_id_for_log(request.user_id)
-        logger.error(f"Streaming chat processing failed (user_hash: {user_hash}): {str(e)}")
+        error_message = str(e)
+        logger.error(f"Streaming chat processing failed (user_hash: {user_hash}): {error_message}")
         
         # Return error as SSE event
         async def error_stream():
-            error_data = json.dumps({"type": "error", "data": str(e)})
+            error_data = json.dumps({"type": "error", "data": error_message})
             yield f"data: {error_data}\n\n"
         
         return StreamingResponse(error_stream(), media_type="text/event-stream")

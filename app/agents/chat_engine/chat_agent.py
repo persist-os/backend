@@ -227,26 +227,43 @@ class ChatAgent:
             # Add AI response to memory
             await self.memory.append(memory_key, "Assistant", response_content, safe_user_id)
             
-            # Generate conversation title if this is the first message (background job)
+            # Generate title after 3 message exchanges (6 messages total)
+            # Note: Conversation keeps generic title "New Conversation" until title is generated
             conversation_title = None
-            if is_first_message:
-                title_job_id = await trigger_background_job(
-                    job_type=JobType.CONVERSATION_TITLE_GENERATION,
-                    user_id=safe_user_id,
-                    payload={
-                        "user_id": safe_user_id,
-                        "session_id": safe_session_id,
-                        "user_message": input_text,
-                        "ai_response": response_content,
-                        "user_info": user_info
-                    },
-                    priority=JobPriority.LOW
-                )
-
-                if title_job_id:
-                    logger.debug(f"[ChatAgent] Title generation enqueued: {title_job_id}")
-                else:
-                    logger.warning("[ChatAgent] Failed to enqueue title generation")
+            if safe_session_id:
+                try:
+                    from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+                    conversation_result = await get_conversation_by_id(safe_user_id, safe_session_id)
+                    
+                    if conversation_result.get("success"):
+                        conversation = conversation_result.get("conversation", {})
+                        message_count = conversation.get("messageCount", 0)
+                        
+                        # Only trigger title generation at exactly 6 messages (3 exchanges)
+                        # If < 6 messages: conversation keeps frontend-created title "New Conversation"
+                        if message_count == 6:
+                            title_job_id = await trigger_background_job(
+                                job_type=JobType.CONVERSATION_TITLE_GENERATION,
+                                user_id=safe_user_id,
+                                payload={
+                                    "user_id": safe_user_id,
+                                    "session_id": safe_session_id,
+                                    "user_message": input_text,
+                                    "ai_response": response_content,
+                                    "user_info": user_info
+                                },
+                                priority=JobPriority.LOW
+                            )
+                            
+                            if title_job_id:
+                                logger.debug(f"[ChatAgent] Title generation enqueued after 3 exchanges: {title_job_id}")
+                            else:
+                                logger.warning("[ChatAgent] Failed to enqueue title generation")
+                        # If message_count < 6: No action, title remains "New Conversation"
+                        # If message_count > 6: Title already generated, no action needed
+                except Exception as e:
+                    logger.warning(f"[ChatAgent] Failed to check message count for title generation: {str(e)}")
+                    # On error: conversation keeps frontend-created title "New Conversation"
             
             # ⚡ OPTIMIZATION: Return response IMMEDIATELY, handle persistence/jobs in background
             # This saves 500-2000ms by not blocking on Convex writes and job enqueueing
@@ -552,25 +569,40 @@ class ChatAgent:
         try:
             logger.debug(f"[ChatAgent:Stream:Background] Starting post-stream ops - user: {user_id}")
             
-            # 1. Generate and update conversation title (if first message)
-            if is_first_message:
-                title_job_id = await trigger_background_job(
-                    job_type=JobType.CONVERSATION_TITLE_GENERATION,
-                    user_id=user_id,
-                    payload={
-                        "user_id": user_id,
-                        "session_id": session_id,
-                        "user_message": user_message,
-                        "ai_response": full_response,
-                        "user_info": user_info
-                    },
-                    priority=JobPriority.LOW
-                )
-
-                if title_job_id:
-                    logger.debug(f"[ChatAgent:Stream:Background] Title generation enqueued: {title_job_id}")
-                else:
-                    logger.warning("[ChatAgent:Stream:Background] Failed to enqueue title generation")
+            # 1. Generate title after 3 message exchanges (6 messages total)
+            if session_id:
+                try:
+                    from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+                    conversation_result = await get_conversation_by_id(user_id, session_id)
+                    
+                    if conversation_result.get("success"):
+                        conversation = conversation_result.get("conversation", {})
+                        message_count = conversation.get("messageCount", 0)
+                        
+                        # Only trigger title generation at exactly 6 messages (3 exchanges)
+                        if message_count == 6:
+                            title_job_id = await trigger_background_job(
+                                job_type=JobType.CONVERSATION_TITLE_GENERATION,
+                                user_id=user_id,
+                                payload={
+                                    "user_id": user_id,
+                                    "session_id": session_id,
+                                    "user_message": user_message,
+                                    "ai_response": full_response,
+                                    "user_info": user_info
+                                },
+                                priority=JobPriority.LOW
+                            )
+                            
+                            if title_job_id:
+                                logger.debug(f"[ChatAgent:Stream:Background] Title generation enqueued after 3 exchanges: {title_job_id}")
+                            else:
+                                logger.warning("[ChatAgent:Stream:Background] Failed to enqueue title generation")
+                        # If message_count < 6: No action, title remains "New Conversation"
+                        # If message_count > 6: Title already generated, no action needed
+                except Exception as e:
+                    logger.warning(f"[ChatAgent:Stream:Background] Failed to check message count for title generation: {str(e)}")
+                    # On error: conversation keeps frontend-created title "New Conversation"
             
             # 2. Add AI response to memory
             try:
