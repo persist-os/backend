@@ -99,6 +99,23 @@ Only extract shards where you can clearly point to their words as evidence. If u
   * Specificity (very_specific > specific > vague)
   * Psychological significance
 
+## 🚫 CRITICAL SEPARATION: SHARDS vs STARDUST
+
+**SHARDS = PSYCHOLOGICAL INSIGHTS ("Who You Are")**
+**STARDUST = PROJECT INFORMATION ("What You Do")**
+
+### ❌ NEVER PUT IN SHARDS:
+- "I'm building a website for my business" → This is PROJECT INFO (stardust)
+- "I need to finish my book by December" → This is PROJECT INFO (stardust)  
+- "I'm learning Python for data analysis" → This is PROJECT INFO (stardust)
+- "I want to start a podcast about cooking" → This is PROJECT INFO (stardust)
+
+### ✅ PUT IN SHARDS:
+- "I get overwhelmed when I have too many projects at once" → PSYCHOLOGICAL PATTERN
+- "I work best in the morning when I'm fresh" → WORK STYLE INSIGHT
+- "I always procrastinate on creative tasks" → BEHAVIORAL PATTERN
+- "I feel anxious when I don't have a clear plan" → EMOTIONAL RESPONSE
+
 **ADDITIONALLY: DETECT PROJECT MENTIONS (Stardust - "What You Do")**
 
 While extracting psychological shards ("Who You Are"), ALSO identify any concrete projects, goals, or tasks the user mentions ("What You Do").

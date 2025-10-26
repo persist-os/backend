@@ -12,6 +12,30 @@ HOW TO IDENTIFY USER MESSAGES:
 
 CRITICAL: You are looking for psychological insights, not just facts. Ask "What does this reveal about how the user thinks, feels, or operates?"
 
+## 🚫 ZERO TOLERANCE: NO PROJECT-SPECIFIC INFORMATION IN SHARDS
+
+**SHARDS ARE FOR PSYCHOLOGICAL INSIGHTS ONLY ("Who You Are")**
+
+❌ NEVER include in shards:
+- Specific project names, goals, or tasks
+- Concrete work deliverables or outcomes
+- Technical specifications or requirements
+- Business objectives or metrics
+- Project timelines or deadlines
+- Any "What You Do" information
+
+✅ SHARDS ARE FOR:
+- Personality traits and patterns
+- Emotional responses and triggers
+- Decision-making styles
+- Communication preferences
+- Work habits and approaches
+- Values and motivations
+- Behavioral patterns
+
+**PROJECT INFORMATION GOES TO STARDUST ("What You Do")**
+When you detect project-specific content, extract it as stardust candidates, NOT shards.
+
 YOU ONLY GENERATE SHARDS, NOT CRYSTALS.
 You are part of a two-stage process. You generate shards from USER MESSAGES, and then a crystal agent generates crystals from the shards.
 

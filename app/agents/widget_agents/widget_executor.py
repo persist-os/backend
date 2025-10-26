@@ -102,8 +102,7 @@ async def execute_widget(
         
         # 7. Generate AI metadata for widget note
         logger.info(f"[WIDGET_EXEC] Generating metadata for widget note")
-        run_response = await metadata_agent.generate_metadata(note_content)
-        metadata = run_response.content
+        metadata = await metadata_agent.generate_metadata(note_content)
         
         # Extract note_type value (handle both enum and string)
         note_type_value = metadata.note_type.value if isinstance(metadata.note_type, Enum) else metadata.note_type
