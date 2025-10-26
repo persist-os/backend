@@ -35,7 +35,7 @@ async def execute_stardust_promotion(user_id: str, payload: Dict[str, Any]) -> D
             threshold_used: float
         }
     """
-    from app.agents.stardust_system.stardust_lifecycle_manager import stardust_lifecycle_manager
+    from app.agents.persona_crystallization.stardust.stardust_lifecycle_manager import stardust_lifecycle_manager
     
     logger.info(f"[EXECUTOR:STARDUST_PROMOTION] Checking promotions for user {user_id}")
     

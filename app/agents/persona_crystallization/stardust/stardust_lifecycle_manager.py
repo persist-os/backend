@@ -2,7 +2,7 @@
 Stardust Lifecycle Manager - Star Organism Evolution
 
 Manages stardust lifecycle from embryo → transcendent (promoted to project).
-Separate from crystal lifecycle to maintain parallel species independence.
+Integrated with entity system for unified lifecycle management.
 
 🌟 LIFECYCLE STAGES:
 - Embryo: Just detected from shards
@@ -21,8 +21,12 @@ Part of the dual-species cosmic civilization architecture.
 """
 
 import logging
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, List
 from datetime import datetime
+
+from app.agents.persona_crystallization.entities.processor import EntityProcessor
+from app.agents.persona_crystallization.entities.stardust_entity import StardustEntity
+from app.models.entity_models import LifecycleStage
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +35,7 @@ class StardustLifecycleManager:
     """
     Manages stardust lifecycle evolution and promotion to star organisms.
     
-    Separate from CrystalLifecycleManager to maintain clean species separation.
+    Integrated with entity system for unified lifecycle management.
     """
     
     def __init__(self):
@@ -41,10 +45,12 @@ class StardustLifecycleManager:
             "failed_promotions": 0,
             "last_promotion_time": None,
         }
+        # Use entity processor for lifecycle management
+        self.entity_processor = EntityProcessor(entity_type="stardust")
     
     async def check_stardust_promotion(self, user_id: str) -> Dict[str, Any]:
         """
-        Move mature stardust to ghost state for user review.
+        Move mature stardust to ghost state for user review using entity system.
         
         Uses MAB-learned threshold to decide which stardust to move to ghost state.
         User can then approve/dismiss via API endpoints.
@@ -62,9 +68,8 @@ class StardustLifecycleManager:
             threshold = await self._get_user_stardust_threshold(user_id)
             logger.info(f"🎯 [STARDUST LIFECYCLE] Using MAB-learned threshold: {threshold:.2f}")
             
-            # Get stardust ready for ghost state
-            from app.convex_toolkit.api.stardust_convex import get_stardust_ready_for_promotion, update_stardust
-            from app.models.entity_models import LifecycleStage
+            # Get stardust ready for ghost state using entity system
+            from app.convex_toolkit.api.stardust_convex import get_stardust_ready_for_promotion
             
             result = await get_stardust_ready_for_promotion(
                 user_id=user_id,
@@ -89,31 +94,35 @@ class StardustLifecycleManager:
                     "threshold_used": threshold
                 }
             
-            # Move stardust to ghost state (awaiting user approval)
+            # Convert to StardustEntity objects and update lifecycle stages
             ghost_transitions = 0
             ghost_stardust = []
             
             for stardust_data in stardust_ready:
                 try:
-                    stardust_id = stardust_data.get("_id") or stardust_data.get("stardustId")
-                    stardust_name = stardust_data.get("name", "Unknown")
+                    # Convert dict to StardustEntity
+                    stardust_entity = StardustEntity.from_dict(stardust_data)
                     
-                    # Update to ghost state
-                    update_result = await update_stardust(stardust_id, {
-                        "lifecycleStage": LifecycleStage.ghost.value,
-                        "updatedAt": datetime.now().timestamp()
-                    })
+                    # Update lifecycle stage to ghost
+                    stardust_entity.lifecycle_stage = LifecycleStage.ghost
+                    stardust_entity.updated_at = datetime.now().timestamp()
                     
-                    if update_result.get('success'):
+                    # Use entity processor to update
+                    update_result = await self.entity_processor.storage.update(
+                        stardust_entity.convex_id,
+                        stardust_entity.to_dict()
+                    )
+                    
+                    if update_result:
                         ghost_transitions += 1
                         ghost_stardust.append({
-                            "stardust_id": stardust_id,
-                            "stardust_name": stardust_name,
-                            "confidence": stardust_data.get("confidence", 0.5),
+                            "stardust_id": stardust_entity.convex_id,
+                            "stardust_name": stardust_entity.name,
+                            "confidence": stardust_entity.confidence,
                         })
-                        logger.info(f"👻 [STARDUST LIFECYCLE] Ghost state: '{stardust_name}' (awaiting approval)")
+                        logger.info(f"👻 [STARDUST LIFECYCLE] Ghost state: '{stardust_entity.name}' (awaiting approval)")
                     else:
-                        logger.error(f"❌ [STARDUST LIFECYCLE] Failed to ghost: {update_result.get('error')}")
+                        logger.error(f"❌ [STARDUST LIFECYCLE] Failed to update stardust to ghost state")
                         
                 except Exception as e:
                     logger.error(f"❌ [STARDUST LIFECYCLE] Exception ghosting stardust: {str(e)}", exc_info=True)
@@ -157,7 +166,7 @@ class StardustLifecycleManager:
     
     async def approve_ghost_stardust(self, user_id: str, stardust_id: str) -> Dict[str, Any]:
         """
-        User approves ghost stardust - promote it to project.
+        User approves ghost stardust - promote it to project using entity system.
         
         Args:
             user_id: User ID
@@ -167,19 +176,17 @@ class StardustLifecycleManager:
             Dict with promotion result
         """
         try:
-            from app.convex_toolkit.api.stardust_convex import get_stardust_by_id
-            from app.agents.stardust_system.stardust_promoter import create_project_from_stardust
-            
-            # Get stardust data
-            stardust_result = await get_stardust_by_id(stardust_id)
-            if not stardust_result.get("success"):
+            # Get stardust using entity system
+            stardust_data = await self.entity_processor.storage.get(stardust_id)
+            if not stardust_data:
                 return {"success": False, "error": "Stardust not found"}
             
-            stardust_data = stardust_result.get("data")
+            # Convert to StardustEntity for promotion
+            stardust_entity = StardustEntity.from_dict(stardust_data)
             
             # Promote to project
-            logger.info(f"✅ [GHOST APPROVAL] User approved: '{stardust_data.get('name')}'")
-            promotion_result = await create_project_from_stardust(user_id, stardust_data)
+            logger.info(f"✅ [GHOST APPROVAL] User approved: '{stardust_entity.name}'")
+            promotion_result = await self._promote_stardust_to_project(user_id, stardust_entity)
             
             if promotion_result.get('success'):
                 # Track for MAB
@@ -196,7 +203,7 @@ class StardustLifecycleManager:
                 self.promotion_stats["successful_promotions"] += 1
                 self.promotion_stats["last_promotion_time"] = datetime.now().timestamp()
                 
-                logger.info(f"🌟→⭐ [GHOST APPROVAL] Success: '{stardust_data.get('name')}' → '{promotion_result.get('project_name')}'")
+                logger.info(f"🌟→⭐ [GHOST APPROVAL] Success: '{stardust_entity.name}' → '{promotion_result.get('project_name')}'")
                 
             return promotion_result
             
@@ -206,7 +213,7 @@ class StardustLifecycleManager:
     
     async def dismiss_ghost_stardust(self, user_id: str, stardust_id: str) -> Dict[str, Any]:
         """
-        User dismisses ghost stardust - archive it.
+        User dismisses ghost stardust - archive it using entity system.
         
         Args:
             user_id: User ID
@@ -216,23 +223,58 @@ class StardustLifecycleManager:
             Dict with dismissal result
         """
         try:
-            from app.convex_toolkit.api.stardust_convex import update_stardust
-            from app.models.entity_models import LifecycleStage
-            
-            # Archive the stardust
-            result = await update_stardust(stardust_id, {
+            # Archive the stardust using entity system
+            result = await self.entity_processor.storage.update(stardust_id, {
                 "lifecycleStage": LifecycleStage.archived.value,
                 "updatedAt": datetime.now().timestamp()
             })
             
-            if result.get("success"):
+            if result:
                 logger.info(f"🗑️ [GHOST DISMISSAL] User dismissed stardust: {stardust_id}")
                 return {"success": True, "message": "Stardust archived"}
             else:
-                return {"success": False, "error": result.get("error")}
+                return {"success": False, "error": "Failed to update stardust"}
                 
         except Exception as e:
             logger.error(f"❌ [GHOST DISMISSAL] Error dismissing stardust: {str(e)}", exc_info=True)
+            return {"success": False, "error": str(e)}
+    
+    async def _promote_stardust_to_project(self, user_id: str, stardust_entity: StardustEntity) -> Dict[str, Any]:
+        """
+        Promote stardust to project using the promoter functionality.
+        
+        Args:
+            user_id: User ID
+            stardust_entity: StardustEntity to promote
+            
+        Returns:
+            Dict with promotion result
+        """
+        try:
+            # Convert StardustEntity to dict for promoter
+            stardust_dict = stardust_entity.to_dict()
+            stardust_dict["_id"] = stardust_entity.convex_id
+            
+            # Use the promoter to create project
+            from app.agents.persona_crystallization.stardust.stardust_promoter import create_project_from_stardust
+            
+            promotion_result = await create_project_from_stardust(user_id, stardust_dict)
+            
+            if promotion_result.get('success'):
+                # Update stardust to transcendent stage
+                await self.entity_processor.storage.update(stardust_entity.convex_id, {
+                    "lifecycleStage": LifecycleStage.transcendent.value,
+                    "promoted": True,
+                    "promotedAt": datetime.now().timestamp(),
+                    "promotedToProjectId": promotion_result.get('project_id'),
+                    "confidenceAtPromotion": stardust_entity.confidence,
+                    "updatedAt": datetime.now().timestamp()
+                })
+            
+            return promotion_result
+            
+        except Exception as e:
+            logger.error(f"❌ [PROMOTION] Error promoting stardust: {str(e)}", exc_info=True)
             return {"success": False, "error": str(e)}
     
     async def _track_stardust_promotion_for_mab(

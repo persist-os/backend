@@ -31,7 +31,7 @@ async def similarity_search(
                 "userId": user_id,
                 "operation": "similarity_search",
                 "query": query,
-                "contentTypes": content_types or ["note", "crystal", "conversation", "shard"],
+                "contentTypes": content_types or ["note", "crystal", "conversation", "shard", "stardust"],
                 "limit": limit,
                 "threshold": threshold
             }
@@ -165,7 +165,7 @@ async def search_with_context_grading(
                 "userId": user_id,
                 "operation": "search_with_context_grading",
                 "query": query,
-                "contentTypes": content_types or ["note", "crystal", "conversation", "shard"],
+                "contentTypes": content_types or ["note", "crystal", "conversation", "shard", "stardust"],
                 "limit": limit,
                 "threshold": threshold
             }

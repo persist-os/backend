@@ -215,6 +215,34 @@ async def save_stardust_batch(
         }
 
 
+async def batch_update_stardust(
+    updates: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """
+    Batch update multiple stardust.
+    
+    Args:
+        updates: List of update objects with structure: [{"id": str, "data": Dict}]
+    
+    Returns:
+        Dict with structure: {"success": bool, "data": List[str], "error": Optional[str]}
+    """
+    if not updates:
+        return {"success": True, "data": []}
+    
+    path = "api/stardust/batchUpdate"
+    
+    args = {"updates": updates}
+    
+    response = await call_convex_api(path, method="POST", args=args)
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="batch_update_stardust")
+    
+    if unwrapped.success:
+        return {"success": True, "data": unwrapped.data}
+    else:
+        return {"success": False, "error": unwrapped.error or "Failed to batch update stardust"}
+
+
 async def update_stardust(
     stardust_id: str,
     updates: StardustUpdate
@@ -302,4 +330,102 @@ async def delete_stardust(
         return {"success": True}
     else:
         return {"success": False, "error": unwrapped.error or "Failed to delete stardust"}
+
+
+async def batch_delete_stardust(
+    stardust_ids: List[str]
+) -> Dict[str, Any]:
+    """
+    Batch delete multiple stardust.
+    
+    Args:
+        stardust_ids: List of Convex stardust IDs
+    
+    Returns:
+        Dict with structure: {"success": bool, "data": Dict, "error": Optional[str]}
+    """
+    path = "api/stardust/batchDelete"
+    
+    args = {"stardustIds": stardust_ids}
+    
+    response = await call_convex_api(path, method="POST", args=args)
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="batch_delete_stardust")
+    
+    if unwrapped.success:
+        return {"success": True, "data": unwrapped.data}
+    else:
+        return {"success": False, "error": unwrapped.error or "Failed to batch delete stardust"}
+
+
+async def evolve_stardust_lifecycle(
+    stardust_id: str,
+    new_stage: str,
+    health_delta: Optional[float] = None,
+    energy_delta: Optional[float] = None
+) -> Dict[str, Any]:
+    """
+    Evolve stardust lifecycle stage.
+    
+    Args:
+        stardust_id: Convex stardust ID
+        new_stage: New lifecycle stage
+        health_delta: Optional health change
+        energy_delta: Optional energy change
+    
+    Returns:
+        Dict with structure: {"success": bool, "data": {"stardustId": str}, "error": Optional[str]}
+    """
+    path = "api/stardust/evolveLifecycle"
+    
+    args = {
+        "stardustId": stardust_id,
+        "newStage": new_stage,
+    }
+    
+    if health_delta is not None:
+        args["healthDelta"] = health_delta
+    
+    if energy_delta is not None:
+        args["energyDelta"] = energy_delta
+    
+    response = await call_convex_api(path, method="POST", args=args)
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="evolve_stardust_lifecycle")
+    
+    if unwrapped.success:
+        return {"success": True, "data": unwrapped.data}
+    else:
+        return {"success": False, "error": unwrapped.error or "Failed to evolve stardust lifecycle"}
+
+
+async def create_symbiotic_pair(
+    stardust_id: str,
+    crystal_id: str,
+    pair_description: str
+) -> Dict[str, Any]:
+    """
+    Create symbiotic relationship between stardust and crystal.
+    
+    Args:
+        stardust_id: Convex stardust ID
+        crystal_id: Crystal ID
+        pair_description: Description of the symbiotic relationship
+    
+    Returns:
+        Dict with structure: {"success": bool, "data": {"stardustId": str}, "error": Optional[str]}
+    """
+    path = "api/stardust/createSymbioticPair"
+    
+    args = {
+        "stardustId": stardust_id,
+        "crystalId": crystal_id,
+        "pairDescription": pair_description,
+    }
+    
+    response = await call_convex_api(path, method="POST", args=args)
+    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="create_symbiotic_pair")
+    
+    if unwrapped.success:
+        return {"success": True, "data": unwrapped.data}
+    else:
+        return {"success": False, "error": unwrapped.error or "Failed to create symbiotic pair"}
 

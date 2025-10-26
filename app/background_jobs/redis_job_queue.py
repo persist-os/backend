@@ -390,12 +390,15 @@ class RedisJobQueue:
             logger.error(f"[REDIS_QUEUE] Stats error: {e}", exc_info=True)
             return {"redis_available": False, "error": str(e)}
 
-# Global instance (lazy initialized)
+import threading
+
+# Global instance (lazy initialized) with thread safety
 _queue_instance: Optional[RedisJobQueue] = None
+_queue_lock = threading.Lock()
 
 def get_redis_job_queue() -> RedisJobQueue:
     """
-    Get or create global queue instance.
+    Get or create global queue instance (thread-safe singleton).
     
     Best Practice: Single instance with connection pooling
     Thread-safe for async use.
@@ -405,6 +408,8 @@ def get_redis_job_queue() -> RedisJobQueue:
     """
     global _queue_instance
     if _queue_instance is None:
-        _queue_instance = RedisJobQueue()
+        with _queue_lock:
+            if _queue_instance is None:
+                _queue_instance = RedisJobQueue()
     return _queue_instance
 

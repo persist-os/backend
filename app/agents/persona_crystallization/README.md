@@ -63,8 +63,8 @@ Chat/Note Input → Crystal Dam → Shard Generation → Crystal Formation → I
 # Chat API integration (non-blocking)
 asyncio.create_task(add_chat_content(user_id, conversation_text, session_id))
 
-# Dam triggers shard generation automatically
-await process_batch_to_shards_unified(user_id, batch_content, enable_formation_check=True)
+# Dam triggers dual species extraction automatically
+await process_batch_to_dual_species_unified(user_id, batch_content, enable_formation_check=True)
 
 # Formation eligibility check is handled automatically by the unified processor
 ```

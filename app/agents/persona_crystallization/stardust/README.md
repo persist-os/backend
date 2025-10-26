@@ -19,8 +19,9 @@ Core intelligence layer for batch detection.
 - Quality-weighted keyword extraction
 
 **Usage:**
+
 ```python
-from app.agents.stardust_system.stardust_intelligence import stardust_intelligence
+from app.agents.persona_crystallization.stardust.stardust_intelligence import stardust_intelligence
 
 # Detect stardust from shard clusters
 stardust_candidates = await stardust_intelligence.detect_intelligent_stardust(

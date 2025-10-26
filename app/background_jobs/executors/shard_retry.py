@@ -10,7 +10,7 @@ from typing import Dict, Any
 
 from app.background_jobs.executors import register_executor
 from app.background_jobs.types.job_types import JobType
-from app.agents.persona_crystallization.shard_formation.storage_utils import retry_failed_shards
+from app.agents.persona_crystallization.shard_formation.shard_storage import retry_failed_shards
 
 logger = logging.getLogger(__name__)
 

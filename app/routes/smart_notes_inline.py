@@ -47,45 +47,35 @@ async def ask_ai_anything(
     user_id = get_user_id(request)
     
     try:
-        # Use ContextEnrichmentService for proper user info and shard search
+        # Use ContextEnrichmentService for proper user info and content search
         from app.agents.shared.context_enrichment_service import context_enrichment_service
         
-        # Use context enrichment service with vector search for shards
+        # Use context enrichment service with vector search for shards, crystals, and notes
         enrichment_result = await context_enrichment_service.enrich_context(
             user_id=user_id,
             user_message=body.userPrompt,  # Use user's prompt for vector search
             use_vector_search=True,
-            content_types=["shard"],  # Vector search specifically for shards
+            content_types=["shard", "crystal", "note"],  # Search all relevant content types
             vector_search_limit=15,
             include_user_info=True
         )
         
-        # Extract user info from enrichment result
-        user_info = enrichment_result.get("user_data_raw")
-        if not user_info:
-            # Fallback if enrichment fails - create minimal user info structure
-            user_info = {
-                "user": None,
-                "crystals": {
-                    "user_id": user_id,
-                    "shards": [],
-                    "crystals": []
-                }
-            }
-        
-        # Extract shards from vector search results
-        vector_results = enrichment_result.get("vector_search_results", [])
-        shard_results = [item for item in vector_results if item.get("contentType") == "shard"]
-        
-        # Ensure shard results from vector search are included in user_info
-        if shard_results and user_info.get("crystals"):
-            user_info["crystals"]["shards"] = shard_results
+        # Use centralized formatting to get properly formatted context
+        user_info = context_enrichment_service.format_enriched_context(
+            enrichment_result,
+            include_vector_context=True,
+            include_shard_context=True
+        )
         
         # Log detailed enrichment results for debugging
         metadata = enrichment_result.get("enrichment_metadata", {})
+        vector_results = enrichment_result.get("vector_search_results", [])
+        shard_results = enrichment_result.get("shard_results", [])
+        
         logger.info(
             f"✅ [InlineWriting] Context enrichment COMPLETE for user {user_id}: "
-            f"Found {len(shard_results)} relevant shards from vector search | "
+            f"Found {len(shard_results)} shards, {len([r for r in vector_results if r.get('contentType') == 'crystal'])} crystals, "
+            f"{len([r for r in vector_results if r.get('contentType') == 'note'])} notes from vector search | "
             f"Vector search: {metadata.get('vector_search_performed', False)} | "
             f"Total vector results: {len(vector_results)} | "
             f"User info: {metadata.get('user_info_fetched', False)}"
@@ -99,10 +89,10 @@ async def ask_ai_anything(
             "tags": body.tags
         }
         
-        # Create agent instance with context
+        # Create agent instance with properly formatted context
         agent = create_generic_writing_agent(
             user_id=user_id,
-            user_info=user_info,
+            user_info=user_info,  # Now using properly formatted context string
             notepad_context=notepad_context
         )
         
@@ -125,16 +115,12 @@ async def ask_ai_anything(
         # Combine context into user message
         user_message = "\n\n".join(context_parts)
         
-        # Use the enriched context from the service
-        enriched_context = enrichment_result.get("user_info_formatted", "")
-        if enriched_context:
-            user_message = f"{enriched_context}\n\n=== USER MESSAGE ===\n{user_message}"
-        
         # Log context compilation for debugging
-        metadata = enrichment_result.get("enrichment_metadata", {})
         logger.info(
             f"📋 [InlineWriting] Context compiled - "
-            f"Shards from vector search: {len(shard_results)}, "
+            f"Shards: {len(shard_results)}, "
+            f"Crystals: {len([r for r in vector_results if r.get('contentType') == 'crystal'])}, "
+            f"Notes: {len([r for r in vector_results if r.get('contentType') == 'note'])}, "
             f"Total vector results: {len(vector_results)}, "
             f"User info: {metadata.get('user_info_fetched', False)}, "
             f"Message length: {len(user_message)} chars"

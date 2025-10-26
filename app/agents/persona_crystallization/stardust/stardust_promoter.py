@@ -151,14 +151,19 @@ async def create_project_from_stardust(user_id: str, stardust: Dict[str, Any]) -
         
         logger.info(f"🏷️ [STARDUST PROMOTION] Marking stardust as promoted (transcendent)")
         
-        # Import here to avoid circular dependency
-        from app.convex_toolkit.api.stardust_convex import promote_stardust
+        # Use entity system for promotion update
+        from app.agents.persona_crystallization.entities.processor import EntityProcessor
+        from app.models.entity_models import LifecycleStage
         
-        await promote_stardust(
-            stardust_id=stardust_id,
-            project_id=project_id,
-            confidence_at_promotion=confidence_at_promotion
-        )
+        entity_processor = EntityProcessor(entity_type="stardust")
+        await entity_processor.storage.update(stardust_id, {
+            "lifecycleStage": LifecycleStage.transcendent.value,
+            "promoted": True,
+            "promotedAt": datetime.now().timestamp(),
+            "promotedToProjectId": project_id,
+            "confidenceAtPromotion": confidence_at_promotion,
+            "updatedAt": datetime.now().timestamp()
+        })
         
         logger.info(f"🎉 [STARDUST PROMOTION] SUCCESS: Stardust '{stardust_name}' promoted to star organism '{project_name}'")
         logger.info(f"   - Project ID: {project_id}")

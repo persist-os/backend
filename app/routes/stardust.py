@@ -7,11 +7,11 @@ Ghost stardust is ready for promotion but needs user review.
 
 import logging
 from typing import Dict, Any, Optional, List
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from app.auth.auth_service import auth_service
-from app.agents.stardust_system.stardust_lifecycle_manager import stardust_lifecycle_manager
+from app.agents.persona_crystallization.stardust.stardust_lifecycle_manager import stardust_lifecycle_manager
 
 logger = logging.getLogger(__name__)
 

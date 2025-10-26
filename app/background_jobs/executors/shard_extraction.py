@@ -29,8 +29,8 @@ async def execute_shard_extraction(user_id: str, payload: Dict[str, Any]) -> Dic
     Returns:
         {shards_created: int, shard_ids: list}
     """
-    from app.agents.persona_crystallization.crystal_dam.batch_processor import (
-        process_batch_to_shards_unified
+    from app.agents.persona_crystallization.crystal_dam.dual_species_processor import (
+        process_batch_to_dual_species_unified
     )
     
     batch_content = payload.get("batch_content", [])
@@ -38,16 +38,19 @@ async def execute_shard_extraction(user_id: str, payload: Dict[str, Any]) -> Dic
     
     logger.info(f"[EXECUTOR:SHARD] Extracting shards for user {user_id}, batch_size={len(batch_content)}")
     
-    # Process batch through unified processor
-    results: List[Tuple[str, Any]] = await process_batch_to_shards_unified(
+    # Process batch through dual species processor
+    result = await process_batch_to_dual_species_unified(
         user_id=user_id,
         batch_content=batch_content,
         return_format="tuples",
         enable_formation_check=False,
-        validate_convex_ids=validate_convex_ids
+        validate_convex_ids=validate_convex_ids,
+        enable_stardust_extraction=True
     )
     
-    shard_ids = [convex_id for convex_id, _ in results if convex_id]
+    # Extract shards from the result
+    shard_results = result["shards"]
+    shard_ids = [convex_id for convex_id, _ in shard_results if convex_id]
     
     logger.info(f"[EXECUTOR:SHARD] Created {len(shard_ids)} shards for user {user_id}")
     

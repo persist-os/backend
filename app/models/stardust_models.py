@@ -115,6 +115,9 @@ class Stardust(ConvexBaseModel):
     # These will be populated as we build star-crystal symbiosis
     related_crystal_ids: List[str] = Field(default_factory=list, description="Crystals providing wisdom to this star")  # snake_case in Convex
     symbiotic_pairs: List[str] = Field(default_factory=list, description="Star-crystal symbiotic relationships")  # snake_case in Convex
+    
+    # === EMBEDDING SUPPORT ===
+    embedding: Optional[List[float]] = Field(None, description="Vector embedding for semantic search and clustering")
 
 
 # =========================================================================
@@ -140,6 +143,7 @@ class StardustCreate(BaseModel):
     related_conversation_ids: List[str] = Field(default_factory=list)  # snake_case in Convex
     shard_count: int  # snake_case in Convex
     evidence_strength: str  # snake_case in Convex
+    embedding: Optional[List[float]] = Field(None, description="Vector embedding for semantic search and clustering")
     
     model_config = ConfigDict(
         use_enum_values=True,
@@ -166,6 +170,7 @@ class StardustUpdate(BaseModel):
     energy: Optional[float] = None
     related_crystal_ids: Optional[List[str]] = None  # snake_case in Convex
     symbiotic_pairs: Optional[List[str]] = None  # snake_case in Convex
+    embedding: Optional[List[float]] = Field(None, description="Vector embedding for semantic search and clustering")
     
     model_config = ConfigDict(
         use_enum_values=True,
