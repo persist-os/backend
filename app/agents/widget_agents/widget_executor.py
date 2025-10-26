@@ -50,6 +50,10 @@ async def execute_widget(
     try:
         logger.info(f"[WIDGET_EXEC] Starting - widget: {widget_id}, user: {user_id}")
         
+        # Get the actual widget _id from the widget document (Convex document includes _id field)
+        actual_widget_id = widget_config.get('_id', widget_id) if isinstance(widget_config, dict) else widget_id
+        logger.info(f"[WIDGET_EXEC] Using widget _id: {actual_widget_id}")
+        
         # 1. Enrich context with user info, shards, and project-specific content
         widget_description = widget_config.get("description", widget_config.get("title", ""))
         enrichment_result = await context_enrichment_service.enrich_context(
@@ -122,7 +126,7 @@ async def execute_widget(
                 "titleGenerated": True,
                 "typeGenerated": True,
                 "important": False,
-                "widgetId": widget_id,
+                "widgetId": actual_widget_id,  # Use the actual widget _id
                 "projectId": project_id,
                 "isWidgetOutput": True
             },
@@ -170,9 +174,10 @@ async def execute_widget(
         
         # 11. Create widget output in Convex with model info
         output_id = str(uuid.uuid4())
+        
         output_result = await create_widget_output(
             output_id=output_id,
-            widget_id=widget_id,
+            widget_id=actual_widget_id,  # Use the _id from the widget document
             project_id=project_id,
             user_id=user_id,
             note_id=note_id,
