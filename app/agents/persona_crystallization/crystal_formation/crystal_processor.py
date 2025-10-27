@@ -550,8 +550,8 @@ def create_crystal_from_response(
     """
     Create a complete Crystal object from LLM response and cluster metadata.
     
-    Combines the LLM-generated content with programmatic metadata
-    to create a complete crystal ready for storage.
+    STRUCTURAL FIX: This function now handles all crystal creation logic
+    instead of relying on complex EntityProcessor pipeline.
     
     Args:
         user_id: User identifier
@@ -566,6 +566,29 @@ def create_crystal_from_response(
         ValueError: If crystal name is invalid or shards missing IDs
     """
     current_time = time.time()
+    
+    # STRUCTURAL FIX: Mandatory field validation to prevent incomplete crystals
+    REQUIRED_FIELDS = {
+        'name': 'Crystal name',
+        'crystal_type': 'Crystal type', 
+        'dimension': 'Primary dimension',
+        'description': 'Crystal description',
+        'core_insight': 'Core insight',
+        'behavioral_implications': 'Behavioral implications',
+        'interaction_guidance': 'Interaction guidance'
+    }
+    
+    # Validate all required fields are present and non-empty
+    missing_fields = []
+    for field, description in REQUIRED_FIELDS.items():
+        value = getattr(llm_response, field, None)
+        if not value or (isinstance(value, str) and not value.strip()) or (isinstance(value, list) and len(value) == 0):
+            missing_fields.append(f"{description} ({field})")
+    
+    if missing_fields:
+        error_msg = f"❌ INCOMPLETE CRYSTAL: Missing required fields for cluster '{cluster_name}': {', '.join(missing_fields)}"
+        logger.error(error_msg)
+        raise ValueError(f"Incomplete crystal data: {', '.join(missing_fields)}. All required fields must be present and non-empty.")
     
     # Validate crystal name first
     crystal_name = llm_response.name
@@ -852,40 +875,82 @@ async def form_crystals_from_clusters(
                 all_context_crystals
             )
             
-            # Get LLM response (RunOutput object)
-            agent_response = crystal_agent.run(cluster_context)
+            # STRUCTURAL FIX: LLM response retry logic for incomplete crystals
+            max_retries = 2
+            retry_count = 0
+            extracted_crystal = None
             
-            if agent_response:
-                # Extract Crystal object from RunOutput with robust error handling
+            while retry_count <= max_retries:
                 try:
-                    extracted_crystal = extract_crystal_data_from_agent_response(agent_response)
-                    logger.info(f"✅ [CRYSTAL PROCESSOR] Successfully extracted crystal '{extracted_crystal.name}' from agent response")
+                    # Get LLM response (RunOutput object)
+                    agent_response = crystal_agent.run(cluster_context)
+                    
+                    if agent_response:
+                        # Extract Crystal object from RunOutput with robust error handling
+                        extracted_crystal = extract_crystal_data_from_agent_response(agent_response)
+                        logger.info(f"✅ [CRYSTAL PROCESSOR] Successfully extracted crystal '{extracted_crystal.name}' from agent response (attempt {retry_count + 1})")
+                        
+                        # STRUCTURAL FIX: Validate crystal completeness before proceeding
+                        try:
+                            # Test create_crystal_from_response to validate completeness
+                            test_crystal = create_crystal_from_response(user_id, cluster_name, cluster_shards, extracted_crystal)
+                            logger.info(f"✅ [CRYSTAL PROCESSOR] Crystal validation passed for '{extracted_crystal.name}'")
+                            break  # Success - exit retry loop
+                        except ValueError as validation_error:
+                            logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Crystal validation failed for '{extracted_crystal.name}' (attempt {retry_count + 1}): {str(validation_error)}")
+                            if retry_count < max_retries:
+                                retry_count += 1
+                                logger.info(f"🔄 [CRYSTAL PROCESSOR] Retrying crystal generation for cluster '{cluster_name}' (attempt {retry_count + 1}/{max_retries + 1})")
+                                continue
+                            else:
+                                logger.error(f"❌ [CRYSTAL PROCESSOR] Max retries exceeded for cluster '{cluster_name}': {str(validation_error)}")
+                                stats["errors"].append(f"Cluster '{cluster_name}': Max retries exceeded - {str(validation_error)}")
+                                break
+                    else:
+                        logger.warning(f"❌ [CRYSTAL PROCESSOR] LLM failed to generate crystal for cluster '{cluster_name}' (attempt {retry_count + 1})")
+                        if retry_count < max_retries:
+                            retry_count += 1
+                            logger.info(f"🔄 [CRYSTAL PROCESSOR] Retrying crystal generation for cluster '{cluster_name}' (attempt {retry_count + 1}/{max_retries + 1})")
+                            continue
+                        else:
+                            logger.error(f"❌ [CRYSTAL PROCESSOR] Max retries exceeded for cluster '{cluster_name}' - LLM failed to generate response")
+                            stats["errors"].append(f"Cluster '{cluster_name}': LLM failed to generate response after {max_retries + 1} attempts")
+                            break
+                            
                 except Exception as e:
-                    logger.error(f"[CRYSTAL PROCESSOR] Failed to extract crystal from agent response for cluster '{cluster_name}': {str(e)}")
-                    # Remove stats tracking to prevent race conditions
-                    stats["errors"].append(f"Cluster '{cluster_name}': {str(e)}")
-                    continue
+                    logger.error(f"[CRYSTAL PROCESSOR] Failed to extract crystal from agent response for cluster '{cluster_name}' (attempt {retry_count + 1}): {str(e)}")
+                    if retry_count < max_retries:
+                        retry_count += 1
+                        logger.info(f"🔄 [CRYSTAL PROCESSOR] Retrying crystal generation for cluster '{cluster_name}' (attempt {retry_count + 1}/{max_retries + 1})")
+                        continue
+                    else:
+                        logger.error(f"❌ [CRYSTAL PROCESSOR] Max retries exceeded for cluster '{cluster_name}': {str(e)}")
+                        stats["errors"].append(f"Cluster '{cluster_name}': {str(e)}")
+                        break
+            
+            # Only proceed if we have a valid crystal
+            if extracted_crystal is None:
+                logger.warning(f"❌ [CRYSTAL PROCESSOR] Skipping cluster '{cluster_name}' - no valid crystal generated after {max_retries + 1} attempts")
+                continue
                 
-                # Create complete crystal object (RAW - not saved yet)
-                # The management system will handle deduplication and saving
-                crystal = create_crystal_from_response(user_id, cluster_name, cluster_shards, extracted_crystal)
-                
-                # Inherit project/widget context from source shards
-                crystal.project_id = shard_context["project_id"]
-                crystal.widget_id = shard_context["widget_id"]
-                
-                # Add to crystals list for management system processing
-                crystals.append(crystal)
-                
-                # PRODUCTION FIX: Add to formation run crystals for THIS DIMENSION ONLY
-                # This prevents context pollution across different dimensions
-                if cluster_dimension not in formation_run_crystals_by_dimension:
-                    formation_run_crystals_by_dimension[cluster_dimension] = []
-                formation_run_crystals_by_dimension[cluster_dimension].append(crystal)
-                
-                logger.info(f"✅ [CRYSTAL PROCESSOR] Created RAW crystal '{crystal.name}' (will be shown to subsequent LLM calls)")
-            else:
-                logger.warning(f"❌ [CRYSTAL PROCESSOR] LLM failed to generate crystal for cluster '{cluster_name}'")
+            # Create complete crystal object (RAW - not saved yet)
+            # The management system will handle deduplication and saving
+            crystal = create_crystal_from_response(user_id, cluster_name, cluster_shards, extracted_crystal)
+            
+            # Inherit project/widget context from source shards
+            crystal.project_id = shard_context["project_id"]
+            crystal.widget_id = shard_context["widget_id"]
+            
+            # Add to crystals list for management system processing
+            crystals.append(crystal)
+            
+            # PRODUCTION FIX: Add to formation run crystals for THIS DIMENSION ONLY
+            # This prevents context pollution across different dimensions
+            if cluster_dimension not in formation_run_crystals_by_dimension:
+                formation_run_crystals_by_dimension[cluster_dimension] = []
+            formation_run_crystals_by_dimension[cluster_dimension].append(crystal)
+            
+            logger.info(f"✅ [CRYSTAL PROCESSOR] Created RAW crystal '{crystal.name}' (will be shown to subsequent LLM calls)")
                 
         except Exception as e:
             logger.error(f"[CRYSTAL SYNTHESIS] Failed to process cluster '{cluster_name}': {str(e)}")

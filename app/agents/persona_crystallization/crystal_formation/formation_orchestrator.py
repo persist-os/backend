@@ -25,7 +25,6 @@ from app.agents.persona_crystallization.crystal_formation.crystal_formation impo
 from app.agents.persona_crystallization.crystal_formation.formation_helpers import validate_shard_requirements
 from app.models.shard_models import CrystalShard
 from app.agents.persona_crystallization.shard_formation import shard_utils
-from app.agents.shared_services.circuit_breaker import CircuitBreaker
 from app.agents.shared_services.distributed_lock_manager import distributed_lock_manager
 from app.background_jobs.crystal_thresholds_mab import get_formation_threshold
 
@@ -33,18 +32,13 @@ logger = logging.getLogger(__name__)
 
 
 class CrystalFormationOrchestrator:
-    """Orchestrates crystal formation with distributed locking and circuit breaker protection."""
+    """Orchestrates crystal formation with distributed locking protection."""
     
     def __init__(self):
         self.formation_version = "v2.0"
         self.default_min_shards = 10
         self.default_cooldown_days = 0.25  # 6 hours
         self._lock_manager = distributed_lock_manager
-        self.formation_circuit_breaker = CircuitBreaker(
-            failure_threshold=5,
-            timeout_seconds=300,
-            name="formation_execution"
-        )
     
         
     async def _cleanup_stale_formations(self, user_id: str) -> None:
@@ -204,11 +198,9 @@ class CrystalFormationOrchestrator:
                 else:
                     user_shards.append(CrystalShard(**shard_data))
             
-            # Execute formation pipeline with circuit breaker protection - pass embeddings!
-            crystals, formation_stats = await self.formation_circuit_breaker.call(
-                complete_crystal_formation_pipeline,
-                user_id, user_shards, embeddings_dict,
-                fallback=lambda: self._get_fallback_stats(start_time, user_id)
+            # Execute formation pipeline directly - no circuit breaker needed
+            crystals, formation_stats = await complete_crystal_formation_pipeline(
+                user_id, user_shards, embeddings_dict
             )
             
             if "duration_seconds" not in formation_stats:
@@ -264,18 +256,6 @@ class CrystalFormationOrchestrator:
                 except Exception as emergency_error:
                     logger.error(f"[FORMATION] Emergency cleanup failed for {run_id}: {str(emergency_error)}", exc_info=True)
 
-    def _get_fallback_stats(self, start_time: float, user_id: str) -> Tuple[List, Dict[str, Any]]:
-        """Get fallback stats when circuit breaker triggers."""
-        logger.warning(f"[FORMATION] Circuit breaker triggered for {user_id}")
-        return [], {
-            "clusters_formed": 0,
-            "crystals_created": 0,
-            "crystals_updated": 0,
-            "crystals_merged": 0,
-            "fallback_triggered": True,
-            "error": "Formation pipeline timed out or failed repeatedly",
-            "duration_seconds": time.time() - start_time
-        }
 
     async def complete_formation_run(self, user_id: str, run_id: str, crystals: List, formation_stats: Dict):
         """Mark formation run as completed in Convex."""
@@ -356,29 +336,14 @@ class CrystalFormationOrchestrator:
             logger.error(f"[FORMATION] Cleanup error: {str(e)}", exc_info=True)
             return {"success": False, "error": str(e)}
     
-    def get_circuit_breaker_metrics(self) -> Dict[str, Any]:
-        """Get circuit breaker metrics for monitoring."""
-        return self.formation_circuit_breaker.get_metrics()
-    
-    async def reset_circuit_breaker(self) -> Dict[str, Any]:
-        """Reset circuit breaker to initial state."""
-        try:
-            await self.formation_circuit_breaker.reset()
-            return {"success": True, "message": "Circuit breaker reset"}
-        except Exception as e:
-            logger.error(f"[FORMATION] Circuit breaker reset failed: {str(e)}", exc_info=True)
-            return {"success": False, "error": str(e)}
-    
     def get_health_status(self) -> Dict[str, Any]:
-        """Get health status including circuit breaker state."""
-        cb_metrics = self.get_circuit_breaker_metrics()
+        """Get health status."""
         return {
             "formation_orchestrator": {
                 "version": self.formation_version,
                 "default_min_shards": self.default_min_shards,
                 "default_cooldown_days": self.default_cooldown_days,
-                "circuit_breaker": cb_metrics,
-                "health": "healthy" if cb_metrics["state"] == "closed" else "degraded"
+                "health": "healthy"
             }
         }
 
@@ -411,16 +376,6 @@ async def trigger_formation_for_users(user_ids: List[str]) -> Dict[str, Any]:
             logger.error(f"[FORMATION] Error processing {user_id}: {str(e)}", exc_info=True)
             results[user_id] = {"success": False, "error": str(e)}
     return results
-
-
-def get_formation_circuit_breaker_metrics() -> Dict[str, Any]:
-    """Get circuit breaker metrics."""
-    return formation_orchestrator.get_circuit_breaker_metrics()
-
-
-async def reset_formation_circuit_breaker() -> Dict[str, Any]:
-    """Reset circuit breaker state."""
-    return await formation_orchestrator.reset_circuit_breaker()
 
 
 def get_formation_health_status() -> Dict[str, Any]:

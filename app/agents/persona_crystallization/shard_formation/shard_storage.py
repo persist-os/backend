@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Tuple, Optional
 from app.convex_toolkit.api.shard_convex import batch_mutate_shards, get_unprocessed_shards, get_shards, update_shard
 from app.models.shard_models import CrystalShard
 from app.agents.shared_services.embedding_service import generate_content_embedding
+from app.convex_toolkit.api.vector_search_convex import store_embedding
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,7 @@ async def save_shards_and_collect_results(
     try:
         # STRUCTURAL FIX: Generate embeddings FIRST, then create shards atomically
         shard_operations = []
+        embedding_data_list = []  # Track embedding data separately
         
         for shard in shards:
             try:
@@ -97,21 +99,22 @@ async def save_shards_and_collect_results(
                     logger.error(f"[SHARD STORAGE] Failed to generate embedding for shard: {embedding_result.error}")
                     raise ValueError(f"Embedding generation failed: {embedding_result.error}")
                 
-                # 2. Prepare shard data with embedding
+                # 2. Prepare shard data (NO embedding field - stored separately in contentEmbeddings)
                 shard_data = shard.to_convex_dict()
-                # Extract embedding from ConvexResponse data
+                # Extract embedding from ConvexResponse data for contentEmbeddings storage
                 embedding_data = embedding_result.data
-                if embedding_data and "embedding" in embedding_data:
-                    shard_data["embedding"] = embedding_data["embedding"]
-                else:
+                if not embedding_data or "embedding" not in embedding_data:
                     logger.error(f"[SHARD STORAGE] No embedding data found in response: {embedding_result.data}")
                     raise ValueError("No embedding data found in response")
                 
-                # 3. Add to batch operations
+                # 3. Add to batch operations (NO embedding_data field sent to Convex)
                 shard_operations.append({
                     "type": "create",
                     "data": shard_data
                 })
+                
+                # 4. Track embedding data separately for later use
+                embedding_data_list.append(embedding_data)
                 
                 logger.info(f"[SHARD STORAGE] ✅ Prepared shard with embedding: {shard.dimension}")
                 
@@ -131,14 +134,28 @@ async def save_shards_and_collect_results(
         batch_results = batch_response.data.get("results", []) if batch_response.data else []
         results = []
         
-        for i, (shard, batch_result) in enumerate(zip(shards, batch_results)):
+        for i, (shard, batch_result, embedding_data) in enumerate(zip(shards, batch_results, embedding_data_list)):
             if batch_result.get("success"):
                 convex_id = batch_result.get("id")
                 if convex_id:
                     # Set the Convex ID on the shard object
                     shard.convex_id = convex_id
                     results.append((convex_id, shard))
-                    logger.info(f"[SHARD STORAGE] ✅ Created shard {convex_id} with embedding")
+                    
+                    # SINGLE-WRITE: Store embedding ONLY in contentEmbeddings table
+                    if embedding_data and "embedding" in embedding_data:
+                        embedding_success = await _store_shard_embedding_in_contentembeddings(
+                            user_id=user_id,
+                            shard_id=convex_id,
+                            shard=shard,
+                            embedding_data=embedding_data["embedding"]
+                        )
+                        if embedding_success:
+                            logger.info(f"[SHARD STORAGE] ✅ Created shard {convex_id} with contentEmbeddings storage")
+                        else:
+                            logger.warning(f"[SHARD STORAGE] ⚠️ Shard {convex_id} created but embedding storage failed")
+                    else:
+                        logger.warning(f"[SHARD STORAGE] ⚠️ Shard {convex_id} created but no embedding data")
                 else:
                     raise ValueError(f"No Convex ID returned for shard {i}")
             else:
@@ -430,3 +447,61 @@ async def mark_shards_as_processed(shard_ids: List[str]) -> int:
     except Exception as e:
         logger.error(f"[SHARD STORAGE] Error marking shards as processed: {str(e)}")
         return 0
+
+
+async def _store_shard_embedding_in_contentembeddings(
+    user_id: str,
+    shard_id: str,
+    shard: CrystalShard,
+    embedding_data: List[float]
+) -> bool:
+    """
+    Store shard embedding in contentEmbeddings table.
+    
+    SINGLE SOURCE OF TRUTH: All embeddings stored in contentEmbeddings table
+    for both vector search and crystal formation clustering.
+    
+    Args:
+        user_id: User identifier
+        shard_id: Shard Convex ID
+        shard: Shard object with content
+        embedding_data: Pre-computed embedding vector
+        
+    Returns:
+        True if successful, False otherwise
+    """
+    try:
+        if not embedding_data:
+            logger.warning(f"[EMBEDDING STORAGE] No embedding data for shard {shard_id}")
+            return False
+            
+        # Prepare content for embedding table (reuse existing function)
+        content = _prepare_shard_content_for_embedding(shard)
+        title = f"Shard: {shard.dimension or 'Unknown'}"
+        
+        # Store in contentEmbeddings table using correct Convex API
+        embedding_response = await store_embedding(
+            user_id=user_id,
+            content_id=shard_id,
+            content_type="shard",
+            title=title,
+            content=content,
+            embedding=embedding_data,
+            metadata={
+                "dimension": shard.dimension,
+                "source_type": shard.source_type,
+                "extraction_method": shard.extraction_method,
+                "shard_status": shard.shard_status
+            }
+        )
+        
+        if embedding_response.success:
+            logger.info(f"[EMBEDDING STORAGE] ✅ Stored shard {shard_id} in contentEmbeddings")
+            return True
+        else:
+            logger.error(f"[EMBEDDING STORAGE] ❌ Failed to store shard {shard_id}: {embedding_response.error}")
+            return False
+            
+    except Exception as e:
+        logger.error(f"[EMBEDDING STORAGE] Error storing shard {shard_id}: {str(e)}")
+        return False

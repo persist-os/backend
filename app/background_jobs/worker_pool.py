@@ -44,7 +44,10 @@ JOB_TIMEOUTS = {
     # Widget Jobs (long-running AI agents)
     "widget_execution": 1200,                  # 20 minutes (research, analysis)
     "widget_research": 900,                    # 15 minutes
-    "widget_analysis": 900,                    # 15 minutes
+    "widget_analysis": 900,                   # 15 minutes
+    
+    # Chaos Generation Jobs (LLM generation with multiple arms)
+    JobType.CHAOS_GENERATION.value: 300,      # 5 minutes (LLM generation with multiple arms)
     
     # Default for unknown job types
     "default": 600,                            # 10 minutes

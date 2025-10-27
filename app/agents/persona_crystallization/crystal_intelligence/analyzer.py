@@ -76,7 +76,7 @@ class CrystalIntelligenceAnalyzer:
             # Step 1: Fetch user's crystals
             crystals_response = await get_crystals(user_id, limit=100)
             
-            if not crystals_response.get("success"):
+            if not crystals_response.is_success():
                 return IntelligenceAnalysisResult(
                     crystals_analyzed=0,
                     relationships_found=0,
@@ -86,8 +86,8 @@ class CrystalIntelligenceAnalyzer:
                     error="Failed to fetch crystals"
                 )
             
-            # get_crystals already flattens the response, so data is directly accessible
-            all_crystals = crystals_response.get("data", [])
+            # get_crystals returns StandardConvexResponse, access data directly
+            all_crystals = crystals_response.data or []
             
             # CRITICAL: Filter out project seeds from intelligence analysis
             # Project seeds have their own lifecycle and should not be analyzed with persona crystals
@@ -122,7 +122,7 @@ class CrystalIntelligenceAnalyzer:
             if duplicates_found > 0:
                 # Refresh crystals list after deduplication
                 crystals_response = await get_crystals(user_id, limit=100)
-                all_crystals_refreshed = crystals_response.get("data", [])
+                all_crystals_refreshed = crystals_response.data or []
                 
                 # CRITICAL: Reapply filters after refresh (project seeds, emergency crystals)
                 crystals = [c for c in all_crystals_refreshed if c.get("crystal_type") != "project_seed"]
@@ -702,7 +702,7 @@ class CrystalIntelligenceAnalyzer:
         1. Delete if very low quality (< 3 shards, weak evidence)
         2. Otherwise, convert to normal crystals by fixing the ID
         """
-        from app.convex_toolkit.api.crystal_convex import delete_crystal_and_release_shards_atomic, update_crystal_with_shards_atomic
+        from app.convex_toolkit.api.crystal_convex import delete_crystal, update_crystal
         
         deleted = 0
         converted = 0
@@ -723,16 +723,16 @@ class CrystalIntelligenceAnalyzer:
                 # Delete if very low quality
                 if shard_count < 3 and evidence == "weak":
                     logger.info(f"🗑️  [CLEANUP] Deleting low-quality emergency crystal: '{crystal.get('name')}' ({shard_count} shards)")
-                    result = await delete_crystal_and_release_shards_atomic(convex_id, release_shards=True)
-                    if result.get("success"):
+                    result = await delete_crystal(convex_id, release_shards=True)
+                    if result.is_success():
                         deleted += 1
                 else:
                     # Convert to normal crystal by generating proper ID
                     logger.info(f"🔧 [CLEANUP] Converting emergency crystal to normal: '{crystal.get('name')}' ({shard_count} shards)")
                     # Let Convex generate a new ID by clearing the emergency one
                     update_data = {"crystal_id": ""}
-                    result = await update_crystal_with_shards_atomic(convex_id, updates=update_data)
-                    if result.get("success"):
+                    result = await update_crystal(convex_id, update_data)
+                    if result.is_success():
                         converted += 1
                         
             except Exception as e:

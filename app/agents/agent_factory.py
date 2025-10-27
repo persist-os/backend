@@ -283,6 +283,9 @@ def _build_agent_context(
     if additional_context:
         context.update(additional_context)
     
+    # Chaos injection is now handled in context enrichment service (async)
+    # No need for sync injection here
+    
     return context
 
 

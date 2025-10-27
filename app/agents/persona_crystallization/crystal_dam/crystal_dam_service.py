@@ -8,7 +8,7 @@ to immediate processing if Redis is unavailable.
 import os
 import logging
 import time
-from typing import Dict, Optional, Union
+from typing import Dict, Optional, Union, List, Any
 
 from app.models.crystal_dam_models import DamContent, ContentSource
 from .token_utils import get_content_stats, validate_content_length
@@ -376,6 +376,13 @@ class CrystalDam:
                     
                     update_stats_after_processing(self._stats, len(batch_content), batch_tokens, batch_words)
                     
+                    # Trigger chaos generation 5 minutes after dam overflow
+                    try:
+                        await self._trigger_chaos_generation_delayed(user_id, batch_content)
+                    except Exception as chaos_error:
+                        # Don't fail the main processing if chaos generation fails
+                        logger.warning(f"[CRYSTAL_DAM] ⚠️ Chaos generation trigger failed - {user_id}: {chaos_error}")
+                    
                 except Exception as e:
                     duration = time.time() - start_time
                     is_recoverable = self._is_recoverable_error(e)
@@ -555,6 +562,60 @@ class CrystalDam:
             **processing_status,
             "lock_details": processing_status["lock_status"],
         }
+    
+    async def _trigger_chaos_generation_delayed(self, user_id: str, batch_content: List[Any]):
+        """
+        Trigger chaos generation 5 minutes after dam overflow.
+        
+        Args:
+            user_id: User ID
+            batch_content: Content that triggered the dam overflow
+        """
+        try:
+            from app.background_jobs.job_trigger import trigger_background_job
+            from app.background_jobs.types.job_types import JobType, JobPriority
+            
+            # Extract user message from batch content for context
+            user_message = "crystal dam overflow"
+            if batch_content:
+                # Try to get a meaningful user message from the content
+                first_item = batch_content[0]
+                if hasattr(first_item, 'content') and first_item.content:
+                    # Truncate to reasonable length
+                    user_message = first_item.content[:200] + "..." if len(first_item.content) > 200 else first_item.content
+                elif isinstance(first_item, dict) and first_item.get('content'):
+                    user_message = first_item['content'][:200] + "..." if len(first_item['content']) > 200 else first_item['content']
+            
+            # Create trigger context
+            trigger_context = {
+                "user_message": user_message,
+                "dam_overflow": True,
+                "batch_size": len(batch_content),
+                "trigger_source": "crystal_dam_overflow",
+                "timestamp": time.time()
+            }
+            
+            # Trigger chaos generation with 5 minute delay (300 seconds)
+            job_id = await trigger_background_job(
+                job_type=JobType.CHAOS_GENERATION,
+                user_id=user_id,
+                payload={
+                    "user_message": user_message,
+                    "trigger_context": trigger_context,
+                    "arm_count": 3  # Generate 3 chaos insights
+                },
+                priority=JobPriority.LOW,  # Low priority since it's not critical
+                delay_seconds=300  # 5 minutes delay
+            )
+            
+            if job_id:
+                logger.info(f"[CRYSTAL_DAM] ✅ Chaos generation scheduled for user {user_id} | job_id: {job_id} | delay: 5min")
+            else:
+                logger.warning(f"[CRYSTAL_DAM] ⚠️ Failed to schedule chaos generation for user {user_id}")
+                
+        except Exception as e:
+            logger.error(f"[CRYSTAL_DAM] ❌ Chaos generation scheduling error for user {user_id}: {e}", exc_info=True)
+            raise
 
 
 # Global instance

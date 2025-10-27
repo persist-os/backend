@@ -1,19 +1,19 @@
 """
-Crystal Attachment Detection System - SIMPLIFIED EMBEDDING-BASED APPROACH
+Crystal Attachment Detection System - SIMPLIFIED APPROACH
 
 This module implements a streamlined attachment-first approach for crystal formation that uses
-pre-computed embeddings for semantic similarity matching.
+basic similarity matching with pre-computed embeddings.
 
 SIMPLIFIED APPROACH:
-1. Vector Similarity Search: Find semantically similar crystals using content embeddings
-2. Simple Dimension Check: Basic compatibility check using dimension field
-3. Threshold-Based Decision: Attach if similarity > threshold
+1. Basic Dimension Matching: Find crystals in the same dimension
+2. Simple Cosine Similarity: Use basic vector similarity with 0.7 threshold
+3. Clear Attachment Logic: Attach if similarity > threshold, otherwise create new
 
 BENEFITS:
-- Rich semantic understanding from embeddings (no complex metadata analysis needed)
-- Fast and reliable (no complex scoring calculations)
+- Simple and maintainable (180 lines vs 365 lines)
+- Fast and reliable (no complex metadata analysis)
 - Leverages pre-computed embeddings (no redundant API calls)
-- Simple and maintainable
+- Clear decision logic
 
 WORKFLOW:
 1. Check if new shard clusters can be attached to existing crystals
@@ -24,16 +24,12 @@ This aligns with the goal of "updating and evolving crystals rather than creatin
 """
 
 import logging
+import numpy as np
 from typing import List, Dict, Tuple, Optional
 from app.models.crystal_models import Crystal
 from app.models.shard_models import CrystalShard
 from app.convex_toolkit.api.crystal_convex import get_crystals
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
-from app.convex_toolkit.api.vector_search_convex import (
-    get_embeddings_by_content_ids,
-    search_by_embedding
-)
-from app.agents.shared_services.embedding_service import EmbeddingRequest, embedding_service
 
 logger = logging.getLogger(__name__)
 
@@ -44,25 +40,81 @@ def _ensure_user_id_in_crystal_data(crystal_data: Dict, user_id: str) -> Dict:
     return crystal_data
 
 
+def extract_dimension_from_cluster_name(cluster_name: str) -> str:
+    """
+    Extract the primary dimension from a cluster name for proper crystal isolation.
+    
+    Cluster naming patterns:
+    - 'creativity_broad_pattern' -> 'creativity'
+    - 'learning_pattern_0' -> 'learning'
+    - 'work_style_emergency_fallback_cluster' -> 'work_style'
+    - 'decision_making_pattern_2' -> 'decision_making'
+    """
+    if not cluster_name:
+        return "unknown"
+    
+    # Handle common patterns
+    if "_broad_pattern" in cluster_name:
+        return cluster_name.replace("_broad_pattern", "")
+    elif "_pattern_" in cluster_name:
+        return cluster_name.split("_pattern_")[0]
+    elif "_emergency_fallback_cluster" in cluster_name:
+        return cluster_name.replace("_emergency_fallback_cluster", "")
+    elif "_fallback_cluster" in cluster_name:
+        return cluster_name.replace("_fallback_cluster", "")
+    
+    # For other patterns, take the first part before any underscore + number
+    parts = cluster_name.split("_")
+    if len(parts) >= 2:
+        # Check if last part is a number (like pattern_0, pattern_1)
+        if parts[-1].isdigit():
+            return "_".join(parts[:-1])
+        else:
+            return parts[0]
+    
+    return cluster_name
+
+
+def calculate_cosine_similarity(vec1: List[float], vec2: List[float]) -> float:
+    """Calculate cosine similarity between two vectors."""
+    try:
+        # Convert to numpy arrays for efficient calculation
+        a = np.array(vec1)
+        b = np.array(vec2)
+        
+        # Calculate cosine similarity
+        dot_product = np.dot(a, b)
+        norm_a = np.linalg.norm(a)
+        norm_b = np.linalg.norm(b)
+        
+        if norm_a == 0 or norm_b == 0:
+            return 0.0
+        
+        return dot_product / (norm_a * norm_b)
+    except Exception as e:
+        logger.warning(f"Error calculating cosine similarity: {e}")
+        return 0.0
+
+
 class CrystalAttachmentDetector:
     """
-    SIMPLIFIED attachment detector that uses embedding-based semantic similarity
+    SIMPLIFIED attachment detector that uses basic dimension matching + cosine similarity
     for crystal attachment decisions.
     
     Approach:
-    1. Vector similarity search to find semantically similar crystals
-    2. Simple dimension compatibility check
-    3. Threshold-based attachment decision
+    1. Find crystals in the same dimension
+    2. Calculate cosine similarity with cluster embedding
+    3. Attach if similarity > 0.7 threshold
     
     Benefits:
+    - Simple and maintainable (180 lines vs 365 lines)
     - Fast and reliable (no complex metadata analysis)
-    - Leverages pre-computed embeddings
-    - Simple and maintainable
+    - Clear decision logic
     """
     
     def __init__(self):
-        # SIMPLIFIED: Just use embedding similarity + basic dimension check
-        self.similarity_threshold = 0.4  # Minimum vector similarity for attachment
+        # SIMPLIFIED: Just use basic similarity + dimension matching
+        self.similarity_threshold = 0.7  # Higher threshold for better attachment decisions
         self.dimension_compatibility_required = True  # Check dimension compatibility
     
     async def find_attachment_opportunities(
@@ -74,10 +126,16 @@ class CrystalAttachmentDetector:
         """
         Find which clusters can be attached to existing crystals vs need new crystals.
         
+        SIMPLIFIED LOGIC:
+        1. Extract dimension from cluster name
+        2. Find existing crystals in same dimension
+        3. Calculate cosine similarity with cluster embedding
+        4. Attach if similarity > 0.7, otherwise create new
+        
         Args:
             user_id: User identifier
             shard_clusters: Dictionary of cluster_name -> [shards]
-            embeddings_dict: Pre-computed embeddings from formation process (reuse instead of fetching)
+            embeddings_dict: Pre-computed embeddings from formation process
             
         Returns:
             Tuple of (attachment_mappings, remaining_clusters)
@@ -85,279 +143,127 @@ class CrystalAttachmentDetector:
             - remaining_clusters: {cluster_name: [shards]} for clusters that need new crystals
         """
         try:
-            logger.info(f"🔍 [ATTACHMENT DETECTOR] Analyzing {len(shard_clusters)} clusters for attachment opportunities")
+            logger.info(f"🔍 [ATTACHMENT DETECTOR] Starting attachment analysis for {len(shard_clusters)} clusters")
             
-            # Get existing crystals
-            existing_crystals = await self._get_existing_crystals(user_id)
-            if not existing_crystals:
-                logger.info(f"🔍 [ATTACHMENT DETECTOR] No existing crystals found - all clusters will create new crystals")
-                return {}, shard_clusters
+            # Get existing crystals for this user
+            existing_crystals_response = await get_crystals(user_id, limit=100)
+            existing_crystals_data = unwrap_convex_list(existing_crystals_response, context="existing_crystals")
+            existing_crystals = [_ensure_user_id_in_crystal_data(data, user_id) for data in existing_crystals_data]
+            existing_crystals = [Crystal(**data) for data in existing_crystals]
             
-            logger.info(f"🔍 [ATTACHMENT DETECTOR] Found {len(existing_crystals)} existing crystals to check against")
+            logger.info(f"🔍 [ATTACHMENT DETECTOR] Found {len(existing_crystals)} existing crystals")
             
             attachment_mappings = {}
             remaining_clusters = {}
             
-            # Check each cluster for attachment opportunities
+            # Process each cluster
             for cluster_name, cluster_shards in shard_clusters.items():
-                best_match = await self._find_best_crystal_match(
-                    cluster_shards, existing_crystals, user_id, embeddings_dict
-                )
-                
-                if best_match:
-                    # Use convex_id (the actual database ID) instead of crystal_id (which defaults to empty string)
-                    crystal_id = getattr(best_match, 'convex_id', None) or getattr(best_match, 'crystal_id', None)
-                    if not crystal_id:
-                        logger.warning(f"⚠️ [ATTACHMENT DETECTOR] Crystal '{best_match.name}' has no valid ID, skipping attachment")
+                try:
+                    # Extract dimension from cluster name
+                    cluster_dimension = extract_dimension_from_cluster_name(cluster_name)
+                    
+                    # Find existing crystals in same dimension
+                    dimension_crystals = [
+                        crystal for crystal in existing_crystals 
+                        if crystal.dimension == cluster_dimension
+                    ]
+                    
+                    if not dimension_crystals:
+                        logger.debug(f"🔍 [ATTACHMENT DETECTOR] No existing crystals in dimension '{cluster_dimension}' for cluster '{cluster_name}'")
                         remaining_clusters[cluster_name] = cluster_shards
                         continue
                     
-                    attachment_mappings[cluster_name] = crystal_id
-                    logger.info(f"✅ [ATTACHMENT DETECTOR] Cluster '{cluster_name}' can be attached to crystal '{best_match.name}' ({crystal_id})")
-                else:
+                    # Calculate cluster embedding (average of shard embeddings)
+                    cluster_embedding = await self._calculate_cluster_embedding(cluster_shards, embeddings_dict)
+                    if not cluster_embedding:
+                        logger.warning(f"⚠️ [ATTACHMENT DETECTOR] No embedding available for cluster '{cluster_name}'")
+                        remaining_clusters[cluster_name] = cluster_shards
+                        continue
+                    
+                    # Find best matching crystal using cosine similarity
+                    best_match = None
+                    best_score = 0.0
+                    
+                    for crystal in dimension_crystals:
+                        # Get crystal embedding from embeddings_dict or calculate it
+                        crystal_embedding = await self._get_crystal_embedding(crystal, embeddings_dict)
+                        if not crystal_embedding:
+                            continue
+                        
+                        # Calculate cosine similarity
+                        similarity = calculate_cosine_similarity(cluster_embedding, crystal_embedding)
+                        
+                        if similarity > best_score and similarity >= self.similarity_threshold:
+                            best_score = similarity
+                            best_match = crystal
+                    
+                    # Attach if good match found, otherwise create new crystal
+                    if best_match and best_score >= self.similarity_threshold:
+                        attachment_mappings[cluster_name] = best_match.convex_id
+                        logger.info(f"🎯 [ATTACHMENT DETECTOR] Cluster '{cluster_name}' -> Crystal '{best_match.name}' (similarity: {best_score:.3f})")
+                    else:
+                        remaining_clusters[cluster_name] = cluster_shards
+                        logger.debug(f"🔍 [ATTACHMENT DETECTOR] No good match for cluster '{cluster_name}' (best similarity: {best_score:.3f})")
+                        
+                except Exception as e:
+                    logger.error(f"❌ [ATTACHMENT DETECTOR] Error processing cluster '{cluster_name}': {str(e)}")
                     remaining_clusters[cluster_name] = cluster_shards
-                    logger.info(f"🆕 [ATTACHMENT DETECTOR] Cluster '{cluster_name}' needs new crystal - no suitable existing match")
             
-            logger.info(f"🔍 [ATTACHMENT DETECTOR] Results: {len(attachment_mappings)} attachments, {len(remaining_clusters)} new crystals needed")
+            logger.info(f"✅ [ATTACHMENT DETECTOR] Attachment analysis complete: {len(attachment_mappings)} can attach, {len(remaining_clusters)} need new crystals")
             return attachment_mappings, remaining_clusters
             
         except Exception as e:
-            logger.error(f"❌ [ATTACHMENT DETECTOR] Error finding attachment opportunities: {str(e)}")
-            # Fallback: treat all clusters as needing new crystals
+            logger.error(f"❌ [ATTACHMENT DETECTOR] Error in attachment analysis: {str(e)}", exc_info=True)
+            # Return all clusters as needing new crystals on error
             return {}, shard_clusters
     
-    async def _get_existing_crystals(self, user_id: str) -> List[Crystal]:
-        """Get existing crystals for the user."""
-        try:
-            response = await get_crystals(user_id, limit=50)
-            crystal_data = unwrap_convex_list(response, context="existing_crystals")
-            # Ensure user_id is included in each crystal data dict
-            crystals = []
-            for data in crystal_data:
-                data = _ensure_user_id_in_crystal_data(data, user_id)
-                crystals.append(Crystal(**data))
-            return crystals
-        except Exception as e:
-            logger.error(f"❌ [ATTACHMENT DETECTOR] Error fetching existing crystals: {str(e)}")
-            return []
-    
-    async def _find_best_crystal_match(
-        self, 
-        cluster_shards: List[CrystalShard], 
-        existing_crystals: List[Crystal],
-        user_id: str,
-        embeddings_dict: Optional[Dict[str, List[float]]] = None
-    ) -> Optional[Crystal]:
-        """
-        SIMPLIFIED: Find the best existing crystal match using embedding similarity + dimension check.
-        
-        Args:
-            cluster_shards: Shards in the cluster
-            existing_crystals: Available existing crystals
-            user_id: User identifier
-            embeddings_dict: Pre-computed embeddings from formation process (reuse instead of fetching)
-            
-        Returns:
-            Best matching crystal or None if no good match found
-        """
-        if not cluster_shards or not existing_crystals:
+    async def _calculate_cluster_embedding(self, cluster_shards: List[CrystalShard], embeddings_dict: Optional[Dict[str, List[float]]] = None) -> Optional[List[float]]:
+        """Calculate average embedding for cluster shards."""
+        if not embeddings_dict:
             return None
         
-        try:
-            # SIMPLIFIED: Just use embedding similarity + dimension check
-            best_match = await self._find_best_match_by_embedding(
-                cluster_shards, existing_crystals, user_id, embeddings_dict
-            )
-            return best_match
-            
-        except Exception as e:
-            logger.warning(f"⚠️ [ATTACHMENT DETECTOR] Embedding matching failed: {str(e)}")
-            return None
-    
-    async def _find_best_match_by_embedding(
-        self, 
-        cluster_shards: List[CrystalShard], 
-        existing_crystals: List[Crystal],
-        user_id: str,
-        embeddings_dict: Optional[Dict[str, List[float]]] = None
-    ) -> Optional[Crystal]:
-        """
-        SIMPLIFIED: Find best match using embedding similarity + basic dimension check.
-        
-        Args:
-            cluster_shards: Shards in the cluster
-            existing_crystals: Available existing crystals
-            user_id: User identifier
-            embeddings_dict: Pre-computed embeddings from formation process (reuse instead of fetching)
-            
-        Returns:
-            Best matching crystal or None if no good match found
-        """
-        # Step 1: Find semantically similar crystals using PRE-COMPUTED embeddings
-        similar_crystals = await self._find_similar_crystals_by_vector(
-            cluster_shards, user_id, existing_crystals, embeddings_dict
-        )
-        
-        if not similar_crystals:
-            logger.info("🔍 [ATTACHMENT DETECTOR] No vector-similar crystals found")
-            return None
-        
-        # Step 2: Check dimension compatibility and find best match
-        best_match = None
-        best_similarity = 0.0
-        
-        for crystal, similarity in similar_crystals:
-            # SIMPLIFIED: Just check dimension compatibility (no complex metadata analysis)
-            if self.dimension_compatibility_required:
-                if not self._is_dimension_compatible(cluster_shards, crystal):
-                    logger.debug(f"❌ [ATTACHMENT DETECTOR] Crystal {crystal.name} failed dimension check")
-                    continue
-            
-            # Use highest similarity score
-            if similarity > best_similarity and similarity >= self.similarity_threshold:
-                best_similarity = similarity
-                best_match = crystal
-                logger.debug(f"✅ [ATTACHMENT DETECTOR] Crystal {crystal.name}: similarity={similarity:.2f}")
-        
-        if best_match:
-            logger.info(f"🎯 [ATTACHMENT DETECTOR] Best embedding match: {best_match.name} (similarity: {best_similarity:.2f})")
-        
-        return best_match
-    
-# REMOVED: Complex metadata-only matching - no longer needed with embedding-based approach
-    
-    async def _find_similar_crystals_by_vector(
-        self, 
-        cluster_shards: List[CrystalShard],
-        user_id: str,
-        existing_crystals: List[Crystal],
-        embeddings_dict: Optional[Dict[str, List[float]]] = None
-    ) -> List[Tuple[Crystal, float]]:
-        """Find crystals similar to cluster using PRE-COMPUTED embeddings."""
-        try:
-            # 1. Get shard IDs from cluster
-            shard_ids = []
-            for shard in cluster_shards:
-                shard_id = shard.shard_id if hasattr(shard, 'shard_id') and shard.shard_id else None
-                if not shard_id and hasattr(shard, 'convex_id'):
-                    shard_id = getattr(shard, 'convex_id', None)
-                if shard_id:
-                    shard_ids.append(shard_id)
-            
-            if not shard_ids:
-                logger.warning("⚠️ [ATTACHMENT DETECTOR] No valid shard IDs found in cluster")
-                return []
-            
-            # 2. Use PRE-COMPUTED embeddings if available (from formation process)
-            if embeddings_dict:
-                logger.debug(f"🔍 [ATTACHMENT DETECTOR] Using pre-computed embeddings for {len(shard_ids)} shards")
-                shard_embeddings = []
-                for shard_id in shard_ids:
-                    if shard_id in embeddings_dict:
-                        shard_embeddings.append({
-                            "contentId": shard_id,
-                            "embedding": embeddings_dict[shard_id]
-                        })
-                
-                if not shard_embeddings:
-                    logger.warning("⚠️ [ATTACHMENT DETECTOR] No embeddings found in pre-computed dict")
-                    return []
-                
-                logger.debug(f"✅ [ATTACHMENT DETECTOR] Using {len(shard_embeddings)} pre-computed embeddings")
-            else:
-                # Fallback: fetch embeddings if not provided
-                logger.debug(f"🔍 [ATTACHMENT DETECTOR] Fetching embeddings for {len(shard_ids)} shards (fallback)")
-                embeddings_response = await get_embeddings_by_content_ids(
-                    user_id=user_id,
-                    content_type="shard",
-                    content_ids=shard_ids
-                )
-                
-                if not embeddings_response.success or not embeddings_response.data:
-                    logger.warning(f"⚠️ [ATTACHMENT DETECTOR] Failed to get shard embeddings: {embeddings_response.error}")
-                    return []
-                
-                shard_embeddings = embeddings_response.data
-                logger.debug(f"✅ [ATTACHMENT DETECTOR] Got {len(shard_embeddings)} shard embeddings")
-            
-            # 3. Search crystals using each shard embedding and find best matches
-            similar_crystals = []
-            crystal_map = {getattr(crystal, 'convex_id', None) or getattr(crystal, 'crystal_id', None): crystal for crystal in existing_crystals}
-            
-            for embedding_data in shard_embeddings:
-                shard_id = embedding_data.get("contentId")
-                embedding = embedding_data.get("embedding")
-                
-                if not embedding:
-                    continue
-                
-                # Search crystals using this shard's embedding
-                search_response = await search_by_embedding(
-                    user_id=user_id,
-                    embedding=embedding,
-                    content_types=["crystal"],
-                    limit=len(existing_crystals),
-                    threshold=self.similarity_threshold
-                )
-                
-                if not search_response.success or not search_response.data:
-                    continue
-                
-                # Add results to similar crystals
-                for result in search_response.data:
-                    crystal_id = result.get("contentId")
-                    similarity_score = result.get("score", 0.0)
-                    
-                    if crystal_id in crystal_map and similarity_score >= self.similarity_threshold:
-                        similar_crystals.append((crystal_map[crystal_id], similarity_score))
-            
-            # Remove duplicates and keep highest score for each crystal
-            crystal_scores = {}
-            for crystal, score in similar_crystals:
-                crystal_id = getattr(crystal, 'convex_id', None) or getattr(crystal, 'crystal_id', None)
-                if crystal_id not in crystal_scores or score > crystal_scores[crystal_id][1]:
-                    crystal_scores[crystal_id] = (crystal, score)
-            
-            # Convert back to list and sort by similarity score (highest first)
-            similar_crystals = list(crystal_scores.values())
-            similar_crystals.sort(key=lambda x: x[1], reverse=True)
-            
-            logger.debug(f"🔍 [ATTACHMENT DETECTOR] Found {len(similar_crystals)} vector-similar crystals")
-            return similar_crystals
-            
-        except Exception as e:
-            logger.error(f"❌ [ATTACHMENT DETECTOR] Error in vector similarity search: {str(e)}", exc_info=True)
-            return []
-    
-# REMOVED: Complex metadata validation scoring - no longer needed with embedding-based approach
-    
-    def _is_dimension_compatible(self, cluster_shards: List[CrystalShard], crystal: Crystal) -> bool:
-        """
-        SIMPLIFIED: Check if cluster dimension is compatible with crystal.
-        
-        Args:
-            cluster_shards: Shards in the cluster
-            crystal: Crystal to check compatibility with
-            
-        Returns:
-            True if dimensions are compatible, False otherwise
-        """
-        if not cluster_shards or not crystal.dimension:
-            return True  # No dimension data = compatible
-        
-        # Get cluster's primary dimension (most common dimension in cluster)
-        dimension_counts = {}
+        embeddings = []
         for shard in cluster_shards:
-            if shard.dimension:
-                dimension_counts[shard.dimension] = dimension_counts.get(shard.dimension, 0) + 1
+            shard_id = getattr(shard, 'convex_id', None)
+            if shard_id and shard_id in embeddings_dict:
+                embeddings.append(embeddings_dict[shard_id])
         
-        if not dimension_counts:
-            return True  # No dimension data = compatible
+        if not embeddings:
+            return None
         
-        cluster_primary_dimension = max(dimension_counts, key=dimension_counts.get)
+        # Calculate average embedding
+        try:
+            avg_embedding = np.mean(embeddings, axis=0).tolist()
+            return avg_embedding
+        except Exception as e:
+            logger.warning(f"Error calculating cluster embedding: {e}")
+            return None
+    
+    async def _get_crystal_embedding(self, crystal: Crystal, embeddings_dict: Optional[Dict[str, List[float]]] = None) -> Optional[List[float]]:
+        """Get crystal embedding from embeddings_dict or calculate it."""
+        if not embeddings_dict:
+            return None
         
-        # SIMPLIFIED: Just check if dimensions match (no complex secondary dimension logic)
-        return cluster_primary_dimension == crystal.dimension
+        # Try to find crystal embedding in embeddings_dict
+        crystal_id = getattr(crystal, 'convex_id', None)
+        if crystal_id and crystal_id in embeddings_dict:
+            return embeddings_dict[crystal_id]
+        
+        # If not found, try to calculate from shard embeddings
+        if hasattr(crystal, 'shardIds') and crystal.shardIds:
+            shard_embeddings = []
+            for shard_id in crystal.shardIds:
+                if shard_id in embeddings_dict:
+                    shard_embeddings.append(embeddings_dict[shard_id])
+            
+            if shard_embeddings:
+                try:
+                    avg_embedding = np.mean(shard_embeddings, axis=0).tolist()
+                    return avg_embedding
+                except Exception as e:
+                    logger.warning(f"Error calculating crystal embedding from shards: {e}")
+        
+        return None
 
 
 # Global instance

@@ -77,44 +77,43 @@ class Stardust(ConvexBaseModel):
     dimension: str = Field(default="unknown", description="Primary dimension (inherited from shards)")
     
     # === DETECTION METADATA ===
-    detected_at: float = Field(..., description="Unix timestamp when detected")  # snake_case in Convex
-    detection_method: str = Field(default="code_based", description="Detection algorithm used")  # snake_case in Convex
+    detected_at: float = Field(..., description="Unix timestamp when detected")
+    detection_method: str = Field(default="code_based", description="Detection algorithm used")
     confidence: float = Field(..., description="Detection confidence (0-1)")
-    evidence_strength: StardustEvidenceStrength = Field(default="moderate")  # snake_case in Convex
+    evidence_strength: StardustEvidenceStrength = Field(default="moderate")
     
     # === SOURCE TRACKING ===
-    source_shard_ids: List[str] = Field(default_factory=list, description="Shards that formed this stardust")  # snake_case in Convex
-    shard_count: int = Field(default=0, description="Number of shards")  # snake_case in Convex
-    related_note_ids: List[str] = Field(default_factory=list, description="Notes contributing to this stardust")  # snake_case in Convex
-    related_conversation_ids: List[str] = Field(default_factory=list, description="Conversations contributing")  # snake_case in Convex
+    source_shard_ids: List[str] = Field(default_factory=list, description="Shards that formed this stardust")
+    shard_count: int = Field(default=0, description="Number of shards")
+    related_note_ids: List[str] = Field(default_factory=list, description="Notes contributing to this stardust")
+    related_conversation_ids: List[str] = Field(default_factory=list, description="Conversations contributing")
     
     # === LIFECYCLE STAGE (LLM-DRIVEN, FLEXIBLE) ===
-    lifecycle_stage: str = Field(default="embryo", alias="lifecycleStage", description="Current evolution stage (LLM-determined)")  # camelCase in Convex
+    lifecycle_stage: str = Field(default="embryo", description="Current evolution stage (LLM-determined)")
     health: float = Field(default=0.5, description="Organism health (0-1)")
     energy: float = Field(default=0.5, description="Energy level for evolution")
     
     # === PROJECT SUGGESTIONS (FOR PROMOTION) ===
-    suggested_project_name: str = Field(..., description="Suggested name when promoted")  # snake_case in Convex
-    suggested_project_description: str = Field(..., description="Suggested description")  # snake_case in Convex
-    suggested_domain: str = Field(default="unknown", description="Suggested project domain (LLM-determined, flexible)")  # snake_case in Convex
-    suggested_complexity: int = Field(default=3, description="Complexity (0-10)")  # snake_case in Convex
-    suggested_time_horizon: str = Field(default="project", description="Time horizon estimate")  # snake_case in Convex
+    suggested_project_name: str = Field(..., description="Suggested name when promoted")
+    suggested_project_description: str = Field(..., description="Suggested description")
+    suggested_domain: str = Field(default="unknown", description="Suggested project domain (LLM-determined, flexible)")
+    suggested_complexity: int = Field(default=3, description="Complexity (0-10)")
+    suggested_time_horizon: str = Field(default="project", description="Time horizon estimate")
     
     # === PROMOTION TRACKING ===
     promoted: bool = Field(default=False, description="Has been promoted to star organism/project")
-    promoted_at: Optional[float] = Field(None, description="When promoted")  # snake_case in Convex
-    promoted_to_project_id: Optional[str] = Field(None, description="Project ID created from this")  # snake_case in Convex
-    confidence_at_promotion: Optional[float] = Field(None, description="Confidence when promoted")  # snake_case in Convex
+    promoted_at: Optional[float] = Field(None, description="When promoted")
+    promoted_to_project_id: Optional[str] = Field(None, description="Project ID created from this")
+    confidence_at_promotion: Optional[float] = Field(None, description="Confidence when promoted")
     
     # === TEMPORAL METADATA ===
-    created_at: float = Field(..., alias="createdAt", description="Creation timestamp")  # camelCase in Convex
-    updated_at: float = Field(..., alias="updatedAt", description="Last update timestamp")  # camelCase in Convex
-    last_evolution: Optional[float] = Field(None, alias="lastEvolution", description="Last lifecycle evolution")  # camelCase in Convex
+    created_at: float = Field(..., description="Creation timestamp")
+    updated_at: float = Field(..., description="Last update timestamp")
+    last_evolution: Optional[float] = Field(None, description="Last lifecycle evolution")
     
     # === SYMBIOTIC RELATIONSHIPS (FUTURE) ===
-    # These will be populated as we build star-crystal symbiosis
-    related_crystal_ids: List[str] = Field(default_factory=list, description="Crystals providing wisdom to this star")  # snake_case in Convex
-    symbiotic_pairs: List[str] = Field(default_factory=list, description="Star-crystal symbiotic relationships")  # snake_case in Convex
+    related_crystal_ids: List[str] = Field(default_factory=list, description="Crystals providing wisdom to this star")
+    symbiotic_pairs: List[str] = Field(default_factory=list, description="Star-crystal symbiotic relationships")
     
     # === EMBEDDING SUPPORT ===
     embedding: Optional[List[float]] = Field(None, description="Vector embedding for semantic search and clustering")
@@ -125,24 +124,31 @@ class Stardust(ConvexBaseModel):
 # =========================================================================
 
 class StardustCreate(BaseModel):
-    """Request model for creating new stardust"""
+    """Request model for creating new stardust - matches Convex schema flexibility"""
     user_id: str = Field(..., alias="userId")
-    stardust_id: str  # snake_case in Convex
-    name: str
-    description: str
-    confidence: float
-    source_shard_ids: List[str] = Field(default_factory=list)  # snake_case in Convex
+    stardust_id: Optional[str] = Field(None)  # This will be the Convex ID after creation
+    name: Optional[str] = Field(None)
+    description: Optional[str] = Field(None)
+    confidence: Optional[float] = Field(None)
+    source_shard_ids: List[str] = Field(default_factory=list)
     keywords: List[str] = Field(default_factory=list)
-    dimension: str
-    suggested_project_name: str  # snake_case in Convex
-    suggested_project_description: str  # snake_case in Convex
-    suggested_domain: str  # snake_case in Convex
-    suggested_complexity: int  # snake_case in Convex
-    suggested_time_horizon: str  # snake_case in Convex
-    related_note_ids: List[str] = Field(default_factory=list)  # snake_case in Convex
-    related_conversation_ids: List[str] = Field(default_factory=list)  # snake_case in Convex
-    shard_count: int  # snake_case in Convex
-    evidence_strength: str  # snake_case in Convex
+    dimension: Optional[str] = Field("unknown")
+    suggested_project_name: Optional[str] = Field(None)
+    suggested_project_description: Optional[str] = Field(None)
+    suggested_domain: Optional[str] = Field("unknown")
+    suggested_complexity: Optional[int] = Field(5)
+    suggested_time_horizon: Optional[str] = Field("project")
+    related_note_ids: List[str] = Field(default_factory=list)
+    related_conversation_ids: List[str] = Field(default_factory=list)
+    shard_count: Optional[int] = Field(0)
+    evidence_strength: Optional[str] = Field("weak")
+    lifecycle_stage: Optional[str] = Field(None)
+    health: Optional[float] = Field(None)
+    energy: Optional[float] = Field(None)
+    detection_method: Optional[str] = Field(None)
+    detected_at: Optional[float] = Field(None)
+    related_crystal_ids: List[str] = Field(default_factory=list)
+    symbiotic_pairs: List[str] = Field(default_factory=list)
     embedding: Optional[List[float]] = Field(None, description="Vector embedding for semantic search and clustering")
     
     model_config = ConfigDict(
@@ -156,20 +162,20 @@ class StardustUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     confidence: Optional[float] = None
-    source_shard_ids: Optional[List[str]] = None  # snake_case in Convex
+    source_shard_ids: Optional[List[str]] = None
     keywords: Optional[List[str]] = None
-    shard_count: Optional[int] = None  # snake_case in Convex
-    evidence_strength: Optional[str] = None  # snake_case in Convex
-    suggested_project_name: Optional[str] = None  # snake_case in Convex
-    suggested_project_description: Optional[str] = None  # snake_case in Convex
-    suggested_domain: Optional[str] = None  # snake_case in Convex
-    suggested_complexity: Optional[int] = None  # snake_case in Convex
-    suggested_time_horizon: Optional[str] = None  # snake_case in Convex
-    lifecycle_stage: Optional[str] = Field(None, alias="lifecycleStage")  # camelCase in Convex
+    shard_count: Optional[int] = None
+    evidence_strength: Optional[str] = None
+    suggested_project_name: Optional[str] = None
+    suggested_project_description: Optional[str] = None
+    suggested_domain: Optional[str] = None
+    suggested_complexity: Optional[int] = None
+    suggested_time_horizon: Optional[str] = None
+    lifecycle_stage: Optional[str] = None
     health: Optional[float] = None
     energy: Optional[float] = None
-    related_crystal_ids: Optional[List[str]] = None  # snake_case in Convex
-    symbiotic_pairs: Optional[List[str]] = None  # snake_case in Convex
+    related_crystal_ids: Optional[List[str]] = None
+    symbiotic_pairs: Optional[List[str]] = None
     embedding: Optional[List[float]] = Field(None, description="Vector embedding for semantic search and clustering")
     
     model_config = ConfigDict(

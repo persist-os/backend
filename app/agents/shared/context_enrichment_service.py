@@ -222,12 +222,27 @@ class ContextEnrichmentService:
             except Exception as e:
                 logger.error(f"[ContextEnrichment] Project items fetch failed: {str(e)}", exc_info=True)
         
+        # Add chaos injection to enriched context
+        try:
+            from app.agents.chaos_engine.chaos_engine_service import chaos_engine_service
+            chaos_insight = await chaos_engine_service.get_chaos_for_agent(user_id)
+            if chaos_insight:
+                result["chaos_insight"] = chaos_insight
+                result["enrichment_metadata"]["chaos_injected"] = True
+                logger.debug(f"[ContextEnrichment] Injected chaos insight for user {user_id}")
+            else:
+                result["enrichment_metadata"]["chaos_injected"] = False
+        except Exception as e:
+            logger.debug(f"[ContextEnrichment] Chaos injection failed: {e}")
+            result["enrichment_metadata"]["chaos_injected"] = False
+        
         # Log summary
         metadata = result['enrichment_metadata']
         logger.debug(
             f"[ContextEnrichment] Complete - user: {user_id} | "
             f"user_info: {metadata['user_info_fetched']}, "
-            f"vector: {metadata['vector_search_performed']}"
+            f"vector: {metadata['vector_search_performed']}, "
+            f"chaos: {metadata.get('chaos_injected', False)}"
         )
         
         return result

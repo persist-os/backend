@@ -391,14 +391,16 @@ class ContextFormatter:
         
         PRIORITY ORDER (high to low):
         1. User info + Crystals (established behavioral patterns) - ALWAYS INCLUDED
+        1.5. Chaos insights (serendipitous content) - HIGH PRIORITY
         2. Project Items (attached content) - HIGH PRIORITY
         3. Shards (fresh insights with raw quotes) - HIGH PRIORITY
-        4. Vector search: Crystals from search - MEDIUM PRIORITY
-        5. Vector search: Notes - LOW PRIORITY (truncated if needed)
-        6. Vector search: Conversations - LOW PRIORITY (truncated if needed)
+        4. Vector search: Shards and Stardust - HIGH PRIORITY (fresh insights)
+        5. Vector search: Crystals from search - MEDIUM PRIORITY
+        6. Vector search: Notes - LOW PRIORITY (truncated if needed)
+        7. Vector search: Conversations - LOW PRIORITY (truncated if needed)
         
         Gemini 2.0 Flash has 1M token context (~4M chars). This method ensures
-        project items, shards and crystals are never cut off by deprioritizing notes/conversations.
+        project items, shards, stardust and crystals are never cut off by deprioritizing notes/conversations.
         
         Args:
             enrichment_result: Result from enrich_context()
@@ -457,18 +459,29 @@ class ContextFormatter:
             
             # Separate by content type for prioritization
             crystals_from_search = [r for r in vector_results if r.get("contentType") == "crystal"]
+            shards_from_search = [r for r in vector_results if r.get("contentType") == "shard"]
+            stardust_from_search = [r for r in vector_results if r.get("contentType") == "stardust"]
             notes_from_search = [r for r in vector_results if r.get("contentType") == "note"]
             convos_from_search = [r for r in vector_results if r.get("contentType") == "conversation"]
             
             # Format each category
             formatted_parts = []
             
-            # Priority 3: Crystals from vector search (medium priority)
+            # Priority 3: Shards and Stardust from vector search (HIGH priority - fresh insights)
+            if shards_from_search:
+                shard_context = ContextFormatter.format_vector_search_context(shards_from_search)
+                formatted_parts.append(("shard", shard_context))
+            
+            if stardust_from_search:
+                stardust_context = ContextFormatter.format_vector_search_context(stardust_from_search)
+                formatted_parts.append(("stardust", stardust_context))
+            
+            # Priority 4: Crystals from vector search (medium priority)
             if crystals_from_search:
                 crystal_context = ContextFormatter.format_vector_search_context(crystals_from_search)
                 formatted_parts.append(("crystal", crystal_context))
             
-            # Priority 4-5: Notes and conversations (low priority - may truncate)
+            # Priority 5-6: Notes and conversations (low priority - may truncate)
             if notes_from_search:
                 note_context = ContextFormatter.format_vector_search_context(notes_from_search)
                 formatted_parts.append(("note", note_context))
@@ -489,6 +502,13 @@ class ContextFormatter:
                     # Fits completely
                     vector_parts.append(formatted_text)
                     current_vector_size += text_size
+                elif content_type in ["shard", "stardust"]:
+                    # Shards and stardust are HIGH priority - include even if partial
+                    available = remaining_budget - current_vector_size
+                    if available > 500:  # At least 500 chars
+                        truncated = formatted_text[:available] + f"\n\n... [{content_type.title()} results truncated to preserve other high-priority data]"
+                        vector_parts.append(truncated)
+                        current_vector_size += len(truncated)
                 elif content_type == "crystal":
                     # Crystals are medium priority - include even if partial
                     available = remaining_budget - current_vector_size
@@ -512,10 +532,17 @@ class ContextFormatter:
             
             vector_context = "\n\n".join(vector_parts)
         
+        # PRIORITY 1.5: Chaos insights (HIGH PRIORITY - serendipitous content)
+        chaos_context = ""
+        if enrichment_result.get("chaos_insight"):
+            chaos_context = enrichment_result["chaos_insight"]
+        
         # Assemble final context in priority order
         final_parts = []
         if priority_1_text:
             final_parts.append(priority_1_text)
+        if chaos_context:
+            final_parts.append(chaos_context)
         if priority_2_text:
             final_parts.append(priority_2_text)
         if priority_3_text:
@@ -530,6 +557,7 @@ class ContextFormatter:
             f"[ContextFormatter] Context assembly complete | "
             f"Total: {len(full_context)} chars | "
             f"User+Crystals: {priority_1_size} chars | "
+            f"Chaos: {len(chaos_context)} chars | "
             f"Project Items: {priority_2_size} chars | "
             f"Shards: {priority_3_size} chars | "
             f"Vector: {len(vector_context)} chars | "

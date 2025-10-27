@@ -158,8 +158,7 @@ async def create_stardust(
     path = "api/stardust/create"
     
     # Convert model to dict for API call
-    args = stardust_data.model_dump(by_alias=False, exclude_none=True)
-    args["userId"] = user_id
+    args = stardust_data.model_dump(by_alias=True, exclude_none=True)
     
     response = await call_convex_api(path, method="POST", args=args)
     unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="create_stardust")
@@ -191,7 +190,7 @@ async def save_stardust_batch(
     
     # Convert models to dicts for API call
     stardust_with_user = [
-        {**stardust.model_dump(by_alias=False, exclude_none=True), "userId": user_id}
+        stardust.model_dump(by_alias=True, exclude_none=True)
         for stardust in stardust_list
     ]
     

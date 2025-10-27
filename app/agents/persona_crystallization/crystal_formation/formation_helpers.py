@@ -60,15 +60,37 @@ async def validate_shard_requirements(user_id: str, working_shards: List[Crystal
     if len(working_shards) < min_shards:
         return False, f"Insufficient unprocessed shards: {len(working_shards)} (need ≥{min_shards})", None
     
-    # Extract embeddings from shard records instead of querying separate table
-    embeddings_dict = {}
-    for shard in working_shards:
-        shard_id = safe_id_extract(shard)
-        if shard_id and hasattr(shard, 'embedding') and shard.embedding:
-            embeddings_dict[shard_id] = shard.embedding
-    
-    if not embeddings_dict:
-        return False, "No embeddings found in shard records", None
+    # Extract embeddings from contentEmbeddings table
+    try:
+        from app.convex_toolkit.api.vector_search_convex import get_embeddings_by_content_ids
+        
+        shard_ids = [safe_id_extract(shard) for shard in working_shards if safe_id_extract(shard)]
+        
+        if not shard_ids:
+            return False, "No valid shard IDs found", None
+            
+        response = await get_embeddings_by_content_ids(
+            user_id=user_id,
+            content_type="shard",
+            content_ids=shard_ids
+        )
+        
+        if not response.success or not response.data:
+            return False, f"No embeddings found in contentEmbeddings: {response.error}", None
+            
+        # Build embeddings dict from response
+        embeddings_dict = {}
+        for item in response.data:
+            content_id = item.get("contentId")
+            embedding = item.get("embedding")
+            if content_id and embedding:
+                embeddings_dict[content_id] = embedding
+                
+        if not embeddings_dict:
+            return False, "No embeddings found in contentEmbeddings table", None
+            
+    except Exception as e:
+        return False, f"Error fetching embeddings from contentEmbeddings: {str(e)}", None
     
     return True, "", embeddings_dict
 

@@ -130,9 +130,6 @@ class CrystalShard(BaseModel):
     # === OPTIONAL SOURCE TRACKING ===
     source_ids: Optional[List[str]] = Field(None, description="Optional: Source document IDs")
     
-    # === STRUCTURAL FIX: Embedding stored directly with shard (eliminates race condition) ===
-    embedding: Optional[List[float]] = Field(None, description="Optional: Vector embedding for semantic clustering")
-    
     # === SHARD LIFECYCLE TRACKING ===
     shard_status: Optional[ShardStatus] = Field(default=ShardStatus.unprocessed, description="Lifecycle status of this shard")
     used_in_crystal_id: Optional[str] = Field(None, description="Crystal ID that consumed this shard")

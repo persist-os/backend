@@ -49,13 +49,15 @@ async def complete_crystal_formation_pipeline(
     formation_run_id: Optional[FlexibleId] = None
 ) -> Tuple[List[Crystal], Dict[str, Any]]:
     """
-    Complete end-to-end crystal formation pipeline with strict shard lifecycle management.
+    STREAMLINED crystal formation pipeline with 6 layers instead of 8+.
     
-    REDESIGNED ARCHITECTURE:
-    1. Use only unprocessed shards (never reuse consumed shards)
-    2. Sequential processing to prevent race conditions
-    3. Programmatic evolution tracking
-    4. Deterministic shard consumption
+    SIMPLIFIED ARCHITECTURE:
+    1. Embedding Extraction (if needed)
+    2. Shard Clustering
+    3. Attachment Detection & Processing (combined)
+    4. Crystal Creation (for remaining clusters)
+    5. Management System Processing
+    6. Finalization
     
     Args:
         user_id: User identifier
@@ -74,19 +76,19 @@ async def complete_crystal_formation_pipeline(
     # NO validation here - orchestrator already validated and fetched embeddings
     unprocessed_shards = user_shards
     
-    # Extract embeddings from shard records if none provided
+    # Extract embeddings from contentEmbeddings table if none provided
     if not embeddings_dict:
-        logger.info(f"🔍 [CRYSTAL FORMATION] Extracting embeddings from shard records for {len(user_shards)} shards")
-        embeddings_dict = _extract_embeddings_from_shards(user_shards)
+        logger.info(f"🔍 [CRYSTAL FORMATION] Fetching embeddings from contentEmbeddings for {len(user_shards)} shards")
+        embeddings_dict = await _extract_embeddings_from_contentembeddings(user_id, user_shards)
         
         if not embeddings_dict:
-            error_message = "No embeddings found in shard records - crystal formation cannot proceed"
+            error_message = "No embeddings found in contentEmbeddings table - crystal formation cannot proceed"
             logger.error(f"❌ [CRYSTAL FORMATION] {error_message}")
             return create_insufficient_shards_response(
                 len(user_shards), len(unprocessed_shards), formation_run_id, error_message
             )
         
-        logger.info(f"✅ [CRYSTAL FORMATION] Extracted {len(embeddings_dict)} embeddings from shard records")
+        logger.info(f"✅ [CRYSTAL FORMATION] Fetched {len(embeddings_dict)} embeddings from contentEmbeddings")
     
     formation_stats = create_formation_stats(len(user_shards), len(unprocessed_shards), formation_run_id)
     working_shards = unprocessed_shards
@@ -108,20 +110,18 @@ async def complete_crystal_formation_pipeline(
         
         logger.info(f"🔮 [CRYSTAL FORMATION] Formed {len(shard_clusters)} clusters")
         
-        # Step 2: ATTACHMENT-FIRST APPROACH - Check for attachment opportunities
-        logger.info(f"🔮 [CRYSTAL FORMATION] Checking attachment opportunities for {len(shard_clusters)} clusters")
+        # Step 3: STREAMLINED ATTACHMENT PROCESSING - Combined detection and attachment
+        logger.info(f"🔮 [CRYSTAL FORMATION] Processing attachment opportunities for {len(shard_clusters)} clusters")
         
         from .attachment_detector import attachment_detector
         from .crystal_attacher import crystal_attacher
         
-        # Find which clusters can be attached vs need new crystals
+        # Find attachment opportunities and attach in one step
         attachment_mappings, remaining_clusters = await attachment_detector.find_attachment_opportunities(
             user_id, shard_clusters, embeddings_dict
         )
         
-        logger.info(f"🔮 [CRYSTAL FORMATION] Attachment analysis: {len(attachment_mappings)} can attach, {len(remaining_clusters)} need new crystals")
-        
-        # Step 2a: Attach clusters to existing crystals
+        # Attach clusters to existing crystals
         attached_crystals = []
         attachment_stats = {}
         
@@ -132,7 +132,8 @@ async def complete_crystal_formation_pipeline(
             )
             logger.info(f"🔗 [CRYSTAL FORMATION] Attached {len(attached_crystals)} crystals successfully")
         
-        # Step 2b: Create new crystals only for remaining clusters
+        logger.info(f"🔮 [CRYSTAL FORMATION] Attachment processing complete: {len(attached_crystals)} attached, {len(remaining_clusters)} need new crystals")
+        # Step 4: Create new crystals for remaining clusters
         raw_crystals = []
         cluster_stats = {}
         
@@ -146,7 +147,7 @@ async def complete_crystal_formation_pipeline(
                 logger.error(f"🔮 [CRYSTAL FORMATION] IMPORT ERROR: {import_error}")
                 raise
         
-        # Step 3: Process new crystals with management system (attached crystals are already processed)
+        # Step 5: Process crystals with management system
         crystals = attached_crystals.copy()
         management_stats = {}
         
@@ -156,10 +157,7 @@ async def complete_crystal_formation_pipeline(
         
         logger.info(f"🔮 [CRYSTAL FORMATION] Processed {len(crystals)} final crystals")
         
-        # Step 4: Shards are now automatically marked as consumed during atomic crystal save
-        # No separate marking step needed - this eliminates the "already consumed" bug
-        
-        # Step 5: Finalize and return results
+        # Step 6: Finalize and return results
         formation_stats = finalize_formation_stats(formation_stats, crystals, cluster_stats, management_stats)
         
         # Add attachment stats to formation stats
@@ -169,8 +167,8 @@ async def complete_crystal_formation_pipeline(
             formation_stats["crystals_created"] = len(crystals) - len(attached_crystals)
         log_formation_summary(formation_stats, crystals)
         
-        logger.info(f"🔮 [CRYSTAL FORMATION] PIPELINE SUCCESS: {len(crystals)} crystals created in {formation_stats['duration_seconds']:.2f}s (run_id: {formation_run_id})")
-        logger.info(f"🔮 [CRYSTAL FORMATION] Average time per crystal: {formation_stats['duration_seconds']/max(1, len(crystals)):.2f}s")
+        logger.info(f"🔮 [CRYSTAL FORMATION] STREAMLINED PIPELINE SUCCESS: {len(crystals)} crystals processed in {formation_stats['duration_seconds']:.2f}s (run_id: {formation_run_id})")
+        logger.info(f"🔮 [CRYSTAL FORMATION] Pipeline efficiency: {formation_stats['duration_seconds']/max(1, len(crystals)):.2f}s per crystal")
         
         # MAB-based intelligence triggering is now handled by the background job system
         # See: executors.py -> crystal_formation_hook() -> intelligence_bandit_controller.decide_intelligence_trigger()
@@ -462,11 +460,14 @@ async def process_user_shards_to_crystals(
         return [], {"error": error_msg}
 
 
-def _extract_embeddings_from_shards(shards: List[CrystalShard]) -> Dict[str, List[float]]:
+async def _extract_embeddings_from_contentembeddings(user_id: str, shards: List[CrystalShard]) -> Dict[str, List[float]]:
     """
-    Extract embeddings from shard records.
+    Extract embeddings from contentEmbeddings table.
+    
+    SINGLE SOURCE OF TRUTH: All embeddings now stored in contentEmbeddings table.
     
     Args:
+        user_id: User identifier
         shards: List of CrystalShard objects
         
     Returns:
@@ -475,22 +476,46 @@ def _extract_embeddings_from_shards(shards: List[CrystalShard]) -> Dict[str, Lis
     embeddings_dict = {}
     extracted_count = 0
     
-    logger.info(f"🔍 [EMBEDDING EXTRACTION] Extracting embeddings from {len(shards)} shard records")
+    logger.info(f"🔍 [EMBEDDING EXTRACTION] Fetching embeddings from contentEmbeddings for {len(shards)} shards")
     
+    # Extract shard IDs
+    shard_ids = []
     for shard in shards:
         shard_id = getattr(shard, 'convex_id', None)
-        if not shard_id:
-            logger.warning(f"⚠️ [EMBEDDING EXTRACTION] Shard missing convex_id, skipping")
-            continue
-            
-        # Extract embedding from shard's embedding field
-        embedding = getattr(shard, 'embedding', None)
-        if embedding and isinstance(embedding, list) and len(embedding) > 0:
-            embeddings_dict[shard_id] = embedding
-            extracted_count += 1
-            logger.debug(f"✅ [EMBEDDING EXTRACTION] Extracted embedding for shard {shard_id}")
+        if shard_id:
+            shard_ids.append(shard_id)
         else:
-            logger.warning(f"⚠️ [EMBEDDING EXTRACTION] Shard {shard_id} has no embedding field or empty embedding")
+            logger.warning(f"⚠️ [EMBEDDING EXTRACTION] Shard missing convex_id, skipping")
     
-    logger.info(f"✅ [EMBEDDING EXTRACTION] Extracted {extracted_count}/{len(shards)} embeddings from shard records")
+    if not shard_ids:
+        logger.warning(f"⚠️ [EMBEDDING EXTRACTION] No valid shard IDs found")
+        return embeddings_dict
+    
+    # Query contentEmbeddings table for shard embeddings
+    try:
+        from app.convex_toolkit.api.vector_search_convex import get_embeddings_by_content_ids
+        
+        response = await get_embeddings_by_content_ids(
+            user_id=user_id,
+            content_type="shard",
+            content_ids=shard_ids
+        )
+        
+        if response.success and response.data:
+            # Build mapping from response data
+            for item in response.data:
+                content_id = item.get("contentId")
+                embedding = item.get("embedding")
+                if content_id and embedding:
+                    embeddings_dict[content_id] = embedding
+                    extracted_count += 1
+                    logger.debug(f"✅ [EMBEDDING EXTRACTION] Fetched embedding for shard {content_id}")
+            
+            logger.info(f"✅ [EMBEDDING EXTRACTION] Fetched {extracted_count}/{len(shard_ids)} embeddings from contentEmbeddings")
+        else:
+            logger.error(f"❌ [EMBEDDING EXTRACTION] Failed to fetch embeddings: {response.error}")
+            
+    except Exception as e:
+        logger.error(f"❌ [EMBEDDING EXTRACTION] Error fetching embeddings from contentEmbeddings: {str(e)}")
+    
     return embeddings_dict

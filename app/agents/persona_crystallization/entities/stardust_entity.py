@@ -105,23 +105,30 @@ class StardustEntity(IntelligenceEntity):
     def to_stardust_create(self) -> StardustCreate:
         """Convert StardustEntity to StardustCreate model."""
         return StardustCreate(
-            userId=self.user_id,
-            stardustId=self.entity_id,
+            user_id=self.user_id,
+            stardust_id=None,  # Will be set by Convex after creation
             name=self.name,
             description=self.description,
             confidence=self.confidence,
-            sourceShardIds=self.source_ids,
+            source_shard_ids=self.source_ids,
             keywords=self.keywords,
             dimension=self.dimension,
-            suggestedProjectName=self.suggested_project_name,
-            suggestedProjectDescription=self.suggested_project_description,
-            suggestedDomain=self.suggested_domain,
-            suggestedComplexity=self.suggested_complexity,
-            suggestedTimeHorizon=self.suggested_time_horizon,
-            relatedNoteIds=self.related_note_ids,
-            relatedConversationIds=self.related_conversation_ids,
-            shardCount=self.shard_count,
-            evidenceStrength=self.evidence_strength
+            suggested_project_name=self.suggested_project_name,
+            suggested_project_description=self.suggested_project_description,
+            suggested_domain=self.suggested_domain,
+            suggested_complexity=self.suggested_complexity,
+            suggested_time_horizon=self.suggested_time_horizon,
+            related_note_ids=self.related_note_ids,
+            related_conversation_ids=self.related_conversation_ids,
+            shard_count=self.shard_count,
+            evidence_strength=self.evidence_strength,
+            lifecycle_stage=self.lifecycle_stage,
+            health=getattr(self, 'health', None),
+            energy=getattr(self, 'energy', None),
+            detection_method=getattr(self, 'detection_method', None),
+            detected_at=getattr(self, 'detected_at', None),
+            related_crystal_ids=getattr(self, 'related_crystal_ids', []),
+            symbiotic_pairs=getattr(self, 'symbiotic_pairs', [])
         )
     
     def to_dict(self) -> Dict[str, Any]:
@@ -168,7 +175,7 @@ class StardustEntity(IntelligenceEntity):
     def from_stardust_create(cls, stardust_create: StardustCreate) -> 'StardustEntity':
         """Create StardustEntity from StardustCreate model."""
         return cls(
-            entity_id=stardust_create.stardust_id,
+            entity_id=stardust_create.stardust_id or f"temp_{int(time.time())}",  # Use temp ID if None
             user_id=stardust_create.user_id,
             name=stardust_create.name,
             description=stardust_create.description,

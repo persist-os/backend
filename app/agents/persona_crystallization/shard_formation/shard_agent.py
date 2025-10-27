@@ -71,7 +71,7 @@ async def save_stardust_candidates(
             # Create StardustCreate model from candidate
             stardust_create = StardustCreate(
                 user_id=user_id,
-                stardust_id=f"stardust_{uuid.uuid4().hex[:12]}",
+                stardust_id=None,  # Will be set by Convex after creation
                 name=f"{candidate.project_name} Project",
                 description=candidate.description,
                 confidence=candidate.confidence,

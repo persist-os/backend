@@ -273,7 +273,7 @@ class ShardManagementSystem:
                 if hasattr(existing_shard, 'convex_id') and hasattr(new_shard, 'convex_id') and existing_shard.convex_id == new_shard.convex_id:
                     continue
                 
-                relationship = self._analyze_shard_relationship(new_shard, existing_shard)
+                relationship = self._analyze_shard_relationship(new_shard, existing_shard, user_id)
                 
                 # Use Convex document ID for relationships
                 existing_shard_id = getattr(existing_shard, 'convex_id', None)
@@ -307,7 +307,7 @@ class ShardManagementSystem:
             logger.error(f"Error fetching existing shards: {str(e)}")
             return []
 
-    def _analyze_shard_relationship(self, shard1: CrystalShard, shard2: CrystalShard) -> Optional[str]:
+    def _analyze_shard_relationship(self, shard1: CrystalShard, shard2: CrystalShard, user_id: str = None) -> Optional[str]:
         """
         Analyze relationship between two shards.
         """
@@ -317,7 +317,7 @@ class ShardManagementSystem:
                 return None
             
             # Analyze content similarity
-            similarity = self._calculate_content_similarity(shard1, shard2)
+            similarity = self._calculate_content_similarity(shard1, shard2, user_id)
             
             if similarity < self.relationship_similarity_threshold:
                 return None
@@ -337,65 +337,98 @@ class ShardManagementSystem:
             logger.error(f"Error analyzing shard relationship: {str(e)}")
             return None
 
-    def _calculate_content_similarity(self, shard1: CrystalShard, shard2: CrystalShard) -> float:
-        """Calculate content similarity between shards using embeddings."""
+    def _calculate_content_similarity(self, shard1: CrystalShard, shard2: CrystalShard, user_id: str = None) -> float:
+        """Calculate content similarity between shards using embeddings from contentEmbeddings table."""
         try:
-            # Use embeddings if available (preferred method)
-            if shard1.embedding and shard2.embedding:
-                try:
+            # Get embeddings from contentEmbeddings table
+            import asyncio
+            from app.convex_toolkit.api.vector_search_convex import get_embeddings_by_content_ids
+            
+            # Extract shard IDs
+            shard1_id = getattr(shard1, 'convex_id', None)
+            shard2_id = getattr(shard2, 'convex_id', None)
+            
+            if not shard1_id or not shard2_id:
+                return self._fallback_text_similarity(shard1, shard2)
+            
+            # Fetch embeddings from contentEmbeddings table
+            try:
+                if not user_id:
+                    return self._fallback_text_similarity(shard1, shard2)
+                
+                # Use asyncio.run since this is called from sync context
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    # If we're already in an async context, create a task
+                    task = asyncio.create_task(self._get_shard_embeddings(user_id, [shard1_id, shard2_id]))
+                    embeddings_dict = loop.run_until_complete(task)
+                else:
+                    embeddings_dict = loop.run_until_complete(self._get_shard_embeddings(user_id, [shard1_id, shard2_id]))
+                
+                if shard1_id in embeddings_dict and shard2_id in embeddings_dict:
                     # Calculate cosine similarity using embeddings
-                    similarity = cosine_similarity([shard1.embedding], [shard2.embedding])[0][0]
+                    similarity = cosine_similarity([embeddings_dict[shard1_id]], [embeddings_dict[shard2_id]])[0][0]
                     return float(similarity)
-                except Exception as embedding_error:
-                    logger.warning(f"Embedding similarity calculation failed: {str(embedding_error)} - falling back to text similarity")
-            
-            # Fallback to text-based similarity if embeddings unavailable
-            text1 = f"{shard1.what_it_reveals or ''} {shard1.exact_quote or ''}"
-            text2 = f"{shard2.what_it_reveals or ''} {shard2.exact_quote or ''}"
-            
-            if not text1.strip() or not text2.strip():
-                return 0.0
-            
-            # Simple word overlap similarity (fallback)
-            words1 = set(text1.lower().split())
-            words2 = set(text2.lower().split())
-            
-            if not words1 or not words2:
-                return 0.0
-            
-            intersection = words1.intersection(words2)
-            union = words1.union(words2)
-            
-            return len(intersection) / len(union) if union else 0.0
+                else:
+                    return self._fallback_text_similarity(shard1, shard2)
+                    
+            except Exception as embedding_error:
+                logger.warning(f"Embedding similarity calculation failed: {str(embedding_error)} - using text similarity")
+                return self._fallback_text_similarity(shard1, shard2)
             
         except Exception as e:
             logger.error(f"Error calculating content similarity: {str(e)}")
             return 0.0
+    
+    async def _get_shard_embeddings(self, user_id: str, shard_ids: List[str]) -> Dict[str, List[float]]:
+        """Get embeddings for shards from contentEmbeddings table."""
+        try:
+            from app.convex_toolkit.api.vector_search_convex import get_embeddings_by_content_ids
+            
+            response = await get_embeddings_by_content_ids(
+                user_id=user_id,
+                content_type="shard",
+                content_ids=shard_ids
+            )
+            
+            if response.success and response.data:
+                embeddings_dict = {}
+                for item in response.data:
+                    content_id = item.get("contentId")
+                    embedding = item.get("embedding")
+                    if content_id and embedding:
+                        embeddings_dict[content_id] = embedding
+                return embeddings_dict
+            
+            return {}
+            
+        except Exception as e:
+            logger.error(f"Error fetching shard embeddings: {str(e)}")
+            return {}
+    
+    def _fallback_text_similarity(self, shard1: CrystalShard, shard2: CrystalShard) -> float:
+        """Fallback text-based similarity calculation."""
+        text1 = f"{shard1.what_it_reveals or ''} {shard1.exact_quote or ''}"
+        text2 = f"{shard2.what_it_reveals or ''} {shard2.exact_quote or ''}"
+        
+        if not text1.strip() or not text2.strip():
+            return 0.0
+        
+        words1 = set(text1.lower().split())
+        words2 = set(text2.lower().split())
+        
+        if not words1 or not words2:
+            return 0.0
+        
+        intersection = words1.intersection(words2)
+        union = words1.union(words2)
+        
+        return len(intersection) / len(union) if union else 0.0
 
     def _are_shards_contradictory(self, shard1: CrystalShard, shard2: CrystalShard) -> bool:
-        """Check if shards contradict each other using embeddings."""
+        """Check if shards contradict each other using text analysis."""
         try:
-            # Use embeddings if available (preferred method)
-            if shard1.embedding and shard2.embedding:
-                try:
-                    # Calculate cosine similarity using embeddings
-                    similarity = cosine_similarity([shard1.embedding], [shard2.embedding])[0][0]
-                    
-                    # High similarity (>0.8) but semantically opposite = likely contradiction
-                    # This is a heuristic - very similar embeddings that are semantically opposite
-                    # would indicate contradiction. For now, we use a conservative threshold.
-                    if similarity > 0.8:
-                        # Additional semantic analysis could be added here
-                        # For now, we'll use the fallback method for contradiction detection
-                        logger.debug(f"High embedding similarity ({similarity:.3f}) detected - using fallback contradiction analysis")
-                    else:
-                        # Low similarity = likely not contradictory
-                        return False
-                        
-                except Exception as embedding_error:
-                    logger.warning(f"Embedding contradiction analysis failed: {str(embedding_error)} - falling back to keyword analysis")
-            
-            # Fallback to keyword-based contradiction detection
+            # Use text-based contradiction detection
             contradiction_pairs = [
                 ("always", "never"),
                 ("loves", "hates"),
@@ -423,33 +456,16 @@ class ShardManagementSystem:
             return False
 
     def _do_shards_reinforce(self, shard1: CrystalShard, shard2: CrystalShard) -> bool:
-        """Check if shards reinforce each other using embeddings."""
+        """Check if shards reinforce each other using text analysis."""
         try:
-            # Use embeddings if available (preferred method)
-            if shard1.embedding and shard2.embedding:
-                try:
-                    # Calculate cosine similarity using embeddings
-                    similarity = cosine_similarity([shard1.embedding], [shard2.embedding])[0][0]
-                    
-                    # High similarity (>0.7) indicates reinforcement
-                    # This threshold is consistent with clustering thresholds
-                    if similarity > 0.7:
-                        logger.debug(f"High embedding similarity ({similarity:.3f}) indicates reinforcement")
-                        return True
-                    else:
-                        return False
-                        
-                except Exception as embedding_error:
-                    logger.warning(f"Embedding reinforcement analysis failed: {str(embedding_error)} - falling back to keyword analysis")
-            
-            # Fallback to keyword-based reinforcement detection
+            # Use text-based reinforcement detection
             reinforcement_words = ["consistently", "always", "repeatedly", "often", "typically", "usually", "regularly"]
             
             text1 = f"{shard1.what_it_reveals or ''} {shard1.exact_quote or ''}".lower()
             text2 = f"{shard2.what_it_reveals or ''} {shard2.exact_quote or ''}".lower()
             
             # High content similarity + reinforcement words = reinforcement
-            similarity = self._calculate_content_similarity(shard1, shard2)
+            similarity = self._fallback_text_similarity(shard1, shard2)
             
             has_reinforcement_words = any(
                 word in text1 or word in text2 for word in reinforcement_words

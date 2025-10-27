@@ -49,12 +49,13 @@ class StardustStorage(EntityStorage):
     """Storage implementation for stardust using existing stardust_convex toolkit."""
     
     async def create(self, entity: IntelligenceEntity) -> str:
-        """Create stardust with embedding generation."""
-        from app.convex_toolkit.api.stardust_convex import create_stardust
-        from app.models.stardust_models import StardustCreate
+        """Create stardust following atomic pattern: create first, then add embedding."""
+        from app.convex_toolkit.api.stardust_convex import create_stardust, update_stardust
+        from app.models.stardust_models import StardustCreate, StardustUpdate
         from app.agents.shared_services.embedding_service import generate_content_embedding
+        from app.convex_toolkit.convex_response_handler import unwrap_convex_id
         
-        # Convert entity to StardustCreate model
+        # Step 1: Convert entity to StardustCreate model (without embedding)
         if hasattr(entity, 'to_stardust_create'):
             stardust_create = entity.to_stardust_create()
         else:
@@ -62,45 +63,55 @@ class StardustStorage(EntityStorage):
             entity_dict = entity.to_dict()
             stardust_create = StardustCreate(**entity_dict)
         
-        # Generate embedding BEFORE creating stardust
-        content = _prepare_stardust_content_for_embedding(entity)
-        title = f"Stardust: {entity.name or 'Unknown'}"
+        # Step 2: Create stardust first to get Convex ID
+        logger.info(f"[STARDUST STORAGE] Creating stardust: {entity.name}")
         
-        logger.info(f"[STARDUST STORAGE] Generating embedding for stardust: {entity.name}")
+        result = await create_stardust(entity.user_id, stardust_create)
         
-        embedding_result = await generate_content_embedding(
-            user_id=entity.user_id,
-            content_id=None,  # Will be set after stardust creation
-            content_type="stardust",
-            title=title,
-            content=content,
-            store_in_db=False,  # Don't store yet - we'll store with stardust
-            metadata={"name": entity.name, "domain": getattr(entity, 'suggested_domain', 'unknown')}
-        )
-        
-        if not embedding_result.success:
-            logger.error(f"[STARDUST STORAGE] Failed to generate embedding for stardust: {embedding_result.error}")
-            raise ValueError(f"Embedding generation failed: {embedding_result.error}")
-        
-        # Add embedding to stardust data
-        stardust_data = stardust_create.model_dump(by_alias=False, exclude_none=True)
-        embedding_data = embedding_result.data
-        if embedding_data and "embedding" in embedding_data:
-            stardust_data["embedding"] = embedding_data["embedding"]
-        else:
-            logger.error(f"[STARDUST STORAGE] No embedding data found in response: {embedding_result.data}")
-            raise ValueError("No embedding data found in response")
-        
-        # Create StardustCreate with embedding
-        stardust_with_embedding = StardustCreate(**stardust_data)
-        
-        result = await create_stardust(entity.user_id, stardust_with_embedding)
-        
-        if result.get("success", False):
-            logger.info(f"[STARDUST STORAGE] ✅ Created stardust {result.get('data')} with embedding")
-            return result.get("data")
-        else:
+        if not result.get("success", False):
             raise Exception(f"Failed to create stardust: {result.get('error')}")
+        
+        convex_id = unwrap_convex_id(result, context="stardust_creation")
+        if not convex_id:
+            raise Exception(f"Failed to get Convex ID from stardust creation: {result}")
+        
+        logger.info(f"[STARDUST STORAGE] ✅ Created stardust with ID: {convex_id}")
+        
+        # Step 3: Generate embedding using the Convex ID
+        try:
+            content = _prepare_stardust_content_for_embedding(entity)
+            title = f"Stardust: {entity.name or 'Unknown'}"
+            
+            logger.info(f"[STARDUST STORAGE] Generating embedding for stardust: {entity.name}")
+            
+            embedding_result = await generate_content_embedding(
+                user_id=entity.user_id,
+                content_id=convex_id,  # Use the actual Convex ID
+                content_type="stardust",
+                title=title,
+                content=content,
+                store_in_db=True,  # Store with the stardust
+                metadata={"name": entity.name, "domain": getattr(entity, 'suggested_domain', 'unknown')}
+            )
+            
+            if embedding_result.success and embedding_result.data and "embedding" in embedding_result.data:
+                # Step 4: Update stardust with embedding
+                embedding_data = embedding_result.data["embedding"]
+                update_data = {"embedding": embedding_data}
+                
+                update_result = await update_stardust(convex_id, StardustUpdate(**update_data))
+                
+                if update_result.get("success", False):
+                    logger.info(f"[STARDUST STORAGE] ✅ Updated stardust {convex_id} with embedding")
+                else:
+                    logger.warning(f"[STARDUST STORAGE] ⚠️ Failed to update stardust with embedding: {update_result.get('error')}")
+            else:
+                logger.warning(f"[STARDUST STORAGE] ⚠️ Failed to generate embedding for stardust: {embedding_result.error if embedding_result else 'No result'}")
+                
+        except Exception as embedding_error:
+            logger.warning(f"[STARDUST STORAGE] ⚠️ Embedding generation failed for stardust '{entity.name}': {str(embedding_error)} - continuing without embedding")
+        
+        return convex_id
     
     async def update(self, entity_id: str, updates: Dict[str, Any]) -> bool:
         """Update stardust fields."""
@@ -138,27 +149,58 @@ class StardustStorage(EntityStorage):
         return []
     
     async def batch_create(self, entities: List[IntelligenceEntity]) -> List[str]:
-        """Create multiple stardust with embeddings."""
-        from app.convex_toolkit.api.stardust_convex import save_stardust_batch
-        from app.models.stardust_models import StardustCreate
+        """Create multiple stardust following atomic pattern: create first, then add embeddings."""
+        from app.convex_toolkit.api.stardust_convex import save_stardust_batch, update_stardust
+        from app.models.stardust_models import StardustCreate, StardustUpdate
         from app.agents.shared_services.embedding_service import generate_content_embedding
         
         if not entities:
             return []
         
-        # Convert entities to StardustCreate models with embeddings
+        # Step 1: Convert entities to StardustCreate models (without embeddings)
         stardust_creates = []
         for entity in entities:
             try:
-                # Convert entity to StardustCreate model
                 if hasattr(entity, 'to_stardust_create'):
                     stardust_create = entity.to_stardust_create()
                 else:
-                    # Fallback to dict conversion
                     entity_dict = entity.to_dict()
                     stardust_create = StardustCreate(**entity_dict)
                 
-                # Generate embedding for this stardust
+                stardust_creates.append(stardust_create)
+                
+            except Exception as e:
+                logger.error(f"[STARDUST STORAGE] Failed to prepare stardust '{entity.name}': {str(e)}")
+                raise ValueError(f"Stardust preparation failed: {str(e)}")
+        
+        # Step 2: Create all stardust first to get Convex IDs
+        logger.info(f"[STARDUST STORAGE] Creating {len(stardust_creates)} stardust in batch")
+        
+        result = await save_stardust_batch(entities[0].user_id if entities else "", stardust_creates)
+        
+        if not result.get("success", False):
+            logger.error(f"[STARDUST STORAGE] ❌ Batch creation failed: {result.get('error')}")
+            return []
+        
+        convex_ids = result.get("stardust_ids", [])
+        if not convex_ids:
+            logger.error(f"[STARDUST STORAGE] ❌ No stardust IDs returned from batch creation: {result}")
+            return []
+        
+        logger.info(f"[STARDUST STORAGE] ✅ Created {len(convex_ids)} stardust with IDs: {convex_ids}")
+        
+        # Step 3: Generate embeddings for each stardust using their Convex IDs
+        embeddings_generated = 0
+        embeddings_failed = 0
+        
+        for i, entity in enumerate(entities):
+            if i >= len(convex_ids):
+                logger.warning(f"[STARDUST STORAGE] No Convex ID available for entity '{entity.name}' at index {i}")
+                continue
+                
+            convex_id = convex_ids[i]
+            
+            try:
                 content = _prepare_stardust_content_for_embedding(entity)
                 title = f"Stardust: {entity.name or 'Unknown'}"
                 
@@ -166,43 +208,38 @@ class StardustStorage(EntityStorage):
                 
                 embedding_result = await generate_content_embedding(
                     user_id=entity.user_id,
-                    content_id=None,  # Will be set after stardust creation
+                    content_id=convex_id,  # Use the actual Convex ID
                     content_type="stardust",
                     title=title,
                     content=content,
-                    store_in_db=False,  # Don't store yet - we'll store with stardust
+                    store_in_db=True,  # Store with the stardust
                     metadata={"name": entity.name, "domain": getattr(entity, 'suggested_domain', 'unknown')}
                 )
                 
-                if not embedding_result.success:
-                    logger.error(f"[STARDUST STORAGE] Failed to generate embedding for stardust: {embedding_result.error}")
-                    raise ValueError(f"Embedding generation failed: {embedding_result.error}")
-                
-                # Add embedding to stardust data
-                stardust_data = stardust_create.model_dump(by_alias=False, exclude_none=True)
-                embedding_data = embedding_result.data
-                if embedding_data and "embedding" in embedding_data:
-                    stardust_data["embedding"] = embedding_data["embedding"]
+                if embedding_result.success and embedding_result.data and "embedding" in embedding_result.data:
+                    # Step 4: Update stardust with embedding
+                    embedding_data = embedding_result.data["embedding"]
+                    update_data = {"embedding": embedding_data}
+                    
+                    update_result = await update_stardust(convex_id, StardustUpdate(**update_data))
+                    
+                    if update_result.get("success", False):
+                        embeddings_generated += 1
+                        logger.info(f"[STARDUST STORAGE] ✅ Updated stardust {convex_id} with embedding")
+                    else:
+                        embeddings_failed += 1
+                        logger.warning(f"[STARDUST STORAGE] ⚠️ Failed to update stardust with embedding: {update_result.get('error')}")
                 else:
-                    logger.error(f"[STARDUST STORAGE] No embedding data found in response: {embedding_result.data}")
-                    raise ValueError("No embedding data found in response")
-                
-                # Create StardustCreate with embedding
-                stardust_with_embedding = StardustCreate(**stardust_data)
-                stardust_creates.append(stardust_with_embedding)
-                
-            except Exception as e:
-                logger.error(f"[STARDUST STORAGE] Failed to prepare stardust '{entity.name}': {str(e)}")
-                raise ValueError(f"Stardust preparation failed: {str(e)}")
+                    embeddings_failed += 1
+                    logger.warning(f"[STARDUST STORAGE] ⚠️ Failed to generate embedding for stardust: {embedding_result.error if embedding_result else 'No result'}")
+                    
+            except Exception as embedding_error:
+                embeddings_failed += 1
+                logger.warning(f"[STARDUST STORAGE] ⚠️ Embedding generation failed for stardust '{entity.name}': {str(embedding_error)}")
         
-        result = await save_stardust_batch(entities[0].user_id if entities else "", stardust_creates)
+        logger.info(f"[STARDUST STORAGE] ✅ Batch complete: {len(convex_ids)} created, {embeddings_generated} embeddings generated, {embeddings_failed} embeddings failed")
         
-        if result.get("success", False):
-            logger.info(f"[STARDUST STORAGE] ✅ Created {len(result.get('stardust_ids', []))} stardust with embeddings")
-            return result.get("stardust_ids", [])
-        else:
-            logger.error(f"[STARDUST STORAGE] ❌ Batch creation failed: {result.get('error')}")
-            return []
+        return convex_ids
     
     async def delete(self, entity_id: str) -> bool:
         """Delete stardust."""
