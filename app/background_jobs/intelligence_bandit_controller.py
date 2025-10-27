@@ -510,7 +510,7 @@ async def compute_user_state(user_id: str) -> UserState:
     
     # Get crystal statistics
     crystals_response = await get_crystals(user_id, limit=1000)
-    crystals = crystals_response.get("data") or [] if crystals_response.get("success") else []
+    crystals = crystals_response.data or [] if crystals_response.success else []
     
     crystal_count = len(crystals)
     active_crystals = sum(1 for c in crystals if c.get("status") == "active")

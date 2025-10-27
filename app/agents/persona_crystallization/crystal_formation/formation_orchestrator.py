@@ -196,12 +196,18 @@ class CrystalFormationOrchestrator:
         pipeline_error = None
         
         try:
-            # Convert shard data to CrystalShard objects (no additional fetching needed!)
-            user_shards = [CrystalShard(**shard_data) for shard_data in unprocessed_shards]
+            # Convert shard data to CrystalShard objects (handle both dict and CrystalShard objects)
+            user_shards = []
+            for shard_data in unprocessed_shards:
+                if isinstance(shard_data, CrystalShard):
+                    user_shards.append(shard_data)
+                else:
+                    user_shards.append(CrystalShard(**shard_data))
             
             # Execute formation pipeline with circuit breaker protection - pass embeddings!
             crystals, formation_stats = await self.formation_circuit_breaker.call(
-                func=lambda: complete_crystal_formation_pipeline(user_id, user_shards, embeddings_dict),
+                complete_crystal_formation_pipeline,
+                user_id, user_shards, embeddings_dict,
                 fallback=lambda: self._get_fallback_stats(start_time, user_id)
             )
             
@@ -420,3 +426,48 @@ async def reset_formation_circuit_breaker() -> Dict[str, Any]:
 def get_formation_health_status() -> Dict[str, Any]:
     """Get formation orchestrator health status."""
     return formation_orchestrator.get_health_status()
+
+
+# Standalone function for executor compatibility
+async def trigger_formation_directly(
+    user_id: str, 
+    mab_decision_id: str,
+    embeddings_dict: Dict[str, List[float]],
+    unprocessed_shards: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """
+    Standalone function wrapper for executor compatibility.
+    
+    Args:
+        user_id: User ID
+        mab_decision_id: MAB decision ID
+        embeddings_dict: Pre-fetched embeddings dictionary
+        unprocessed_shards: List of unprocessed shard data
+    
+    Returns:
+        Formation result with crystals and stats
+    """
+    result = await formation_orchestrator.trigger_formation_directly(
+        user_id=user_id,
+        mab_decision_id=mab_decision_id,
+        embeddings_response=embeddings_dict,
+        unprocessed_shards=unprocessed_shards
+    )
+    
+    # Extract crystals from formation_result for executor compatibility
+    if result.get("success") and "formation_result" in result:
+        formation_result = result["formation_result"]
+        crystals = formation_result.get("crystals", [])
+        stats = formation_result.get("formation_stats", {})
+        
+        return {
+            "crystals": crystals,
+            "stats": stats,
+            "success": True
+        }
+    else:
+        return {
+            "crystals": [],
+            "stats": {"error": result.get("error", "Unknown error")},
+            "success": False
+        }

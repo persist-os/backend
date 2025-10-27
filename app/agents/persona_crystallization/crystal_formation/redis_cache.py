@@ -82,20 +82,29 @@ async def atomic_increment_shard_count(user_id: str, increment: int) -> Optional
         key = f"{SHARD_COUNT_PREFIX}:{user_id}"
         
         async def _increment_operation(client):
-            # Use Redis INCRBY for atomic increment
-            new_count = await client.incrby(key, increment)
+            # First, try to get existing count
+            existing_data = await client.get(key)
             
-            # Set TTL if this is a new key
-            await client.expire(key, SHARD_COUNT_TTL)
+            if existing_data:
+                try:
+                    data = json.loads(existing_data)
+                    current_count = data.get("count", 0)
+                except (json.JSONDecodeError, KeyError):
+                    current_count = 0
+            else:
+                current_count = 0
             
-            # Update timestamp
+            # Calculate new count
+            new_count = current_count + increment
+            
+            # Store new count with timestamp
             timestamp_data = {
                 "count": new_count,
                 "timestamp": time.time()
             }
             await client.setex(key, SHARD_COUNT_TTL, json.dumps(timestamp_data))
             
-            logger.debug(f"[REDIS_CACHE] Atomically incremented shard count for user {user_id}: +{increment} = {new_count}")
+            logger.debug(f"[REDIS_CACHE] Atomically incremented shard count for user {user_id}: {current_count} + {increment} = {new_count}")
             return new_count
             
         return await execute_with_retry(_increment_operation, redis_client)

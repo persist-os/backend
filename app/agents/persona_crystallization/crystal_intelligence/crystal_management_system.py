@@ -87,16 +87,27 @@ class CrystalManagementSystem:
             logger.info(f"  • Consolidation rate: {result['consolidation_rate']:.2%}")
             logger.info(f"  • Stage transitions: {len(result['stage_transitions'])}")
             
+            # Step 3: Use the updated entities directly from EntityProcessor
             processed_crystals = []
-            for crystal_id in result["created_ids"] + result["updated_ids"]:
-                try:
-                    crystal_response = await query_crystal(user_id, filters={"crystal_id": crystal_id})
-                    if crystal_response:
-                        crystal_dict = unwrap_convex_list(crystal_response, context="get_processed_crystal")
-                        if crystal_dict:
-                            processed_crystals.append(Crystal.from_dict(crystal_dict[0] if isinstance(crystal_dict, list) else crystal_dict))
-                except Exception as e:
-                    logger.warning(f"Failed to fetch processed crystal {crystal_id}: {str(e)}")
+            
+            # Use the entities that were updated with convex_id by EntityProcessor
+            if result.get("created_entities"):
+                logger.info(f"[CRYSTAL MGMT] Using {len(result['created_entities'])} created entities with convex_id set")
+                for entity in result["created_entities"]:
+                    if hasattr(entity, 'convex_id') and entity.convex_id:
+                        processed_crystals.append(entity)
+                        logger.debug(f"[CRYSTAL MGMT] Added created crystal '{entity.name}' with convex_id: {entity.convex_id}")
+                    else:
+                        logger.warning(f"[CRYSTAL MGMT] Created entity '{entity.name}' missing convex_id")
+            
+            if result.get("updated_entities"):
+                logger.info(f"[CRYSTAL MGMT] Using {len(result['updated_entities'])} updated entities with convex_id set")
+                for entity in result["updated_entities"]:
+                    if hasattr(entity, 'convex_id') and entity.convex_id:
+                        processed_crystals.append(entity)
+                        logger.debug(f"[CRYSTAL MGMT] Added updated crystal '{entity.name}' with convex_id: {entity.convex_id}")
+                    else:
+                        logger.warning(f"[CRYSTAL MGMT] Updated entity '{entity.name}' missing convex_id")
             
             # Step 4: Generate embeddings (crystal-specific) - reuse pre-computed if available
             logger.info(f"[CRYSTAL MGMT] Generating embeddings for {len(processed_crystals)} crystals")
@@ -107,8 +118,8 @@ class CrystalManagementSystem:
                 try:
                     # Check if we have pre-computed embeddings for this crystal
                     crystal_embedding = None
-                    if embeddings_dict and crystal.id in embeddings_dict:
-                        crystal_embedding = embeddings_dict[crystal.id]
+                    if embeddings_dict and getattr(crystal, 'id', None) in embeddings_dict:
+                        crystal_embedding = embeddings_dict[getattr(crystal, 'id', None)]
                         logger.debug(f"[CRYSTAL MGMT] Using pre-computed embedding for crystal '{crystal.name}'")
                     else:
                         logger.debug(f"[CRYSTAL MGMT] No pre-computed embedding for crystal '{crystal.name}', generating new one")

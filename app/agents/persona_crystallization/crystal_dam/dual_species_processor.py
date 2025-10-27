@@ -268,7 +268,7 @@ async def process_batch_to_dual_species_unified(
                            f"success_count: {success_count}")
                 
                 # Extract shard IDs for scoped formation
-                created_shard_ids = [shard.convex_id for shard in valid_shards if shard.convex_id]
+                created_shard_ids = [convex_id for convex_id, shard in valid_shards if convex_id]
                 
                 logger.info(f"[DUAL_SPECIES] ✅ Dual species process COMPLETE - triggering formation hook | "
                            f"user: {user_id} | shard_ids: {len(created_shard_ids)}")

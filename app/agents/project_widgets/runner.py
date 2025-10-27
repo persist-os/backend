@@ -15,6 +15,7 @@ from datetime import datetime
 from agno.agent import Agent
 from app.agents.project_widgets.agent import project_widgets_agent
 from app.agents.shared.context_enrichment_service import context_enrichment_service
+from app.agents.shared.context_formatter import ContextFormatter
 from app.services.context_usage_tracker import context_usage_tracker
 from app.models.project_widgets import (
     ProjectWidgetsConfig,
@@ -164,7 +165,7 @@ class ProjectWidgetsRunner:
             )
             
             # Format enriched context using the service's formatting
-            enriched_context = context_enrichment_service.format_enriched_context(
+            enriched_context = ContextFormatter.format_enriched_context(
                 enrichment_result,
                 include_vector_context=True,
                 include_shard_context=True,

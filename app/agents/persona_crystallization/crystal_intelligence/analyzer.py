@@ -788,10 +788,10 @@ class CrystalIntelligenceAnalyzer:
             if consolidation_result["updated"]:
                 for entity in consolidation_result["updated"]:
                     try:
-                        if entity.convex_id:
+                        if getattr(entity, 'convex_id', None):
                             # Update existing crystal
                             await processor.storage.update(
-                                entity_id=entity.convex_id,
+                                entity_id=getattr(entity, 'convex_id', None),
                                 updates={
                                     "observation_count": entity.observation_count,
                                     "confidence_score": entity.confidence

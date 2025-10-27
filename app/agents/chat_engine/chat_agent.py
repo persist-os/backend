@@ -410,7 +410,6 @@ class ChatAgent:
                     
                     # Format enriched context using centralized formatting
                     if enrichment_result:
-                        from app.agents.shared.context_enrichment_service import ContextEnrichmentService
                         user_info = context_formatter.format_enriched_context(
                             enrichment_result,
                             include_vector_context=True,

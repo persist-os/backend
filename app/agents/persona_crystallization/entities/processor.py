@@ -133,6 +133,16 @@ class EntityProcessor:
             try:
                 created_ids = await self.storage.batch_create(to_create)
                 logger.info(f"[PROCESSOR] Created {len(created_ids)} {self.entity_type}s")
+                
+                # CRITICAL: Update the entity objects with their new Convex IDs
+                # This ensures embedding generation can use the correct ID
+                for i, entity in enumerate(to_create):
+                    if i < len(created_ids) and created_ids[i]:
+                        entity.convex_id = created_ids[i]
+                        logger.debug(f"[PROCESSOR] Updated entity '{entity.name}' with convex_id: {created_ids[i]}")
+                    else:
+                        logger.warning(f"[PROCESSOR] No convex_id returned for entity '{entity.name}' at index {i}")
+                        
             except Exception as e:
                 logger.error(f"[PROCESSOR] Error creating entities: {str(e)}", exc_info=True)
         
@@ -151,7 +161,7 @@ class EntityProcessor:
         
         logger.info(f"[PROCESSOR] Updated {len(updated_ids)} {self.entity_type}s")
         
-        # Return summary
+        # Return summary with updated entities
         return {
             "created_ids": created_ids,
             "updated_ids": updated_ids,
@@ -159,7 +169,9 @@ class EntityProcessor:
             "updated_count": len(updated_ids),
             "consolidation_rate": consolidation_rate,
             "stage_transitions": stage_transitions,
-            "entity_type": self.entity_type
+            "entity_type": self.entity_type,
+            "created_entities": to_create,  # Return entities with convex_id set
+            "updated_entities": to_update    # Return entities with convex_id set
         }
     
     async def process_single(

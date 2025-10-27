@@ -106,7 +106,7 @@ class CrystalAttachmentDetector:
                 
                 if best_match:
                     # Use convex_id (the actual database ID) instead of crystal_id (which defaults to empty string)
-                    crystal_id = best_match.convex_id or best_match.crystal_id
+                    crystal_id = getattr(best_match, 'convex_id', None) or getattr(best_match, 'crystal_id', None)
                     if not crystal_id:
                         logger.warning(f"⚠️ [ATTACHMENT DETECTOR] Crystal '{best_match.name}' has no valid ID, skipping attachment")
                         remaining_clusters[cluster_name] = cluster_shards
@@ -240,7 +240,7 @@ class CrystalAttachmentDetector:
             for shard in cluster_shards:
                 shard_id = shard.shard_id if hasattr(shard, 'shard_id') and shard.shard_id else None
                 if not shard_id and hasattr(shard, 'convex_id'):
-                    shard_id = shard.convex_id
+                    shard_id = getattr(shard, 'convex_id', None)
                 if shard_id:
                     shard_ids.append(shard_id)
             
@@ -282,7 +282,7 @@ class CrystalAttachmentDetector:
             
             # 3. Search crystals using each shard embedding and find best matches
             similar_crystals = []
-            crystal_map = {crystal.convex_id or crystal.crystal_id: crystal for crystal in existing_crystals}
+            crystal_map = {getattr(crystal, 'convex_id', None) or getattr(crystal, 'crystal_id', None): crystal for crystal in existing_crystals}
             
             for embedding_data in shard_embeddings:
                 shard_id = embedding_data.get("contentId")
@@ -314,7 +314,7 @@ class CrystalAttachmentDetector:
             # Remove duplicates and keep highest score for each crystal
             crystal_scores = {}
             for crystal, score in similar_crystals:
-                crystal_id = crystal.convex_id or crystal.crystal_id
+                crystal_id = getattr(crystal, 'convex_id', None) or getattr(crystal, 'crystal_id', None)
                 if crystal_id not in crystal_scores or score > crystal_scores[crystal_id][1]:
                     crystal_scores[crystal_id] = (crystal, score)
             

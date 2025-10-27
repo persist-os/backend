@@ -79,7 +79,7 @@ async def validate_shard_allocation(user_id: str, proposed_shard_ids: List[str])
         logger.info(f"🔍 [SHARD UTILS] Validating {len(proposed_shard_ids)} shards for crystal allocation")
         
         unprocessed_shards = await get_unprocessed_shards(user_id)
-        unprocessed_ids = {shard.convex_id for shard in unprocessed_shards if shard.convex_id}
+        unprocessed_ids = {getattr(shard, 'convex_id', None) for shard in unprocessed_shards if getattr(shard, 'convex_id', None)}
         
         available_shards = [shard_id for shard_id in proposed_shard_ids if shard_id in unprocessed_ids]
         unavailable_shards = [shard_id for shard_id in proposed_shard_ids if shard_id not in unprocessed_ids]

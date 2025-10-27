@@ -200,7 +200,7 @@ class CrystalEvolutionTracker:
     ) -> Dict[str, Any]:
         """Create evolution history entry matching the EvolutionHistory model schema."""
         # Get the first available shard ID as the triggering shard
-        triggering_shard_id = next((s.convex_id for s in source_shards if s.convex_id), None)
+        triggering_shard_id = next((getattr(s, 'convex_id', None) for s in source_shards if getattr(s, 'convex_id', None)), None)
         
         # If no shard ID available, use a placeholder that indicates the issue
         if not triggering_shard_id:
@@ -264,7 +264,7 @@ class CrystalEvolutionTracker:
         
         # Shard linkage (CRITICAL)
         existing_shard_ids = set(crystal.shardIds or [])
-        new_shard_ids = {s.convex_id for s in source_shards if s.convex_id}
+        new_shard_ids = {getattr(s, 'convex_id', None) for s in source_shards if getattr(s, 'convex_id', None)}
         crystal.shardIds = list(existing_shard_ids.union(new_shard_ids))
         
         # Usage and observation tracking

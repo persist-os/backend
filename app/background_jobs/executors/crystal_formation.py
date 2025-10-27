@@ -44,21 +44,15 @@ async def execute_crystal_formation(user_id: str, payload: Dict[str, Any]) -> Di
         min_shards_required, formation_decision_id = await get_formation_threshold(user_id)
         
         # Validate shard requirements and get embeddings
-        valid, error_message, embeddings_response = await validate_shard_requirements(
+        valid, error_message, embeddings_dict = await validate_shard_requirements(
             user_id=user_id, 
             working_shards=unprocessed_shards, 
             min_shards=min_shards_required
         )
 
-        if valid and embeddings_response:
-            # Convert embeddings response to dict for easy lookup
-            embeddings_dict = {}
-            if embeddings_response.success and embeddings_response.data:
-                embeddings_dict = {
-                    item["contentId"]: item["embedding"]
-                    for item in embeddings_response.data
-                    if "contentId" in item and "embedding" in item
-                }
+        if valid and embeddings_dict:
+            # Embeddings are already in dict format from validate_shard_requirements
+            logger.info(f"[EXECUTOR:CRYSTAL] Found {len(embeddings_dict)} embeddings in shard records")
             
             # Trigger formation directly
             result = await trigger_formation_directly(user_id, formation_decision_id, embeddings_dict, unprocessed_shards)

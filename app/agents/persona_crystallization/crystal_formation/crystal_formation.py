@@ -74,13 +74,19 @@ async def complete_crystal_formation_pipeline(
     # NO validation here - orchestrator already validated and fetched embeddings
     unprocessed_shards = user_shards
     
-    # Embeddings should be provided by orchestrator - if not, we can't proceed
+    # Extract embeddings from shard records if none provided
     if not embeddings_dict:
-        error_message = "No embeddings provided - orchestrator should fetch embeddings before calling pipeline"
-        logger.error(f"❌ [CRYSTAL FORMATION] {error_message}")
-        return create_insufficient_shards_response(
-            len(user_shards), len(unprocessed_shards), formation_run_id, error_message
-        )
+        logger.info(f"🔍 [CRYSTAL FORMATION] Extracting embeddings from shard records for {len(user_shards)} shards")
+        embeddings_dict = _extract_embeddings_from_shards(user_shards)
+        
+        if not embeddings_dict:
+            error_message = "No embeddings found in shard records - crystal formation cannot proceed"
+            logger.error(f"❌ [CRYSTAL FORMATION] {error_message}")
+            return create_insufficient_shards_response(
+                len(user_shards), len(unprocessed_shards), formation_run_id, error_message
+            )
+        
+        logger.info(f"✅ [CRYSTAL FORMATION] Extracted {len(embeddings_dict)} embeddings from shard records")
     
     formation_stats = create_formation_stats(len(user_shards), len(unprocessed_shards), formation_run_id)
     working_shards = unprocessed_shards
@@ -434,7 +440,7 @@ async def process_user_shards_to_crystals(
                 converted_shard = CrystalShard(**shard_data)
                 
                 # Double-check: Ensure Convex ID is set
-                if not converted_shard.convex_id and '_id' in shard_data:
+                if not getattr(converted_shard, 'convex_id', None) and '_id' in shard_data:
                     converted_shard.convex_id = shard_data['_id']
                 
                 converted_shards.append(converted_shard)
@@ -442,7 +448,7 @@ async def process_user_shards_to_crystals(
             user_shards = converted_shards
             
             # Validation: Ensure all shards have Convex IDs
-            missing_ids = [i for i, shard in enumerate(user_shards) if not shard.convex_id]
+            missing_ids = [i for i, shard in enumerate(user_shards) if not getattr(shard, 'convex_id', None)]
             if missing_ids:
                 logger.error(f"❌ CRITICAL: {len(missing_ids)} shards missing Convex IDs at indices: {missing_ids}")
                 raise ValueError(f"Shards missing Convex IDs. This will cause crystal formation to fail.")
@@ -454,3 +460,37 @@ async def process_user_shards_to_crystals(
         error_msg = f"Failed to process user shards to crystals: {str(e)}"
         logger.error(error_msg)
         return [], {"error": error_msg}
+
+
+def _extract_embeddings_from_shards(shards: List[CrystalShard]) -> Dict[str, List[float]]:
+    """
+    Extract embeddings from shard records.
+    
+    Args:
+        shards: List of CrystalShard objects
+        
+    Returns:
+        Dict mapping shard_id -> embedding vector
+    """
+    embeddings_dict = {}
+    extracted_count = 0
+    
+    logger.info(f"🔍 [EMBEDDING EXTRACTION] Extracting embeddings from {len(shards)} shard records")
+    
+    for shard in shards:
+        shard_id = getattr(shard, 'convex_id', None)
+        if not shard_id:
+            logger.warning(f"⚠️ [EMBEDDING EXTRACTION] Shard missing convex_id, skipping")
+            continue
+            
+        # Extract embedding from shard's embedding field
+        embedding = getattr(shard, 'embedding', None)
+        if embedding and isinstance(embedding, list) and len(embedding) > 0:
+            embeddings_dict[shard_id] = embedding
+            extracted_count += 1
+            logger.debug(f"✅ [EMBEDDING EXTRACTION] Extracted embedding for shard {shard_id}")
+        else:
+            logger.warning(f"⚠️ [EMBEDDING EXTRACTION] Shard {shard_id} has no embedding field or empty embedding")
+    
+    logger.info(f"✅ [EMBEDDING EXTRACTION] Extracted {extracted_count}/{len(shards)} embeddings from shard records")
+    return embeddings_dict

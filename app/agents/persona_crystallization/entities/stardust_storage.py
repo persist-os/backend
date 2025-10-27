@@ -96,11 +96,11 @@ class StardustStorage(EntityStorage):
         
         result = await create_stardust(entity.user_id, stardust_with_embedding)
         
-        if result.success:
-            logger.info(f"[STARDUST STORAGE] ✅ Created stardust {result.data} with embedding")
-            return result.data
+        if result.get("success", False):
+            logger.info(f"[STARDUST STORAGE] ✅ Created stardust {result.get('data')} with embedding")
+            return result.get("data")
         else:
-            raise Exception(f"Failed to create stardust: {result.error}")
+            raise Exception(f"Failed to create stardust: {result.get('error')}")
     
     async def update(self, entity_id: str, updates: Dict[str, Any]) -> bool:
         """Update stardust fields."""
@@ -111,7 +111,7 @@ class StardustStorage(EntityStorage):
         stardust_update = StardustUpdate(**updates)
         
         result = await update_stardust(entity_id, stardust_update)
-        return result.success
+        return result.get("success", False)
     
     async def get(self, entity_id: str) -> Optional[Dict[str, Any]]:
         """Get stardust by ID."""
@@ -119,8 +119,8 @@ class StardustStorage(EntityStorage):
         
         result = await get_stardust(entity_id)
         
-        if result.success:
-            return result.data
+        if result.get("success", False):
+            return result.get("data")
         return None
     
     async def list(self, user_id: str, filters: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
@@ -133,8 +133,8 @@ class StardustStorage(EntityStorage):
         
         result = await list_stardust(user_id, min_confidence=min_confidence, include_promoted=include_promoted, limit=limit)
         
-        if result.success:
-            return result.data or []
+        if result.get("success", False):
+            return result.get("data") or []
         return []
     
     async def batch_create(self, entities: List[IntelligenceEntity]) -> List[str]:
@@ -197,11 +197,11 @@ class StardustStorage(EntityStorage):
         
         result = await save_stardust_batch(entities[0].user_id if entities else "", stardust_creates)
         
-        if result.success:
-            logger.info(f"[STARDUST STORAGE] ✅ Created {len(result.data.get('stardust_ids', []))} stardust with embeddings")
-            return result.data.get("stardust_ids", []) if result.data else []
+        if result.get("success", False):
+            logger.info(f"[STARDUST STORAGE] ✅ Created {len(result.get('stardust_ids', []))} stardust with embeddings")
+            return result.get("stardust_ids", [])
         else:
-            logger.error(f"[STARDUST STORAGE] ❌ Batch creation failed: {result.error}")
+            logger.error(f"[STARDUST STORAGE] ❌ Batch creation failed: {result.get('error')}")
             return []
     
     async def delete(self, entity_id: str) -> bool:
@@ -209,7 +209,7 @@ class StardustStorage(EntityStorage):
         from app.convex_toolkit.api.stardust_convex import delete_stardust
         
         result = await delete_stardust(entity_id)
-        return result.success
+        return result.get("success", False)
     
     async def batch_update(self, updates: List[Dict[str, Any]]) -> List[str]:
         """Batch update multiple stardust."""
@@ -220,10 +220,10 @@ class StardustStorage(EntityStorage):
         
         result = await batch_update_stardust(updates)
         
-        if result.success:
-            return result.data or []
+        if result.get("success", False):
+            return result.get("data") or []
         else:
-            logger.error(f"Batch update failed: {result.error}")
+            logger.error(f"Batch update failed: {result.get('error')}")
             return []
     
     async def batch_delete(self, stardust_ids: List[str]) -> Dict[str, Any]:
@@ -235,11 +235,11 @@ class StardustStorage(EntityStorage):
         
         result = await batch_delete_stardust(stardust_ids)
         
-        if result.success:
-            return result.data
+        if result.get("success", False):
+            return result.get("data")
         else:
-            logger.error(f"Batch delete failed: {result.error}")
-            return {"success": False, "error": result.error}
+            logger.error(f"Batch delete failed: {result.get('error')}")
+            return {"success": False, "error": result.get("error")}
     
     async def promote_stardust(self, stardust_id: str, project_id: str, confidence_at_promotion: float) -> bool:
         """Promote stardust to project."""
@@ -251,7 +251,7 @@ class StardustStorage(EntityStorage):
             confidence_at_promotion=confidence_at_promotion
         )
         
-        return result.success
+        return result.get("success", False)
     
     async def evolve_lifecycle(self, stardust_id: str, new_stage: str, health_delta: Optional[float] = None, energy_delta: Optional[float] = None) -> bool:
         """Evolve stardust lifecycle stage."""
@@ -264,7 +264,7 @@ class StardustStorage(EntityStorage):
             energy_delta=energy_delta
         )
         
-        return result.success
+        return result.get("success", False)
     
     async def create_symbiotic_pair(self, stardust_id: str, crystal_id: str, pair_description: str) -> bool:
         """Create symbiotic relationship between stardust and crystal."""
@@ -276,7 +276,7 @@ class StardustStorage(EntityStorage):
             pair_description=pair_description
         )
         
-        return result.success
+        return result.get("success", False)
     
     async def get_ready_for_promotion(self, user_id: str, confidence_threshold: float) -> List[Dict[str, Any]]:
         """Get stardust ready for promotion."""
@@ -287,8 +287,8 @@ class StardustStorage(EntityStorage):
             confidence_threshold=confidence_threshold
         )
         
-        if result.success:
-            return result.data or []
+        if result.get("success", False):
+            return result.get("data") or []
         return []
     
     async def get_statistics(self, user_id: str) -> Dict[str, Any]:
@@ -297,6 +297,6 @@ class StardustStorage(EntityStorage):
         
         result = await get_stardust_statistics(user_id)
         
-        if result.success:
-            return result.data or {}
+        if result.get("success", False):
+            return result.get("data") or {}
         return {}

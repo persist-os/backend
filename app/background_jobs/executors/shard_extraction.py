@@ -43,7 +43,7 @@ async def execute_shard_extraction(user_id: str, payload: Dict[str, Any]) -> Dic
         user_id=user_id,
         batch_content=batch_content,
         return_format="tuples",
-        enable_formation_check=False,
+        enable_formation_check=True,  # ✅ ENABLE formation check after shard creation
         validate_convex_ids=validate_convex_ids,
         enable_stardust_extraction=True
     )

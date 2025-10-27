@@ -327,7 +327,7 @@ class CrystalFallbackHandler:
             # Update crystal using EntityStorage
             storage = get_storage_for_entity_type("crystal")
             await storage.update(
-                entity_id=evolved_crystal.convex_id,
+                entity_id=getattr(evolved_crystal, 'convex_id', None),
                 updates=evolved_crystal.to_convex_payload()
             )
             
@@ -365,7 +365,7 @@ class CrystalFallbackHandler:
             # Add shard IDs
             if merged_crystal.shardIds is None:
                 merged_crystal.shardIds = []
-            shard_ids = [s.convex_id for s in source_shards if s.convex_id]
+            shard_ids = [getattr(s, 'convex_id', None) for s in source_shards if getattr(s, 'convex_id', None)]
             merged_crystal.shardIds.extend(shard_ids)
             
             # Update counts
@@ -376,7 +376,7 @@ class CrystalFallbackHandler:
             # Update crystal using EntityStorage
             storage = get_storage_for_entity_type("crystal")
             await storage.update(
-                entity_id=merged_crystal.convex_id,
+                entity_id=getattr(merged_crystal, 'convex_id', None),
                 updates=merged_crystal.to_convex_payload()
             )
             
@@ -410,7 +410,7 @@ class CrystalFallbackHandler:
             # Only use source_shards as fallback
             preserved_shard_ids = new_crystal.shardIds if new_crystal.shardIds else []
             if not preserved_shard_ids:
-                preserved_shard_ids = [s.convex_id for s in source_shards if s.convex_id]
+                preserved_shard_ids = [getattr(s, 'convex_id', None) for s in source_shards if getattr(s, 'convex_id', None)]
                 logger.warning(f"🔗 [FALLBACK] Using source_shards for shardIds: {len(preserved_shard_ids)} shards")
             else:
                 logger.info(f"🔗 [FALLBACK] Preserved crystal's existing shardIds: {len(preserved_shard_ids)} shards")
@@ -444,7 +444,7 @@ class CrystalFallbackHandler:
                     # Update crystal using EntityStorage
                     storage = get_storage_for_entity_type("crystal")
                     await storage.update(
-                        entity_id=emergency_crystal.convex_id,
+                        entity_id=getattr(emergency_crystal, 'convex_id', None),
                         updates=emergency_crystal.to_convex_payload()
                     )
                     action = "emergency_replaced"

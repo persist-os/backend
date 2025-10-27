@@ -101,7 +101,7 @@ class CrystalAttacher:
         """
         try:
             # Extract shard IDs for attachment
-            shard_ids = [shard.convex_id for shard in cluster_shards if shard.convex_id]
+            shard_ids = [getattr(shard, 'convex_id', None) for shard in cluster_shards if getattr(shard, 'convex_id', None)]
             
             if not shard_ids:
                 self.logger.warning(f"⚠️ [CRYSTAL ATTACHER] No valid shard IDs found in cluster '{cluster_name}'")

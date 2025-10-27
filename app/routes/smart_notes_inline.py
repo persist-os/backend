@@ -49,6 +49,7 @@ async def ask_ai_anything(
     try:
         # Use ContextEnrichmentService for proper user info and content search
         from app.agents.shared.context_enrichment_service import context_enrichment_service
+        from app.agents.shared.context_formatter import ContextFormatter
         
         # Use context enrichment service with vector search for shards, crystals, and notes
         enrichment_result = await context_enrichment_service.enrich_context(
@@ -61,7 +62,7 @@ async def ask_ai_anything(
         )
         
         # Use centralized formatting to get properly formatted context
-        user_info = context_enrichment_service.format_enriched_context(
+        user_info = ContextFormatter.format_enriched_context(
             enrichment_result,
             include_vector_context=True,
             include_shard_context=True

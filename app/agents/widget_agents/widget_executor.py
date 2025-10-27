@@ -283,9 +283,7 @@ def _build_execution_prompt(
     title = widget_config.get("title", "Untitled Widget")
     description = widget_config.get("description", "No description provided")
     widget_type = widget_config.get("widget_type", "default")
-    
-    # Build context with user info, shards, and project items
-    from app.agents.shared.context_enrichment_service import ContextEnrichmentService
+
     context_block = context_formatter.format_enriched_context(
         enrichment_result,
         include_vector_context=False,  # Disabled - vector search not used

@@ -109,14 +109,14 @@ class StardustLifecycleManager:
                     
                     # Use entity processor to update
                     update_result = await self.entity_processor.storage.update(
-                        stardust_entity.convex_id,
+                        getattr(stardust_entity, 'convex_id', None),
                         stardust_entity.to_dict()
                     )
                     
                     if update_result:
                         ghost_transitions += 1
                         ghost_stardust.append({
-                            "stardust_id": stardust_entity.convex_id,
+                            "stardust_id": getattr(stardust_entity, 'convex_id', None),
                             "stardust_name": stardust_entity.name,
                             "confidence": stardust_entity.confidence,
                         })
@@ -253,7 +253,7 @@ class StardustLifecycleManager:
         try:
             # Convert StardustEntity to dict for promoter
             stardust_dict = stardust_entity.to_dict()
-            stardust_dict["_id"] = stardust_entity.convex_id
+            stardust_dict["_id"] = getattr(stardust_entity, 'convex_id', None)
             
             # Use the promoter to create project
             from app.agents.persona_crystallization.stardust.stardust_promoter import create_project_from_stardust
@@ -262,7 +262,7 @@ class StardustLifecycleManager:
             
             if promotion_result.get('success'):
                 # Update stardust to transcendent stage
-                await self.entity_processor.storage.update(stardust_entity.convex_id, {
+                await self.entity_processor.storage.update(getattr(stardust_entity, 'convex_id', None), {
                     "lifecycleStage": LifecycleStage.transcendent.value,
                     "promoted": True,
                     "promotedAt": datetime.now().timestamp(),

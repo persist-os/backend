@@ -92,13 +92,14 @@ Analyze this entity and provide your recommendation."""
         else:
             # Validate content before JSON parsing
             if not content or content.strip() == "":
-                logger.warning(f"[LIFECYCLE] Empty response for entity '{entity.name}', keeping current stage")
-                return entity.lifecycle_stage
+                logger.warning(f"[LIFECYCLE] Empty response for entity '{entity.name}', using default stage")
+                return LifecycleStage.embryo  # STRUCTURAL FIX: Use default stage instead of current
             
             # Use robust JSON parsing with multiple fallback strategies
             result = _parse_lifecycle_response(content, entity.name)
             if result is None:
-                return entity.lifecycle_stage
+                logger.warning(f"[LIFECYCLE] All parsing attempts failed for entity '{entity.name}', using default stage")
+                return LifecycleStage.embryo  # STRUCTURAL FIX: Use default stage instead of current
         
         recommended_stage = result.recommended_stage
         should_transition = result.should_transition
@@ -116,8 +117,9 @@ Analyze this entity and provide your recommendation."""
             
     except Exception as e:
         logger.error(f"[LIFECYCLE] Error determining stage: {str(e)}", exc_info=True)
-        # Fallback: keep current stage
-        return entity.lifecycle_stage
+        # STRUCTURAL FIX: Use default stage instead of current stage for better reliability
+        logger.warning(f"[LIFECYCLE] Using default stage 'embryo' for entity '{entity.name}' due to error")
+        return LifecycleStage.embryo
 
 
 async def batch_determine_stages(

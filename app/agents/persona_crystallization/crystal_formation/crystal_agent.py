@@ -13,11 +13,20 @@ class CrystalListResponse(BaseModel):
 # Create an agent and run it to crystallize a shard into a crystal
 
 def create_crystal_agent(user_id: str):
+    from app.agents.agent_factory import create_agent, AIModelConfig
+    
+    # Configure model with limited max_tokens to prevent excessive responses
+    model_config = AIModelConfig(
+        max_tokens=4000,  # Limit response size to prevent malformed JSON
+        temperature=0.7   # Balanced creativity vs consistency
+    )
+    
     crystal_agent = create_agent(
-        user_id = user_id,
+        user_id=user_id,
         agent_type="crystal",
         response_model=CrystalListResponse,  # Use wrapper model instead of List[Crystal]
-        parse_response=True
+        parse_response=True,
+        model_config=model_config
     )
     return crystal_agent
 

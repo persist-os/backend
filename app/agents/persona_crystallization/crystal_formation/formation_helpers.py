@@ -55,18 +55,22 @@ async def validate_shard_requirements(user_id: str, working_shards: List[Crystal
     Validate that we have enough shards for crystal formation and that they have embeddings
     
     Returns:
-        Tuple of (is_valid, error_message, embeddings_response)
+        Tuple of (is_valid, error_message, embeddings_dict)
     """
     if len(working_shards) < min_shards:
         return False, f"Insufficient unprocessed shards: {len(working_shards)} (need ≥{min_shards})", None
     
-    embeddings_response = await get_embeddings_by_content_ids(
-        user_id=user_id,
-        content_type="shard",
-        content_ids=[safe_id_extract(shard) for shard in working_shards]
-        ) 
+    # Extract embeddings from shard records instead of querying separate table
+    embeddings_dict = {}
+    for shard in working_shards:
+        shard_id = safe_id_extract(shard)
+        if shard_id and hasattr(shard, 'embedding') and shard.embedding:
+            embeddings_dict[shard_id] = shard.embedding
     
-    return True, "", embeddings_response
+    if not embeddings_dict:
+        return False, "No embeddings found in shard records", None
+    
+    return True, "", embeddings_dict
 
 
 def finalize_formation_stats(

@@ -87,6 +87,7 @@ class CrystalStorage(EntityStorage):
         try:
             # Create crystals individually (batch operations removed)
             from app.convex_toolkit.api.crystal_convex import create_crystal
+            from app.convex_toolkit.convex_response_handler import unwrap_convex_id
             
             # Create each crystal individually
             created_ids = []
@@ -101,21 +102,28 @@ class CrystalStorage(EntityStorage):
                     crystal_data=entity_dict,
                     shard_ids=shard_ids
                 )
-                if response.success:
-                    created_ids.append(response.data.get("id") if response.data else None)
+                
+                # CRITICAL: Extract the actual Convex ID from the response
+                convex_id = unwrap_convex_id(response, context="crystal_batch_create")
+                
+                if convex_id:
+                    created_ids.append(convex_id)
+                    logger.debug(f"[CRYSTAL STORAGE] Created crystal '{entity.name}' with ID: {convex_id}")
                 else:
-                    logger.error(f"Failed to create crystal: {response.error}")
+                    logger.error(f"[CRYSTAL STORAGE] Failed to extract ID from response for crystal '{entity.name}': {response}")
+                    created_ids.append(None)  # Keep index alignment
             
-            batch_success = len(created_ids) == len(entities)
+            batch_success = len([id for id in created_ids if id is not None]) == len(entities)
             
             if batch_success:
+                logger.info(f"[CRYSTAL STORAGE] Successfully created {len(created_ids)} crystals")
                 return created_ids
             else:
-                logger.error(f"Batch create failed: {len(created_ids)}/{len(entities)} created")
-                return []
+                logger.error(f"[CRYSTAL STORAGE] Batch create failed: {len([id for id in created_ids if id is not None])}/{len(entities)} created")
+                return created_ids  # Return partial results
                 
         except Exception as e:
-            logger.error(f"Batch create error, falling back to individual creates: {str(e)}")
+            logger.error(f"[CRYSTAL STORAGE] Batch create error, falling back to individual creates: {str(e)}")
             # Fallback to individual creates if batch operation not available
             ids = []
             for entity in entities:
@@ -123,7 +131,8 @@ class CrystalStorage(EntityStorage):
                     entity_id = await self.create(entity)
                     ids.append(entity_id)
                 except Exception as individual_error:
-                    logger.error(f"Failed to create crystal '{entity.name}': {str(individual_error)}")
+                    logger.error(f"[CRYSTAL STORAGE] Failed to create crystal '{entity.name}': {str(individual_error)}")
+                    ids.append(None)  # Keep index alignment
             return ids
     
     async def delete(self, entity_id: str) -> bool:

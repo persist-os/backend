@@ -12,7 +12,8 @@ from collections import Counter
 
 from app.models.crystal_models import Crystal
 from app.models.shard_models import CrystalShard
-from app.convex_toolkit.convex_response_handler import unwrap_convex_list   
+from app.convex_toolkit.convex_response_handler import unwrap_convex_list
+from app.agents.persona_crystallization.crystal_intelligence.crystal_helpers import calculate_evidence_strength   
 
 # ID extraction helpers - no validation, Convex handles that
 def safe_id_extract(obj):
@@ -206,6 +207,34 @@ def _parse_crystal_from_json_string(content: str) -> Crystal:
     except (json.JSONDecodeError, Exception) as e:
         logger.warning(f"⚠️ [CRYSTAL EXTRACTOR] Cleaned JSON parsing failed: {e}")
     
+    # AGGRESSIVE REPAIR: Try to extract just the first crystal from CrystalListResponse
+    try:
+        # Look for CrystalListResponse pattern and extract first crystal
+        if '"crystals"' in content and '"name"' in content:
+            # Find the first crystal object
+            crystal_start = content.find('{', content.find('"crystals"'))
+            if crystal_start >= 0:
+                # Find the end of the first crystal object
+                brace_count = 0
+                crystal_end = crystal_start
+                for i in range(crystal_start, len(content)):
+                    if content[i] == '{':
+                        brace_count += 1
+                    elif content[i] == '}':
+                        brace_count -= 1
+                        if brace_count == 0:
+                            crystal_end = i + 1
+                            break
+                
+                if crystal_end > crystal_start:
+                    first_crystal_json = content[crystal_start:crystal_end]
+                    parsed = json.loads(first_crystal_json)
+                    crystal = Crystal(**parsed)
+                    logger.info(f"✅ [CRYSTAL EXTRACTOR] Extracted first crystal from malformed CrystalListResponse: '{crystal.name}'")
+                    return crystal
+    except (json.JSONDecodeError, Exception) as e:
+        logger.warning(f"⚠️ [CRYSTAL EXTRACTOR] Aggressive repair failed: {e}")
+    
     # All parsing attempts failed - log detailed error
     logger.error(f"❌ [CRYSTAL EXTRACTOR] All JSON parsing attempts failed")
     logger.error(f"❌ [CRYSTAL EXTRACTOR] Content length: {len(content)} chars")
@@ -218,7 +247,7 @@ def _parse_crystal_from_json_string(content: str) -> Crystal:
 
 def _clean_malformed_json(content: str) -> str:
     """
-    Clean common JSON malformation issues.
+    Clean common JSON malformation issues with enhanced robustness.
     
     Args:
         content: Potentially malformed JSON string
@@ -238,22 +267,60 @@ def _clean_malformed_json(content: str) -> str:
     if json_end >= 0 and json_end < len(content) - 1:
         content = content[:json_end + 1]
     
-    # Fix unterminated strings (common issue)
-    # Count quotes and fix if odd number
-    quote_count = content.count('"')
-    if quote_count % 2 == 1:
-        # Find the last unescaped quote and add a closing quote
-        last_quote_pos = content.rfind('"')
-        if last_quote_pos >= 0:
-            # Check if it's escaped
-            if last_quote_pos == 0 or content[last_quote_pos - 1] != '\\':
-                content = content[:last_quote_pos + 1] + '"'
+    # Enhanced unterminated string fixing
+    # Handle multiple unterminated strings by finding the last complete string
+    lines = content.split('\n')
+    cleaned_lines = []
     
-    # Fix trailing commas before closing braces/brackets
+    for line in lines:
+        # Count unescaped quotes in this line
+        quote_count = 0
+        i = 0
+        while i < len(line):
+            if line[i] == '"':
+                # Check if it's escaped
+                if i == 0 or line[i-1] != '\\':
+                    quote_count += 1
+            i += 1
+        
+        # If odd number of quotes, this line has an unterminated string
+        if quote_count % 2 == 1:
+            # Add closing quote at end of line
+            line = line.rstrip() + '"'
+        
+        cleaned_lines.append(line)
+    
+    content = '\n'.join(cleaned_lines)
+    
+    # Fix missing commas between object properties (more robust)
+    # Look for patterns like "value"\n"key" and add comma
+    content = re.sub(r'"\s*\n\s*"', r'",\n"', content)
+    
+    # Fix missing commas before closing braces/brackets
     content = re.sub(r',(\s*[}\]])', r'\1', content)
     
-    # Fix missing commas between object properties
-    content = re.sub(r'"\s*\n\s*"', r'",\n"', content)
+    # Fix trailing commas before closing braces/brackets (more comprehensive)
+    content = re.sub(r',(\s*[}\]])', r'\1', content)
+    
+    # Fix missing commas after values before new keys
+    content = re.sub(r'(["\d\]}])\s*\n\s*"', r'\1,\n"', content)
+    
+    # Handle incomplete JSON by truncating at the last complete object
+    # Find the last complete closing brace
+    brace_count = 0
+    last_complete_pos = -1
+    
+    for i, char in enumerate(content):
+        if char == '{':
+            brace_count += 1
+        elif char == '}':
+            brace_count -= 1
+            if brace_count == 0:
+                last_complete_pos = i
+    
+    if last_complete_pos > 0 and last_complete_pos < len(content) - 1:
+        # Truncate at the last complete object
+        content = content[:last_complete_pos + 1]
     
     return content
 
@@ -358,7 +425,7 @@ async def save_crystal_with_embedding(
         try:
             request = EmbeddingRequest(
                 text=crystal_content,
-                content_id=crystal.convex_id or f"crystal_{crystal.name.lower().replace(' ', '_')}",
+                content_id=getattr(crystal, 'convex_id', None) or f"crystal_{crystal.name.lower().replace(' ', '_')}",
                 content_type="crystal",
                 user_id=user_id,
                 title=crystal.name
@@ -412,7 +479,7 @@ async def save_crystal_with_embedding_only(
     from app.agents.shared_services.embedding_service import EmbeddingRequest, embedding_service
     
     try:
-        if not crystal.convex_id:
+        if not hasattr(crystal, 'convex_id') or not crystal.convex_id:
             logger.warning(f"⚠️ [CRYSTAL PROCESSOR] Cannot generate embedding - crystal '{crystal.name}' has no Convex ID")
             return False
         
@@ -431,7 +498,7 @@ async def save_crystal_with_embedding_only(
             # Create embedding request
             request = EmbeddingRequest(
                 text=crystal_content,
-                content_id=crystal.convex_id,
+                content_id=getattr(crystal, 'convex_id', None),
                 content_type="crystal",
                 user_id=user_id,
                 title=crystal.name
@@ -533,13 +600,13 @@ def create_crystal_from_response(
     # Extract supporting quotes from shards if LLM didn't provide any
     supporting_quotes = llm_response.supporting_quotes or []
     if not supporting_quotes and cluster_shards:
-        # Extract up to 3 most relevant quotes from shards
+        # Extract ALL supporting quotes from shards (no limit)
         supporting_quotes = [
-            shard.exact_quote for shard in cluster_shards[:3]
+            shard.exact_quote for shard in cluster_shards
             if hasattr(shard, 'exact_quote') and shard.exact_quote
         ]
         if supporting_quotes:
-            logger.info(f"🔖 [CRYSTAL PROCESSOR] Extracted {len(supporting_quotes)} supporting quotes from shards")
+            logger.info(f"🔖 [CRYSTAL PROCESSOR] Extracted {len(supporting_quotes)} supporting quotes from {len(cluster_shards)} shards")
     
     # Extract relationship IDs from source shards
     related_note_ids = []
@@ -583,7 +650,7 @@ def create_crystal_from_response(
         
         # Confidence and reliability
         confidence_score=llm_response.confidence_score,
-        evidence_strength=llm_response.evidence_strength,
+        evidence_strength=calculate_evidence_strength(len(cluster_shards)),  # STRUCTURAL FIX: Use programmatic calculation
         consistency_rating=consistency_rating,  # Use mapped value with default
         
         # Pattern metadata
