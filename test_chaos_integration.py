@@ -77,7 +77,7 @@ async def test_chaos_generation_integration():
             success = await add_content(
                 user_id=test_user_id,
                 content=f"Test content for chaos integration {i}. This is a longer piece of content that should help trigger the crystal dam overflow mechanism and subsequently the chaos generation system.",
-                source="test",
+                source="note",
                 source_id=f"test_{i}",
                 metadata={"test": True, "iteration": i}
             )

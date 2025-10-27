@@ -141,7 +141,6 @@ class ProjectFingerprint(BaseModel):
     
     # Metadata
     created_at: Optional[float] = Field(None, description="Creation timestamp")
-    last_evolution: Optional[float] = Field(None, description="Last evolution timestamp")
     intelligence_version: Optional[str] = Field(None, description="Intelligence version")
     status: Optional[str] = Field(None, description="discovering, active, evolving, completing, archived")
 

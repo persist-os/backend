@@ -62,15 +62,25 @@ async def execute_context_enrichment_feedback(
         )
         
         # Import here to avoid circular dependencies
-        from app.background_jobs.context_enrichment_mab import record_enrichment_outcome
+        from convergence import run_optimization
         
-        # Compute reward and update arm
-        await record_enrichment_outcome(
-            user_id=user_id,
-            agent_type=agent_type,
-            decision_id=decision_id,
-            conversation_id=conversation_id,
-            message_index=message_index
+        # Record feedback with Convergence SDK for continuous learning
+        await run_optimization(
+            config_dict={
+                "api": {
+                    "name": "context_enrichment_feedback",
+                    "endpoint": "internal_feedback",
+                    "mock_mode": False
+                },
+                "feedback": {
+                    "user_id": user_id,
+                    "agent_type": agent_type,
+                    "decision_id": decision_id,
+                    "conversation_id": conversation_id,
+                    "message_index": message_index,
+                    "reward": 1.0  # Successful enrichment is positive feedback
+                }
+            }
         )
         
         logger.info(

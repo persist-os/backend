@@ -2,9 +2,9 @@
 
 ## 🎯 **Problem Solved**
 
-**Before:** System created endless crystals per user, with empty programmatic fields and no evolution tracking.
+**Before:** System created endless crystals per user, with empty programmatic fields and no lifecycle management.
 
-**After:** Robust system that updates existing crystals, properly tracks evolution history, maintains shard-crystal linkage, and enforces caps.
+**After:** Robust system that updates existing crystals, properly tracks natural selection lifecycle, maintains shard-crystal linkage, and enforces caps.
 
 ---
 
@@ -73,8 +73,9 @@ managed_shard = await process_shard_with_management(
 | Field | Management | Purpose |
 |-------|------------|---------|
 | `shardIds` | ✅ Auto-populated | Links to source shards (CRITICAL) |
-| `evolution_history` | ✅ Auto-tracked | Complete change history |
-| `last_evolution` | ✅ Auto-updated | Timestamp of last change |
+| `lifecycle_stage` | ✅ Auto-managed | Natural selection lifecycle |
+| `health` | ✅ Auto-tracked | Organism health (0-1) |
+| `energy` | ✅ Auto-tracked | Energy for natural selection |
 | `last_used` | ✅ Auto-updated | Usage tracking |
 | `usage_count` | ✅ Auto-incremented | Reference frequency |
 | `usage_frequency` | ✅ Auto-calculated | Usage rate over time |
@@ -234,12 +235,13 @@ eligibility = await check_formation_eligibility(user_id)
 # Returns: {"eligible": true, "shard_count": 23, "days_since_last": 5}
 ```
 
-### **Monitoring Crystal Evolution:**
+### **Monitoring Crystal Health:**
 ```python
-# All crystals now have complete evolution history:
+# All crystals now have natural selection lifecycle management:
 crystal = await get_crystal(user_id, crystal_id)
-print(f"Evolution events: {len(crystal.evolution_history)}")
-print(f"Last evolved: {crystal.last_evolution}")
+print(f"Lifecycle stage: {crystal.lifecycle_stage}")
+print(f"Health: {crystal.health}")
+print(f"Energy: {crystal.energy}")
 print(f"Evidence strength: {crystal.evidence_strength}")
 ```
 

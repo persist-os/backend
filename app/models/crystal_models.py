@@ -100,13 +100,6 @@ class CrystalType(str, Enum):
     # 🌟 Note: project_seed removed - stardust is now a separate parallel species
 
 
-class ChangeType(str, Enum):
-    """Types of crystal evolution changes"""
-    strengthened = "strengthened"
-    weakened = "weakened"
-    refined = "refined"
-    contradicted = "contradicted"
-    created = "created"  # Add 'created' for initial crystal formation
 
 
 # =========================================================================
@@ -126,17 +119,6 @@ class ChangeType(str, Enum):
 # 🌟 NESTED MODELS
 # =========================================================================
 
-class EvolutionHistory(BaseModel):
-    """
-    Represents a single evolution event in a crystal's history.
-    Maps to the evolution_history array items in the crystals table.
-    """
-    timestamp: float = Field(default_factory=time.time, description="Unix timestamp when this evolution occurred")
-    change_type: ChangeType = Field(..., description="Type of change that occurred")
-    description: str = Field(..., description="Description of what changed")
-    triggering_shard_id: str = Field(..., description="ID of the shard that triggered this evolution")
-
-    model_config = ConfigDict(use_enum_values=True)
 
 
 # =========================================================================
@@ -210,8 +192,7 @@ class Crystal(IntelligenceEntity):
     # === LIFECYCLE MANAGEMENT (NEW - PARALLEL TO STARDUST) ===
     lifecycle_stage: Optional[LifecycleStage] = Field(None, alias="lifecycleStage", description="Lifecycle stage (embryo|juvenile|mature|elder)")
     health: Optional[float] = Field(None, description="Organism health (0-1)")
-    energy: Optional[float] = Field(None, description="Energy level for evolution (0-1)")
-    last_evolution: Optional[float] = Field(None, alias="lastEvolution", description="Unix timestamp of last lifecycle evolution")
+    energy: Optional[float] = Field(None, description="Energy level for natural selection (0-1)")
     
     # === PATTERN METADATA ===
     tags: Optional[List[str]] = Field(default_factory=list, description="Semantic tags for retrieval")
@@ -222,8 +203,7 @@ class Crystal(IntelligenceEntity):
     contradicting_shards: Optional[List[str]] = Field(default_factory=list, description="Shard IDs that contradict this pattern")
     contradiction_analysis: Optional[str] = Field(default="", description="How contradictions are resolved/understood")
     
-    # === EVOLUTION TRACKING ===
-    evolution_history: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="History of how this crystal has evolved")
+    # === STABILITY TRACKING ===
     stability_trend: Optional[str] = Field(default=None, description="LLM-generated stability trend (flexible string)")
     
     # === CROSS-CRYSTAL RELATIONSHIPS ===
@@ -389,5 +369,42 @@ class CrystalUpdate(BaseModel):
     lifecycle_stage: Optional[LifecycleStage] = None  # Lifecycle evolution
     health: Optional[float] = None  # Health update (0-1)
     energy: Optional[float] = None  # Energy update (0-1)
+    
+    model_config = ConfigDict(use_enum_values=True)
+
+
+# =========================================================================
+# 🌟 AI-GENERATED MODELS
+# =========================================================================
+
+class CrystalFormationAI(BaseModel):
+    """
+    AI-generated crystal formation from shards.
+    
+    Represents a consolidated pattern/insight formed from multiple shards.
+    """
+    
+    model_config = ConfigDict(use_enum_values=True)
+    
+    # === CORE IDENTITY ===
+    title: str = Field(..., description="Crystal name like 'Morning Productivity Pattern'")
+    description: str = Field(..., description="What this crystal represents")
+    dimensions: List[str] = Field(..., description="Core dimensions this crystal spans")
+    
+    # === FORMATION METADATA ===
+    shard_ids: List[str] = Field(..., description="Shard IDs that formed this crystal")
+    confidence: float = Field(..., description="Formation confidence (0.0-1.0)")
+    formation_reason: str = Field(..., description="Why these shards formed together")
+    
+    # === QUALITY INDICATORS ===
+    coherence_score: float = Field(default=0.8, description="How coherent the pattern is (0.0-1.0)")
+    evidence_strength: str = Field(default="strong", description="Evidence quality: weak|moderate|strong")
+    specificity: str = Field(default="specific", description="Pattern specificity: vague|specific|very_specific")
+
+
+class CrystalResponseAI(BaseModel):
+    """Response model for crystal formation from shards."""
+    
+    crystals: List[CrystalFormationAI] = Field(..., description="List of formed crystals")
     
     model_config = ConfigDict(use_enum_values=True)

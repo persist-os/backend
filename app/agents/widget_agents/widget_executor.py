@@ -14,13 +14,63 @@ from app.agents.shared.context_formatter import context_formatter
 from app.services.context_usage_tracker import context_usage_tracker
 from app.convex_toolkit.api.smart_note_convex import update_note
 from app.convex_toolkit.api.widget_outputs_convex import create_widget_output
-from app.agents.widget_agents.model_selector import ModelSelector
 from app.agents.smart_notes.metadata_agent import NoteMetadataAgent
 
-model_selector = ModelSelector()
 metadata_agent = NoteMetadataAgent()
 
 logger = logging.getLogger(__name__)
+
+
+async def _select_model_with_convergence(widget_config: Dict[str, Any], user_id: str) -> ModelProvider:
+    """
+    Select optimal model using Convergence SDK optimization.
+    
+    Args:
+        widget_config: Widget configuration
+        user_id: User identifier
+        
+    Returns:
+        Selected model provider
+    """
+    try:
+        from convergence import run_optimization
+        
+        # Use Convergence SDK for model selection optimization
+        result = await run_optimization(
+            config_dict={
+                "api": {
+                    "name": "widget_model_selection",
+                    "endpoint": "internal_model_selection",
+                    "mock_mode": False
+                },
+                "search_space": {
+                    "parameters": {
+                        "model": {"type": "categorical", "values": ["gpt-4o-mini", "gpt-4o", "claude-3-haiku"]}
+                    }
+                },
+                "evaluation": {
+                    "test_cases": {"inline": [{"input": {"widget_config": widget_config, "user_id": user_id}, "expected": {"quality": 0.8}}]},
+                    "metrics": {"quality": {"weight": 1.0}}
+                }
+            }
+        )
+        
+        if result["success"]:
+            model_name = result["best_config"]["model"]
+            # Map model names to ModelProvider enum
+            model_mapping = {
+                "gpt-4o-mini": ModelProvider.OPENAI_GPT4O_MINI,
+                "gpt-4o": ModelProvider.OPENAI_GPT4O,
+                "claude-3-haiku": ModelProvider.ANTHROPIC_CLAUDE_3_HAIKU
+            }
+            return model_mapping.get(model_name, ModelProvider.OPENAI_GPT4O_MINI)
+        else:
+            logger.warning(f"[WIDGET_EXEC] Convergence model selection failed: {result.get('error', 'Unknown error')}")
+            return ModelProvider.OPENAI_GPT4O_MINI  # Default fallback
+            
+    except Exception as e:
+        logger.error(f"[WIDGET_EXEC] Convergence model selection error: {e}")
+        return ModelProvider.OPENAI_GPT4O_MINI  # Default fallback
 
 
 async def execute_widget(
@@ -77,9 +127,9 @@ async def execute_widget(
             f"project_items: {metadata.get('project_items_count', 0)}"
         )
         
-        # 2. Select appropriate model for this widget
-        selected_model = model_selector.select_model(widget_config)
-        reasoning = ModelSelector.get_selection_reasoning(widget_config, selected_model)
+        # 2. Select appropriate model using Convergence optimization
+        selected_model = await _select_model_with_convergence(widget_config, user_id)
+        reasoning = f"Convergence-optimized model selection: {selected_model}"
         logger.info(f"[WIDGET_EXEC] {reasoning}")
         
         # 3. Create agent using existing factory with selected model

@@ -10,14 +10,12 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from app.auth.auth_service import auth_service
-from app.agents.persona_crystallization.crystal_formation.formation_orchestrator import CrystalFormationOrchestrator
+from app.background_jobs.job_trigger import trigger_background_job
+from app.background_jobs.types.job_types import JobType, JobPriority
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/crystal-formation", tags=["crystal-formation"])
-
-# Initialize the crystal formation orchestrator
-crystal_orchestrator = CrystalFormationOrchestrator()
 
 
 class ManualFormationRequest(BaseModel):
@@ -51,14 +49,12 @@ async def trigger_manual_formation(
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
         logger.info(f"Manual crystal formation requested by user {user_id}")
 
-        # Use unified formation trigger (MAB-driven, activity-based)
-        from app.agents.persona_crystallization.crystal_formation.formation_eligibility_hook import (
-            trigger_formation_if_eligible
-        )
-        
-        job_id = await trigger_formation_if_eligible(
+        # Trigger crystal formation job directly
+        job_id = await trigger_background_job(
+            job_type=JobType.CRYSTAL_FORMATION,
             user_id=user_id,
-            trigger_source="manual"
+            payload={"trigger_source": "manual"},
+            priority=JobPriority.NORMAL
         )
         
         if not job_id:
@@ -73,7 +69,7 @@ async def trigger_manual_formation(
         return ManualFormationResponse(
             success=True,
             triggered=True,
-            message=f"Formation job enqueued successfully! Check /api/v1/background-jobs/stats for status.",
+            message=f"Crystal formation job enqueued successfully! Check /api/v1/background-jobs/stats for status.",
             data={"job_id": job_id}
         )
 
@@ -95,8 +91,7 @@ async def get_formation_status(
     """
     Get the current crystal formation status for the authenticated user.
     
-    This endpoint provides information about eligibility, shard count,
-    time since last formation, and other relevant status information.
+    This endpoint provides information about shard count and formation readiness.
     """
     try:
         # Authenticate the request
@@ -104,37 +99,33 @@ async def get_formation_status(
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
         logger.info(f"Formation status requested by user {user_id}")
 
-        # Import the eligibility check function
-        from app.agents.persona_crystallization.crystal_formation.eligibility import check_formation_eligibility
+        # Get shard count for formation readiness using Convex API
+        from app.convex_toolkit.api.shard_convex import get_shards
         
-        # Check eligibility without triggering formation
-        eligibility_response = await check_formation_eligibility(
-            user_id=user_id,
-            min_shards=crystal_orchestrator.default_min_shards,
-            min_days_since_last_run=crystal_orchestrator.default_cooldown_days
-        )
+        try:
+            shards_response = await get_shards({"userId": user_id, "limit": 1000})
+            if shards_response.success:
+                shard_count = len(shards_response.data) if shards_response.data else 0
+            else:
+                logger.warning(f"Could not get shards for user {user_id}: {shards_response.error}")
+                shard_count = 0
+        except Exception as e:
+            logger.warning(f"Could not get shard count for user {user_id}: {e}")
+            shard_count = 0
         
-        if not eligibility_response.success:
-            logger.error(f"Failed to check formation status for user {user_id}: {eligibility_response.error}")
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to check formation status: {eligibility_response.error}"
-            )
-        
-        eligibility_data = eligibility_response.data
-        is_eligible = eligibility_data.get("eligible", False)
+        # Simple eligibility check (can be enhanced later)
+        min_shards_required = 2  # Crystal system needs at least 2 shards
+        is_eligible = shard_count >= min_shards_required
         
         return {
             "success": True,
             "user_id": user_id,
             "eligible": is_eligible,
-            "shard_count": eligibility_data.get("shardCount", 0),
-            "minimum_shards": eligibility_data.get("minimumShards", crystal_orchestrator.default_min_shards),
-            "days_since_last_run": eligibility_data.get("daysSinceLastRun", 0),
-            "minimum_days_since_last_run": eligibility_data.get("minimumDaysSinceLastRun", crystal_orchestrator.default_cooldown_days),
-            "last_formation_date": eligibility_data.get("lastFormationDate"),
-            "circuit_breaker_state": crystal_orchestrator.formation_circuit_breaker.state.value,
-            "formation_version": crystal_orchestrator.formation_version
+            "shard_count": shard_count,
+            "minimum_shards": min_shards_required,
+            "formation_version": "standard",
+            "system_type": "crystal_formation",
+            "message": f"Crystal formation system ready. {shard_count} unprocessed shards available."
         }
 
     except HTTPException:

@@ -7,10 +7,8 @@ class JobType(str, Enum):
     """Background job types"""
     SHARD_EXTRACTION = "shard_extraction"
     CRYSTAL_FORMATION = "crystal_formation"
-    INTELLIGENCE_ANALYSIS = "intelligence_analysis"
     CHATGPT_IMPORT = "chatgpt_import"
     CONTEXT_ENRICHMENT_FEEDBACK = "context_enrichment_feedback"
-    EVOLUTION_MAB_REWARD = "evolution_mab_reward"  # Crystal evolution MAB reward tracking
     FORMATION_MAB_REWARD = "formation_mab_reward"  # Crystal formation MAB reward tracking
     CONVERGENCE_OPTIMIZATION = "convergence_optimization"  # Convergence parameter optimization
     STARDUST_STREAM_DETECTION = "stardust_stream_detection"  # Real-time stardust detection
@@ -18,8 +16,9 @@ class JobType(str, Enum):
     WIDGET_EXECUTION = "widget_execution"  # Background execution of widgets
     CHAT_POST_MESSAGE_TASKS = "chat_post_message_tasks"  # Post-message background operations for chat
     CONVERSATION_TITLE_GENERATION = "conversation_title_generation"  # Generate conversation titles
-    SHARD_RETRY = "shard_retry"  # Retry failed shard creation attempts
     CHAOS_GENERATION = "chaos_generation"  # Generate serendipitous chaos insights
+    NATURAL_SELECTION_EVOLUTION = "natural_selection_evolution"  # Natural selection evolution using Convergence SDK
+    EVOLUTION_MAB_REWARD = "evolution_mab_reward"  # Evolution MAB reward tracking
 class JobStatus(str, Enum):
     """Job execution status"""
     QUEUED = "queued"
@@ -115,6 +114,13 @@ class ConversationTitleGenerationPayload(JobPayload):
     user_message: str
     ai_response: str
     user_info: Optional[str] = None
+
+@dataclass
+class NaturalSelectionEvolutionPayload(JobPayload):
+    """Payload for natural selection evolution jobs"""
+    entity_types: List[str] = field(default_factory=lambda: ["crystal", "stardust"])  # Types to evolve
+    time_window_days: int = 7  # Days to look back for fitness calculation
+    trigger_source: str = "scheduled"  # What triggered the evolution
 
 @dataclass
 class JobResult:

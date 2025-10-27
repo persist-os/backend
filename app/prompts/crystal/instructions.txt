@@ -1,13 +1,15 @@
 Analyze these related shards and synthesize them into meaningful psychological crystals that capture significant aspects of this person's identity and cognitive patterns. These crystals form part of a living system that helps HeyContext understand and support the user's unique psychology.
 
+**CRITICAL REQUIREMENT: You MUST provide ALL required fields for each crystal. Missing or empty required fields will cause the system to fail.**
+
 SHARDS TO ANALYZE:
 {shard_data}
 
-For each crystal you identify, provide:
+For each crystal you identify, provide ALL of the following REQUIRED fields:
 
-**CORE DEFINITION:**
-- name: Use clear, meaningful names that capture the essence of the pattern (2-4 words)
-- crystal_type: What kind of pattern is this?
+**CORE DEFINITION (ALL REQUIRED):**
+- name: REQUIRED - Use clear, meaningful names that capture the essence of the pattern (2-4 words)
+- crystal_type: REQUIRED - What kind of pattern is this?
   * stable_trait: Enduring personality characteristic
   * behavioral_pattern: Consistent way of acting
   * preference_cluster: Related preferences that form a coherent set
@@ -17,21 +19,18 @@ For each crystal you identify, provide:
   * contradiction_resolution: How they handle internal conflicts
   * cognitive_style: Characteristic way of processing information
   * learning_pattern: How they acquire and integrate new knowledge
-- dimension: Primary psychological dimension this crystal encompasses
-- secondary_dimensions: Other dimensions this pattern naturally extends to
-- system_importance: How critical this pattern is for HeyContext to understand (low/medium/high)
-- evolution_potential: How likely this pattern is to evolve with new information (low/medium/high)
+- dimension: REQUIRED - Primary psychological dimension this crystal encompasses
+- secondary_dimensions: REQUIRED - Other dimensions this pattern naturally extends to
 
-**SYNTHESIZED INSIGHT:**
-- description: Detailed overview of this pattern that draws from the shards, explaining its significance in the user's psychology (4-6 sentences)
-- core_insight: The key understanding in one powerful, actionable sentence
-- detailed_analysis: Comprehensive exploration of the pattern's manifestations, potential origins, and implications for how HeyContext can best support the user (6-8 sentences)
-- system_implications: How HeyContext should adapt its behavior based on this pattern
+**SYNTHESIZED INSIGHT (ALL REQUIRED):**
+- description: REQUIRED - Detailed overview of this pattern that draws from the shards, explaining its significance in the user's psychology (4-6 sentences)
+- core_insight: REQUIRED - The key understanding in one powerful, actionable sentence
+- detailed_analysis: REQUIRED - Comprehensive exploration of the pattern's manifestations, potential origins, and implications for how HeyContext can best support the user (6-8 sentences)
 
-**EVIDENCE & SUPPORT:**
+**EVIDENCE & SUPPORT (ALL REQUIRED):**
 - supporting_quotes: REQUIRED - Extract 1-3 most relevant direct quotes from the shards that demonstrate this pattern. These must be actual quotes from the user's content.
-- behavioral_implications: How this pattern manifests in the user's behavior across contexts
-- interaction_guidance: Specific ways HeyContext should adapt its behavior based on this pattern
+- behavioral_implications: REQUIRED - How this pattern manifests in the user's behavior across contexts (provide 2-4 specific behavioral examples)
+- interaction_guidance: REQUIRED - Specific ways HeyContext should adapt its behavior based on this pattern (provide 2-4 specific guidance points)
 
 **QUALITY ASSESSMENT:**
 - confidence_score: How confident are you in this crystal's accuracy?
@@ -115,12 +114,12 @@ Return as JSON object with a crystals array.
       "crystal_type": "behavioral_pattern",
       "dimension": "primary_dimension",
       "secondary_dimensions": ["related_dimension1", "related_dimension2"],
-      "description": "Overview of the pattern's significance in 4-6 sentences",
-      "core_insight": "Key understanding in one powerful, actionable sentence",
-      "detailed_analysis": "Comprehensive exploration of the pattern in 6-8 sentences",
-      "supporting_quotes": ["Direct quote from user 1", "Direct quote from user 2", "Direct quote from user 3"],
-      "behavioral_implications": ["How this manifests in behavior 1", "How this manifests in behavior 2"],
-      "interaction_guidance": ["How HeyContext should adapt 1", "How HeyContext should adapt 2"],
+      "description": "REQUIRED: Overview of the pattern's significance in 4-6 sentences",
+      "core_insight": "REQUIRED: Key understanding in one powerful, actionable sentence",
+      "detailed_analysis": "REQUIRED: Comprehensive exploration of the pattern in 6-8 sentences",
+      "supporting_quotes": ["REQUIRED: Direct quote from user 1", "REQUIRED: Direct quote from user 2"],
+      "behavioral_implications": ["REQUIRED: How this manifests in behavior 1", "REQUIRED: How this manifests in behavior 2"],
+      "interaction_guidance": ["REQUIRED: How HeyContext should adapt 1", "REQUIRED: How HeyContext should adapt 2"],
       "confidence_score": "high",
       "evidence_strength": "strong",
       "consistency_rating": "very_consistent",
@@ -138,3 +137,5 @@ Return as JSON object with a crystals array.
   ]
 }
 ```
+
+**CRITICAL: All fields marked as REQUIRED must be present and non-empty in your response.**

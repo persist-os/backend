@@ -1,0 +1,116 @@
+"""
+Intelligence Processing API - Single Entry Point
+
+Provides a single API endpoint that orchestrates all intelligence processing
+through background jobs. No blocking operations.
+"""
+
+import logging
+from typing import Dict, List, Optional
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from app.agents.unified_intelligence.intelligence_orchestrator import orchestrate_intelligence_processing
+from app.agents.unified_intelligence.intelligence_configs import get_all_entity_types
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+class IntelligenceRequest(BaseModel):
+    """Request model for intelligence processing."""
+    user_id: str
+    content: str
+    entity_types: List[str] = ["shard", "crystal", "stardust"]
+    source_type: str = "chat"
+    enable_formation_check: bool = True
+    enable_stardust_extraction: bool = True
+    force_formation: bool = False
+    max_crystals: int = 10
+    max_stardust: int = 5
+    use_intelligent_detection: bool = True
+    chaos_level: str = "medium"
+    max_chaos: int = 3
+
+
+class IntelligenceResponse(BaseModel):
+    """Response model for intelligence processing."""
+    success: bool
+    job_ids: List[str]
+    message: str
+    entity_types_processed: List[str]
+    error: Optional[str] = None
+
+
+@router.post("/api/v1/intelligence/process", response_model=IntelligenceResponse)
+async def process_intelligence_endpoint(request: IntelligenceRequest) -> IntelligenceResponse:
+    """
+    Process content and create/evolve intelligence entities.
+    
+    This is the single entry point for all intelligence processing.
+    All processing happens in background jobs - no blocking operations.
+    
+    Args:
+        request: Intelligence processing request
+        
+    Returns:
+        Response with triggered job IDs
+    """
+    logger.info(f"[API:INTELLIGENCE] Processing request for user {request.user_id}")
+    
+    try:
+        # Validate entity types
+        valid_entity_types = [t for t in request.entity_types if t in get_all_entity_types()]
+        if not valid_entity_types:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid entity types. Supported: {get_all_entity_types()}"
+            )
+        
+        # Orchestrate intelligence processing
+        result = await orchestrate_intelligence_processing(
+            user_id=request.user_id,
+            content=request.content,
+            entity_types=valid_entity_types,
+            source_type=request.source_type,
+            enable_formation_check=request.enable_formation_check,
+            enable_stardust_extraction=request.enable_stardust_extraction,
+            force_formation=request.force_formation,
+            max_crystals=request.max_crystals,
+            max_stardust=request.max_stardust,
+            use_intelligent_detection=request.use_intelligent_detection,
+            chaos_level=request.chaos_level,
+            max_chaos=request.max_chaos
+        )
+        
+        if result.success:
+            logger.info(
+                f"[API:INTELLIGENCE] Successfully triggered {len(result.triggered_jobs)} jobs "
+                f"for user {request.user_id}"
+            )
+            
+            return IntelligenceResponse(
+                success=True,
+                job_ids=result.triggered_jobs,
+                message=f"Triggered {len(result.triggered_jobs)} background jobs",
+                entity_types_processed=valid_entity_types
+            )
+        else:
+            logger.error(f"[API:INTELLIGENCE] Orchestration failed: {result.error}")
+            raise HTTPException(status_code=500, detail=result.error)
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[API:INTELLIGENCE] Processing failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/api/v1/intelligence/supported-types")
+async def get_supported_entity_types() -> Dict[str, List[str]]:
+    """Get all supported entity types."""
+    return {
+        "supported_types": get_all_entity_types(),
+        "description": "Entity types that can be processed by the intelligence system"
+    }

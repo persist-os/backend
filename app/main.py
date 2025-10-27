@@ -357,9 +357,10 @@ app.include_router(crystal_formation_router, tags=["Crystal Formation"])
 from app.routes.stardust import router as stardust_router
 app.include_router(stardust_router, tags=["Stardust"])
 
-# Intelligence routes (crystal analysis and insights)
-from app.routes.intelligence import router as intelligence_router
-app.include_router(intelligence_router, tags=["Intelligence"])
+# Intelligence routes (crystal analysis and insights) - DEPRECATED
+# Intelligence functionality now handled by unified intelligence system
+# from app.routes.intelligence import router as intelligence_router
+# app.include_router(intelligence_router, tags=["Intelligence"])
 
 # ChatGPT Import routes
 app.include_router(chatgpt_import_router, tags=["ChatGPT Import"])

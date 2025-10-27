@@ -267,7 +267,7 @@ async def compute_rewards_for_pending_promotions(batch_size: int = 10) -> Dict[s
         # Get recent decisions for all users
         # Note: This is simplified - in production, you'd iterate through users
         # or have a dedicated query for old unrewarded decisions
-        from app.convex_toolkit.api.intelligence_bandit_convex import get_recent_decisions
+        # Convergence SDK will handle decision tracking and reward computation
         
         # For MVP, we'll need to track users who have seed promotions
         # Store pending promotions in a simple list for now

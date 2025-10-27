@@ -75,17 +75,9 @@ class ContextFormatter:
                 last_used_str = datetime.fromtimestamp(last_used_ts / 1000).strftime("%Y-%m-%d")
                 context_parts.append(f"   🔄 Used: {usage_count} times | Frequency: {usage_freq:.2f} | Last: {last_used_str}")
             
-            # Stability & Evolution
+            # Stability
             stability = crystal.get("stability_trend", "unknown")
-            last_evolution_ts = crystal.get("last_evolution")
-            evolution_history = crystal.get("evolution_history", [])
-            if last_evolution_ts:
-                from datetime import datetime
-                last_evo_str = datetime.fromtimestamp(last_evolution_ts / 1000).strftime("%Y-%m-%d")
-                context_parts.append(
-                    f"   📈 Stability: {stability} | Last Evolution: {last_evo_str} | "
-                    f"Evolution Events: {len(evolution_history)}"
-                )
+            context_parts.append(f"   📈 Stability: {stability}")
             
             # Dimensions
             primary_dim = crystal.get("dimension", "unknown")

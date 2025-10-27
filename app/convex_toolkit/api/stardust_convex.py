@@ -25,7 +25,7 @@ from app.models.stardust_models import StardustCreate, Stardust, StardustUpdate
 logger = logging.getLogger(__name__)
 
 
-async def list_stardust(
+async def get_stardust(
     user_id: str,
     min_confidence: Optional[float] = None,
     include_promoted: bool = False,
@@ -65,7 +65,7 @@ async def list_stardust(
         return {"success": False, "error": unwrapped.error or "Failed to list stardust"}
 
 
-async def get_stardust(
+async def get_stardust_by_id(
     stardust_id: str
 ) -> Dict[str, Any]:
     """

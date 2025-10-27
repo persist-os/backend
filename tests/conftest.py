@@ -172,15 +172,8 @@ def create_test_crystal(test_user_id):
             createdAt=now,
             updatedAt=now,
             last_used=now,
-            last_evolution=now,
             usage_count=1,
-            observation_count=len(shard_ids) if shard_ids else 0,
-            evolution_history=[{
-                "timestamp": now,
-                "change_type": "created",
-                "description": "Test crystal creation",
-                "triggering_shard_id": shard_ids[0] if shard_ids else "test_shard"
-            }]
+            observation_count=len(shard_ids) if shard_ids else 0
         )
     
     return _create_crystal

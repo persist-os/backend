@@ -357,40 +357,6 @@ async def delete_fingerprint(fingerprint_id: str, user_id: str) -> Dict[str, Any
         return format_api_response(success=False, error=f"Failed to delete fingerprint: {str(e)}")
 
 
-async def get_evolution_history(fingerprint_id: str, limit: Optional[int] = 10) -> Dict[str, Any]:
-    """
-    Get evolution history for debugging/analysis.
-    
-    Args:
-        fingerprint_id: The ID of the fingerprint
-        limit: Maximum number of history entries
-        
-    Returns:
-        Dict containing evolution history
-    """
-    try:
-        logger.info(f"[get_evolution_history] Getting history for fingerprint {fingerprint_id}")
-
-        result = await call_convex_api(
-            path="api/project-fingerprint/getEvolutionHistory",
-            method="POST",
-            args={
-                "fingerprintId": fingerprint_id,
-                "limit": limit
-            }
-        )
-
-        return format_api_response(
-            success=result.get('success', False),
-            data=result.get('data'),
-            error=result.get('error') if not result.get('success') else None
-        )
-
-    except Exception as e:
-        logger.error(f"[get_evolution_history] Exception: {str(e)}")
-        return format_api_response(success=False, error=f"Failed to get history: {str(e)}")
-
-
 async def get_by_user(user_id: str, limit: Optional[int] = 50) -> Dict[str, Any]:
     """
     Get user's fingerprints for dashboard.

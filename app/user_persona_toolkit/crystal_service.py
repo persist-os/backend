@@ -8,7 +8,6 @@ from typing import Optional, Dict, Any
 from app.convex_toolkit.api.shard_convex import get_shards
 from app.convex_toolkit.api.crystal_convex import get_crystals
 from app.agents.persona_crystallization.crystal_intelligence import observe_crystals
-from app.agents.shared.context_formatter import context_formatter
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
 
 logger = logging.getLogger(__name__)
@@ -38,7 +37,7 @@ class CrystalService:
         """Parallel-safe wrapper requiring only userId; routes to Convex query."""
         uid = CrystalService._ensure_user_id(user_id)
         return await get_crystals(uid, limit=5)
-    
+
     @staticmethod
     @observe_crystals(context="api")
     async def get_user_crystals_and_shards(
@@ -98,7 +97,6 @@ class CrystalService:
         except Exception as e:
             logger.error(f"[CRYSTAL SERVICE] Error fetching crystals: {e}", exc_info=True)
             crystals_data = []
-        
         # Return combined data if we have at least something
         if shards_data or crystals_data:
             result = {
@@ -152,6 +150,9 @@ class CrystalService:
             context_parts.append("\n")
             
             # Use enhanced formatting from ContextEnrichmentService for rich metadata
+            # Import here to avoid circular import
+            from app.agents.shared.context_formatter import context_formatter
+            
             # Add crystals section (higher priority - established behavioral patterns)
             if crystals:
                 crystal_formatted = context_formatter.format_crystals_for_context(crystals)

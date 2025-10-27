@@ -29,7 +29,7 @@ class ChaosGenerationService:
             for _ in range(request.arm_count):
                 arm = get_random_arm()
                 
-                # Create contextual prompt
+                # Create contextual prompt for the agent
                 contextual_prompt = f"""
 {arm.system_prompt}
 
@@ -37,32 +37,22 @@ Based on this user's context:
 - User message: {request.user_message}
 - Trigger context: {request.trigger_context}
 
-Generate a serendipitous insight that expands their perspective and challenges conventional thinking.
+Generate a serendipitous insight that expands their perspective and challenges conventional thinking using the {arm.arm_name} approach.
 """
                 
-                # Create agent for chaos generation
-                agent_config = AgentConfig(
+                # Create agent for chaos generation using existing patterns
+                agent = create_agent(
+                    user_id=request.user_id,
                     agent_type="chat",
-                    provider="google",
-                    # commenting out until we support multi provider agent factory, defaulting to gemini for testing purposes. model_id=arm.model,
-                    model_settings=AIModelConfig(
-                        temperature=arm.temperature,
-                        top_p=arm.top_p,
-                        max_tokens=500
-                    ),
-                    custom_prompts={
-                        "system": contextual_prompt,
-                        "instructions": f"Generate a serendipitous insight using the {arm.arm_name} approach."
+                    additional_context={
+                        "chaos_arm": arm.arm_name,
+                        "user_message": request.user_message,
+                        "trigger_context": request.trigger_context
                     }
                 )
                 
-                agent = create_agent(
-                    user_id=request.user_id,
-                    agent_config=agent_config
-                )
-                
-                # Generate insight
-                response = await agent.arun("Generate a serendipitous insight")
+                # Generate insight using the contextual prompt
+                response = await agent.arun(contextual_prompt)
                 
                 # Create chaos insight
                 insight = ChaosInsight(

@@ -209,22 +209,41 @@ async def create_test_data():
         print(f"❌ Error testing service: {e}")
         return
     
-    # Test 5: Test MAB integration
-    print("\n🧠 Test 5: Test MAB integration")
+    # Test 5: Test Convergence integration
+    print("\n🧠 Test 5: Test Convergence integration")
     print("-" * 30)
     
     try:
-        from app.background_jobs.context_enrichment_mab import load_enrichment_arms
+        from convergence import run_optimization
         
-        arms = await load_enrichment_arms()
+        # Test Convergence SDK optimization
+        result = await run_optimization(
+            config_dict={
+                "api": {
+                    "name": "test_optimization",
+                    "endpoint": "internal_test",
+                    "mock_mode": True
+                },
+                "search_space": {
+                    "parameters": {
+                        "threshold": {"type": "continuous", "min": 0.1, "max": 0.8},
+                        "limit": {"type": "discrete", "values": [3, 5, 8]}
+                    }
+                },
+                "evaluation": {
+                    "test_cases": {"inline": [{"input": {"test": True}, "expected": {"quality": 0.8}}]},
+                    "metrics": {"quality": {"weight": 1.0}}
+                }
+            }
+        )
         
-        print(f"✅ MAB loaded {len(arms)} arms:")
-        for i, arm in enumerate(arms, 1):
-            print(f"  {i}. {arm.get('arm_name', 'Unnamed')}")
-            print(f"     Params: {arm.get('params', {})}")
+        print(f"✅ Convergence optimization result:")
+        print(f"  Success: {result.get('success')}")
+        print(f"  Best config: {result.get('best_config', {})}")
+        print(f"  Best score: {result.get('best_score', 0)}")
         
     except Exception as e:
-        print(f"❌ Error testing MAB: {e}")
+        print(f"❌ Error testing Convergence: {e}")
         return
     
     print("\n🎉 Test complete!")

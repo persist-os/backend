@@ -3,6 +3,7 @@ Processing utilities for crystal dam operations.
 Consolidates common patterns and helper functions.
 
 Features: 
+- Input normalization for unified processing
 - Formation eligibility check
 - Shard dictionary conversion
 - Metrics building
@@ -10,9 +11,107 @@ Features:
 """
 import asyncio
 import logging
-from typing import Dict, Any, List, Tuple
+import time
+from typing import Dict, Any, List, Tuple, Union, Optional
+from app.models.crystal_dam_models import DamContent
 
 logger = logging.getLogger(__name__)
+
+
+class InputNormalizer:
+    """
+    Unified input normalization for dual species processing.
+    
+    Eliminates repetitive extraction logic by normalizing all input types
+    (List[Dict], List[DamContent]) to a single internal format.
+    """
+    
+    @staticmethod
+    def normalize_batch_input(
+        batch_content: Union[List[Dict], List[DamContent]],
+        user_id: str
+    ) -> Dict[str, Any]:
+        """
+        Normalize any batch input type to unified format.
+        
+        Args:
+            batch_content: Either List[Dict] or List[DamContent]
+            user_id: User identifier for logging
+            
+        Returns:
+            Dict with normalized data:
+            - combined_text: Formatted content string
+            - context: Dict with project_id, widget_id, conversation_id
+            - source_ids: List of source IDs for linkage
+            - batch_metadata: Dict with processing metadata
+            - content_type: "dict" or "DamContent" for debugging
+        """
+        if not batch_content:
+            return {
+                "combined_text": "",
+                "context": {"project_id": None, "widget_id": None, "conversation_id": None},
+                "source_ids": [],
+                "batch_metadata": {"batch_size": 0, "processed_at": time.time(), "user_id": user_id},
+                "content_type": "empty"
+            }
+        
+        # Detect input type
+        is_dict_content = isinstance(batch_content[0], dict)
+        content_type = "dict" if is_dict_content else "DamContent"
+        
+        logger.debug(f"[INPUT_NORMALIZER] Normalizing {content_type} content - user: {user_id}, items: {len(batch_content)}")
+        
+        if is_dict_content:
+            # Raw dict content - extract 'content' field or stringify entire dict
+            combined_text = "\n\n".join([
+                content.get('content', str(content)) 
+                for content in batch_content
+            ])
+            
+            # Extract source IDs from serialized dict content
+            source_ids = [item.get('source_id') for item in batch_content if item.get('source_id')]
+            
+            # Extract context from serialized dict content
+            context = {
+                "project_id": batch_content[0].get('project_id') if batch_content else None,
+                "widget_id": batch_content[0].get('widget_id') if batch_content else None,
+                "conversation_id": batch_content[0].get('conversation_id') if batch_content else None
+            }
+            
+            # Create simple metadata for raw dict content
+            batch_metadata = {
+                "batch_size": len(batch_content),
+                "processed_at": time.time(),
+                "user_id": user_id
+            }
+        else:
+            # DamContent objects - use specialized functions for proper extraction
+            from app.agents.persona_crystallization.crystal_dam.dam_storage import (
+                combine_content_text,
+                create_batch_metadata
+            )
+            from app.agents.persona_crystallization.crystal_dam.batch_processor import (
+                extract_context_from_batch,
+                extract_source_ids_from_batch
+            )
+            
+            combined_text = combine_content_text(batch_content)
+            batch_metadata = create_batch_metadata(batch_content)
+            
+            # Extract context from DamContent objects
+            context = extract_context_from_batch(batch_content)
+            source_ids = extract_source_ids_from_batch(batch_content)
+        
+        logger.info(f"[INPUT_NORMALIZER] Normalized - user: {user_id}, type: {content_type}, "
+                   f"text_length: {len(combined_text)}, source_ids: {len(source_ids)}, context: {context}")
+        
+        return {
+            "combined_text": combined_text,
+            "context": context,
+            "source_ids": source_ids,
+            "batch_metadata": batch_metadata,
+            "content_type": content_type
+        }
 
 
 class ProcessingStatusHelper:
@@ -54,21 +153,23 @@ class FormationCheckUtility:
             # Standard delay to ensure shards are fully saved before checking
             await asyncio.sleep(2.0)
             
-            from app.agents.persona_crystallization.crystal_formation.formation_eligibility_hook import (
-                trigger_formation_if_eligible
-            )
+            from app.background_jobs.job_trigger import trigger_background_job
+            from app.background_jobs.types.job_types import JobType, JobPriority
             
-            job_id = await trigger_formation_if_eligible(
+            # Trigger crystal formation job
+            job_id = await trigger_background_job(
+                job_type=JobType.CRYSTAL_FORMATION,
                 user_id=user_id,
-                trigger_source="processing_utils"
+                payload={"trigger_source": "processing_utils"},
+                priority=JobPriority.NORMAL
             )
             
             if job_id:
                 logger.info(f"✅ [FORMATION CHECK] Formation triggered for user {user_id}, job_id: {job_id}")
                 result = {"triggered": True, "job_id": job_id}
             else:
-                logger.debug(f"ℹ️ [FORMATION CHECK] Formation not triggered for user {user_id} (threshold not met)")
-                result = {"triggered": False, "reason": "threshold_not_met"}
+                logger.debug(f"ℹ️ [FORMATION CHECK] Formation not triggered for user {user_id} (queue unavailable)")
+                result = {"triggered": False, "reason": "queue_unavailable"}
             
             return result
             

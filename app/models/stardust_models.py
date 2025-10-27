@@ -109,7 +109,6 @@ class Stardust(ConvexBaseModel):
     # === TEMPORAL METADATA ===
     created_at: float = Field(..., description="Creation timestamp")
     updated_at: float = Field(..., description="Last update timestamp")
-    last_evolution: Optional[float] = Field(None, description="Last lifecycle evolution")
     
     # === SYMBIOTIC RELATIONSHIPS (FUTURE) ===
     related_crystal_ids: List[str] = Field(default_factory=list, description="Crystals providing wisdom to this star")
@@ -212,3 +211,40 @@ class StardustCandidateAI(BaseModel):
     confidence: float = Field(..., description="How sure we are this is a real project intent (0.0-1.0)")
     specificity: str = Field(default="specific", description="How concrete: vague|specific|very_specific")
     temporal_context: str = Field(default="future", description="When: immediate|soon|someday|ongoing")
+
+
+class StardustDetectionAI(BaseModel):
+    """
+    AI-generated stardust detection from content.
+    
+    Represents detected project/goal/task opportunities.
+    """
+    
+    model_config = ConfigDict(use_enum_values=True)
+    
+    # === PROJECT IDENTIFICATION ===
+    project_name: str = Field(..., description="Short, clear project name")
+    description: str = Field(..., description="What they said about this project/goal")
+    keywords: List[str] = Field(..., description="3-5 key terms defining this project")
+    relevant_quote: str = Field(..., description="The exact text where they mention this project")
+    
+    # === CLASSIFICATION ===
+    domain: str = Field(..., description="Project domain: creative|technical|personal|business|academic|skill_development")
+    dimension: str = Field(default="unknown", description="Related dimension")
+    
+    # === QUALITY INDICATORS ===
+    confidence: float = Field(..., description="Detection confidence (0.0-1.0)")
+    specificity: str = Field(default="specific", description="How concrete: vague|specific|very_specific")
+    temporal_context: str = Field(default="future", description="When: immediate|soon|someday|ongoing")
+    
+    # === PROMOTION METADATA ===
+    promotion_potential: str = Field(default="medium", description="How likely to be promoted: low|medium|high")
+    priority_score: float = Field(default=0.5, description="Priority for promotion (0.0-1.0)")
+
+
+class StardustResponseAI(BaseModel):
+    """Response model for stardust detection from content."""
+    
+    stardust_candidates: List[StardustDetectionAI] = Field(..., description="List of detected stardust candidates")
+    
+    model_config = ConfigDict(use_enum_values=True)

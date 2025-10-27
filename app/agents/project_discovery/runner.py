@@ -370,8 +370,6 @@ def _create_minimal_fingerprint(data: Dict[str, Any], user_id: str) -> ProjectFi
         # Add timestamps if present
         if "created_at" in data:
             minimal_data["created_at"] = data["created_at"]
-        if "last_evolution" in data:
-            minimal_data["last_evolution"] = data["last_evolution"]
         
         logger.info(
             f"[_create_minimal_fingerprint] Created minimal fingerprint with "

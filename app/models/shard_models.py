@@ -36,12 +36,31 @@ if TYPE_CHECKING:
 # =========================================================================
 
 class ShardStatus(str, Enum):
-    """Lifecycle status of a crystal shard."""
-    unprocessed = "unprocessed"          # Never used for crystal generation
-    reserved = "reserved"                # Temporarily locked during formation (prevents race conditions)
-    used_for_crystal = "used_for_crystal"  # Consumed by a crystal
-    archived = "archived"                # Marked as irrelevant/outdated
+    """Lifecycle status of a shard."""
+    unprocessed = "unprocessed"
+    reserved = "reserved"
+    used_for_crystal = "used_for_crystal"
+    archived = "archived"
 
+class ShardSourceType(str, Enum):
+    """Source type of a shard."""
+    conversation = "conversation"
+    note = "note"
+    document = "document"
+    behavior_observation = "behavior_observation"
+
+class ShardExtractionMethod(str, Enum):
+    """Extraction method of a shard."""
+    direct_quote = "direct_quote"
+    behavioral_inference = "behavioral_inference"
+    pattern_synthesis = "pattern_synthesis"
+    
+class ShardRecencyWeight(str, Enum):
+    """Recency weight of a shard."""
+    recent = "recent"
+    moderate = "moderate"
+    old = "old"
+    
 
 # =========================================================================
 # 🌟 UTILITY FUNCTIONS
@@ -87,53 +106,32 @@ class CrystalShard(BaseModel):
     # === CONVEX ID FIELD (CRITICAL FOR CRYSTAL FORMATION) ===
     convex_id: Optional[str] = Field(None, alias="_id", description="Convex database ID - CRITICAL for crystal formation")
     
-    # === MINIMAL REQUIRED FIELDS ===
-    user_id: str = Field(default="", alias="userId", description="User ID - loosely required")
-    created_at: float = Field(default_factory=lambda: datetime.now().timestamp(), description="Creation timestamp")
-    updated_at: float = Field(default_factory=lambda: datetime.now().timestamp(), description="Update timestamp")
+    user_id: str = Field(..., alias="userId", description="User ID")
+    source: Optional[str] = Field(None, alias="source", description="Source of the shard")
+    source_ids: Optional[List[str]] = Field(None, alias="sourceIds", description="Source IDs")
+    source_type: Optional[ShardSourceType] = Field(None, alias="source_type", description="Source type")
+    extraction_timestamp: Optional[float] = Field(None, alias="extraction_timestamp", description="Extraction timestamp")
+    extraction_method: Optional[ShardExtractionMethod] = Field(None, alias="extraction_method", description="Extraction method")
+    project_id: Optional[str] = Field(None, alias="projectId", description="Project ID")
+    widget_id: Optional[str] = Field(None, alias="widgetId", description="Widget ID")
+    conversation_id: Optional[str] = Field(None, alias="conversationId", description="Conversation ID")
     
-    # === ALL CONTENT FIELDS ARE OPTIONAL ===
-    exact_quote: Optional[str] = Field(None, description="Optional: Exact text that was captured")
-    what_it_reveals: Optional[str] = Field(None, description="Optional: What this shard reveals")
-    why_significant: Optional[str] = Field(None, description="Optional: Why this shard is significant")
-    situation_context: Optional[str] = Field(None, description="Optional: Context in which this was said")
+    # === CORE REVELATION ===
+    dimension: Optional[str] = Field(None, alias="dimension", description="Dimension of the shard")
+    exact_quote: Optional[str] = Field(None, alias="exact_quote", description="Exact quote of the shard")
+    what_it_reveals: Optional[str] = Field(None, alias="what_it_reveals", description="What this shard reveals")
+    situation_context: Optional[str] = Field(None, alias="situation_context", description="Context in which this was said")
+    why_significant: Optional[str] = Field(None, alias="why_significant", description="Why this shard is significant")
     
-    # === ALL METADATA FIELDS ARE OPTIONAL ===
-    confidence_level: Optional[str] = Field(None, description="Optional: low/medium/high")
-    emotional_weight: Optional[str] = Field(None, description="Optional: neutral/mild/strong") 
-    linguistic_intensity: Optional[str] = Field(None, description="Optional: weak/moderate/strong")
-    specificity: Optional[str] = Field(None, description="Optional: vague/specific/very_specific")
-    temporal_context: Optional[str] = Field(None, description="Optional: Temporal relevance")
-    recency_weight: Optional[str] = Field(None, description="Optional: recent/moderate/old")
-    reference_count: Optional[float] = Field(None, description="Optional: Reference count as float")
-    last_referenced: Optional[float] = Field(None, description="Optional: When last referenced")
+    # === QUALITY INDICATORS ===
+    confidence_level: Optional[str] = Field(None, alias="confidence_level", description="Confidence level of the shard")
+    linguistic_intensity: Optional[str] = Field(None, alias="linguistic_intensity", description="Linguistic intensity of the shard")
+    emotional_weight: Optional[EmotionalWeight] = Field(None, alias="emotional_weight", description="Emotional weight of the shard")
+    specificity: Optional[Specificity] = Field(None, alias="specificity", description="Specificity of the shard")
     
-    # === ALL EXTRACTION METADATA IS OPTIONAL ===
-    extraction_method: Optional[str] = Field(None, description="Optional: direct_quote/behavioral_inference/pattern_synthesis")
-    extraction_timestamp: Optional[float] = Field(None, description="Optional: When extracted")
-    
-    # === ALL CATEGORIZATION FIELDS ARE OPTIONAL ===
-    dimension: Optional[str] = Field(None, description="Optional: Dimension/category for the shard")
-    source: Optional[str] = Field(None, description="Optional: Source of the shard") 
-    source_type: Optional[SourceType] = Field(None, description="Optional: conversation/note/document/behavior_observation")
-    
-    # === PROJECT & WIDGET CONTEXT ===
-    project_id: Optional[str] = Field(None, alias="projectId", description="Optional: Project this shard belongs to")
-    widget_id: Optional[str] = Field(None, alias="widgetId", description="Optional: Widget this shard originated from")
-    conversation_id: Optional[str] = Field(None, alias="conversationId", description="Optional: Conversation this shard came from")
-    
-    # === ALL RELATIONSHIP FIELDS ARE OPTIONAL ===
-    connects_to: Optional[List[str]] = Field(None, description="Optional: Related concepts")
-    contradicts: Optional[List[str]] = Field(None, description="Optional: Contradicting concepts")
-    reinforces: Optional[List[str]] = Field(None, description="Optional: Reinforcing concepts")
-    
-    # === OPTIONAL SOURCE TRACKING ===
-    source_ids: Optional[List[str]] = Field(None, description="Optional: Source document IDs")
-    
-    # === SHARD LIFECYCLE TRACKING ===
-    shard_status: Optional[ShardStatus] = Field(default=ShardStatus.unprocessed, description="Lifecycle status of this shard")
-    used_in_crystal_id: Optional[str] = Field(None, description="Crystal ID that consumed this shard")
-    date_consumed: Optional[float] = Field(None, description="Timestamp when shard was consumed")
+    # === CONTEXTUAL UNDERSTANDING ===
+    temporal_context: Optional[str] = Field(None, alias="temporal_context", description="When this pattern applies")
+    recency_weight: Optional[ShardRecencyWeight] = Field(None, alias="recency_weight", description="Recency weight of the shard")
 
     def to_convex_dict(self) -> Dict[str, Any]:
         """

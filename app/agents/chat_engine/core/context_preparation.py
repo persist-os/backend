@@ -1,7 +1,7 @@
 """
 Context preparation for chat processing.
 
-Handles MAB strategy selection and context enrichment for chat agents.
+Handles Convergence strategy selection and context enrichment for chat agents.
 """
 
 import logging
@@ -11,6 +11,61 @@ from dataclasses import dataclass
 from app.agents.shared.context_enrichment_service import context_enrichment_service
 
 logger = logging.getLogger(__name__)
+
+
+async def _select_enrichment_strategy_with_convergence(user_id: str, agent_type: str) -> Dict[str, Any]:
+    """
+    Select optimal enrichment strategy using Convergence SDK optimization.
+    
+    Args:
+        user_id: User identifier
+        agent_type: Type of agent (chat, widget, etc.)
+        
+    Returns:
+        Strategy configuration dictionary
+    """
+    try:
+        from convergence import run_optimization
+        
+        # Use Convergence SDK for strategy selection optimization
+        result = await run_optimization(
+            config_dict={
+                "api": {
+                    "name": "context_enrichment_strategy",
+                    "endpoint": "internal_strategy_selection",
+                    "mock_mode": False
+                },
+                "search_space": {
+                    "parameters": {
+                        "threshold": {"type": "continuous", "min": 0.1, "max": 0.8},
+                        "limit": {"type": "discrete", "values": [3, 5, 8, 10]},
+                        "strategy_type": {"type": "categorical", "values": ["balanced_mixed", "quality_focused", "quantity_focused"]}
+                    }
+                },
+                "evaluation": {
+                    "test_cases": {"inline": [{"input": {"user_id": user_id, "agent_type": agent_type}, "expected": {"quality": 0.8}}]},
+                    "metrics": {"quality": {"weight": 1.0}}
+                }
+            }
+        )
+        
+        if result["success"]:
+            config = result["best_config"]
+            return {
+                "arm_id": config["strategy_type"],
+                "decision_id": result.get("optimization_run_id"),
+                "threshold": config["threshold"],
+                "limit": config["limit"],
+                "strategy_type": config["strategy_type"],
+                "content_types": ["crystal", "note", "conversation", "shard", "stardust"]
+            }
+        else:
+            logger.warning(f"[ContextPreparation] Convergence strategy selection failed: {result.get('error', 'Unknown error')}")
+            return None
+            
+    except Exception as e:
+        logger.error(f"[ContextPreparation] Convergence strategy selection error: {e}")
+        return None
 
 
 @dataclass
@@ -43,20 +98,15 @@ async def enrich_chat_context(
     strategy = None
     
     try:
-        # SELECT MAB STRATEGY (Thompson Sampling)
-        logger.info(f"[ContextPreparation] Starting MAB strategy selection for user {user_id}")
-        from app.background_jobs.context_enrichment_mab import select_enrichment_strategy
+        # SELECT CONVERGENCE STRATEGY (Thompson Sampling)
+        logger.info(f"[ContextPreparation] Starting Convergence strategy selection for user {user_id}")
+        strategy = await _select_enrichment_strategy_with_convergence(user_id, "chat")
         
-        strategy = await select_enrichment_strategy(
-            user_id=user_id,
-            agent_type="chat"
-        )
-        
-        logger.info(f"[ContextPreparation] MAB strategy selection completed: {strategy.get('arm_id') if strategy else 'None'}")
+        logger.info(f"[ContextPreparation] Convergence strategy selection completed: {strategy.get('arm_id') if strategy else 'None'}")
         
         # Safety check: ensure strategy is valid
         if not strategy or not isinstance(strategy, dict):
-            logger.warning(f"[ContextPreparation:MAB] Invalid strategy returned, using fallback")
+            logger.warning(f"[ContextPreparation:Convergence] Invalid strategy returned, using fallback")
             strategy = {
                 "arm_id": "balanced_mixed",
                 "decision_id": None,
@@ -66,11 +116,11 @@ async def enrich_chat_context(
             }
         
         logger.debug(
-            f"[ContextPreparation:MAB] Strategy: {strategy.get('arm_id')} | "
+            f"[ContextPreparation:Convergence] Strategy: {strategy.get('arm_id')} | "
             f"vec_limit: {strategy.get('limit')}"
         )
         
-        # Use context enrichment service with MAB-selected params
+        # Use context enrichment service with Convergence-selected params
         enrichment_result_temp = await context_enrichment_service.enrich_context(
             user_id=user_id,
             user_message=user_message,

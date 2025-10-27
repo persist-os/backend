@@ -264,19 +264,6 @@ class CrystalSystemConfig:
     ENV: CRYSTAL_MAX_CRYSTALS_PER_DIMENSION
     """
     
-    max_evolution_history_entries: int = 50
-    """
-    Maximum evolution history entries per crystal.
-    
-    Purpose: Prevents unbounded growth of evolution history.
-    
-    Range: 20-100 (higher = more history)
-    Default: 50 entries
-    Impact: Lower = less history, smaller data | Higher = more complete history
-    
-    ENV: CRYSTAL_MAX_EVOLUTION_HISTORY
-    """
-    
     max_supporting_quotes: int = 25
     """
     Maximum supporting quotes per crystal.
@@ -458,7 +445,6 @@ def _load_from_env() -> CrystalSystemConfig:
         # Capacity limits
         max_crystals_per_user=get_int("CRYSTAL_MAX_CRYSTALS_PER_USER", 20),
         max_crystals_per_dimension=get_int("CRYSTAL_MAX_CRYSTALS_PER_DIMENSION", 4),
-        max_evolution_history_entries=get_int("CRYSTAL_MAX_EVOLUTION_HISTORY", 50),
         max_supporting_quotes=get_int("CRYSTAL_MAX_SUPPORTING_QUOTES", 25),
         
         # Timeouts & circuit breakers
