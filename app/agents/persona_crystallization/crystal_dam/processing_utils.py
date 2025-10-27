@@ -49,20 +49,26 @@ class FormationCheckUtility:
             Dict containing formation check result
         """
         try:
-            # Import here to avoid circular imports
-            from app.agents.persona_crystallization.crystal_formation.formation_orchestrator import formation_orchestrator
-            
             logger.info(f"🔍 [FORMATION CHECK] Checking formation eligibility for user {user_id}")
             
             # Standard delay to ensure shards are fully saved before checking
             await asyncio.sleep(2.0)
             
-            result = await formation_orchestrator.check_and_trigger_formation(user_id)
+            from app.agents.persona_crystallization.crystal_formation.formation_eligibility_hook import (
+                trigger_formation_if_eligible
+            )
             
-            if result.get("triggered", False):
-                logger.info(f"✅ [FORMATION CHECK] Formation triggered for user {user_id}")
+            job_id = await trigger_formation_if_eligible(
+                user_id=user_id,
+                trigger_source="processing_utils"
+            )
+            
+            if job_id:
+                logger.info(f"✅ [FORMATION CHECK] Formation triggered for user {user_id}, job_id: {job_id}")
+                result = {"triggered": True, "job_id": job_id}
             else:
-                logger.debug(f"ℹ️ [FORMATION CHECK] Formation not triggered for user {user_id}: {result.get('reason', 'unknown')}")
+                logger.debug(f"ℹ️ [FORMATION CHECK] Formation not triggered for user {user_id} (threshold not met)")
+                result = {"triggered": False, "reason": "threshold_not_met"}
             
             return result
             

@@ -190,9 +190,22 @@ async def process_content_to_shards(
     agent = await create_shard_agent(user_id, use_dual_species=True)
     response = agent.run(content)
     
+    # Debug: Log the response to understand what the agent is returning
+    logger.info(f"[SHARD_AGENT] 🔍 Agent response type: {type(response)}")
+    if hasattr(response, 'content'):
+        logger.info(f"[SHARD_AGENT] 🔍 Response content type: {type(response.content)}")
+        if hasattr(response.content, 'shards'):
+            logger.info(f"[SHARD_AGENT] 🔍 Shards in response: {len(response.content.shards) if response.content.shards else 0}")
+        else:
+            logger.info(f"[SHARD_AGENT] 🔍 Response content: {str(response.content)[:200]}...")
+    else:
+        logger.info(f"[SHARD_AGENT] 🔍 Response: {str(response)[:200]}...")
+    
     # Extract both species from response
     ai_shards = extract_ai_shards_from_response(response)
     stardust_candidates = extract_stardust_from_response(response)
+    
+    logger.info(f"[SHARD_AGENT] 🔍 Extracted {len(ai_shards)} shards and {len(stardust_candidates)} stardust candidates")
     
     # Add programmatic fields to create complete shards
     complete_shards = []

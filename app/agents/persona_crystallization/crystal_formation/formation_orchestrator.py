@@ -47,48 +47,6 @@ class CrystalFormationOrchestrator:
         )
     
         
-    async def check_and_trigger_formation(self, user_id: str) -> Dict[str, Any]:
-        """
-        Check shard threshold and trigger formation if eligible.
-        
-        Activity-based triggering: Uses MAB to learn optimal shard count threshold per user.
-        """
-        try:
-            # Get ALL unprocessed shards (large limit to get accurate count)
-            unprocessed_shards = await shard_utils.get_unprocessed_shards(user_id, limit=1000)
-            
-            # Use MAB to get optimal threshold for this user
-            min_shards_required, formation_decision_id = await get_formation_threshold(user_id)
-            
-            # Validate shard requirements and get embeddings ONCE
-            valid, error_message, embeddings_response = await validate_shard_requirements(user_id=user_id, working_shards=unprocessed_shards, min_shards=min_shards_required)
-
-            if valid and embeddings_response:
-                # Convert embeddings response to dict for easy lookup
-                embeddings_dict = {}
-                if embeddings_response.success and embeddings_response.data:
-                    embeddings_dict = {
-                        item["contentId"]: item["embedding"]
-                        for item in embeddings_response.data
-                        if "contentId" in item and "embedding" in item
-                    }
-                
-                return await self.trigger_formation_directly(user_id, formation_decision_id, embeddings_dict, unprocessed_shards)
-            
-            return {
-                "success": False,
-                "triggered": False,
-                "reason": "invalid_shards",
-                "shard_count": len(unprocessed_shards),
-                "required": min_shards_required,
-                "mab_decision_id": formation_decision_id,
-                "error": error_message
-            }
-            
-        except Exception as e:
-            logger.error(f"[FORMATION] Eligibility check failed for {user_id}: {str(e)}", exc_info=True)
-            return {"success": False, "error": str(e)}
-    
     async def _cleanup_stale_formations(self, user_id: str) -> None:
         """
         STRUCTURAL FIX: Clean up stale formations before starting new ones.
@@ -424,18 +382,24 @@ formation_orchestrator = CrystalFormationOrchestrator()
 
 
 # Convenience functions
-async def trigger_formation_for_user(user_id: str) -> Dict[str, Any]:
-    """Trigger formation for a single user."""
-    return await formation_orchestrator.check_and_trigger_formation(user_id)
-
-
 async def trigger_formation_for_users(user_ids: List[str]) -> Dict[str, Any]:
     """Trigger formation for multiple users with rate limiting."""
+    from app.agents.persona_crystallization.crystal_formation.formation_eligibility_hook import (
+        trigger_formation_if_eligible
+    )
+    
     results = {}
     for user_id in user_ids:
         try:
-            result = await formation_orchestrator.check_and_trigger_formation(user_id)
-            results[user_id] = result
+            job_id = await trigger_formation_if_eligible(
+                user_id=user_id,
+                trigger_source="batch_processing"
+            )
+            results[user_id] = {
+                "success": job_id is not None,
+                "triggered": job_id is not None,
+                "job_id": job_id
+            }
             await asyncio.sleep(0.1)
         except Exception as e:
             logger.error(f"[FORMATION] Error processing {user_id}: {str(e)}", exc_info=True)

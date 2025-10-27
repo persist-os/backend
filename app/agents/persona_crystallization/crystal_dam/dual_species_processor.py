@@ -208,6 +208,7 @@ async def process_batch_to_dual_species_unified(
                 # Process through dual species extraction
                 logger.info(f"[DUAL_SPECIES] 🚀 Calling dual species processor - user: {user_id}, "
                            f"source: {batch_source}, context: {context}")
+                logger.info(f"[DUAL_SPECIES] 🔍 Content preview: {formatted_content[:300]}...")
                 shard_agent_start = time.time()
                 
                 results = await _process_chunk_dual_species(
@@ -261,27 +262,61 @@ async def process_batch_to_dual_species_unified(
             )
             
             # Trigger formation eligibility check if enabled and we have successful shards
+            # ZERO RACE CONDITIONS: Only trigger AFTER entire dual species process is complete
             if enable_formation_check and success_count > 0:
                 logger.info(f"[DUAL_SPECIES] 🔄 Starting formation eligibility check - user: {user_id}, "
                            f"success_count: {success_count}")
                 
-                # Embeddings are now guaranteed to be available due to shard creation synchronization
-                logger.info(f"[DUAL_SPECIES] ✅ Shards created with embeddings - triggering formation...")
+                # Extract shard IDs for scoped formation
+                created_shard_ids = [shard.convex_id for shard in valid_shards if shard.convex_id]
                 
-                # Enqueue formation job to async queue (non-blocking)
+                logger.info(f"[DUAL_SPECIES] ✅ Dual species process COMPLETE - triggering formation hook | "
+                           f"user: {user_id} | shard_ids: {len(created_shard_ids)}")
+                
+                # Atomically update cache with new shard count after shard creation
                 try:
-                    from app.background_jobs.job_triggers import trigger_crystal_formation
-                    
-                    # Fire-and-forget - enqueue job without awaiting
-                    asyncio.create_task(
-                        trigger_crystal_formation(
-                            user_id=user_id,
-                            trigger_source="dam"
-                        )
+                    from app.agents.persona_crystallization.crystal_formation.redis_cache import (
+                        atomic_increment_shard_count, get_cached_shard_count
                     )
-                    logger.info(f"[DUAL_SPECIES] ✅ Formation job enqueued after embedding delay - user: {user_id}")
+                    
+                    # Try atomic increment first
+                    new_total_count = await atomic_increment_shard_count(user_id, len(created_shard_ids))
+                    if new_total_count is not None:
+                        logger.debug(f"[DUAL_SPECIES] Atomically incremented cache: +{len(created_shard_ids)} = {new_total_count}")
+                    else:
+                        # Fallback: check if we have a cached count to work with
+                        cached_count = await get_cached_shard_count(user_id)
+                        if cached_count is not None:
+                            logger.warning(f"[DUAL_SPECIES] Atomic increment failed, but cached count exists: {cached_count}")
+                        else:
+                            logger.debug(f"[DUAL_SPECIES] No cached count found, formation hook will fetch fresh count")
+                        
+                except Exception as cache_error:
+                    logger.warning(f"[DUAL_SPECIES] Cache update failed: {cache_error}")
+                
+                # Use formation eligibility hook (zero race conditions)
+                try:
+                    from app.agents.persona_crystallization.crystal_formation.formation_eligibility_hook import (
+                        check_and_trigger_formation_after_shard_creation
+                    )
+                    
+                    # Trigger formation check with specific shard IDs
+                    job_id = await check_and_trigger_formation_after_shard_creation(
+                        user_id=user_id,
+                        created_shard_ids=created_shard_ids,
+                        trigger_source="dam_overflow"
+                    )
+                    
+                    if job_id:
+                        logger.info(f"[DUAL_SPECIES] ✅ Formation triggered successfully | "
+                                   f"user: {user_id} | job_id: {job_id}")
+                    else:
+                        logger.info(f"[DUAL_SPECIES] ℹ️ Formation not triggered (threshold not met) | "
+                                   f"user: {user_id}")
+                        
                 except Exception as e:
-                    logger.error(f"[DUAL_SPECIES] ❌ Failed to enqueue formation job - user: {user_id}, error: {e}")
+                    logger.error(f"[DUAL_SPECIES] ❌ Formation hook failed | "
+                                f"user: {user_id} | error: {e}")
                     
             elif enable_formation_check and success_count == 0:
                 logger.warning(f"[DUAL_SPECIES] ⚠️ Formation check skipped - user: {user_id}, "
@@ -457,8 +492,7 @@ async def _generate_embeddings_for_dual_species(
             logger.info(f"[DUAL_SPECIES] 🔮 Generating embeddings for {len(shard_items)} shards")
             shard_embeddings = await batch_generate_content_embeddings(
                 user_id=user_id,
-                content_items=shard_items,
-                content_type="shard"
+                content_items=shard_items
             )
             
             if shard_embeddings.success:

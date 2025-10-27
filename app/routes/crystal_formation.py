@@ -51,9 +51,12 @@ async def trigger_manual_formation(
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
         logger.info(f"Manual crystal formation requested by user {user_id}")
 
-        # Enqueue formation job to async queue
-        from app.background_jobs.job_triggers import trigger_crystal_formation
-        job_id = await trigger_crystal_formation(
+        # Use unified formation trigger (MAB-driven, activity-based)
+        from app.agents.persona_crystallization.crystal_formation.formation_eligibility_hook import (
+            trigger_formation_if_eligible
+        )
+        
+        job_id = await trigger_formation_if_eligible(
             user_id=user_id,
             trigger_source="manual"
         )

@@ -26,30 +26,72 @@ async def execute_crystal_formation(user_id: str, payload: Dict[str, Any]) -> Di
         {crystals_created: int, crystal_ids: list, stats: dict}
     """
     from app.agents.persona_crystallization.crystal_formation.formation_orchestrator import (
-        trigger_formation_for_user
+        trigger_formation_directly
     )
+    from app.agents.persona_crystallization.shard_formation import shard_utils
+    from app.agents.persona_crystallization.crystal_formation.formation_helpers import validate_shard_requirements
+    from app.background_jobs.crystal_thresholds_mab import get_formation_threshold
     
-    trigger_source = payload.get("trigger_source", "dam")
+    trigger_source = payload.get("trigger_source", "manual")
     
     logger.info(f"[EXECUTOR:CRYSTAL] Forming crystals for user {user_id}")
     
-    # Run formation orchestrator (async, handles everything)
-    result = await trigger_formation_for_user(user_id)
-    
-    crystals_created = len(result.get("crystals", []))
-    crystal_ids = [c.get("id") or c.get("_id") for c in result.get("crystals", [])]
-    stats = result.get("stats", {})
-    
-    logger.info(
-        f"[EXECUTOR:CRYSTAL] Created {crystals_created} crystals for user {user_id}"
-    )
-    
-    return {
-        "crystals_created": crystals_created,
-        "crystal_ids": crystal_ids,
-        "stats": stats,
-        "trigger_source": trigger_source,
-    }
+    try:
+        # Get unprocessed shards
+        unprocessed_shards = await shard_utils.get_unprocessed_shards(user_id, limit=1000)
+        
+        # Use MAB to get optimal threshold for this user
+        min_shards_required, formation_decision_id = await get_formation_threshold(user_id)
+        
+        # Validate shard requirements and get embeddings
+        valid, error_message, embeddings_response = await validate_shard_requirements(
+            user_id=user_id, 
+            working_shards=unprocessed_shards, 
+            min_shards=min_shards_required
+        )
+
+        if valid and embeddings_response:
+            # Convert embeddings response to dict for easy lookup
+            embeddings_dict = {}
+            if embeddings_response.success and embeddings_response.data:
+                embeddings_dict = {
+                    item["contentId"]: item["embedding"]
+                    for item in embeddings_response.data
+                    if "contentId" in item and "embedding" in item
+                }
+            
+            # Trigger formation directly
+            result = await trigger_formation_directly(user_id, formation_decision_id, embeddings_dict, unprocessed_shards)
+            
+            crystals_created = len(result.get("crystals", []))
+            crystal_ids = [c.get("id") or c.get("_id") for c in result.get("crystals", [])]
+            stats = result.get("stats", {})
+            
+            logger.info(f"[EXECUTOR:CRYSTAL] Created {crystals_created} crystals for user {user_id}")
+            
+            return {
+                "crystals_created": crystals_created,
+                "crystal_ids": crystal_ids,
+                "stats": stats,
+                "trigger_source": trigger_source,
+            }
+        else:
+            logger.warning(f"[EXECUTOR:CRYSTAL] Formation failed for user {user_id}: {error_message}")
+            return {
+                "crystals_created": 0,
+                "crystal_ids": [],
+                "stats": {"error": error_message},
+                "trigger_source": trigger_source,
+            }
+            
+    except Exception as e:
+        logger.error(f"[EXECUTOR:CRYSTAL] Formation error for user {user_id}: {str(e)}", exc_info=True)
+        return {
+            "crystals_created": 0,
+            "crystal_ids": [],
+            "stats": {"error": str(e)},
+            "trigger_source": trigger_source,
+        }
 
 
 @register_hook(JobType.CRYSTAL_FORMATION)

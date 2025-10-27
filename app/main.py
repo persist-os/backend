@@ -361,10 +361,6 @@ app.include_router(stardust_router, tags=["Stardust"])
 from app.routes.intelligence import router as intelligence_router
 app.include_router(intelligence_router, tags=["Intelligence"])
 
-# Background Tasks routes
-from app.routes.background_tasks import router as background_tasks_router
-app.include_router(background_tasks_router, tags=["Background Tasks"])
-
 # ChatGPT Import routes
 app.include_router(chatgpt_import_router, tags=["ChatGPT Import"])
 

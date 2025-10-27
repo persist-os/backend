@@ -9,6 +9,7 @@ import logging
 from typing import Dict, Any, Optional
 from dataclasses import dataclass
 
+from app.background_jobs.crystal_thresholds_mab import get_formation_threshold
 from app.convex_toolkit.models.base import ConvexResponse
 from app.convex_toolkit.api.shard_convex import get_shards
 
@@ -24,15 +25,15 @@ class EligibilityResponse:
 
 async def check_formation_eligibility(
     user_id: str,
-    min_shards: int = 10,  # Increased requirement for crystal formation
+    min_shards: int = 10,  # Fallback if MAB fails
     min_days_since_last_run: float = 0.25  # Added parameter for consistency with orchestrator
 ) -> EligibilityResponse:
     """
-    Check if user is eligible for crystal formation.
+    Check if user is eligible for crystal formation using MAB-driven thresholds.
     
     Args:
         user_id: User ID to check
-        min_shards: Minimum shards required (default: 10)
+        min_shards: Fallback minimum shards if MAB fails (default: 10)
         min_days_since_last_run: Minimum days since last formation run (default: 0.25 = 6 hours)
         
     Returns:
@@ -41,81 +42,80 @@ async def check_formation_eligibility(
     try:
         logger.info(f"[ELIGIBILITY] Checking formation eligibility for user {user_id}")
         
-        # Get user's current shard count with detailed logging
-        try:
+        # Try to get cached eligibility first
+        from app.agents.persona_crystallization.crystal_formation.redis_cache import (
+            get_cached_eligibility, cache_eligibility, get_cached_shard_count, cache_shard_count,
+            get_cached_mab_threshold, cache_mab_threshold
+        )
+        
+        cached_eligibility = await get_cached_eligibility(user_id)
+        if cached_eligibility is not None:
+            logger.info(f"[ELIGIBILITY] Using cached eligibility for user {user_id}")
+            return EligibilityResponse(success=True, data=cached_eligibility)
+        
+        # Cache miss - compute eligibility
+        logger.info(f"[ELIGIBILITY] Cache miss - computing eligibility for user {user_id}")
+        
+        # Try to get cached shard count first
+        cached_count = await get_cached_shard_count(user_id)
+        if cached_count is not None:
+            shard_count = cached_count
+            logger.info(f"[ELIGIBILITY] Using cached shard count: {shard_count}")
+        else:
+            # Cache miss - get fresh count from Convex
             logger.info(f"📡 [ELIGIBILITY] Calling get_shards API for user {user_id}...")
-            shards_response = await get_shards(user_id, limit=1000)  # Use same limit as formation orchestrator
+            shards_response = await get_shards(user_id, limit=1000)
             
-            # Log the raw response for debugging
-            logger.info(f"📡 [ELIGIBILITY] Raw API response type: {type(shards_response)}")
-            logger.info(f"📡 [ELIGIBILITY] Raw API response keys: {list(shards_response.keys()) if isinstance(shards_response, dict) else 'Not a dict'}")
-            
-            # get_shards returns a StandardConvexResponse object
             if shards_response.success:
                 shards = shards_response.data if shards_response.data else []
                 shard_count = len(shards)
+                logger.info(f"[ELIGIBILITY] Fetched fresh shard count: {shard_count}")
                 
-                # Enhanced logging for shard analysis
-                
-                if shard_count > 0:
-                    # Analyze shard details for debugging
-                    shard_dimensions = {}
-                    shard_sources = {}
-                    shard_confidence_levels = {}
-                    recent_shards = 0
-                    import time
-                    
-                    for i, shard in enumerate(shards[:10]):  # Log details for first 10 shards
-                        shard_id = shard.get('_id', f'unknown_{i}')
-                        dimension = shard.get('dimension', 'unknown')
-                        source = shard.get('source', 'unknown')
-                        confidence = shard.get('confidence_level', 'unknown')
-                        creation_time = shard.get('_creationTime', 0)
-                        
-                        # Count by categories
-                        shard_dimensions[dimension] = shard_dimensions.get(dimension, 0) + 1
-                        shard_sources[source] = shard_sources.get(source, 0) + 1
-                        shard_confidence_levels[confidence] = shard_confidence_levels.get(confidence, 0) + 1
-                        
-                        # Check if shard is recent (within last 24 hours)
-                        if creation_time and (time.time() * 1000 - creation_time) < (24 * 60 * 60 * 1000):
-                            recent_shards += 1
-                        
-                    
-                    
-                else:
-                    logger.warning(f"📊 [ELIGIBILITY] No shards found for user {user_id}")
-                    
+                # Cache the fresh count
+                await cache_shard_count(user_id, shard_count)
             else:
                 error_msg = shards_response.error or "Unknown error"
                 logger.error(f"❌ [ELIGIBILITY] API call failed: {error_msg}")
-                logger.error(f"❌ [ELIGIBILITY] Full response: {shards_response}")
                 return EligibilityResponse(
                     success=False,
                     error=f"Failed to retrieve user shards: {error_msg}"
                 )
+        
+        # Try to get cached MAB threshold
+        cached_threshold = await get_cached_mab_threshold(user_id)
+        if cached_threshold is not None:
+            effective_min_shards, decision_id = cached_threshold
+            logger.info(f"[ELIGIBILITY] Using cached MAB threshold: {effective_min_shards}")
+        else:
+            # Cache miss - get fresh threshold from MAB
+            try:
+                mab_min_shards, decision_id = await get_formation_threshold(user_id)
+                logger.info(f"[ELIGIBILITY] MAB threshold: {mab_min_shards} shards for user {user_id}")
+            except Exception as e:
+                logger.warning(f"[ELIGIBILITY] MAB failed, using fallback threshold: {e}")
+                mab_min_shards = min_shards
+                decision_id = None
             
-        except Exception as e:
-            logger.error(f"❌ [ELIGIBILITY] Exception during shard retrieval: {str(e)}")
-            logger.error(f"❌ [ELIGIBILITY] Exception type: {type(e)}")
-            import traceback
-            logger.error(f"❌ [ELIGIBILITY] Full traceback: {traceback.format_exc()}")
-            return EligibilityResponse(
-                success=False,
-                error=f"Error retrieving shards: {str(e)}"
-            )
+            # Use MAB threshold if available, otherwise fallback
+            effective_min_shards = mab_min_shards if mab_min_shards else min_shards
+            
+            # Cache the fresh threshold
+            if decision_id:
+                await cache_mab_threshold(user_id, effective_min_shards, decision_id)
         
         
-        # Check eligibility conditions
-        has_enough_shards = shard_count >= min_shards
+        # Check eligibility conditions using MAB threshold
+        has_enough_shards = shard_count >= effective_min_shards
         is_eligible = has_enough_shards
-        
         
         # Build response with detailed information
         eligibility_data = {
             "eligible": is_eligible,
             "shardCount": shard_count,
-            "minimumShards": min_shards,
+            "minimumShards": effective_min_shards,  # Use MAB threshold
+            "mabThreshold": mab_min_shards,  # Include MAB threshold for debugging
+            "fallbackThreshold": min_shards,  # Include fallback for debugging
+            "mabDecisionId": decision_id,  # Include decision ID for tracking
             "daysSinceLastRun": min_days_since_last_run,  # Include for consistency
             "reasons": {}
         }
@@ -124,13 +124,16 @@ async def check_formation_eligibility(
         if not is_eligible:
             reasons = []
             if not has_enough_shards:
-                reasons.append(f"Not enough shards ({shard_count}/{min_shards} required)")
+                reasons.append(f"Not enough shards ({shard_count}/{effective_min_shards} required)")
                 eligibility_data["reasons"]["insufficient_shards"] = True
             
             eligibility_data["reasons"]["message"] = "; ".join(reasons)
             logger.warning(f"❌ [ELIGIBILITY] User NOT eligible: {'; '.join(reasons)}")
         else:
             logger.info(f"[ELIGIBILITY] User {user_id} is eligible for crystal formation")
+        
+        # Cache the eligibility result
+        await cache_eligibility(user_id, eligibility_data)
         
         return EligibilityResponse(
             success=True,
