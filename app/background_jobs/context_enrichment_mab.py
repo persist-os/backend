@@ -19,239 +19,143 @@ logger = logging.getLogger(__name__)
 
 
 # ===== CONTEXT STRATEGY ARM DEFINITIONS =====
-# Two-pronged search strategy:
-# 1. Vector search for: crystals, notes, conversations (semantic similarity)
-# 2. Convex search for: shards (keyword/dimension/tag matching)
-# Each arm can customize both strategies independently
+# Single vector search strategy:
+# Vector search for: crystals, notes, conversations, shards, stardust (semantic similarity)
+# Each arm customizes content types and search parameters
 
 CONTEXT_STRATEGY_ARMS = [
     {
-        "arm_id": "high_conf_only",
-        "arm_name": "High Confidence Only (filtered quality)",
+        "arm_id": "all_content_types_high_conf",
+        "arm_name": "All Content Types - High Confidence",
         "params": {
             "threshold": 0.4,
-            "limit": 10,
-            "content_types": ["crystal", "note"],
-            "shard_params": {
-                "limit": 12,
-                "dimensions": None,  # No dimension filter - let search find relevant ones
-                "min_confidence": "high",  # Quality filter
-                "keywords": None,
-                "tags": None
-            }
+            "limit": 12,
+            "content_types": ["crystal", "note", "conversation", "shard", "stardust"]
         },
-        "description": "High-confidence shards only, any dimension"
+        "description": "All content types with high confidence filters"
     },
     {
-        "arm_id": "medium_conf_broad",
-        "arm_name": "Medium Confidence Broad (more quantity)",
+        "arm_id": "crystal_shard_focused",
+        "arm_name": "Crystal + Shard Focused",
         "params": {
             "threshold": 0.35,
-            "limit": 10,
-            "content_types": ["crystal", "note", "conversation"],
-            "shard_params": {
-                "limit": 20,
-                "dimensions": None,
-                "min_confidence": "medium",
-                "keywords": None,
-                "tags": None
-            }
+            "limit": 15,
+            "content_types": ["crystal", "shard"]
         },
-        "description": "Medium confidence with higher quantity"
+        "description": "Focus on crystals and shards for structured knowledge"
     },
     {
-        "arm_id": "all_conf_massive",
-        "arm_name": "All Confidence Massive (cast wide net)",
+        "arm_id": "conversation_stardust_rich",
+        "arm_name": "Conversation + Stardust Rich",
+        "params": {
+            "threshold": 0.3,
+            "limit": 12,
+            "content_types": ["conversation", "stardust", "note"]
+        },
+        "description": "Rich conversational context with stardust insights"
+    },
+    {
+        "arm_id": "stardust_heavy_with_shards",
+        "arm_name": "Stardust-Heavy + Shards",
         "params": {
             "threshold": 0.25,
-            "limit": 15,
-            "content_types": ["crystal", "note", "conversation"],
-            "shard_params": {
-                "limit": 25,
-                "dimensions": None,
-                "min_confidence": None,  # No confidence filter
-                "keywords": None,
-                "tags": None
-            }
+            "limit": 20,
+            "content_types": ["stardust", "shard"]
         },
-        "description": "Maximum context, all confidence levels"
+        "description": "Prioritize stardust insights with shard support"
     },
     {
-        "arm_id": "recent_unfiltered",
-        "arm_name": "Recent Unfiltered (pure recency)",
-        "params": {
-            "threshold": 0.3,
-            "limit": 10,
-            "content_types": ["crystal", "note"],
-            "shard_params": {
-                "limit": 15,
-                "dimensions": None,  # Recent shards across all dimensions
-                "min_confidence": None,
-                "keywords": None,
-                "tags": None
-            }
-        },
-        "description": "Most recent shards regardless of confidence"
-    },
-    {
-        "arm_id": "vector_heavy_minimal_shards",
-        "arm_name": "Vector-Heavy + Minimal Shards",
-        "params": {
-            "threshold": 0.3,
-            "limit": 15,
-            "content_types": ["crystal", "note", "conversation"],
-            "shard_params": {
-                "limit": 5,
-                "dimensions": None,
-                "min_confidence": "high",
-                "keywords": None,
-                "tags": None
-            }
-        },
-        "description": "Prioritize vector search, supplement with few high-quality shards"
-    },
-    {
-        "arm_id": "shard_heavy_minimal_vector",
-        "arm_name": "Shard-Heavy + Minimal Vector",
-        "params": {
-            "threshold": 0.5,
-            "limit": 5,
-            "content_types": ["crystal"],
-            "shard_params": {
-                "limit": 20,
-                "dimensions": None,
-                "min_confidence": "medium",
-                "keywords": None,
-                "tags": None
-            }
-        },
-        "description": "Prioritize shard search, minimal vector context"
-    },
-    {
-        "arm_id": "balanced_quality",
-        "arm_name": "Balanced Quality (10 vector + 10 high shards)",
+        "arm_id": "shard_stardust_balanced",
+        "arm_name": "Shard + Stardust Balanced",
         "params": {
             "threshold": 0.35,
             "limit": 10,
-            "content_types": ["crystal", "note"],
-            "shard_params": {
-                "limit": 10,
-                "dimensions": None,
-                "min_confidence": "high",
-                "keywords": None,
-                "tags": None
-            }
+            "content_types": ["shard", "stardust"]
         },
-        "description": "Equal balance of vector and high-quality shards"
+        "description": "Balanced shard and stardust content"
     },
     {
-        "arm_id": "conversation_rich",
-        "arm_name": "Conversation-Rich Context",
+        "arm_id": "all_content_massive",
+        "arm_name": "All Content Massive (cast wide net)",
+        "params": {
+            "threshold": 0.25,
+            "limit": 18,
+            "content_types": ["crystal", "note", "conversation", "shard", "stardust"]
+        },
+        "description": "Maximum context from all content types"
+    },
+    {
+        "arm_id": "precision_crystal_shard_only",
+        "arm_name": "Precision Crystal + Shard Only",
+        "params": {
+            "threshold": 0.5,
+            "limit": 8,
+            "content_types": ["crystal", "shard"]
+        },
+        "description": "High precision crystal and shard content only"
+    },
+    {
+        "arm_id": "conversation_note_stardust",
+        "arm_name": "Conversation + Note + Stardust",
         "params": {
             "threshold": 0.3,
             "limit": 12,
-            "content_types": ["conversation", "note"],
-            "shard_params": {
-                "limit": 12,
-                "dimensions": None,
-                "min_confidence": "medium",
-                "keywords": None,
-                "tags": None
-            }
+            "content_types": ["conversation", "note", "stardust"]
         },
-        "description": "Focus on conversation history plus medium-confidence shards"
+        "description": "Conversational context with notes and stardust insights"
     },
     {
-        "arm_id": "minimalist_precise",
-        "arm_name": "Minimalist Precise (less is more)",
+        "arm_id": "minimalist_all_types",
+        "arm_name": "Minimalist All Types",
         "params": {
-            "threshold": 0.5,
-            "limit": 5,
-            "content_types": ["crystal"],
-            "shard_params": {
-                "limit": 5,
-                "dimensions": None,
-                "min_confidence": "high",
-                "keywords": None,
-                "tags": None
-            }
+            "threshold": 0.45,
+            "limit": 6,
+            "content_types": ["crystal", "note", "conversation", "shard", "stardust"]
         },
-        "description": "Minimal context, maximum precision"
+        "description": "Minimal context from all types, maximum precision"
     },
     {
-        "arm_id": "vector_only_control",
-        "arm_name": "Vector-Only Control (NO shards)",
+        "arm_id": "vector_only_all_types",
+        "arm_name": "Vector-Only All Types",
         "params": {
             "threshold": 0.35,
-            "limit": 12,
-            "content_types": ["crystal", "note"],
-            "shard_params": {
-                "limit": 0,  # NO shard search
-                "dimensions": None,
-                "min_confidence": None,
-                "keywords": None,
-                "tags": None
-            }
+            "limit": 15,
+            "content_types": ["crystal", "note", "conversation", "shard", "stardust"]
         },
-        "description": "Control: vector search only, no shard enrichment"
+        "description": "Vector search only across all content types"
+    },
+    {
+        "arm_id": "shard_stardust_heavy",
+        "arm_name": "Shard + Stardust Heavy",
+        "params": {
+            "threshold": 0.4,
+            "limit": 8,
+            "content_types": ["shard", "stardust"]
+        },
+        "description": "Heavy shard and stardust content"
+    },
+    {
+        "arm_id": "crystal_note_stardust_trio",
+        "arm_name": "Crystal + Note + Stardust Trio",
+        "params": {
+            "threshold": 0.35,
+            "limit": 10,
+            "content_types": ["crystal", "note", "stardust"]
+        },
+        "description": "Balanced trio of crystal, note, and stardust content"
     },
 ]
 
 
 async def load_enrichment_arms() -> List[Dict[str, Any]]:
     """
-    Load context enrichment arms from Convergence ONLY.
-    
-    NEVER uses hardcoded fallback - forces convergence optimization to run.
-    This ensures the MAB always learns from real optimized configs.
+    Load context enrichment arms - always returns hardcoded arms.
     
     Returns:
-        List of arm configs from Convergence (empty if none exist)
+        List of hardcoded arm configs from CONTEXT_STRATEGY_ARMS
     """
-    from app.agents.shared_services.convergence_service import convergence_service
-    
-    try:
-        # Load top 3 Convergence-optimized configs as arms
-        convergence_arms = await convergence_service.load_top_configs(
-            system_name="context_enrichment",
-            limit=3
-        )
-        
-        if convergence_arms:
-            logger.info(
-                f"[ContextMAB] Loaded {len(convergence_arms)} Convergence-optimized arms"
-            )
-            
-            # Convert Convergence params to proper MAB arm format
-            arms = []
-            for i, params in enumerate(convergence_arms):
-                arms.append({
-                    "arm_id": f"convergence_optimized_{i+1}",
-                    "arm_name": f"Convergence Optimized #{i+1}",
-                    "params": params,  # Use params directly - Convergence should generate MAB format
-                    "description": f"Optimized by Convergence framework"
-                })
-            
-            return arms
-        else:
-            logger.warning("[ContextMAB] No Convergence configs found - system needs optimization")
-            logger.info("[ContextMAB] Triggering convergence optimization to generate initial configs")
-            
-            # Trigger convergence optimization to generate initial configs
-            await _trigger_initial_convergence_optimization()
-            
-            # Return empty list - system will use default behavior until optimization completes
-            return []
-            
-    except Exception as e:
-        logger.error(f"[ContextMAB] Error loading Convergence arms: {e}", exc_info=True)
-        logger.warning("[ContextMAB] System needs convergence optimization")
-        
-        # Trigger convergence optimization even on error
-        await _trigger_initial_convergence_optimization()
-        
-        # Return empty list - no hardcoded fallback
-        return []
+    logger.info(f"[ContextMAB] Loading {len(CONTEXT_STRATEGY_ARMS)} hardcoded arms")
+    return CONTEXT_STRATEGY_ARMS
 
 
 async def _trigger_initial_convergence_optimization():
@@ -305,34 +209,29 @@ async def _select_enrichment_strategy_uncached(
         arms = await get_user_arms(user_id, agent_type)
         
         if not arms:
-            # Load arms (Convergence-optimized if available, triggers optimization if none)
+            # Load arms (always returns hardcoded arms)
             logger.info(f"[ContextMAB] Initializing arms for user {user_id}, agent {agent_type}")
             arms_to_initialize = await load_enrichment_arms()
             
-            if arms_to_initialize:
-                # We have convergence-optimized arms
-                await initialize_user_arms(user_id, agent_type, arms_to_initialize)
-                arms = await get_user_arms(user_id, agent_type)
-            else:
-                # No convergence configs yet - use minimal default until optimization completes
-                logger.warning(f"[ContextMAB] No convergence configs available for user {user_id}")
-                logger.info("[ContextMAB] Using minimal default strategy until optimization completes")
+            logger.info(f"[ContextMAB] Initializing {len(arms_to_initialize)} arms in Convex")
+            await initialize_user_arms(user_id, agent_type, arms_to_initialize)
+            arms = await get_user_arms(user_id, agent_type)
+            logger.info(f"[ContextMAB] After initialization: {len(arms) if arms else 0} arms")
+        else:
+            # Check if existing arms match current hardcoded definitions
+            current_arms = await load_enrichment_arms()
+            existing_arm_ids = {arm.get("armId") for arm in arms}
+            current_arm_ids = {arm.get("arm_id") for arm in current_arms}
+            
+            if existing_arm_ids != current_arm_ids:
+                logger.info(f"[ContextMAB] Arms definitions changed - resetting arms for user {user_id}")
+                from app.convex_toolkit.api.context_enrichment_convex import delete_user_arms
                 
-                # Return minimal default strategy (no MAB learning until convergence completes)
-                return {
-                    "arm_id": "default_minimal",
-                    "decision_id": None,  # No decision tracking until convergence completes
-                    "threshold": 0.5,
-                    "limit": 5,
-                    "content_types": ["crystal"],
-                    "shard_params": {
-                        "limit": 5,
-                        "dimensions": None,
-                        "min_confidence": "high",
-                        "keywords": None,
-                        "tags": None
-                    }
-                }
+                # Delete old arms and create new ones
+                await delete_user_arms(user_id, agent_type)
+                await initialize_user_arms(user_id, agent_type, current_arms)
+                arms = await get_user_arms(user_id, agent_type)
+                logger.info(f"[ContextMAB] After reset: {len(arms) if arms else 0} arms")
         
         # Thompson Sampling: Sample from each arm's Beta distribution
         sampled_arms = []
@@ -383,8 +282,7 @@ async def _select_enrichment_strategy_uncached(
             "decision_id": decision_id,
             "threshold": strategy_params.get("threshold"),
             "limit": strategy_params.get("limit"),
-            "content_types": strategy_params.get("content_types"),
-            "shard_params": strategy_params.get("shard_params")
+            "content_types": strategy_params.get("content_types")
         }
         
     except Exception as e:
@@ -395,12 +293,7 @@ async def _select_enrichment_strategy_uncached(
             "decision_id": None,
             "threshold": 0.35,
             "limit": 10,
-            "content_types": ["crystal", "note", "conversation"],
-            "shard_params": {
-                "limit": 12,
-                "dimensions": None,
-                "min_confidence": "medium"
-            }
+            "content_types": ["crystal", "note", "conversation", "shard", "stardust"]
         }
 
 
@@ -535,7 +428,6 @@ async def select_enrichment_strategy(
         - threshold: Vector search threshold
         - limit: Max results
         - content_types: Content types to search
-        - shard_params: Shard search parameters
         - decision_id: NEW Convex decision record ID (for reward feedback)
     """
     # Use cache service with fetch function

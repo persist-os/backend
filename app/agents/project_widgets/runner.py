@@ -158,15 +158,8 @@ class ProjectWidgetsRunner:
                 use_vector_search=True,
                 vector_search_limit=5,
                 vector_search_threshold=0.3,
-                content_types=["note", "crystal", "conversation"],
+                content_types=["note", "crystal", "conversation", "shard", "stardust"],
                 include_user_info=True,
-                shard_params={
-                    "limit": 10,
-                    "dimensions": None,
-                    "tags": None,
-                    "keywords": None,
-                    "min_confidence": None
-                },
                 project_id=project_id
             )
             

@@ -1,0 +1,551 @@
+"""
+Context Formatter Service
+
+Provides formatting functions for various context types used in agent enrichment.
+Separated from context_enrichment_service.py for better code organization and reusability.
+
+Formats:
+- Crystal data with full metadata
+- Vector search results
+- Shard search results  
+- Project items
+- Complete enriched context with priority-based budget management
+"""
+
+import logging
+from typing import Dict, Any, Optional, List
+
+logger = logging.getLogger(__name__)
+
+
+class ContextFormatter:
+    """
+    Service for formatting various context types into readable text for agents.
+    
+    Provides consistent formatting across different context types with intelligent
+    truncation and priority-based budget management.
+    """
+    
+    @staticmethod
+    def format_crystals_for_context(crystals: List[Dict[str, Any]], max_items: Optional[int] = None) -> str:
+        """
+        Format crystal data with FULL rich metadata for agent context.
+        
+        Includes: type, confidence, evidence strength, observations, timeline, evolution,
+        behavioral implications, interaction guidance, relationships, and usage patterns.
+        
+        Args:
+            crystals: List of crystal objects with full metadata
+            max_items: Maximum number of crystals to format (None = all)
+            
+        Returns:
+            Beautifully formatted string with complete crystal metadata
+        """
+        if not crystals:
+            return ""
+        
+        effective_max = max_items if max_items is not None else len(crystals)
+        context_parts = ["=== 💎 BEHAVIORAL CRYSTALS (Established Patterns) ==="]
+        context_parts.append("These are well-established behavioral patterns with strong evidence:\n")
+        
+        for idx, crystal in enumerate(crystals[:effective_max], 1):
+            # Header with name and type
+            name = crystal.get("name", "Unnamed Pattern")
+            crystal_type = crystal.get("crystal_type", "pattern")
+            context_parts.append(f"{idx}. {name} ({crystal_type})")
+            
+            # Confidence & Evidence Metrics
+            confidence = crystal.get("confidence_score", "unknown")
+            evidence = crystal.get("evidence_strength", "unknown")
+            consistency = crystal.get("consistency_rating", "unknown")
+            obs_count = crystal.get("observation_count", 0)
+            time_span = crystal.get("time_span_days", 0)
+            
+            context_parts.append(
+                f"   📊 Confidence: {confidence} | Evidence: {evidence} | Consistency: {consistency} | "
+                f"Observations: {obs_count} | Span: {time_span} days"
+            )
+            
+            # Usage & Activity Metrics
+            usage_count = crystal.get("usage_count", 0)
+            usage_freq = crystal.get("usage_frequency", 0)
+            last_used_ts = crystal.get("last_used")
+            if last_used_ts:
+                from datetime import datetime
+                last_used_str = datetime.fromtimestamp(last_used_ts / 1000).strftime("%Y-%m-%d")
+                context_parts.append(f"   🔄 Used: {usage_count} times | Frequency: {usage_freq:.2f} | Last: {last_used_str}")
+            
+            # Stability & Evolution
+            stability = crystal.get("stability_trend", "unknown")
+            last_evolution_ts = crystal.get("last_evolution")
+            evolution_history = crystal.get("evolution_history", [])
+            if last_evolution_ts:
+                from datetime import datetime
+                last_evo_str = datetime.fromtimestamp(last_evolution_ts / 1000).strftime("%Y-%m-%d")
+                context_parts.append(
+                    f"   📈 Stability: {stability} | Last Evolution: {last_evo_str} | "
+                    f"Evolution Events: {len(evolution_history)}"
+                )
+            
+            # Dimensions
+            primary_dim = crystal.get("dimension", "unknown")
+            secondary_dims = crystal.get("secondary_dimensions", [])
+            if secondary_dims:
+                context_parts.append(f"   🎯 Dimensions: {primary_dim} + [{', '.join(secondary_dims)}]")
+            else:
+                context_parts.append(f"   🎯 Dimension: {primary_dim}")
+            
+            # Core Insight
+            core_insight = crystal.get("core_insight", "")
+            if core_insight:
+                context_parts.append(f"   💡 Core Insight: {core_insight}")
+            
+            # Supporting Quotes (3 max for brevity)
+            quotes = crystal.get("supporting_quotes", [])
+            if quotes:
+                context_parts.append("   💬 Key Quotes:")
+                for quote in quotes[:3]:
+                    context_parts.append(f"      • \"{quote}\"")
+                if len(quotes) > 3:
+                    context_parts.append(f"      ... and {len(quotes) - 3} more quotes")
+            
+            # Behavioral Implications
+            implications = crystal.get("behavioral_implications", [])
+            if implications:
+                context_parts.append("   🎯 Behavioral Implications:")
+                for impl in implications:
+                    context_parts.append(f"      • {impl}")
+            
+            # Interaction Guidance
+            guidance = crystal.get("interaction_guidance", [])
+            if guidance:
+                context_parts.append("   🤝 Interaction Guidance:")
+                for guide in guidance:
+                    context_parts.append(f"      • {guide}")
+            
+            # Relationships
+            related = crystal.get("related_crystals", [])
+            conflicting = crystal.get("conflicting_crystals", [])
+            if related or conflicting:
+                context_parts.append("   🔗 Relationships:")
+                if related:
+                    context_parts.append(f"      ↔ Related to {len(related)} other patterns")
+                if conflicting:
+                    context_parts.append(f"      ⚠ Conflicts with {len(conflicting)} patterns")
+            
+            # Detailed Analysis (if available)
+            detailed = crystal.get("detailed_analysis", "")
+            if detailed:
+                # Truncate if very long
+                if len(detailed) > 500:
+                    detailed = detailed[:500] + "..."
+                context_parts.append(f"   📝 Analysis: {detailed}")
+            
+            context_parts.append("")  # Spacing between crystals
+        
+        return "\n".join(context_parts)
+    
+    @staticmethod
+    def format_vector_search_context(
+        vector_results: List[Dict[str, Any]], 
+        max_items: Optional[int] = None,
+        max_length_per_item: Optional[int] = None
+    ) -> str:
+        """
+        Format vector search results into readable context for agents.
+        
+        Uses intelligent, generous truncation that preserves almost all data.
+        Only truncates individual items if they're unreasonably long (>10k chars).
+        Overall budget management happens in format_enriched_context().
+        
+        Args:
+            vector_results: List of vector search result items
+            max_items: Maximum number of items (None = all items, recommended)
+            max_length_per_item: Max chars per item (None = 10k default, very generous)
+            
+        Returns:
+            Formatted string with relevant content context
+        """
+        if not vector_results:
+            return ""
+        
+        # Use generous defaults - only truncate extreme cases
+        effective_max_items = max_items if max_items is not None else len(vector_results)
+        effective_max_length = max_length_per_item if max_length_per_item is not None else 10000
+        
+        context_parts = ["=== RELEVANT CONTEXT FROM YOUR HISTORY ===\n"]
+        
+        for idx, item in enumerate(vector_results[:effective_max_items], 1):
+            # Handle both camelCase (from Convex) and snake_case (legacy) field names
+            content_type = item.get("contentType") or item.get("content_type", "unknown")
+            title = item.get("title", "Untitled")
+            content = item.get("content", "")
+            
+            # Only truncate if content is unreasonably long (>10k chars)
+            if len(content) > effective_max_length:
+                content = content[:effective_max_length] + "... [truncated]"
+            
+            context_parts.append(f"{idx}. [{content_type.upper()}] {title}")
+            context_parts.append(f"   {content}\n")
+        
+        return "\n".join(context_parts)
+    
+    @staticmethod
+    def format_shard_context(
+        shard_results: List[Dict[str, Any]], 
+        max_items: Optional[int] = None,
+        max_length_per_item: Optional[int] = None
+    ) -> str:
+        """
+        Format shard search results with FULL rich metadata for agent context.
+        
+        Includes: confidence, extraction method, source type, emotional/linguistic weights,
+        specificity, context, significance, relationships, and usage patterns.
+        
+        Args:
+            shard_results: List of shard search result items
+            max_items: Maximum number of items (None = all items, recommended)
+            max_length_per_item: Max chars per shard quote (None = 8k default)
+            
+        Returns:
+            Beautifully formatted string with complete shard metadata
+        """
+        if not shard_results:
+            return ""
+        
+        # Use generous defaults - preserve full quotes
+        effective_max_items = max_items if max_items is not None else len(shard_results)
+        effective_max_length = max_length_per_item if max_length_per_item is not None else 8000
+        
+        context_parts = ["=== ✨ RECENT SHARDS (Fresh Insights) ==="]
+        context_parts.append("These are recent observations with raw user quotes and rich context:\n")
+        
+        for idx, shard in enumerate(shard_results[:effective_max_items], 1):
+            # Header with dimension
+            dimension = shard.get("dimension", "unknown")
+            context_parts.append(f"{idx}. [{dimension.upper()}]")
+            
+            # Quality & Metadata Indicators
+            confidence = shard.get("confidence_level", "unknown")
+            emotional_weight = shard.get("emotional_weight", "neutral")
+            linguistic_intensity = shard.get("linguistic_intensity", "moderate")
+            specificity = shard.get("specificity", "specific")
+            
+            # Create compact quality indicator line with emojis
+            quality_indicators = []
+            quality_indicators.append(f"📊 {confidence} confidence")
+            if emotional_weight != "neutral":
+                quality_indicators.append(f"💭 {emotional_weight} emotion")
+            if linguistic_intensity != "weak":
+                quality_indicators.append(f"🗣️ {linguistic_intensity} intensity")
+            quality_indicators.append(f"🎯 {specificity}")
+            
+            context_parts.append(f"   {' | '.join(quality_indicators)}")
+            
+            # Extract quote (with truncation if needed)
+            quote = shard.get("exact_quote", "")
+            if len(quote) > effective_max_length:
+                quote = quote[:effective_max_length] + "... [truncated]"
+            context_parts.append(f"   💬 Quote: \"{quote}\"")
+            
+            # Context (situation + temporal)
+            situation_context = shard.get("situation_context", "")
+            temporal_context = shard.get("temporal_context", "")
+            if situation_context or temporal_context:
+                context_parts.append("   🔍 Context:")
+                if situation_context:
+                    context_parts.append(f"      Situation: {situation_context}")
+                if temporal_context:
+                    context_parts.append(f"      When: {temporal_context}")
+            
+            # What it reveals (insight)
+            reveals = shard.get("what_it_reveals", "")
+            if reveals:
+                context_parts.append(f"   🔎 Reveals: {reveals}")
+            
+            # Why it's significant
+            significance = shard.get("why_significant", "")
+            if significance:
+                context_parts.append(f"   ⭐ Significance: {significance}")
+            
+            # Source & Extraction Metadata
+            source_type = shard.get("source_type", "unknown")
+            extraction_method = shard.get("extraction_method", "unknown")
+            recency_weight = shard.get("recency_weight", "unknown")
+            
+            source_parts = []
+            if source_type != "unknown":
+                source_parts.append(f"from {source_type}")
+            if extraction_method != "unknown":
+                source_parts.append(f"via {extraction_method}")
+            if recency_weight != "unknown":
+                source_parts.append(f"({recency_weight})")
+            
+            if source_parts:
+                context_parts.append(f"   📋 Source: {' '.join(source_parts)}")
+            
+            # Relationships & Connections
+            connects_to = shard.get("connects_to", [])
+            contradicts = shard.get("contradicts", [])
+            reinforces = shard.get("reinforces", [])
+            
+            if connects_to or contradicts or reinforces:
+                context_parts.append("   🔗 Relationships:")
+                if connects_to:
+                    context_parts.append(f"      ↔ Connects to {len(connects_to)} other shards")
+                if reinforces:
+                    context_parts.append(f"      ✓ Reinforces {len(reinforces)} shards")
+                if contradicts:
+                    context_parts.append(f"      ⚠ Contradicts {len(contradicts)} shards")
+            
+            # Usage & Activity
+            ref_count = shard.get("reference_count", 0)
+            last_ref_ts = shard.get("last_referenced")
+            shard_status = shard.get("shard_status", "unknown")
+            used_in_crystal = shard.get("used_in_crystal_id")
+            
+            usage_parts = []
+            if ref_count > 0:
+                usage_parts.append(f"Referenced {ref_count} times")
+            if last_ref_ts:
+                from datetime import datetime
+                last_ref_str = datetime.fromtimestamp(last_ref_ts / 1000).strftime("%Y-%m-%d")
+                usage_parts.append(f"Last: {last_ref_str}")
+            if shard_status != "unknown":
+                usage_parts.append(f"Status: {shard_status}")
+            if used_in_crystal:
+                usage_parts.append("✨ Crystallized")
+            
+            if usage_parts:
+                context_parts.append(f"   🔄 Usage: {' | '.join(usage_parts)}")
+            
+            context_parts.append("")  # Spacing between shards
+        
+        return "\n".join(context_parts)
+    
+    @staticmethod
+    def format_project_items_context(
+        project_items: List[Dict[str, Any]], 
+        max_items: Optional[int] = None,
+        max_length_per_item: Optional[int] = None
+    ) -> str:
+        """
+        Format project items into readable context for agents.
+        
+        Args:
+            project_items: List of project items with type, title, content, etc.
+            max_items: Maximum number of items (None = all items)
+            max_length_per_item: Max chars per item (None = 2000 default)
+            
+        Returns:
+            Formatted string with project items context
+        """
+        if not project_items:
+            return ""
+        
+        # Use generous defaults - preserve most content
+        effective_max_items = max_items if max_items is not None else len(project_items)
+        effective_max_length = max_length_per_item if max_length_per_item is not None else 2000
+        
+        context_parts = ["=== 📁 PROJECT ITEMS (Attached Content) ==="]
+        context_parts.append("These are items attached to this project:\n")
+        
+        for idx, item in enumerate(project_items[:effective_max_items], 1):
+            item_type = item.get("type", "unknown")
+            title = item.get("title", "Untitled")
+            content = item.get("content", "")
+            
+            # Truncate content if needed
+            if len(content) > effective_max_length:
+                content = content[:effective_max_length] + "... [truncated]"
+            
+            # Format based on type
+            if item_type == "note":
+                context_parts.append(f"{idx}. 📝 [NOTE] {title}")
+            elif item_type == "conversation":
+                context_parts.append(f"{idx}. 💬 [CONVERSATION] {title}")
+            elif item_type == "crystal":
+                context_parts.append(f"{idx}. 💎 [CRYSTAL] {title}")
+            elif item_type == "shard":
+                context_parts.append(f"{idx}. ✨ [SHARD] {title}")
+            else:
+                context_parts.append(f"{idx}. 📄 [{item_type.upper()}] {title}")
+            
+            if content:
+                context_parts.append(f"   {content}")
+            
+            context_parts.append("")  # Spacing between items
+        
+        return "\n".join(context_parts)
+    
+    @staticmethod
+    def format_enriched_context(
+        enrichment_result: Dict[str, Any],
+        include_vector_context: bool = True,
+        include_shard_context: bool = True,
+        include_project_items: bool = True,
+        max_total_chars: Optional[int] = None
+    ) -> str:
+        """
+        Format all enriched context with PRIORITY-BASED intelligent budget management.
+        
+        PRIORITY ORDER (high to low):
+        1. User info + Crystals (established behavioral patterns) - ALWAYS INCLUDED
+        2. Project Items (attached content) - HIGH PRIORITY
+        3. Shards (fresh insights with raw quotes) - HIGH PRIORITY
+        4. Vector search: Crystals from search - MEDIUM PRIORITY
+        5. Vector search: Notes - LOW PRIORITY (truncated if needed)
+        6. Vector search: Conversations - LOW PRIORITY (truncated if needed)
+        
+        Gemini 2.0 Flash has 1M token context (~4M chars). This method ensures
+        project items, shards and crystals are never cut off by deprioritizing notes/conversations.
+        
+        Args:
+            enrichment_result: Result from enrich_context()
+            include_vector_context: Whether to include vector search results
+            include_shard_context: Whether to include shard search results
+            include_project_items: Whether to include project items
+            max_total_chars: Maximum total characters (None = 500k, very generous)
+            
+        Returns:
+            Formatted context string with prioritized enriched data
+        """
+        # Default to 500k chars (~125k tokens) - leaves plenty of room for everything else
+        effective_max_chars = max_total_chars if max_total_chars is not None else 500000
+        
+        # PRIORITY 1: User info and crystals (ALWAYS included, typically ~10-50k chars)
+        priority_1_parts = []
+        if enrichment_result.get("user_info_formatted"):
+            priority_1_parts.append(enrichment_result["user_info_formatted"])
+        
+        priority_1_text = "\n\n".join(priority_1_parts)
+        priority_1_size = len(priority_1_text)
+        
+        # PRIORITY 2: Project items (HIGH PRIORITY - attached content)
+        priority_2_parts = []
+        if include_project_items and enrichment_result.get("project_items"):
+            project_items_context = ContextFormatter.format_project_items_context(
+                enrichment_result["project_items"]
+            )
+            if project_items_context:
+                priority_2_parts.append(project_items_context)
+        
+        priority_2_text = "\n\n".join(priority_2_parts)
+        priority_2_size = len(priority_2_text)
+        
+        # PRIORITY 3: Shard search results (HIGH PRIORITY - preserve full shard details)
+        priority_3_parts = []
+        if include_shard_context and enrichment_result.get("shard_results"):
+            shard_context = ContextFormatter.format_shard_context(
+                enrichment_result["shard_results"]
+            )
+            if shard_context:
+                priority_3_parts.append(shard_context)
+        
+        priority_3_text = "\n\n".join(priority_3_parts)
+        priority_3_size = len(priority_3_text)
+        
+        # Calculate remaining budget for vector search results
+        used_budget = priority_1_size + priority_2_size + priority_3_size
+        remaining_budget = max(0, effective_max_chars - used_budget)
+        
+        # PRIORITY 3-5: Vector search results (notes, conversations, crystals)
+        # Apply intelligent truncation if budget is tight
+        vector_context = ""
+        if include_vector_context and enrichment_result.get("vector_search_results"):
+            vector_results = enrichment_result["vector_search_results"]
+            
+            # Separate by content type for prioritization
+            crystals_from_search = [r for r in vector_results if r.get("contentType") == "crystal"]
+            notes_from_search = [r for r in vector_results if r.get("contentType") == "note"]
+            convos_from_search = [r for r in vector_results if r.get("contentType") == "conversation"]
+            
+            # Format each category
+            formatted_parts = []
+            
+            # Priority 3: Crystals from vector search (medium priority)
+            if crystals_from_search:
+                crystal_context = ContextFormatter.format_vector_search_context(crystals_from_search)
+                formatted_parts.append(("crystal", crystal_context))
+            
+            # Priority 4-5: Notes and conversations (low priority - may truncate)
+            if notes_from_search:
+                note_context = ContextFormatter.format_vector_search_context(notes_from_search)
+                formatted_parts.append(("note", note_context))
+            
+            if convos_from_search:
+                convo_context = ContextFormatter.format_vector_search_context(convos_from_search)
+                formatted_parts.append(("conversation", convo_context))
+            
+            # Assemble vector context with budget awareness
+            vector_parts = []
+            current_vector_size = 0
+            
+            for content_type, formatted_text in formatted_parts:
+                text_size = len(formatted_text)
+                
+                # Check if adding this would exceed budget
+                if current_vector_size + text_size <= remaining_budget:
+                    # Fits completely
+                    vector_parts.append(formatted_text)
+                    current_vector_size += text_size
+                elif content_type == "crystal":
+                    # Crystals are medium priority - include even if partial
+                    available = remaining_budget - current_vector_size
+                    if available > 1000:  # At least 1k chars
+                        truncated = formatted_text[:available] + "\n\n... [Crystal results truncated to preserve shard data]"
+                        vector_parts.append(truncated)
+                        current_vector_size += len(truncated)
+                else:
+                    # Notes/conversations are low priority - truncate aggressively or skip
+                    available = remaining_budget - current_vector_size
+                    if available > 2000:  # Need at least 2k chars to be useful
+                        truncated = formatted_text[:available] + f"\n\n... [{content_type.title()} results truncated to preserve shard and crystal data]"
+                        vector_parts.append(truncated)
+                        current_vector_size += len(truncated)
+                    else:
+                        # Skip entirely if budget is too tight
+                        logger.info(
+                            f"[ContextFormatter] Skipping {content_type} results ({text_size} chars) to preserve shard data. "
+                            f"Available budget: {available} chars"
+                        )
+            
+            vector_context = "\n\n".join(vector_parts)
+        
+        # Assemble final context in priority order
+        final_parts = []
+        if priority_1_text:
+            final_parts.append(priority_1_text)
+        if priority_2_text:
+            final_parts.append(priority_2_text)
+        if priority_3_text:
+            final_parts.append(priority_3_text)
+        if vector_context:
+            final_parts.append(vector_context)
+        
+        full_context = "\n\n".join(final_parts)
+        
+        # Log context breakdown
+        logger.info(
+            f"[ContextFormatter] Context assembly complete | "
+            f"Total: {len(full_context)} chars | "
+            f"User+Crystals: {priority_1_size} chars | "
+            f"Project Items: {priority_2_size} chars | "
+            f"Shards: {priority_3_size} chars | "
+            f"Vector: {len(vector_context)} chars | "
+            f"Budget: {effective_max_chars} chars"
+        )
+        
+        # Final safety check (should rarely trigger with priority system)
+        if len(full_context) > effective_max_chars:
+            logger.warning(
+                f"[ContextFormatter] Context STILL exceeds budget after prioritization: "
+                f"{len(full_context)} > {effective_max_chars} chars. Applying hard truncation."
+            )
+            full_context = full_context[:effective_max_chars] + "\n\n... [Context truncated due to extreme size]"
+        
+        return full_context
+
+
+# Create singleton instance
+context_formatter = ContextFormatter()

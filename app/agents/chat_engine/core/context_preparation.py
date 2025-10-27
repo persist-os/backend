@@ -44,12 +44,15 @@ async def enrich_chat_context(
     
     try:
         # SELECT MAB STRATEGY (Thompson Sampling)
+        logger.info(f"[ContextPreparation] Starting MAB strategy selection for user {user_id}")
         from app.background_jobs.context_enrichment_mab import select_enrichment_strategy
         
         strategy = await select_enrichment_strategy(
             user_id=user_id,
             agent_type="chat"
         )
+        
+        logger.info(f"[ContextPreparation] MAB strategy selection completed: {strategy.get('arm_id') if strategy else 'None'}")
         
         # Safety check: ensure strategy is valid
         if not strategy or not isinstance(strategy, dict):
@@ -59,15 +62,12 @@ async def enrich_chat_context(
                 "decision_id": None,
                 "threshold": 0.35,
                 "limit": 5,
-                "content_types": ["crystal", "note", "conversation"]
+                "content_types": ["crystal", "note", "conversation", "shard", "stardust"]
             }
-        
-        # Extract shard parameters if available
-        shard_params = strategy.get("shard_params")
         
         logger.debug(
             f"[ContextPreparation:MAB] Strategy: {strategy.get('arm_id')} | "
-            f"vec_limit: {strategy.get('limit')} | shard_limit: {shard_params.get('limit', 0) if shard_params else 0}"
+            f"vec_limit: {strategy.get('limit')}"
         )
         
         # Use context enrichment service with MAB-selected params
@@ -77,9 +77,8 @@ async def enrich_chat_context(
             use_vector_search=True,
             vector_search_limit=strategy.get("limit", 5),
             vector_search_threshold=strategy.get("threshold", 0.35),
-            content_types=strategy.get("content_types", ["crystal", "note", "conversation"]),
-            include_user_info=True,
-            shard_params=shard_params if shard_params else None
+            content_types=strategy.get("content_types", ["crystal", "note", "conversation", "shard", "stardust"]),
+            include_user_info=True
         )
         
         # Build complete context using centralized formatting
@@ -110,7 +109,7 @@ async def enrich_chat_context(
             logger.warning("[ContextPreparation] Enrichment returned non-dict result")
             
     except Exception as e:
-        logger.error(f"[ContextPreparation] Enrichment failed: {e}")
+        logger.error(f"[ContextPreparation] Enrichment failed: {e}", exc_info=True)
         # Continue with fallback - don't fail the entire chat process
     
     return ContextEnrichmentResult(

@@ -213,13 +213,8 @@ async def form_crystals_from_clusters(
         use_vector_search=True,
         vector_search_limit=10,
         vector_search_threshold=0.3,
-        content_types=["crystal", "note", "conversation"],
-        include_user_info=True,
-        shard_params={
-            "limit": 15,
-            "dimensions": None,
-            "min_confidence": "medium"
-        }
+        content_types=["crystal", "note", "conversation", "shard"],
+        include_user_info=True
     )
     
     user_info_formatted = ""

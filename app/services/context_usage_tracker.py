@@ -34,7 +34,7 @@ class ContextUsageTracker:
         Track which context items were used for a given output.
         
         ONLY TRACKS DYNAMICALLY FETCHED ITEMS:
-        - Vector search results (notes, crystals, conversations)
+        - Vector search results (notes, crystals, conversations, shards, stardust)
         - Shard results (from shard search)
         - Project items (explicitly fetched)
         

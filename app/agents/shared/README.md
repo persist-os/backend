@@ -43,9 +43,12 @@ print(f"Crystals: {metadata['crystal_count']}, Shards: {metadata['shard_count']}
 #### Building Agent Input
 
 ```python
+from app.agents.shared.context_enrichment_service import context_enrichment_service
+from app.agents.shared.context_formatter import context_formatter
+
 # Format enriched context with intelligent truncation (NEW: centralized system)
 # NO per-use truncation needed - service handles it all intelligently
-enriched_context = ContextEnrichmentService.format_enriched_context(
+enriched_context = context_formatter.format_enriched_context(
     enrichment_result,
     include_vector_context=True,
     include_shard_context=True
@@ -53,12 +56,12 @@ enriched_context = ContextEnrichmentService.format_enriched_context(
 )
 
 # Or format individual sections (advanced use cases)
-vector_context = ContextEnrichmentService.format_vector_search_context(
+vector_context = context_formatter.format_vector_search_context(
     enrichment_result["vector_search_results"]
     # No limits needed - defaults to all items, 10k chars/item
 )
 
-shard_context = ContextEnrichmentService.format_shard_context(
+shard_context = context_formatter.format_shard_context(
     enrichment_result["shard_results"]
     # No limits needed - defaults to all items, 8k chars/item
 )
@@ -119,7 +122,7 @@ vector_context = format_vector_search_context(
 )
 
 # NEW (recommended - generous limits)
-vector_context = ContextEnrichmentService.format_vector_search_context(
+vector_context = context_formatter.format_vector_search_context(
     results
     # Defaults: all items, 10k chars/item
     # Only truncates if truly needed

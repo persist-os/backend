@@ -10,6 +10,7 @@ from enum import Enum
 
 from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from app.agents.shared.context_enrichment_service import context_enrichment_service
+from app.agents.shared.context_formatter import context_formatter
 from app.services.context_usage_tracker import context_usage_tracker
 from app.convex_toolkit.api.smart_note_convex import update_note
 from app.convex_toolkit.api.widget_outputs_convex import create_widget_output
@@ -59,10 +60,10 @@ async def execute_widget(
         enrichment_result = await context_enrichment_service.enrich_context(
             user_id=user_id,
             user_message=widget_description,
-            use_vector_search=False,  # Disabled - vector search not needed for widgets
+            use_vector_search=True,  # Disabled - vector search not needed for widgets
             vector_search_limit=0,
             include_user_info=True,  # Include user crystals and behavioral patterns
-            shard_params={"limit": 10, "dimensions": None, "min_confidence": "medium"},  # Include relevant shards
+            content_types=["crystal", "shard"],
             project_id=project_id  # Include project-attached items
         )
         
@@ -285,7 +286,7 @@ def _build_execution_prompt(
     
     # Build context with user info, shards, and project items
     from app.agents.shared.context_enrichment_service import ContextEnrichmentService
-    context_block = ContextEnrichmentService.format_enriched_context(
+    context_block = context_formatter.format_enriched_context(
         enrichment_result,
         include_vector_context=False,  # Disabled - vector search not used
         include_shard_context=True,    # Include shards for fresh insights

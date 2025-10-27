@@ -19,6 +19,7 @@ from app.convex_toolkit.api.chat_convex import (
     create_conversation, add_message_to_conversation
 )
 from app.agents.shared.context_enrichment_service import context_enrichment_service, ContextEnrichmentService
+from app.agents.shared.context_formatter import context_formatter
 from app.utils.runoutput_utils import extract_content_from_runoutput
 from app.services.file_service import file_service
 from app.services.context_usage_tracker import context_usage_tracker
@@ -140,58 +141,52 @@ class ChatAgent:
                     # New path: session_id IS the Convex ID
                     await self.memory.load_conversation_history(safe_user_id, safe_session_id)
             
-            # Get or enhance user info if not provided
-            # MAB now controls all context enrichment decisions automatically
-            if not user_info:
-                try:
-                    logger.debug(f"[ChatAgent] Enriching context - user: {safe_user_id}")
-                    
-                    # Use context preparation module
-                    context_result = await enrich_chat_context(
-                        user_id=safe_user_id,
-                        user_message=input_text,
-                        user_info=user_info
+            # MAB controls all context enrichment decisions automatically
+            try:
+                logger.debug(f"[ChatAgent] Enriching context - user: {safe_user_id}")
+                
+                # Use context preparation module
+                context_result = await enrich_chat_context(
+                    user_id=safe_user_id,
+                    user_message=input_text,
+                    user_info=user_info
+                )
+                
+                user_info = context_result.user_info
+                enrichment_result = context_result.enrichment_result
+                enrichment_metadata = context_result.enrichment_metadata
+                strategy = context_result.strategy
+                
+                # Format enriched context using centralized formatting
+                if enrichment_result:
+                    user_info = context_formatter.format_enriched_context(
+                        enrichment_result,
+                        include_vector_context=True,
+                        include_shard_context=True
                     )
                     
-                    user_info = context_result.user_info
-                    enrichment_result = context_result.enrichment_result
-                    enrichment_metadata = context_result.enrichment_metadata
-                    strategy = context_result.strategy
+                    # Update enrichment metadata with strategy info
+                    if context_result.enrichment_metadata and isinstance(context_result.enrichment_metadata, dict):
+                        # Add MAB decision info for feedback loop
+                        context_result.enrichment_metadata["decision_id"] = strategy.get("decision_id") if strategy else None
+                        context_result.enrichment_metadata["arm_id"] = strategy.get("arm_id") if strategy else None
                     
-                    # Format enriched context using centralized formatting
-                    if enrichment_result:
-                        user_info = ContextEnrichmentService.format_enriched_context(
-                            enrichment_result,
-                            include_vector_context=True,
-                            include_shard_context=True
-                        )
-                        
-                        # Update enrichment metadata with strategy info
-                        if context_result.enrichment_metadata and isinstance(context_result.enrichment_metadata, dict):
-                            # Add MAB decision info for feedback loop
-                            context_result.enrichment_metadata["decision_id"] = strategy.get("decision_id") if strategy else None
-                            context_result.enrichment_metadata["arm_id"] = strategy.get("arm_id") if strategy else None
-                        
-                        metadata = enrichment_result.get("enrichment_metadata", {})
-                        logger.debug(
-                            f"[ChatAgent] Context: {len(user_info)} chars | "
-                            f"Crystals: {metadata.get('crystal_count', 0)} | "
-                            f"Vector: {metadata.get('relevant_content_count', 0)} | "
-                            f"Shards: {metadata.get('relevant_shard_count', 0)}"
-                        )
-                    else:
-                        user_info = ""
-                        logger.warning(f"[ChatAgent] No context available - user: {safe_user_id}")
-                except Exception as e:
-                    logger.error(
-                        f"[ChatAgent] CONTEXT FAILED - user: {safe_user_id} | Error: {str(e)}",
-                        exc_info=True
+                    metadata = enrichment_result.get("enrichment_metadata", {})
+                    logger.debug(
+                        f"[ChatAgent] Context: {len(user_info)} chars | "
+                        f"Crystals: {metadata.get('crystal_count', 0)} | "
+                        f"Vector: {metadata.get('relevant_content_count', 0)} | "
+                        f"Shards: {metadata.get('relevant_shard_count', 0)}"
                     )
+                else:
                     user_info = ""
-            elif user_info:
-                logger.debug(f"[ChatAgent] Using pre-fetched context ({len(user_info)} chars)")
-            else:
-                logger.debug(f"[ChatAgent] No context available")
+                    logger.warning(f"[ChatAgent] No context available - user: {safe_user_id}")
+            except Exception as e:
+                logger.error(
+                    f"[ChatAgent] CONTEXT FAILED - user: {safe_user_id} | Error: {str(e)}",
+                    exc_info=True
+                )
+                user_info = ""
             
             # Note: Chat agent receives pre-processed user_context from ChatOrchestrator
             # which may include vector search results. The discovery agent uses the
@@ -416,7 +411,7 @@ class ChatAgent:
                     # Format enriched context using centralized formatting
                     if enrichment_result:
                         from app.agents.shared.context_enrichment_service import ContextEnrichmentService
-                        user_info = ContextEnrichmentService.format_enriched_context(
+                        user_info = context_formatter.format_enriched_context(
                             enrichment_result,
                             include_vector_context=True,
                             include_shard_context=True
