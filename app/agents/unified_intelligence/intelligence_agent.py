@@ -84,6 +84,14 @@ class IntelligenceAgent:
                 input_prompt = ("Extract shards and stardust from the content below. "
                                "Focus on identifying psychological insights (shards) and "
                                "potential project opportunities (stardust).\n\n")
+            elif entity_type == "cognitive_field":
+                # Get chaos insight for cognitive field formation
+                chaos_context = await self._get_chaos_context(user_id)
+                input_prompt = (f"Form a cognitive field from the content below. "
+                               f"A cognitive field is a dynamic cognitive state container "
+                               f"that serves as a shared intelligence substrate between AIs and humans. "
+                               f"Create field nodes, crosslinks, semantic metadata, and transparency layers. "
+                               f"{chaos_context}\n\n")
             else:
                 input_prompt = f"Extract {entity_type} entities from the content below.\n\n"
             
@@ -101,6 +109,10 @@ class IntelligenceAgent:
                 f"[INTELLIGENCE_AGENT] Created {len(entities)} {entity_type} "
                 f"entities in {processing_time:.2f}s"
             )
+            
+            # Trigger chaos generation after cognitive field formation
+            if entity_type == "cognitive_field" and entities:
+                await self._trigger_chaos_generation(user_id, content, entities)
             
             return AgentResult(
                 entities=entities,
@@ -268,17 +280,17 @@ class IntelligenceAgent:
             
             logger.info(f"[INTELLIGENCE_AGENT] Generated {len(response.shards)} shards and {len(response.stardust_candidates)} stardust candidates")
         
-        elif entity_type == "crystal":
-            # Handle crystal response structure using Pydantic model_dump()
-            if hasattr(response, 'crystals'):
-                for crystal in response.crystals:
-                    entity = crystal.model_dump()
-                    # Ensure userId is explicitly set (not just updated)
-                    entity["userId"] = user_id
-                    entity["source_type"] = kwargs.get("source_type", "chat")
-                    entity["createdAt"] = int(time.time() * 1000)
-                    entity["updatedAt"] = int(time.time() * 1000)
-                    entities.append(entity)
+        elif entity_type == "cognitive_field":
+            # Handle cognitive field response structure using Pydantic model_dump()
+            if hasattr(response, 'cognitive_field') or hasattr(response, 'cognitive_fields'):
+                field = response.cognitive_field
+                entity = field.model_dump()
+                # Ensure userId is explicitly set (not just updated)
+                entity["userId"] = user_id
+                entity["source_type"] = kwargs.get("source_type", "chat")
+                entity["createdAt"] = int(time.time() * 1000)
+                entity["updatedAt"] = int(time.time() * 1000)
+                entities.append(entity)
         
         elif entity_type == "stardust":
             # Handle stardust response structure using Pydantic model_dump()
@@ -293,6 +305,45 @@ class IntelligenceAgent:
                     entities.append(entity)
         
         return entities
+
+    async def _get_chaos_context(self, user_id: str) -> str:
+        """Get chaos insight for cognitive field formation context."""
+        try:
+            from app.agents.chaos_engine.chaos_engine_service import chaos_engine_service
+            
+            chaos_context = await chaos_engine_service.get_chaos_for_agent(user_id)
+            if chaos_context:
+                logger.info(f"[INTELLIGENCE_AGENT] Injected chaos context for user {user_id}")
+                return chaos_context
+            else:
+                logger.debug(f"[INTELLIGENCE_AGENT] No chaos context available for user {user_id}")
+                return ""
+                
+        except Exception as e:
+            logger.error(f"[INTELLIGENCE_AGENT] Failed to get chaos context: {e}", exc_info=True)
+            return ""
+    
+    async def _trigger_chaos_generation(self, user_id: str, content: str, entities: List[Dict[str, Any]]) -> None:
+        """Trigger chaos generation after cognitive field formation."""
+        try:
+            from app.agents.chaos_engine.chaos_engine_service import chaos_engine_service
+            
+            # Create trigger context from cognitive field formation
+            trigger_context = {
+                "user_message": content[:500],  # Truncate for context
+                "trigger_source": "cognitive_field_formation",
+                "entities_created": len(entities),
+                "entity_type": "cognitive_field"
+            }
+            
+            success = await chaos_engine_service.trigger_chaos_generation(user_id, trigger_context)
+            if success:
+                logger.info(f"[INTELLIGENCE_AGENT] Triggered chaos generation for user {user_id}")
+            else:
+                logger.warning(f"[INTELLIGENCE_AGENT] Failed to trigger chaos generation for user {user_id}")
+                
+        except Exception as e:
+            logger.error(f"[INTELLIGENCE_AGENT] Error triggering chaos generation: {e}", exc_info=True)
 
 
 # Global instance for singleton pattern

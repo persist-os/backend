@@ -28,8 +28,7 @@ logger = logging.getLogger(__name__)
 JOB_TIMEOUTS = {
     # Crystal Dam & Intelligence Jobs (can process large batches)
     JobType.SHARD_EXTRACTION.value: 900,      # 15 minutes (batch processing)
-    JobType.CRYSTAL_FORMATION.value: 600,     # 10 minutes (LLM synthesis)
-    
+    JobType.COGNITIVE_FIELD_FORMATION.value: 600,     # 10 minutes (LLM synthesis)
     # Import Jobs (process potentially large datasets)
     JobType.CHATGPT_IMPORT.value: 300,        # 5 minutes (streaming, no large batches)
     

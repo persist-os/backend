@@ -29,7 +29,7 @@ class OutputType(str, Enum):
     widget_output = "widget_output"
     note_generation = "note_generation"
     shard_extraction = "shard_extraction"
-    crystal_formation = "crystal_formation"
+    cognitive_field_formation = "cognitive_field_formation"
     project_discovery = "project_discovery"
 
 

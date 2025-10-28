@@ -168,8 +168,8 @@ class ShardFactory:
             user_id=self.user_id,
             source_type=SourceType.conversation,
             extraction_method=ExtractionMethod.direct_quote,
-            created_timestamp=int(time.time() * 1000),
-            status=status,
+            created_at=int(time.time() * 1000),
+            shard_status=status,
             convex_id=convex_id,
             source="test_conversation",
             source_ids=["test_source"]

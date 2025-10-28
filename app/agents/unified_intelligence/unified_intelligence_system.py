@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 # Import bulletproof factories
 from app.agents.unified_intelligence.entity_factories import (
-    ShardFactory, CrystalFactory, StardustFactory, DualSpeciesFactory, FactoryResult
+    ShardFactory, CognitiveFieldFactory, StardustFactory, DualSpeciesFactory, FactoryResult
 )
 
 logger = logging.getLogger(__name__)
@@ -63,13 +63,11 @@ class BulletproofStorageHandler:
                 ai_shards = [CrystalShardAI(**entity) if isinstance(entity, dict) else entity for entity in ai_entities]
                 return await ShardFactory.create_batch_from_ai_shards(user_id, ai_shards)
                 
-            elif entity_type == "crystal":
-                # Convert to CrystalFormationAI models if needed
-                from app.models.crystal_models import CrystalFormationAI
-                ai_crystals = [CrystalFormationAI(**entity) if isinstance(entity, dict) else entity for entity in ai_entities]
-                # Extract shard_ids from each crystal
-                shard_ids_map = {crystal.title: crystal.shard_ids for crystal in ai_crystals}
-                return await CrystalFactory.create_batch_from_ai_crystals(user_id, ai_crystals, shard_ids_map)
+            elif entity_type == "cognitive_field":
+                # Convert to CognitiveFieldFormationAI models if needed
+                from app.models.cognitive_field_models import CognitiveFieldFormationAI
+                ai_fields = [CognitiveFieldFormationAI(**entity) if isinstance(entity, dict) else entity for entity in ai_entities]
+                return await CognitiveFieldFactory.create_batch_from_ai_fields(user_id, ai_fields)
                 
             elif entity_type == "stardust":
                 # Convert to StardustCandidateAI models if needed
@@ -119,7 +117,7 @@ class UnifiedIntelligenceSystem:
     def __init__(self):
         self.storage_handler = BulletproofStorageHandler()
         # Simple, hardcoded entity types - no fake discovery
-        self.entity_types = ["shard", "crystal", "stardust"]
+        self.entity_types = ["shard", "cognitive_field", "stardust"]
     
     async def process_content(
         self,

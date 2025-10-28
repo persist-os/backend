@@ -1,7 +1,8 @@
 """
-Crystal Formation API Routes
+Cognitive Field Formation API Routes
 
-Handles manual crystal formation requests from the frontend.
+Handles manual cognitive field formation requests from the frontend.
+Replaces crystal formation with dynamic cognitive field processing.
 """
 
 import logging
@@ -15,16 +16,16 @@ from app.background_jobs.types.job_types import JobType, JobPriority
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/crystal-formation", tags=["crystal-formation"])
+router = APIRouter(prefix="/api/v1/cognitive-field-formation", tags=["cognitive-field-formation"])
 
 
 class ManualFormationRequest(BaseModel):
-    """Request model for manual crystal formation."""
+    """Request model for manual cognitive field formation."""
     force: Optional[bool] = Field(False, description="Force formation even if not eligible")
 
 
 class ManualFormationResponse(BaseModel):
-    """Response model for manual crystal formation."""
+    """Response model for manual cognitive field formation."""
     success: bool = Field(..., description="Whether the operation was successful")
     triggered: bool = Field(..., description="Whether formation was actually triggered")
     message: str = Field(..., description="Human-readable message about the result")
@@ -38,22 +39,28 @@ async def trigger_manual_formation(
     http_request: Request,
 ) -> ManualFormationResponse:
     """
-    Trigger manual crystal formation for the authenticated user.
+    Trigger manual cognitive field formation for the authenticated user.
     
-    This endpoint enqueues a crystal formation job to the async queue.
+    This endpoint enqueues a cognitive field formation job to the async queue.
     The formation will be processed by a background worker.
     """
     try:
         # Authenticate the request
         auth_result = await auth_service.authenticate_request(http_request)
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
-        logger.info(f"Manual crystal formation requested by user {user_id}")
+        logger.info(f"Manual cognitive field formation requested by user {user_id}")
 
-        # Trigger crystal formation job directly
+        # Trigger cognitive field formation job directly
         job_id = await trigger_background_job(
-            job_type=JobType.CRYSTAL_FORMATION,
+            job_type=JobType.COGNITIVE_FIELD_FORMATION,
             user_id=user_id,
-            payload={"trigger_source": "manual"},
+            payload={
+                "trigger_source": "manual",
+                "content": "",  # Manual formation processes existing shards
+                "source_type": "manual",
+                "force_formation": request.force,
+                "max_fields": 10
+            },
             priority=JobPriority.NORMAL
         )
         
@@ -69,7 +76,7 @@ async def trigger_manual_formation(
         return ManualFormationResponse(
             success=True,
             triggered=True,
-            message=f"Crystal formation job enqueued successfully! Check /api/v1/background-jobs/stats for status.",
+            message=f"Cognitive field formation job enqueued successfully! Check /api/v1/background-jobs/stats for status.",
             data={"job_id": job_id}
         )
 
@@ -77,10 +84,10 @@ async def trigger_manual_formation(
         # Re-raise HTTP exceptions (like authentication failures)
         raise
     except Exception as e:
-        logger.error(f"Error in manual crystal formation for user request: {str(e)}")
+        logger.error(f"Error in manual cognitive field formation for user request: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to process manual crystal formation: {str(e)}"
+            detail=f"Failed to process manual cognitive field formation: {str(e)}"
         )
 
 
@@ -89,7 +96,7 @@ async def get_formation_status(
     http_request: Request,
 ) -> Dict[str, Any]:
     """
-    Get the current crystal formation status for the authenticated user.
+    Get the current cognitive field formation status for the authenticated user.
     
     This endpoint provides information about shard count and formation readiness.
     """
@@ -114,7 +121,7 @@ async def get_formation_status(
             shard_count = 0
         
         # Simple eligibility check (can be enhanced later)
-        min_shards_required = 2  # Crystal system needs at least 2 shards
+        min_shards_required = 2  # Cognitive field system needs at least 2 shards
         is_eligible = shard_count >= min_shards_required
         
         return {
@@ -123,9 +130,9 @@ async def get_formation_status(
             "eligible": is_eligible,
             "shard_count": shard_count,
             "minimum_shards": min_shards_required,
-            "formation_version": "standard",
-            "system_type": "crystal_formation",
-            "message": f"Crystal formation system ready. {shard_count} unprocessed shards available."
+            "formation_version": "cognitive_field",
+            "system_type": "cognitive_field_formation",
+            "message": f"Cognitive field formation system ready. {shard_count} unprocessed shards available."
         }
 
     except HTTPException:

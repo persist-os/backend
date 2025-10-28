@@ -26,7 +26,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 # Simple, honest list of supported entity types (immutable)
-SUPPORTED_ENTITY_TYPES = ("shard", "crystal", "stardust")
+SUPPORTED_ENTITY_TYPES = ("shard", "cognitive_field", "stardust")
 
 
 def _discover_response_models() -> Dict[str, Any]:
@@ -61,8 +61,16 @@ def _discover_response_models() -> Dict[str, Any]:
                             attr.__name__.endswith('ResponseAI')):
                             
                             # Extract entity type from class name
-                            # e.g., "CrystalResponseAI" → "crystal"
+                            # e.g., "CognitiveFieldResponseAI" → "cognitive_field"
+                            # e.g., "DualSpeciesResponseAI" → "dual_species"
                             entity_type = attr.__name__.lower().replace('responseai', '')
+                            
+                            # Handle special cases for multi-word entity types
+                            if entity_type == 'cognitivefield':
+                                entity_type = 'cognitive_field'
+                            elif entity_type == 'dualspecies':
+                                entity_type = 'dual_species'
+                            
                             models[entity_type] = attr
         
         return models
@@ -88,7 +96,7 @@ def _get_default_config(entity_type: str) -> Dict[str, Any]:
     """
     return {
         "response_model": None,  # Will be discovered dynamically
-        "prompt_template": f"intelligence_{entity_type}.txt",
+        "prompt_template": f"{entity_type}.txt",
         "storage": entity_type,
         "evolution_enabled": True,
         "default_params": {
@@ -118,7 +126,11 @@ def get_intelligence_config(entity_type: str) -> Dict[str, Any]:
     
     # Try to discover response model dynamically
     models = _discover_response_models()
-    if entity_type in models:
+    
+    # Special handling for shard extraction - use dual-species model for both shards and stardust
+    if entity_type == "shard" and "dual_species" in models:
+        config["response_model"] = models["dual_species"]
+    elif entity_type in models:
         config["response_model"] = models[entity_type]
     
     return config
@@ -166,10 +178,10 @@ def get_evolution_config(entity_type: str) -> Dict[str, Any]:
 
 # Evolution configurations for natural selection system
 EVOLUTION_CONFIGS = {
-    "crystal": {
-        "population_size": 20,           # Reasonable default for crystal population
+    "cognitive_field": {
+        "population_size": 20,           # Reasonable default for cognitive field population
         "generation_size": 10,          # Evolve top 10 each time
-        "survival_rate": 0.4,           # Keep top 40% (8 crystals)
+        "survival_rate": 0.4,           # Keep top 40% (8 fields)
         "mutation_rate": 0.2,            # 20% mutation chance
         "fitness_weights": {
             "usage_frequency": 0.4,      # Most important - how often used

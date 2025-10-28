@@ -3,7 +3,7 @@ Intelligence Orchestrator - Smart Background Job Coordination
 
 Instead of one massive job, this orchestrates existing job types efficiently:
 - Triggers only the jobs needed based on content type
-- Manages dependencies (shards → crystals → stardust)
+- Manages dependencies (shards → cognitive fields → stardust)
 - Uses unified system internally but keeps job separation
 - Provides single entry point for all intelligence processing
 """
@@ -39,7 +39,7 @@ class IntelligenceOrchestrator:
         self,
         user_id: str,
         content: str,
-        entity_types: List[str] = ["shard", "crystal", "stardust"],
+        entity_types: List[str] = ["shard", "cognitive_field", "stardust"],
         source_type: str = "chat",
         **kwargs
     ) -> OrchestrationResult:
@@ -78,9 +78,9 @@ class IntelligenceOrchestrator:
                 )
                 triggered_jobs.append(job_id)
             
-            # Trigger crystal formation job (depends on shards)
-            if "crystal" in valid_types:
-                job_id = await self._trigger_crystal_formation(
+            # Trigger cognitive field formation job (depends on shards)
+            if "cognitive_field" in valid_types:
+                job_id = await self._trigger_cognitive_field_formation(
                     user_id, content, source_type, **kwargs
                 )
                 triggered_jobs.append(job_id)
@@ -137,32 +137,32 @@ class IntelligenceOrchestrator:
         logger.info(f"[ORCHESTRATOR] Triggered dual-species extraction job: {job_id}")
         return job_id
     
-    async def _trigger_crystal_formation(
+    async def _trigger_cognitive_field_formation(
         self,
         user_id: str,
         content: str,
         source_type: str,
         **kwargs
     ) -> str:
-        """Trigger crystal formation job."""
+        """Trigger cognitive field formation job."""
         
         payload = {
             "content": content,
             "source_type": source_type,
-            "user_id": user_id,
+            "trigger_source": kwargs.get("trigger_source", "orchestrator"),
             "force_formation": kwargs.get("force_formation", False),
-            "max_crystals": kwargs.get("max_crystals", 10),
+            "max_fields": kwargs.get("max_fields", 10),
             **kwargs
         }
         
         job_id = await trigger_background_job(
-            job_type=JobType.CRYSTAL_FORMATION,
+            job_type=JobType.COGNITIVE_FIELD_FORMATION,
             user_id=user_id,
             payload=payload,
             priority=JobPriority.NORMAL
         )
         
-        logger.info(f"[ORCHESTRATOR] Triggered crystal formation job: {job_id}")
+        logger.info(f"[ORCHESTRATOR] Triggered cognitive field formation job: {job_id}")
         return job_id
 
 # Global instance
@@ -173,7 +173,7 @@ intelligence_orchestrator = IntelligenceOrchestrator()
 async def orchestrate_intelligence_processing(
     user_id: str,
     content: str,
-    entity_types: List[str] = ["shard", "crystal", "stardust"],
+    entity_types: List[str] = ["shard", "cognitive_field", "stardust"],
     source_type: str = "chat",
     **kwargs
 ) -> OrchestrationResult:

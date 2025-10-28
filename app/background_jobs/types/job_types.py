@@ -6,10 +6,10 @@ from datetime import datetime
 class JobType(str, Enum):
     """Background job types"""
     SHARD_EXTRACTION = "shard_extraction"
-    CRYSTAL_FORMATION = "crystal_formation"
+    COGNITIVE_FIELD_FORMATION = "cognitive_field_formation"
     CHATGPT_IMPORT = "chatgpt_import"
     CONTEXT_ENRICHMENT_FEEDBACK = "context_enrichment_feedback"
-    FORMATION_MAB_REWARD = "formation_mab_reward"  # Crystal formation MAB reward tracking
+    FORMATION_MAB_REWARD = "formation_mab_reward"  # Cognitive field formation MAB reward tracking
     CONVERGENCE_OPTIMIZATION = "convergence_optimization"  # Convergence parameter optimization
     STARDUST_STREAM_DETECTION = "stardust_stream_detection"  # Real-time stardust detection
     STARDUST_PROMOTION = "stardust_promotion"  # Check and promote ready stardust to projects
@@ -45,9 +45,13 @@ class ShardExtractionPayload(JobPayload):
     batch_size: int
 
 @dataclass
-class CrystalFormationPayload(JobPayload):
-    """Payload for crystal formation jobs"""
+class CognitiveFieldFormationPayload(JobPayload):
+    """Payload for cognitive field formation jobs"""
     trigger_source: str = "dam"
+    content: str = ""
+    source_type: str = "chat"
+    force_formation: bool = False
+    max_fields: int = 10
 
 @dataclass
 class IntelligenceAnalysisPayload(JobPayload):

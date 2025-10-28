@@ -13,7 +13,7 @@ consistent context quality across all conversation types.
 import asyncio
 from typing import Dict, Any, Optional, List
 import logging
-from app.user_persona_toolkit.crystal_service import CrystalService
+from app.user_persona_toolkit.cognitive_field_service import CognitiveFieldService
 from app.convex_toolkit.api.vector_search_convex import search_similar_content
 from app.convex_toolkit.api.projects import get_project_by_id
 from app.convex_toolkit.api.base import call_convex_api
@@ -69,13 +69,16 @@ class ContextEnrichmentService:
         result = {
             "user_info_formatted": "",
             "vector_search_results": [],
+            "shard_results": [],
             "project_items": [],
             "user_data_raw": None,
             "enrichment_metadata": {
                 "user_info_fetched": False,
                 "vector_search_performed": False,
+                "shard_search_performed": False,
                 "project_items_fetched": False,
                 "crystal_count": 0,
+                "shard_count": 0,
                 "relevant_content_count": 0,
                 "project_items_count": 0,
                 # MAB strategy params (populated if MAB selection used)
@@ -107,7 +110,7 @@ class ContextEnrichmentService:
                     
                     # Use direct API call to get raw ConvexResponse
                     user_response = await get_user_by_id(cached_user_id)
-                    crystal_data = await CrystalService.get_user_crystals_and_shards(cached_user_id)
+                    cognitive_field_data = await CognitiveFieldService.get_user_cognitive_fields_and_shards(cached_user_id)
                     
                     # Unwrap the ConvexResponse to get the actual data
                     unwrapped_response = unwrap_convex_response(user_response, context="get_user_by_id")
@@ -115,7 +118,7 @@ class ContextEnrichmentService:
                     
                     return {
                         "user": user_info,
-                        "crystals": crystal_data
+                        "cognitive_fields": cognitive_field_data
                     }
                 
                 # Use cache service
@@ -182,7 +185,14 @@ class ContextEnrichmentService:
             if user_data.get("crystals"):
                 crystals = user_data["crystals"]
                 result["enrichment_metadata"]["crystal_count"] = len(crystals.get("crystals", []))
-                result["enrichment_metadata"]["shard_count"] = len(crystals.get("shards", []))
+                shard_count = len(crystals.get("shards", []))
+                result["enrichment_metadata"]["shard_count"] = shard_count
+                result["enrichment_metadata"]["shard_search_performed"] = shard_count > 0
+            
+            # Extract shards from cognitive field data for context formatter
+            if user_data.get("cognitive_fields") and user_data["cognitive_fields"].get("shards"):
+                result["shard_results"] = user_data["cognitive_fields"]["shards"]
+                logger.debug(f"[ContextEnrichment] Extracted {len(result['shard_results'])} shards for context formatter")
             
             logger.debug(f"[ContextEnrichment] User info processed - user: {user_id}")
         
@@ -436,20 +446,20 @@ class ContextEnrichmentService:
             else:
                 user_section = "User Info: Not provided\n\n"
 
-            # Crystal data section - use the enhanced crystal formatting
-            crystal_data = user_data.get("crystals") if isinstance(user_data, dict) else None
-            if crystal_data:
-                # Use the CrystalService formatter with VERY generous max length (250k chars)
+            # Cognitive field data section - use the enhanced cognitive field formatting
+            cognitive_field_data = user_data.get("cognitive_fields") if isinstance(user_data, dict) else None
+            if cognitive_field_data:
+                # Use the CognitiveFieldService formatter with VERY generous max length (250k chars)
                 # Aligned with the new context enrichment truncation system
-                # Only truncates if crystal data is truly massive (e.g., 50+ crystals with long descriptions)
+                # Only truncates if cognitive field data is truly massive (e.g., 50+ fields with long descriptions)
                 available_length = 250000 - len(user_section)
-                crystal_formatted = CrystalService.format_crystal_context("", crystal_data, max_length=available_length)
-                # Remove the empty input_text and user message header from crystal formatter
-                crystal_formatted = crystal_formatted.replace("\n\n=== USER MESSAGE ===\n", "")
-                return f"{user_section}{crystal_formatted}"
+                field_formatted = CognitiveFieldService.format_cognitive_field_context("", cognitive_field_data, max_length=available_length)
+                # Remove the empty input_text and user message header from cognitive field formatter
+                field_formatted = field_formatted.replace("\n\n=== USER MESSAGE ===\n", "")
+                return f"{user_section}{field_formatted}"
             else:
-                # No crystal data available
-                return f"{user_section}[No crystal data available - user may be new or have limited interaction history]"
+                # No cognitive field data available
+                return f"{user_section}[No cognitive field data available - user may be new or have limited interaction history]"
 
         except Exception as e:
             logger.error(f"Error formatting user info: {str(e)}")

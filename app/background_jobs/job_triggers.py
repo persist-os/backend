@@ -20,7 +20,6 @@ from app.background_jobs.types.job_types import (
     JobType,
     JobPriority,
     ShardExtractionPayload,
-    CrystalFormationPayload,
     ChatGPTImportPayload
 )
 from app.convex_toolkit.api import background_jobs_convex
@@ -149,88 +148,6 @@ async def trigger_shard_extraction(
         f"for user {user_id} with {len(serialized_content)} items"
     )
     return job_id
-
-
-async def trigger_crystal_formation(
-    user_id: str,
-    trigger_source: str = "manual",
-    priority: JobPriority = JobPriority.NORMAL
-) -> Optional[str]:
-    """
-    Trigger crystal formation job using atomic creation pattern.
-    
-    ATOMIC PATTERN:
-    1. Create Convex record first (get Convex-generated job ID)
-    2. Enqueue to Redis with that job_id (worker-safe)
-    
-    Args:
-        user_id: User ID
-        trigger_source: What triggered formation
-        priority: Job priority
-    
-    Returns:
-        job_id if successfully enqueued, None otherwise
-    """
-    queue = get_redis_job_queue()
-    payload = CrystalFormationPayload(trigger_source=trigger_source)
-    
-    # STEP 1: Create Convex record FIRST to get job_id
-    try:
-        raw_response = await background_jobs_convex.create_job(
-            user_id=user_id,
-            job_type=JobType.CRYSTAL_FORMATION.value,
-            payload=payload.__dict__,
-            priority=priority.value
-        )
-        
-        # Use response handler to properly unwrap nested Convex response
-        response = unwrap_convex_response(raw_response, context="create_job")
-        
-        if not response.success:
-            logger.error(
-                f"[TRIGGER] Failed to create Convex job record: "
-                f"{response.error or response.message}"
-            )
-            return None
-        
-        # Extract jobId from unwrapped data
-        data = response.data or {}
-        job_id = data.get("jobId")
-        
-        if not job_id:
-            logger.error(
-                f"[TRIGGER] Convex record created but no jobId in response: {data}"
-            )
-            return None
-            
-    except Exception as e:
-        logger.error(
-            f"[TRIGGER] Exception creating Convex job record: {e}",
-            exc_info=True
-        )
-        return None
-    
-    # STEP 2: Enqueue to Redis with Convex-generated job_id
-    redis_success = await queue.enqueue_job(
-        job_type=JobType.CRYSTAL_FORMATION,
-        user_id=user_id,
-        payload=payload.__dict__,
-        priority=priority,
-        job_id=job_id
-    )
-    
-    if not redis_success:
-        logger.error(
-            f"[TRIGGER] Failed to enqueue to Redis for job {job_id}"
-        )
-        return None
-    
-    logger.info(
-        f"[TRIGGER] ✅ Atomically created crystal formation job {job_id} for user {user_id}"
-    )
-    return job_id
-
-
 
 
 async def trigger_chatgpt_import(

@@ -102,16 +102,20 @@ async def execute_chatgpt_import(user_id: str, payload: Dict[str, Any]) -> Dict[
             f"{result['errors']} errors"
         )
         
-        # 5. Trigger final crystal formation
+        # 5. Trigger final cognitive field formation
         try:
-            from app.background_jobs.job_triggers import trigger_crystal_formation
-            formation_job_id = await trigger_crystal_formation(
+            from app.background_jobs.job_trigger import trigger_background_job
+            from app.background_jobs.types.job_types import JobType, JobPriority
+            
+            formation_job_id = await trigger_background_job(
+                job_type=JobType.COGNITIVE_FIELD_FORMATION,
                 user_id=user_id,
-                trigger_source="chatgpt_import_complete"
+                payload={"trigger_source": "chatgpt_import_complete"},
+                priority=JobPriority.NORMAL
             )
-            logger.info(f"[CHATGPT_IMPORT] ✓ Formation job triggered: {formation_job_id}")
+            logger.info(f"[CHATGPT_IMPORT] ✓ Cognitive field formation job triggered: {formation_job_id}")
         except Exception as e:
-            logger.warning(f"[CHATGPT_IMPORT] Formation trigger failed (non-critical): {e}")
+            logger.warning(f"[CHATGPT_IMPORT] Cognitive field formation trigger failed (non-critical): {e}")
         
         return result
         
@@ -275,8 +279,8 @@ async def send_batch_to_dam(
     batch_num: int,
     filename: str
 ):
-    """Send batch of conversations to Crystal Dam."""
-    from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_chat_content
+    """Send batch of conversations to unified intelligence system."""
+    from app.agents.unified_intelligence.unified_intelligence_system import process_intelligence
     
     # Combine conversations
     combined_content = []
@@ -287,18 +291,28 @@ async def send_batch_to_dam(
     
     full_content = "\n".join(combined_content)
     
-    # Add to dam
-    await add_chat_content(
-        user_id=user_id,
-        content=full_content,
-        metadata={
-            "source": "chatgpt_import",
-            "filename": filename,
-            "batch_num": batch_num,
-            "conversation_count": len(batch)
-        },
-        bulk_import_mode=True  # Use bulk import mode (no auto-trigger)
-    )
+    # Process with unified intelligence system
+    try:
+        result = await process_intelligence(
+            user_id=user_id,
+            content=full_content,
+            entity_types=["shard"],
+            source_type="chatgpt_import",
+            metadata={
+                "source": "chatgpt_import",
+                "filename": filename,
+                "batch_num": batch_num,
+                "conversation_count": len(batch)
+            }
+        )
+        
+        if result.get("success"):
+            logger.debug(f"[CHATGPT_IMPORT] Batch {batch_num} processed successfully")
+        else:
+            logger.warning(f"[CHATGPT_IMPORT] Batch {batch_num} processing failed: {result.get('error')}")
+            
+    except Exception as e:
+        logger.error(f"[CHATGPT_IMPORT] Error processing batch {batch_num}: {e}")
 
 
 async def update_status(user_id: str, job_id: str, status: str, progress: str):

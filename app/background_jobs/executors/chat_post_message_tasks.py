@@ -17,7 +17,7 @@ from app.background_jobs.types.job_types import JobType
 from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
 from app.services.context_usage_tracker import context_usage_tracker
-from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_chat_content
+from app.agents.unified_intelligence.unified_intelligence_system import process_intelligence
 
 logger = logging.getLogger(__name__)
 
@@ -86,35 +86,37 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
                     exc_info=True
                 )
 
-        # 2. Add chat content to crystal dam
+        # 2. Process chat content with unified intelligence system
         try:
-            # Format the complete conversation for crystal dam
+            # Format the complete conversation for processing
             conversation_text = f"""User: {user_message}
 
 Assistant: {ai_response}"""
             
-            # Add to crystal dam with context
-            dam_success = await add_chat_content(
+            # Process with unified intelligence system
+            intelligence_result = await process_intelligence(
                 user_id=user_id,
                 content=conversation_text,
-                conversation_id=session_id,
+                entity_types=["shard"],
+                source_type="chat",
                 metadata={
                     "is_first_message": is_first_message,
                     "has_user_info": bool(user_info),
-                    "executor": "chat_post_message_tasks"
-                },
-                project_id=project_id,
-                widget_id=widget_id
+                    "executor": "chat_post_message_tasks",
+                    "conversation_id": session_id,
+                    "project_id": project_id,
+                    "widget_id": widget_id
+                }
             )
             
-            if dam_success:
-                logger.debug(f"[EXECUTOR:CHAT_POST] ✅ Chat content added to crystal dam - user: {user_id}")
+            if intelligence_result.get("success"):
+                logger.debug(f"[EXECUTOR:CHAT_POST] ✅ Chat content processed by unified intelligence - user: {user_id}")
             else:
-                logger.warning(f"[EXECUTOR:CHAT_POST] ⚠️ Crystal dam rejected content - user: {user_id}")
+                logger.warning(f"[EXECUTOR:CHAT_POST] ⚠️ Unified intelligence processing failed - user: {user_id}: {intelligence_result.get('error')}")
                 
-        except Exception as dam_error:
+        except Exception as intelligence_error:
             logger.error(
-                f"[EXECUTOR:CHAT_POST] ❌ Crystal dam failed (non-fatal): {str(dam_error)}",
+                f"[EXECUTOR:CHAT_POST] ❌ Unified intelligence processing failed (non-fatal): {str(intelligence_error)}",
                 exc_info=True
             )
 
@@ -192,7 +194,7 @@ Assistant: {ai_response}"""
             "suggestions_generated": len(suggestions) if suggestions else 0,
             "feedback_job_enqueued": enrichment_metadata and enrichment_metadata.get("decision_id") is not None,
             "context_tracked": enrichment_result is not None,
-            "crystal_dam_added": True  # Will be True if we reach this point without exception
+            "intelligence_processed": True  # Will be True if we reach this point without exception
         }
 
     except Exception as e:

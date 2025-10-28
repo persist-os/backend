@@ -350,14 +350,14 @@ app.include_router(widget_runner_router, tags=["Widget Runner"])
 from app.routes.system_health import router as system_health_router
 app.include_router(system_health_router, prefix="/api/v1", tags=["System Health"])
 
-# Crystal Formation routes
-from app.routes.crystal_formation import router as crystal_formation_router
-app.include_router(crystal_formation_router, tags=["Crystal Formation"])
+# Cognitive Field Formation routes
+from app.routes.cognitive_field_formation import router as cognitive_field_formation_router
+app.include_router(cognitive_field_formation_router, tags=["Cognitive Field Formation"])
 
 from app.routes.stardust import router as stardust_router
 app.include_router(stardust_router, tags=["Stardust"])
 
-# Intelligence routes (crystal analysis and insights) - DEPRECATED
+# Intelligence routes (cognitive field analysis and insights) - DEPRECATED
 # Intelligence functionality now handled by unified intelligence system
 # from app.routes.intelligence import router as intelligence_router
 # app.include_router(intelligence_router, tags=["Intelligence"])
@@ -365,7 +365,7 @@ app.include_router(stardust_router, tags=["Stardust"])
 # ChatGPT Import routes
 app.include_router(chatgpt_import_router, tags=["ChatGPT Import"])
 
-# Chat routes (with context crystal_intelligence)
+# Chat routes (with context cognitive_field_intelligence)
 from app.routes.chat import router as chat_router
 app.include_router(chat_router, tags=["Chat"])
 
