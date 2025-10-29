@@ -30,7 +30,7 @@ async def _select_model_with_convergence(widget_config: Dict[str, Any], user_id:
         user_id: User identifier
         
     Returns:
-        Selected model provider
+        Selected model provider (Google or Azure)
     """
     try:
         from convergence import run_optimization
@@ -41,36 +41,49 @@ async def _select_model_with_convergence(widget_config: Dict[str, Any], user_id:
                 "api": {
                     "name": "widget_model_selection",
                     "endpoint": "internal_model_selection",
-                    "mock_mode": False
+                    "mock_mode": True
                 },
                 "search_space": {
                     "parameters": {
-                        "model": {"type": "categorical", "values": ["gpt-4o-mini", "gpt-4o", "claude-3-haiku"]}
+                        "model_provider": {"type": "categorical", "values": ["google", "azure"]},
+                        "temperature": {"type": "continuous", "min": 0.1, "max": 0.9},
+                        "max_tokens": {"type": "discrete", "values": [1000, 2000, 4000]}
                     }
                 },
                 "evaluation": {
                     "test_cases": {"inline": [{"input": {"widget_config": widget_config, "user_id": user_id}, "expected": {"quality": 0.8}}]},
-                    "metrics": {"quality": {"weight": 1.0}}
+                    "metrics": {"quality": {"type": "maximize", "weight": 1.0}}
                 }
             }
         )
         
         if result["success"]:
-            model_name = result["best_config"]["model"]
-            # Map model names to ModelProvider enum
-            model_mapping = {
-                "gpt-4o-mini": ModelProvider.OPENAI_GPT4O_MINI,
-                "gpt-4o": ModelProvider.OPENAI_GPT4O,
-                "claude-3-haiku": ModelProvider.ANTHROPIC_CLAUDE_3_HAIKU
-            }
-            return model_mapping.get(model_name, ModelProvider.OPENAI_GPT4O_MINI)
+            model_provider = result["best_config"]["model_provider"]
+            # Map provider names to ModelProvider enum
+            if model_provider == "google":
+                selected_model = ModelProvider.GOOGLE
+                reasoning = f"Convergence-optimized Google Gemini selected (score: {result.get('best_score', 'N/A')})"
+            else:
+                selected_model = ModelProvider.AZURE
+                reasoning = f"Convergence-optimized Azure GPT-4o selected (score: {result.get('best_score', 'N/A')})"
+            
+            logger.info(f"[WIDGET_EXEC] {reasoning}")
+            return selected_model
         else:
             logger.warning(f"[WIDGET_EXEC] Convergence model selection failed: {result.get('error', 'Unknown error')}")
-            return ModelProvider.OPENAI_GPT4O_MINI  # Default fallback
+            # Fallback to simple hash-based selection
+            user_hash = hash(user_id) % 2
+            selected_model = ModelProvider.GOOGLE if user_hash == 0 else ModelProvider.AZURE
+            logger.info(f"[WIDGET_EXEC] Using fallback selection: {selected_model.value}")
+            return selected_model
             
     except Exception as e:
         logger.error(f"[WIDGET_EXEC] Convergence model selection error: {e}")
-        return ModelProvider.OPENAI_GPT4O_MINI  # Default fallback
+        # Fallback to simple hash-based selection
+        user_hash = hash(user_id) % 2
+        selected_model = ModelProvider.GOOGLE if user_hash == 0 else ModelProvider.AZURE
+        logger.info(f"[WIDGET_EXEC] Using fallback selection: {selected_model.value}")
+        return selected_model
 
 
 async def execute_widget(

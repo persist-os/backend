@@ -19,25 +19,23 @@ class SuggestionHelper:
         memory_key: str,
         user_id: str,
         session_id: str,
-        suggestion_type: str = "answers",
         count: int = 4,
         conversation_history: Optional[List[Dict[str, str]]] = None
-    ) -> List[Dict[str, str]]:
+    ) -> List[str]:
         """
-        Generate and format suggestions based on conversation context.
+        Generate and format mixed suggestions (questions and responses) based on conversation context.
         
         Args:
             memory_key: Key to identify the conversation in memory
             user_id: ID of the user
             session_id: ID of the current session
-            suggestion_type: Type of suggestions to generate ("answers" or "questions")
             count: Number of suggestions to generate
             conversation_history: Optional list of messages in format [{"role": "user|assistant", "content": "message"}]
             
         Returns:
-            List of formatted suggestion dictionaries
+            List of formatted suggestion strings
         """
-        logger.info(f"[SuggestionHelper] Generating {suggestion_type} suggestions for user {user_id}, session {session_id}")
+        logger.info(f"[SuggestionHelper] Generating mixed suggestions for user {user_id}, session {session_id}")
         
         if conversation_history:
             logger.debug(f"[SuggestionHelper] Conversation history ({len(conversation_history)} messages):")
@@ -47,25 +45,15 @@ class SuggestionHelper:
                 logger.debug(f"  {i+1}. {role.upper()}: length {len(content)} chars")
         
         try:
-            # Get raw suggestions based on type
-            if suggestion_type == "answers":
-                logger.info(f"[SuggestionHelper] Getting answer suggestions...")
-                suggestions = await self.suggestion_manager.get_conversation_suggestions_answers(
-                    key=memory_key,
-                    user_id=user_id,
-                    session_id=session_id,
-                    n=count,
-                    conversation_history=conversation_history
-                )
-            else:
-                logger.info(f"[SuggestionHelper] Getting question suggestions...")
-                suggestions = await self.suggestion_manager.get_conversation_suggestions(
-                    key=memory_key,
-                    user_id=user_id,
-                    session_id=session_id,
-                    n=count,
-                    conversation_history=conversation_history
-                )
+            # Get mixed suggestions (always mixed now)
+            logger.info(f"[SuggestionHelper] Getting mixed suggestions...")
+            suggestions = await self.suggestion_manager.generate_suggestions(
+                key=memory_key,
+                user_id=user_id,
+                session_id=session_id,
+                n=count,
+                conversation_history=conversation_history
+            )
             
             logger.info(f"[SuggestionHelper] Generated {len(suggestions)} raw suggestions")
             

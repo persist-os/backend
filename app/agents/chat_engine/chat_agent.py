@@ -644,7 +644,124 @@ Assistant: {full_response}"""
                     exc_info=True
                 )
 
-            # 4. Trigger post-message background tasks (context tracking, MAB feedback, suggestions)
+            # 4. Generate and save conversation suggestions
+            try:
+                from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
+                from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+                
+                # Get the assistant message ID from the conversation
+                conversation_result = await get_conversation_by_id(user_id, session_id)
+                if conversation_result.get("success"):
+                    conversation = conversation_result.get("conversation", {})
+                    messages = conversation.get("messages", [])
+                    
+                    # Find the last assistant message
+                    assistant_message_id = None
+                    for message in reversed(messages):
+                        if message.get("role") == "assistant":
+                            assistant_message_id = message.get("_id")
+                            break
+                    
+                    if assistant_message_id:
+                        # Create suggestion manager and generate/save suggestions
+                        suggestion_manager = SuggestionManager(self.memory)
+                        suggestions = await suggestion_manager.generate_and_save_suggestions(
+                            key=memory_key,
+                            user_id=user_id,
+                            message_id=assistant_message_id,
+                            session_id=session_id,
+                            n=3
+                        )
+                        
+                        if suggestions:
+                            logger.debug(
+                                f"[ChatAgent:Stream:Background] Generated and saved {len(suggestions)} suggestions to message {assistant_message_id} | "
+                                f"elapsed: {time.time() - operation_start:.2f}s"
+                            )
+                    else:
+                        logger.warning(f"[ChatAgent:Stream:Background] No assistant message found to attach suggestions to")
+                else:
+                    logger.warning(f"[ChatAgent:Stream:Background] Could not fetch conversation to attach suggestions: {conversation_result.get('error')}")
+                    
+            except Exception as e:
+                logger.error(f"[ChatAgent:Stream:Background] Failed to generate and save suggestions: {str(e)}", exc_info=True)
+
+            # 5. Track context usage (for debugging and analytics)
+            if context_result.enrichment_result and session_id:
+                try:
+                    await context_usage_tracker.track_context_usage(
+                        user_id=user_id,
+                        output_type="chat",
+                        output_id=session_id,
+                        enrichment_result=context_result.enrichment_result,
+                        engagement_score=None
+                    )
+                    logger.debug(f"[ChatAgent:Stream:Background] Context usage tracked - session: {session_id}")
+                except Exception as tracking_error:
+                    logger.error(
+                        f"[ChatAgent:Stream:Background] Context tracking failed (non-fatal): {str(tracking_error)}",
+                        exc_info=True
+                    )
+
+            # 6. ENQUEUE FEEDBACK JOB for MAB learning (runs 5 min after response sent)
+            if context_result.enrichment_metadata and context_result.enrichment_metadata.get("decision_id"):
+                try:
+                    from app.background_jobs.job_triggers import trigger_context_enrichment_feedback
+                    from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+                    from app.convex_toolkit.api.context_enrichment_convex import update_decision_context
+                    
+                    # Get conversation to determine message index
+                    conversation_result = await get_conversation_by_id(user_id, session_id)
+                    if conversation_result.get("success"):
+                        conversation = conversation_result.get("conversation", {})
+                        messages = conversation.get("messages", [])
+                        assistant_message_index = len(messages) - 1
+                        
+                        # Update decision record with conversation context
+                        try:
+                            await update_decision_context(
+                                decision_id=context_result.enrichment_metadata["decision_id"],
+                                conversation_id=session_id,
+                                message_index=assistant_message_index
+                            )
+                            logger.debug(
+                                f"[ChatAgent:Stream:MAB] Updated decision context | "
+                                f"decision: {context_result.enrichment_metadata['decision_id']} | "
+                                f"conversation: {session_id}"
+                            )
+                        except Exception as update_error:
+                            logger.error(
+                                f"[ChatAgent:Stream:MAB] Failed to update decision context: {str(update_error)}",
+                                exc_info=True
+                            )
+                        
+                        # Enqueue feedback job (5 minute delay)
+                        feedback_job_id = await trigger_context_enrichment_feedback(
+                            user_id=user_id,
+                            decision_id=context_result.enrichment_metadata["decision_id"],
+                            conversation_id=session_id,
+                            message_index=assistant_message_index,
+                            agent_type="chat",
+                            delay_seconds=300
+                        )
+                        
+                        if feedback_job_id:
+                            logger.debug(
+                                f"[ChatAgent:Stream:MAB] Enqueued feedback job {feedback_job_id} | "
+                                f"decision: {context_result.enrichment_metadata['decision_id']}"
+                            )
+                        else:
+                            logger.warning(
+                                f"[ChatAgent:Stream:MAB] Failed to enqueue feedback job | "
+                                f"decision: {context_result.enrichment_metadata['decision_id']}"
+                            )
+                except Exception as e:
+                    logger.error(
+                        f"[ChatAgent:Stream:MAB] Exception enqueueing feedback job: {str(e)}",
+                        exc_info=True
+                    )
+
+            # 7. Trigger post-message background tasks (unified intelligence processing)
             if context_result.enrichment_result or context_result.enrichment_metadata:
                 post_tasks_job_id = await trigger_background_job(
                     job_type=JobType.CHAT_POST_MESSAGE_TASKS,
@@ -682,192 +799,6 @@ Assistant: {full_response}"""
                 f"Error: {str(e)}",
                 exc_info=True
             )
-    
-    async def _async_post_response_operations(
-        self,
-        user_id: str,
-        session_id: Optional[str],
-        is_first_message: bool,
-        user_message: str,
-        ai_response: str,
-        conversation_title: Optional[str],
-        file_attachments: Optional[list],
-        enrichment_result: Optional[Dict[str, Any]],
-        enrichment_metadata: Optional[Dict[str, Any]],
-        user_info: Optional[str],
-        memory_key: str
-    ):
-        """
-        Handle post-response operations asynchronously (non-blocking).
-        
-        Operations:
-        1. Conversation persistence to Convex
-        2. Context usage tracking
-        3. MAB feedback job enqueueing
-        4. Conversation suggestions generation
-        
-        This method runs in background and logs any failures. User already has their response,
-        so failures here are non-fatal (though we monitor them closely).
-        """
-        operation_start = time.time()
-        
-        try:
-            logger.debug(f"[ChatAgent:Background] Starting post-response ops - user: {user_id}")
-            
-            # 1. Handle conversation persistence
-            final_session_id = await persist_conversation(
-                user_id=user_id,
-                session_id=session_id,
-                is_first_message=is_first_message,
-                user_message=user_message,
-                ai_response=ai_response,
-                conversation_title=conversation_title,
-                file_attachments=file_attachments,
-                enrichment_metadata=enrichment_metadata,
-                user_info=user_info,
-                project_id=self.project_id,
-                widget_id=self.widget_id,
-                widget_output_id=self.widget_output_id,
-                conversation_type=self.conversation_type
-            )
-            
-            logger.debug(
-                f"[ChatAgent:Background] Conversation persisted | "
-                f"session: {final_session_id} | elapsed: {time.time() - operation_start:.2f}s"
-            )
-            
-            # 2. Track context usage (for debugging and analytics)
-            if enrichment_result and final_session_id:
-                try:
-                    await context_usage_tracker.track_context_usage(
-                        user_id=user_id,
-                        output_type="chat",
-                        output_id=final_session_id,
-                        enrichment_result=enrichment_result,
-                        engagement_score=None
-                    )
-                    logger.debug(f"[ChatAgent:Background] Context usage tracked - session: {final_session_id}")
-                except Exception as tracking_error:
-                    logger.error(
-                        f"[ChatAgent:Background] Context tracking failed (non-fatal): {str(tracking_error)}",
-                        exc_info=True
-                    )
-            
-            # 3. ENQUEUE FEEDBACK JOB for MAB learning (runs 5 min after response sent)
-            if enrichment_metadata and enrichment_metadata.get("decision_id"):
-                try:
-                    from app.background_jobs.job_triggers import trigger_context_enrichment_feedback
-                    from app.convex_toolkit.api.chat_convex import get_conversation_by_id
-                    from app.convex_toolkit.api.context_enrichment_convex import update_decision_context
-                    
-                    # Get conversation to determine message index
-                    conversation_result = await get_conversation_by_id(user_id, final_session_id)
-                    if conversation_result.get("success"):
-                        conversation = conversation_result.get("conversation", {})
-                        messages = conversation.get("messages", [])
-                        assistant_message_index = len(messages) - 1
-                        
-                        # Update decision record with conversation context
-                        try:
-                            await update_decision_context(
-                                decision_id=enrichment_metadata["decision_id"],
-                                conversation_id=final_session_id,
-                                message_index=assistant_message_index
-                            )
-                            logger.debug(
-                                f"[ChatAgent:MAB] Updated decision context | "
-                                f"decision: {enrichment_metadata['decision_id']} | "
-                                f"conversation: {final_session_id}"
-                            )
-                        except Exception as update_error:
-                            logger.error(
-                                f"[ChatAgent:MAB] Failed to update decision context: {str(update_error)}",
-                                exc_info=True
-                            )
-                        
-                        # Enqueue feedback job (5 minute delay)
-                        feedback_job_id = await trigger_context_enrichment_feedback(
-                            user_id=user_id,
-                            decision_id=enrichment_metadata["decision_id"],
-                            conversation_id=final_session_id,
-                            message_index=assistant_message_index,
-                            agent_type="chat",
-                            delay_seconds=300
-                        )
-                        
-                        if feedback_job_id:
-                            logger.debug(
-                                f"[ChatAgent:MAB] Enqueued feedback job {feedback_job_id} | "
-                                f"decision: {enrichment_metadata['decision_id']}"
-                            )
-                        else:
-                            logger.warning(
-                                f"[ChatAgent:MAB] Failed to enqueue feedback job | "
-                                f"decision: {enrichment_metadata['decision_id']}"
-                            )
-                except Exception as e:
-                    logger.error(
-                        f"[ChatAgent:MAB] Exception enqueueing feedback job: {str(e)}",
-                        exc_info=True
-                    )
-            
-            # 4. Generate conversation suggestions and save to assistant message
-            try:
-                from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
-                from app.convex_toolkit.api.chat_convex import get_conversation_by_id
-                
-                # Get the assistant message ID from the conversation
-                conversation_result = await get_conversation_by_id(user_id, final_session_id)
-                if conversation_result.get("success"):
-                    conversation = conversation_result.get("conversation", {})
-                    messages = conversation.get("messages", [])
-                    
-                    # Find the last assistant message
-                    assistant_message_id = None
-                    for message in reversed(messages):
-                        if message.get("role") == "assistant":
-                            assistant_message_id = message.get("_id")
-                            break
-                    
-                    if assistant_message_id:
-                        # Create suggestion manager and generate/save suggestions
-                        suggestion_manager = SuggestionManager(self.memory)
-                        suggestions = await suggestion_manager.generate_and_save_suggestions(
-                            key=memory_key,
-                            user_id=user_id,
-                            message_id=assistant_message_id,
-                            session_id=final_session_id,
-                            n=3,
-                            suggestion_type="mixed"
-                        )
-                        
-                        if suggestions:
-                            logger.debug(
-                                f"[ChatAgent:Background] Generated and saved {len(suggestions)} suggestions to message {assistant_message_id} | "
-                                f"elapsed: {time.time() - operation_start:.2f}s"
-                            )
-                    else:
-                        logger.warning(f"[ChatAgent:Background] No assistant message found to attach suggestions to")
-                else:
-                    logger.warning(f"[ChatAgent:Background] Could not fetch conversation to attach suggestions: {conversation_result.get('error')}")
-                    
-            except Exception as e:
-                logger.error(f"[ChatAgent:Background] Failed to generate and save suggestions: {str(e)}", exc_info=True)
-            
-            total_time = time.time() - operation_start
-            logger.info(
-                f"[ChatAgent:Background] ✅ Post-response ops complete | "
-                f"user: {user_id} | session: {final_session_id} | elapsed: {total_time:.2f}s"
-            )
-            
-        except Exception as e:
-            logger.error(
-                f"[ChatAgent:Background] ❌ Post-response ops failed - user: {user_id} | "
-                f"Error: {str(e)}",
-                exc_info=True
-            )
-    
-    
     
     
     def _is_legacy_frontend_id(self, session_id: Optional[str]) -> bool:
@@ -909,7 +840,7 @@ Assistant: {full_response}"""
             suggestion_manager = SuggestionManager(self.memory)
             
             # Generate mixed suggestions
-            suggestions = await suggestion_manager.get_conversation_suggestions_mixed(
+            suggestions = await suggestion_manager.generate_suggestions(
                 key=memory_key,
                 user_id=user_id,
                 session_id=session_id,

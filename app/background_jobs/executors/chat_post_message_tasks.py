@@ -167,21 +167,47 @@ Assistant: {ai_response}"""
                     exc_info=True
                 )
 
-        # 4. Generate conversation suggestions
+        # 4. Generate and save conversation suggestions
         suggestions = None
         try:
-            memory_manager = MemoryManager()
-            suggestion_manager = SuggestionManager(memory_manager)
-            suggestions = await suggestion_manager.get_conversation_suggestions_answers(
-                memory_key, user_id, session_id, n=3
-            )
-            if suggestions:
-                logger.debug(
-                    f"[EXECUTOR:CHAT_POST] Generated {len(suggestions)} suggestions | "
-                    f"elapsed: {time.time() - operation_start:.2f}s"
-                )
+            from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+            
+            # Get the assistant message ID from the conversation
+            conversation_result = await get_conversation_by_id(user_id, session_id)
+            if conversation_result.get("success"):
+                conversation = conversation_result.get("conversation", {})
+                messages = conversation.get("messages", [])
+                
+                # Find the last assistant message
+                assistant_message_id = None
+                for message in reversed(messages):
+                    if message.get("role") == "assistant":
+                        assistant_message_id = message.get("_id")
+                        break
+                
+                if assistant_message_id:
+                    memory_manager = MemoryManager()
+                    suggestion_manager = SuggestionManager(memory_manager)
+                    suggestions = await suggestion_manager.generate_and_save_suggestions(
+                        key=memory_key,
+                        user_id=user_id,
+                        message_id=assistant_message_id,
+                        session_id=session_id,
+                        n=3
+                    )
+                    
+                    if suggestions:
+                        logger.debug(
+                            f"[EXECUTOR:CHAT_POST] Generated and saved {len(suggestions)} suggestions to message {assistant_message_id} | "
+                            f"elapsed: {time.time() - operation_start:.2f}s"
+                        )
+                else:
+                    logger.warning(f"[EXECUTOR:CHAT_POST] No assistant message found to attach suggestions to")
+            else:
+                logger.warning(f"[EXECUTOR:CHAT_POST] Could not fetch conversation to attach suggestions: {conversation_result.get('error')}")
+                
         except Exception as e:
-            logger.error(f"[EXECUTOR:CHAT_POST] Failed to generate suggestions: {str(e)}", exc_info=True)
+            logger.error(f"[EXECUTOR:CHAT_POST] Failed to generate and save suggestions: {str(e)}", exc_info=True)
 
         total_time = time.time() - operation_start
         logger.info(
