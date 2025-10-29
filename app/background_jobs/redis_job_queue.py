@@ -319,6 +319,122 @@ class RedisJobQueue:
         logger.warning(f"[REDIS_QUEUE] Rejected {job_id} - will retry")
         # Intentionally don't ACK - Redis Streams handles retry
     
+    async def re_enqueue_delayed_job(self, job: Dict[str, Any]) -> Optional[str]:
+        """
+        Re-enqueue a job that is too early (has a delay).
+        
+        This prevents busy loops by ACKing the original message and
+        re-adding it to the end of the stream with the same delay.
+        
+        Args:
+            job: Job dict with job_id, type, user_id, payload, process_after, etc.
+        
+        Returns:
+            New Redis message ID if successful, None otherwise
+        """
+        if not self._redis_available:
+            return None
+        
+        redis_client = await get_redis_client()
+        if not redis_client:
+            return None
+        
+        # Extract job data
+        job_type_str = job['type']
+        user_id = job['user_id']
+        payload = job['payload']
+        job_id = job.get('job_id')
+        process_after = job.get('process_after')
+        
+        # Calculate remaining delay
+        current_time = time.time()
+        delay_seconds = 0
+        if process_after:
+            process_after_time = float(process_after)
+            delay_seconds = max(0, int(process_after_time - current_time))
+        
+        # Find JobType enum by matching value
+        job_type = None
+        for jt in JobType:
+            if jt.value == job_type_str:
+                job_type = jt
+                break
+        
+        if not job_type:
+            logger.error(f"[REDIS_QUEUE] Unknown job type for re-enqueue: {job_type_str}")
+            return None
+        
+        # Parse priority
+        priority_str = job.get('priority', 'normal')
+        priority = JobPriority.NORMAL
+        try:
+            priority = JobPriority(priority_str)
+        except ValueError:
+            priority = JobPriority.NORMAL
+        
+        # Re-enqueue with same data (puts at end of stream)
+        return await self.enqueue_job(
+            job_type=job_type,
+            user_id=user_id,
+            payload=payload,
+            priority=priority,
+            job_id=job_id,
+            delay_seconds=delay_seconds
+        )
+    
+    async def re_enqueue_delayed_job_with_delay(self, job: Dict[str, Any], custom_delay_seconds: int) -> Optional[str]:
+        """
+        Re-enqueue a job with a custom delay (for thundering herd prevention).
+        
+        Args:
+            job: Job dict with job_id, type, user_id, payload, etc.
+            custom_delay_seconds: Custom delay in seconds
+        
+        Returns:
+            New Redis message ID if successful, None otherwise
+        """
+        if not self._redis_available:
+            return None
+        
+        redis_client = await get_redis_client()
+        if not redis_client:
+            return None
+        
+        # Extract job data
+        job_type_str = job['type']
+        user_id = job['user_id']
+        payload = job['payload']
+        job_id = job.get('job_id')
+        
+        # Find JobType enum by matching value
+        job_type = None
+        for jt in JobType:
+            if jt.value == job_type_str:
+                job_type = jt
+                break
+        
+        if not job_type:
+            logger.error(f"[REDIS_QUEUE] Unknown job type for re-enqueue: {job_type_str}")
+            return None
+        
+        # Parse priority
+        priority_str = job.get('priority', 'normal')
+        priority = JobPriority.NORMAL
+        try:
+            priority = JobPriority(priority_str)
+        except ValueError:
+            priority = JobPriority.NORMAL
+        
+        # Re-enqueue with custom delay
+        return await self.enqueue_job(
+            job_type=job_type,
+            user_id=user_id,
+            payload=payload,
+            priority=priority,
+            job_id=job_id,
+            delay_seconds=custom_delay_seconds
+        )
+    
     async def cleanup_old_jobs(self):
         """
         Cleanup old completed jobs from stream.

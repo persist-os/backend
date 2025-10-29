@@ -126,22 +126,8 @@ class AsyncWorker:
         user_id = job['user_id']
         payload = job['payload']
         
-        # Check if job has a delay (process_after timestamp)
-        process_after = job.get('process_after')
-        if process_after:
-            import time
-            process_after_time = float(process_after)
-            current_time = time.time()
-            
-            if current_time < process_after_time:
-                # Too early - reject job to retry later
-                wait_time = process_after_time - current_time
-                logger.info(
-                    f"[WORKER-{self.worker_id}] Job {job_id} not ready yet "
-                    f"(wait {wait_time:.1f}s), rejecting for retry"
-                )
-                await self.queue.reject_job(redis_message_id)
-                return
+        # No delay checking needed - delayed jobs are handled by the scheduler
+        # and only ready jobs reach the main stream
         
         logger.info(f"[WORKER-{self.worker_id}] Executing {job_type} job {job_id}")
         start_time = datetime.now()

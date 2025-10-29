@@ -46,7 +46,8 @@ class BulletproofStorageHandler:
         self, 
         user_id: str, 
         entity_type: str, 
-        ai_entities: List[Any]
+        ai_entities: List[Any],
+        **kwargs
     ) -> FactoryResult:
         """
         Store AI entities using bulletproof factories.
@@ -57,7 +58,43 @@ class BulletproofStorageHandler:
         3. No dynamic field mapping
         """
         try:
+            # ALWAYS enable dual-species processing for shards - never just shards
             if entity_type == "shard":
+                # Force enable stardust extraction for all shard processing
+                kwargs["enable_stardust_extraction"] = True
+                # Use dual-species factory for efficient batch processing
+                from app.models.shard_models import DualSpeciesResponseAI
+                
+                # Check if we have a dual-species response
+                if ai_entities and isinstance(ai_entities[0], dict) and "shards" in ai_entities[0]:
+                    # This is a dual-species response
+                    dual_response = DualSpeciesResponseAI(**ai_entities[0])
+                    dual_results = await DualSpeciesFactory.create_from_dual_species_response(user_id, dual_response)
+                    
+                    # Combine results from both species
+                    all_created_ids = []
+                    all_created_ids.extend(dual_results["shards"].created_ids)
+                    all_created_ids.extend(dual_results["stardust"].created_ids)
+                    
+                    # Determine overall success
+                    success = dual_results["shards"].success and dual_results["stardust"].success
+                    error = None
+                    if not success:
+                        errors = []
+                        if not dual_results["shards"].success:
+                            errors.append(f"Shards: {dual_results['shards'].error}")
+                        if not dual_results["stardust"].success:
+                            errors.append(f"Stardust: {dual_results['stardust'].error}")
+                        error = "; ".join(errors)
+                    
+                    return FactoryResult(success=success, created_ids=all_created_ids, error=error)
+                else:
+                    # Regular shard processing
+                    from app.models.shard_models import CrystalShardAI
+                    ai_shards = [CrystalShardAI(**entity) if isinstance(entity, dict) else entity for entity in ai_entities]
+                    return await ShardFactory.create_batch_from_ai_shards(user_id, ai_shards)
+                
+            elif entity_type == "shard":
                 # Convert to CrystalShardAI models if needed
                 from app.models.shard_models import CrystalShardAI
                 ai_shards = [CrystalShardAI(**entity) if isinstance(entity, dict) else entity for entity in ai_entities]
@@ -76,11 +113,11 @@ class BulletproofStorageHandler:
                 return await StardustFactory.create_batch_from_ai_stardust(user_id, ai_stardust)
                 
             else:
-                return FactoryResult(success=False, error=f"Unknown entity type: {entity_type}")
+                return FactoryResult(success=False, created_ids=[], error=f"Unknown entity type: {entity_type}")
                 
         except Exception as e:
             logger.error(f"[BULLETPROOF_STORAGE] Storage failed for {entity_type}: {e}", exc_info=True)
-            return FactoryResult(success=False, error=str(e))
+            return FactoryResult(success=False, created_ids=[], error=str(e))
     
     async def store_dual_species_response(
         self, 
@@ -125,14 +162,27 @@ class UnifiedIntelligenceSystem:
         content: str,
         entity_types: List[str] = None,
         **kwargs
-    ) -> Dict[str, List[Any]]:
-        """Process content to create entities using intelligence agent."""
+    ) -> Dict[str, Any]:
+        """
+        Process content to create entities using intelligence agent.
+        
+        Returns standardized result dict with:
+        - success: bool - Whether processing succeeded
+        - entities: Dict[str, List[Any]] - Entity type -> list of created IDs
+        - error: Optional[str] - Error message if processing failed
+        - processing_time: float - Time taken for processing
+        
+        Also provides direct access to entity types for backward compatibility:
+        - result["shard"] -> List of shard IDs
+        - result["cognitive_field"] -> List of cognitive field IDs
+        """
         start_time = time.time()
         
         if entity_types is None:
             entity_types = self.entity_types
         
         results = {}
+        errors = []
         
         try:
             for entity_type in entity_types:
@@ -144,23 +194,62 @@ class UnifiedIntelligenceSystem:
                 entities = await self._create_entities(user_id, content, entity_type, **kwargs)
                 
                 # Store entities using bulletproof storage handler
-                storage_result = await self.storage_handler.store_ai_entities(user_id, entity_type, entities)
+                storage_result = await self.storage_handler.store_ai_entities(user_id, entity_type, entities, **kwargs)
                 
                 if storage_result.success:
                     results[entity_type] = storage_result.created_ids
                     logger.info(f"[UNIFIED_INTELLIGENCE] Created {len(storage_result.created_ids)} {entity_type} entities")
+                    
+                    # Invalidate cache after successful entity creation
+                    try:
+                        from app.services.context_cache_service import context_cache_service
+                        await context_cache_service.invalidate_user_context(user_id)
+                        logger.debug(f"[UNIFIED_INTELLIGENCE] Cache invalidated for user {user_id}")
+                    except Exception as cache_error:
+                        logger.warning(f"[UNIFIED_INTELLIGENCE] Cache invalidation failed: {cache_error}")
                 else:
                     results[entity_type] = []
-                    logger.error(f"[UNIFIED_INTELLIGENCE] Failed to store {entity_type}: {storage_result.error}")
+                    error_msg = f"Failed to store {entity_type}: {storage_result.error}"
+                    errors.append(error_msg)
+                    logger.error(f"[UNIFIED_INTELLIGENCE] {error_msg}")
             
             processing_time = time.time() - start_time
             logger.info(f"[UNIFIED_INTELLIGENCE] Completed processing in {processing_time:.2f}s")
             
-            return results
+            # Determine overall success: success if at least one entity type created entities
+            overall_success = any(
+                results.get(entity_type) 
+                for entity_type in entity_types 
+                if entity_type in self.entity_types
+            )
+            
+            # Build standardized result dict
+            result = {
+                "success": overall_success,
+                "entities": results,
+                "error": "; ".join(errors) if errors else None,
+                "processing_time": processing_time,
+            }
+            # Add direct entity access for backward compatibility
+            result.update(results)
+            
+            return result
             
         except Exception as e:
+            processing_time = time.time() - start_time
+            error_msg = str(e)
             logger.error(f"[UNIFIED_INTELLIGENCE] Processing failed: {e}", exc_info=True)
-            return {entity_type: [] for entity_type in entity_types}
+            
+            # Return standardized error result
+            result = {
+                "success": False,
+                "entities": {entity_type: [] for entity_type in entity_types},
+                "error": error_msg,
+                "processing_time": processing_time,
+            }
+            # Add direct entity access for backward compatibility (empty lists)
+            result.update({entity_type: [] for entity_type in entity_types})
+            return result
     
     def _get_default_params(self) -> Dict[str, Any]:
         """Get sensible default parameters for LLM calls."""
@@ -212,11 +301,19 @@ async def process_intelligence(
     content: str,
     entity_types: List[str] = None,
     **kwargs
-) -> Dict[str, List[Any]]:
+) -> Dict[str, Any]:
     """
     Process content to create entities.
     
-    Simple, clean interface for intelligence processing.
+    Returns standardized result dict with:
+    - success: bool - Whether processing succeeded
+    - entities: Dict[str, List[Any]] - Entity type -> list of created IDs
+    - error: Optional[str] - Error message if processing failed
+    - processing_time: float - Time taken for processing
+    
+    Also provides direct access to entity types for backward compatibility:
+    - result["shard"] -> List of shard IDs
+    - result["cognitive_field"] -> List of cognitive field IDs
     """
     return await unified_intelligence_system.process_content(
         user_id, content, entity_types, **kwargs

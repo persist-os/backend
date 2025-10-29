@@ -156,9 +156,9 @@ class FormationCheckUtility:
             from app.background_jobs.job_trigger import trigger_background_job
             from app.background_jobs.types.job_types import JobType, JobPriority
             
-            # Trigger crystal formation job
+            # Trigger cognitive field formation job
             job_id = await trigger_background_job(
-                job_type=JobType.CRYSTAL_FORMATION,
+                job_type=JobType.COGNITIVE_FIELD_FORMATION,
                 user_id=user_id,
                 payload={"trigger_source": "processing_utils"},
                 priority=JobPriority.NORMAL

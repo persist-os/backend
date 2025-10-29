@@ -32,26 +32,56 @@ async def execute_shard_extraction(user_id: str, payload: Dict[str, Any]) -> Dic
     """
     from app.agents.unified_intelligence.unified_intelligence_system import process_intelligence
     
+    # Handle both single content and batch content formats
+    batch_content = payload.get("batch_content", [])
     content = payload.get("content", "")
     source_type = payload.get("source_type", "chat")
     enable_formation_check = payload.get("enable_formation_check", True)
     enable_stardust_extraction = payload.get("enable_stardust_extraction", True)
     
+    # If we have batch content, combine it into a single content string
+    if batch_content:
+        # Combine all content from the batch
+        content_parts = []
+        for item in batch_content:
+            if isinstance(item, dict) and "content" in item:
+                content_parts.append(item["content"])
+            elif isinstance(item, str):
+                content_parts.append(item)
+        
+        content = "\n\n".join(content_parts)
+        source_type = "note"  # Batch content is typically from notes
+        logger.info(f"[EXECUTOR:SHARD] 🔍 Batch content: {len(batch_content)} items")
+    
     logger.info(f"[EXECUTOR:SHARD] Extracting shards for user {user_id}")
+    logger.info(f"[EXECUTOR:SHARD] 🔍 Content received: {content[:200]}...")
+    logger.info(f"[EXECUTOR:SHARD] 🔍 Content length: {len(content)} characters")
+    logger.info(f"[EXECUTOR:SHARD] 🔍 Source type: {source_type}")
     
     try:
-        # Use unified system to process shards and stardust together (dual-species)
+        # ALWAYS use dual-species processing - never just shards
+        # Force enable stardust extraction for all shard processing
         results = await process_intelligence(
             user_id=user_id,
             content=content,
             entity_types=["shard"],  # This handles both shards and stardust
             source_type=source_type,
             enable_formation_check=enable_formation_check,
-            enable_stardust_extraction=enable_stardust_extraction
+            enable_stardust_extraction=True  # ALWAYS enable stardust extraction
         )
         
         shards = results.get("shard", [])
-        shard_ids = [shard.get("_id") for shard in shards if shard.get("_id")]
+        # Results contain string IDs directly (from FactoryResult.created_ids), not dictionaries
+        if not shards:
+            shard_ids = []
+        elif isinstance(shards[0], str):
+            # New format: list of string IDs
+            shard_ids = [shard_id for shard_id in shards if shard_id and isinstance(shard_id, str)]
+        elif isinstance(shards[0], dict):
+            # Legacy format: list of dictionaries with _id fields (backward compatibility)
+            shard_ids = [shard.get("_id") for shard in shards if isinstance(shard, dict) and shard.get("_id")]
+        else:
+            shard_ids = []
         
         logger.info(f"[EXECUTOR:SHARD] Created {len(shard_ids)} dual-species entities for user {user_id}")
         

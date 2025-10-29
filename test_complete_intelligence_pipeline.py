@@ -125,12 +125,12 @@ async def test_intelligence_orchestrator(results: PipelineTestResults):
         orchestrator_result = await orchestrate_intelligence_processing(
             user_id=TEST_USER_ID,
             content=TEST_CONTENT,
-            entity_types=["shard", "crystal", "stardust"],
+            entity_types=["shard", "cognitive_field", "stardust"],
             source_type="chat",
             enable_formation_check=True,
             enable_stardust_extraction=True,
             force_formation=False,
-            max_crystals=5
+            max_cognitive_fields=5
         )
         
         results.orchestrator_result = orchestrator_result
@@ -158,7 +158,7 @@ async def test_background_job_registration(results: PipelineTestResults):
         # Check required executors are registered
         required_executors = [
             JobType.SHARD_EXTRACTION,
-            JobType.CRYSTAL_FORMATION,
+            JobType.COGNITIVE_FIELD_FORMATION,
             JobType.STARDUST_PROMOTION
         ]
         
@@ -174,7 +174,7 @@ async def test_background_job_registration(results: PipelineTestResults):
         
         # Check required hooks are registered
         required_hooks = [
-            JobType.CRYSTAL_FORMATION  # Crystal formation should trigger stardust promotion
+            JobType.COGNITIVE_FIELD_FORMATION  # Cognitive field formation should trigger stardust promotion
         ]
         
         missing_hooks = []
@@ -280,8 +280,8 @@ async def test_executor_execution(results: PipelineTestResults):
         else:
             results.add_error("Shard extraction executor not found")
         
-        # Test crystal formation executor
-        crystal_executor = get_executor(JobType.CRYSTAL_FORMATION.value)
+        # Test cognitive field formation executor
+        crystal_executor = get_executor(JobType.COGNITIVE_FIELD_FORMATION.value)
         if crystal_executor:
             try:
                 if llm_mock_patch:
@@ -358,8 +358,8 @@ async def test_hook_execution(results: PipelineTestResults):
         from app.background_jobs.executors import get_hook
         from app.background_jobs.types.job_types import JobType
         
-        # Test crystal formation hook
-        crystal_hook = get_hook(JobType.CRYSTAL_FORMATION.value)
+        # Test cognitive field formation hook
+        crystal_hook = get_hook(JobType.COGNITIVE_FIELD_FORMATION.value)
         if crystal_hook:
             try:
                 # Mock the trigger_background_job function to avoid actual job creation

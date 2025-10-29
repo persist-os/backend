@@ -166,10 +166,10 @@ class IntelligenceAgent:
         """
         
         try:
-            # Create agent configuration
+            # Create agent configuration with debug mode enabled
             agent_config = AgentConfig(
                 agent_type=entity_type,
-                debug_mode=False,
+                debug_mode=True,  # Enable debug mode for full logging
                 add_dependencies_to_context=True,
                 add_datetime_to_context=True
             )
@@ -187,11 +187,18 @@ class IntelligenceAgent:
             if "additional_context" in kwargs:
                 full_context = f"{kwargs['additional_context']}\n\n{content}"
             
+            # Log what we're sending to the AI
+            full_input = input_prompt + full_context
+            logger.info(f"[INTELLIGENCE_AGENT] 🔍 Full Input to AI: {full_input[:500]}...")
+            logger.info(f"[INTELLIGENCE_AGENT] 🔍 Content Length: {len(content)} characters")
+            
             # Execute the agent with the full context
             maybe_result = agent.run(
-                input=input_prompt + full_context,
+                input=full_input,
                 context={"user_id": user_id, **kwargs}
             )
+            
+            logger.info(f"[INTELLIGENCE_AGENT] 🔍 Maybe Result: {maybe_result}")
             
             # Handle both sync and async RunOutput
             try:
@@ -201,14 +208,56 @@ class IntelligenceAgent:
                 logger.error(f"[INTELLIGENCE_AGENT] Error executing agent: {e}", exc_info=True)
                 return []
             
-            # Extract structured response using proven utility
-            from app.utility.util_functions import extract_agent_output
+            # Extract structured response - check for parsed Pydantic model first
             try:
-                structured_response = extract_agent_output(response)
+                # Check if agent parsed the response into the Pydantic model
+                if hasattr(response, 'output_schema') and response.output_schema:
+                    structured_response = response.output_schema
+                    logger.info(f"[INTELLIGENCE_AGENT] ✅ Using parsed output_schema: {type(structured_response)}")
+                else:
+                    # Fallback to extracting raw content and parsing manually
+                    from app.utility.util_functions import extract_agent_output
+                    raw_content = extract_agent_output(response)
+                    
+                    if not raw_content:
+                        logger.error("[INTELLIGENCE_AGENT] Empty response from agent")
+                        return []
+                    
+                    # Check if raw_content is already a Pydantic model (shouldn't happen but handle gracefully)
+                    if hasattr(raw_content, 'model_dump'):
+                        structured_response = raw_content
+                        logger.info(f"[INTELLIGENCE_AGENT] ✅ Raw content is already Pydantic model: {type(raw_content)}")
+                    # Parse raw content into Pydantic model
+                    elif response_model:
+                        if isinstance(raw_content, str):
+                            import json
+                            try:
+                                # Try to parse as JSON first
+                                parsed_data = json.loads(raw_content)
+                                structured_response = response_model(**parsed_data)
+                                logger.info(f"[INTELLIGENCE_AGENT] ✅ Parsed JSON string into {type(structured_response)}")
+                            except (json.JSONDecodeError, ValueError):
+                                # If not JSON, try to find JSON block in text
+                                json_start = raw_content.find('{')
+                                json_end = raw_content.rfind('}') + 1
+                                if json_start >= 0 and json_end > json_start:
+                                    json_str = raw_content[json_start:json_end]
+                                    parsed_data = json.loads(json_str)
+                                    structured_response = response_model(**parsed_data)
+                                    logger.info(f"[INTELLIGENCE_AGENT] ✅ Extracted JSON block and parsed into {type(structured_response)}")
+                                else:
+                                    raise ValueError("No valid JSON found in agent output")
+                        elif isinstance(raw_content, dict):
+                            structured_response = response_model(**raw_content)
+                            logger.info(f"[INTELLIGENCE_AGENT] ✅ Parsed dict into {type(structured_response)}")
+                        else:
+                            raise ValueError(f"Unexpected raw content type: {type(raw_content)}")
+                    else:
+                        structured_response = raw_content
                 
                 # Validate response structure
                 if not structured_response:
-                    logger.error("[INTELLIGENCE_AGENT] Empty response from agent")
+                    logger.error("[INTELLIGENCE_AGENT] Empty structured response")
                     return []
                 
             except Exception as e:
@@ -257,28 +306,16 @@ class IntelligenceAgent:
         entities = []
         
         # Handle dual-species response (shards + stardust)
-        if entity_type == "shard" and isinstance(response, DualSpeciesResponseAI):
-            # Process shards from the dual-species response
-            for shard in response.shards:
-                entity = shard.model_dump()
-                # Ensure userId is explicitly set (not just updated)
-                entity["userId"] = user_id
-                entity["source_type"] = kwargs.get("source_type", "chat")
-                entity["createdAt"] = int(time.time() * 1000)
-                entity["updatedAt"] = int(time.time() * 1000)
-                entities.append(entity)
+        if entity_type == "shard" and hasattr(response, 'shards') and hasattr(response, 'stardust_candidates'):
+            # Return the dual-species response as a single entity for the unified system to process
+            dual_entity = {
+                "shards": [shard.model_dump() for shard in response.shards],
+                "stardust_candidates": [stardust.model_dump() for stardust in response.stardust_candidates]
+            }
+            entities.append(dual_entity)
             
-            # Process stardust candidates from the dual-species response
-            for stardust in response.stardust_candidates:
-                entity = stardust.model_dump()
-                # Ensure userId is explicitly set (not just updated)
-                entity["userId"] = user_id
-                entity["source_type"] = kwargs.get("source_type", "chat")
-                entity["createdAt"] = int(time.time() * 1000)
-                entity["updatedAt"] = int(time.time() * 1000)
-                entities.append(entity)
-            
-            logger.info(f"[INTELLIGENCE_AGENT] Generated {len(response.shards)} shards and {len(response.stardust_candidates)} stardust candidates")
+            logger.info(f"[INTELLIGENCE_AGENT] ✅ Generated {len(response.shards)} shards and {len(response.stardust_candidates)} stardust candidates")
+            logger.info(f"[INTELLIGENCE_AGENT] 🔍 Full AI Response: {response}")
         
         elif entity_type == "cognitive_field":
             # Handle cognitive field response structure using Pydantic model_dump()

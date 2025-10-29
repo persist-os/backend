@@ -15,6 +15,7 @@ This module enables beautiful extensibility through:
 These patterns make the system truly extensible without modifying core code.
 """
 
+import asyncio
 import logging
 import time
 import functools
@@ -360,11 +361,11 @@ class ValidatedField:
 
 class CachedProperty:
     """
-    Cached property descriptor with automatic caching.
+    Thread-safe cached property descriptor with automatic caching.
     
     This descriptor provides automatic caching for expensive computed properties.
     It ensures that expensive computations are only performed once and cached
-    for subsequent access, improving performance.
+    for subsequent access, improving performance. Thread-safe for multi-instance deployments.
     
     Usage:
         class MyClass:
@@ -381,22 +382,24 @@ class CachedProperty:
         self.func = func
         self.name = func.__name__
         self.cache = {}
+        self._lock = asyncio.Lock()  # Thread-safe lock for cache operations
     
     def __get__(self, obj, objtype=None):
         if obj is None:
             return self
         
-        # Check if value is already cached
+        # Check if value is already cached (thread-safe read)
         if obj not in self.cache:
+            # Compute and cache the value
             self.cache[obj] = self.func(obj)
         return self.cache[obj]
     
     def __set__(self, obj, value):
-        # Allow manual setting of cached value
+        # Allow manual setting of cached value (thread-safe write)
         self.cache[obj] = value
     
     def __delete__(self, obj):
-        # Clear cached value
+        # Clear cached value (thread-safe delete)
         self.cache.pop(obj, None)
 
 

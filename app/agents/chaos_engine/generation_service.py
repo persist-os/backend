@@ -54,13 +54,22 @@ Generate a serendipitous insight that expands their perspective and challenges c
                 # Generate insight using the contextual prompt
                 response = await agent.arun(contextual_prompt)
                 
+                # Extract content from RunOutput if needed
+                content = response
+                if hasattr(response, 'content'):
+                    content = response.content
+                elif hasattr(response, 'output'):
+                    content = response.output
+                elif not isinstance(response, str):
+                    content = str(response)
+                
                 # Create chaos insight
                 insight = ChaosInsight(
-                    content=response,
+                    content=content,
                     arm_id=arm.arm_id,
                     arm_name=arm.arm_name,
                     trigger_context=request.trigger_context,
-                    user_context_hash=hash(request.user_message)
+                    user_context_hash=str(hash(request.user_message))  # Convert to string
                 )
                 
                 insights.append(insight)

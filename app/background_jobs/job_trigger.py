@@ -19,6 +19,7 @@ import logging
 from typing import Dict, Any, Optional
 
 from app.background_jobs.redis_job_queue import get_redis_job_queue
+from app.background_jobs.delayed_job_scheduler import get_delayed_job_scheduler
 from app.background_jobs.types.job_types import JobType, JobPriority
 from app.convex_toolkit.api import background_jobs_convex
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
@@ -59,8 +60,6 @@ async def trigger_background_job(
             priority=JobPriority.LOW
         )
     """
-    queue = get_redis_job_queue()
-    
     # STEP 1: Create Convex record FIRST to get job_id
     try:
         raw_response = await background_jobs_convex.create_job(
@@ -97,26 +96,53 @@ async def trigger_background_job(
         )
         return None
     
-    # STEP 2: Enqueue to Redis with Convex-generated job_id
-    redis_success = await queue.enqueue_job(
-        job_type=job_type,
-        user_id=user_id,
-        payload=payload,
-        priority=priority,
-        job_id=job_id,
-        delay_seconds=delay_seconds
-    )
-    
-    if not redis_success:
-        logger.error(
-            f"[TRIGGER:{job_type.value}] Failed to enqueue to Redis for job {job_id}"
+    # STEP 2: Route to appropriate queue based on delay
+    if delay_seconds > 0:
+        # Use delayed job scheduler for jobs with delays
+        scheduler = get_delayed_job_scheduler()
+        success = await scheduler.schedule_delayed_job(
+            job_type=job_type,
+            user_id=user_id,
+            payload=payload,
+            delay_seconds=delay_seconds,
+            priority=priority,
+            job_id=job_id
         )
-        return None
+        
+        if not success:
+            logger.error(
+                f"[TRIGGER:{job_type.value}] Failed to schedule delayed job {job_id}"
+            )
+            return None
+        
+        delay_msg = f", delay={delay_seconds}s"
+        logger.info(
+            f"[TRIGGER:{job_type.value}] ✅ Scheduled delayed job {job_id} "
+            f"for user {user_id}{delay_msg}"
+        )
+        return job_id
     
-    delay_msg = f", delay={delay_seconds}s" if delay_seconds > 0 else ""
-    logger.info(
-        f"[TRIGGER:{job_type.value}] ✅ Atomically created job {job_id} "
-        f"for user {user_id}{delay_msg}"
-    )
-    return job_id
+    else:
+        # Use immediate Redis Stream for jobs without delays
+        queue = get_redis_job_queue()
+        redis_success = await queue.enqueue_job(
+            job_type=job_type,
+            user_id=user_id,
+            payload=payload,
+            priority=priority,
+            job_id=job_id,
+            delay_seconds=0
+        )
+        
+        if not redis_success:
+            logger.error(
+                f"[TRIGGER:{job_type.value}] Failed to enqueue to Redis for job {job_id}"
+            )
+            return None
+        
+        logger.info(
+            f"[TRIGGER:{job_type.value}] ✅ Atomically created job {job_id} "
+            f"for user {user_id}"
+        )
+        return job_id
 

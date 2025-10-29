@@ -6,6 +6,7 @@ from fastapi.security import HTTPBearer, APIKeyHeader, HTTPAuthorizationCredenti
 import os
 import queue
 import logging
+import asyncio
 from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
@@ -88,6 +89,7 @@ async def lifespan(app: FastAPI):
     try:
         from app.background_jobs.redis_job_queue import get_redis_job_queue
         from app.background_jobs.worker_pool import get_worker_pool
+        from app.background_jobs.delayed_job_scheduler import get_delayed_job_scheduler
         
         # 🚀 Auto-discovery: Import executors package to trigger decorator registration
         # All executors in executors/ directory are automatically discovered and registered!
@@ -116,7 +118,12 @@ async def lifespan(app: FastAPI):
         await worker_pool.start()
         logger.info("[STARTUP] ✅ Background job workers started")
         
-        # 4. Recover stuck jobs from previous restarts
+        # 4. Start delayed job scheduler
+        scheduler = get_delayed_job_scheduler()
+        scheduler_task = asyncio.create_task(scheduler.start())
+        logger.info("[STARTUP] ✅ Delayed job scheduler started")
+        
+        # 5. Recover stuck jobs from previous restarts
         try:
             from app.background_jobs.job_recovery import recover_stuck_jobs
             recovery_result = await recover_stuck_jobs(max_age_minutes=10)
@@ -135,11 +142,17 @@ async def lifespan(app: FastAPI):
     logger.info("[SHUTDOWN] Stopping background job system")
     try:
         from app.background_jobs.worker_pool import get_worker_pool
-        from app.background_jobs.redis_job_queue import get_redis_job_queue
+        from app.background_jobs.delayed_job_scheduler import get_delayed_job_scheduler
         
+        # Stop worker pool
         worker_pool = get_worker_pool()
         await worker_pool.stop()
         logger.info("[SHUTDOWN] ✅ Workers stopped")
+        
+        # Stop delayed job scheduler
+        scheduler = get_delayed_job_scheduler()
+        scheduler.stop()
+        logger.info("[SHUTDOWN] ✅ Delayed job scheduler stopped")
         
         # Note: Redis connection is managed by the global redis client
         

@@ -57,23 +57,24 @@ class ShardFactory:
     @staticmethod
     async def create_from_ai_shard(user_id: str, ai_shard: CrystalShardAI) -> FactoryResult:
         """
-        Create shard from AI model with EXPLICIT field mapping.
+        Create shard from AI model using proper Pydantic model conversion.
         
         IMPOSSIBLE to have parameter errors because:
         1. ai_shard is TYPED (CrystalShardAI)
-        2. Every field conversion is EXPLICIT
-        3. No dynamic field discovery
+        2. Uses Pydantic's built-in enum value conversion
+        3. No manual field mapping or type guessing
         """
         try:
-            # EXPLICIT field mapping - no guessing, no dynamic anything
+            # Use Pydantic model conversion - much safer and cleaner
             shard_data = CrystalShard.create_minimal(
                 user_id=user_id,
-                # AI model fields -> Storage model fields (EXPLICIT)
+                # Direct field mapping using Pydantic's built-in conversion
                 exact_quote=ai_shard.exact_quote,
                 what_it_reveals=ai_shard.what_it_reveals,
                 why_significant=ai_shard.why_significant,
                 situation_context=ai_shard.situation_context,
                 dimension=ai_shard.dimension,
+                # Use Pydantic's enum value conversion - handle both enum and string values
                 confidence_level=ai_shard.confidence_level.value if hasattr(ai_shard.confidence_level, 'value') else str(ai_shard.confidence_level),
                 emotional_weight=ai_shard.emotional_weight.value if hasattr(ai_shard.emotional_weight, 'value') else str(ai_shard.emotional_weight),
                 linguistic_intensity=ai_shard.linguistic_intensity.value if hasattr(ai_shard.linguistic_intensity, 'value') else str(ai_shard.linguistic_intensity),
@@ -84,7 +85,7 @@ class ShardFactory:
                 reinforces=ai_shard.reinforces
             )
             
-            # Convert to Convex format
+            # Convert to Convex format using Pydantic's built-in method
             convex_data = shard_data.to_convex_dict()
             
             # Create via Convex using bulletproof response handler
@@ -104,7 +105,67 @@ class ShardFactory:
     
     @staticmethod
     async def create_batch_from_ai_shards(user_id: str, ai_shards: List[CrystalShardAI]) -> FactoryResult:
-        """Create multiple shards from AI models."""
+        """Create multiple shards from AI models using true batch operations."""
+        if not ai_shards:
+            return FactoryResult(success=True, created_ids=[])
+        
+        try:
+            # Convert all AI shards to storage format using Pydantic models
+            shard_operations = []
+            for ai_shard in ai_shards:
+                # Use Pydantic model conversion - much safer and cleaner
+                shard_data = CrystalShard.create_minimal(
+                    user_id=user_id,
+                    # Direct field mapping using Pydantic's built-in conversion
+                    exact_quote=ai_shard.exact_quote,
+                    what_it_reveals=ai_shard.what_it_reveals,
+                    why_significant=ai_shard.why_significant,
+                    situation_context=ai_shard.situation_context,
+                    dimension=ai_shard.dimension,
+                    # Use Pydantic's enum value conversion - handle both enum and string values
+                    confidence_level=ai_shard.confidence_level.value if hasattr(ai_shard.confidence_level, 'value') else str(ai_shard.confidence_level),
+                    emotional_weight=ai_shard.emotional_weight.value if hasattr(ai_shard.emotional_weight, 'value') else str(ai_shard.emotional_weight),
+                    linguistic_intensity=ai_shard.linguistic_intensity.value if hasattr(ai_shard.linguistic_intensity, 'value') else str(ai_shard.linguistic_intensity),
+                    specificity=ai_shard.specificity.value if hasattr(ai_shard.specificity, 'value') else str(ai_shard.specificity),
+                    temporal_context=ai_shard.temporal_context,
+                    connects_to=ai_shard.connects_to,
+                    contradicts=ai_shard.contradicts,
+                    reinforces=ai_shard.reinforces
+                )
+                
+                # Convert to Convex format using Pydantic's built-in method
+                convex_data = shard_data.to_convex_dict()
+                shard_operations.append({
+                    "type": "create",
+                    "data": convex_data
+                })
+            
+            # Use batch mutation for efficiency
+            from app.convex_toolkit.api.shard_convex import batch_mutate_shards
+            raw_result = await batch_mutate_shards(shard_operations)
+            result = unwrap_convex_response(raw_result, context="batch_create_shards")
+            
+            if result.success:
+                # Extract entity IDs from batch response
+                if isinstance(result.data, list):
+                    created_ids = result.data
+                else:
+                    # Fallback: if batch doesn't return IDs, create individually
+                    logger.warning("[SHARD_FACTORY] Batch operation didn't return IDs, falling back to individual creation")
+                    return await ShardFactory._create_individual_fallback(user_id, ai_shards)
+                
+                return FactoryResult(success=True, created_ids=created_ids)
+            else:
+                return FactoryResult(success=False, created_ids=[], error=f"Batch creation failed: {result.error}")
+                
+        except Exception as e:
+            logger.error(f"[SHARD_FACTORY] Batch creation failed: {e}", exc_info=True)
+            # Fallback to individual creation
+            return await ShardFactory._create_individual_fallback(user_id, ai_shards)
+    
+    @staticmethod
+    async def _create_individual_fallback(user_id: str, ai_shards: List[CrystalShardAI]) -> FactoryResult:
+        """Fallback to individual creation if batch fails."""
         created_ids = []
         errors = []
         
@@ -116,7 +177,7 @@ class ShardFactory:
                 errors.append(result.error)
         
         if errors:
-            return FactoryResult(success=False, error=f"Batch errors: {'; '.join(errors)}")
+            return FactoryResult(success=False, created_ids=[], error=f"Individual creation errors: {'; '.join(errors)}")
         else:
             return FactoryResult(success=True, created_ids=created_ids)
 
@@ -167,10 +228,19 @@ class CognitiveFieldFactory:
     
     @staticmethod
     async def create_batch_from_ai_fields(user_id: str, ai_fields: List[CognitiveFieldFormationAI]) -> FactoryResult:
-        """Create multiple cognitive fields from AI models."""
+        """
+        Create multiple cognitive fields from AI models.
+        
+        Note: Currently uses individual creation as no batch API exists for cognitive fields.
+        This is acceptable as cognitive fields are typically created in small batches.
+        """
+        if not ai_fields:
+            return FactoryResult(success=True, created_ids=[])
+        
         created_ids = []
         errors = []
         
+        # Process fields individually (acceptable for cognitive fields)
         for ai_field in ai_fields:
             result = await CognitiveFieldFactory.create_from_ai_field(user_id, ai_field)
             if result.success:
@@ -179,7 +249,7 @@ class CognitiveFieldFactory:
                 errors.append(result.error)
         
         if errors:
-            return FactoryResult(success=False, error=f"Batch errors: {'; '.join(errors)}")
+            return FactoryResult(success=False, error=f"Individual creation errors: {'; '.join(errors)}")
         else:
             return FactoryResult(success=True, created_ids=created_ids)
 
@@ -197,42 +267,42 @@ class StardustFactory:
     @staticmethod
     async def create_from_ai_stardust(user_id: str, ai_stardust: StardustCandidateAI) -> FactoryResult:
         """
-        Create stardust from AI model with EXPLICIT field mapping.
+        Create stardust from AI model using proper Pydantic model conversion.
         
         IMPOSSIBLE to have parameter errors because:
         1. ai_stardust is TYPED (StardustCandidateAI)
-        2. Every field conversion is EXPLICIT
-        3. No field name mismatches
+        2. Uses proper field names from Pydantic model
+        3. No field name mismatches or manual mapping
         """
         try:
-            # EXPLICIT Convex schema field mapping - MATCH EXACT SCHEMA
+            # Use proper Pydantic model creation with correct field names
             stardust_data = StardustCreate(
-                userId=user_id,
-                # AI model fields -> EXACT Convex schema fields
+                user_id=user_id,  # Use proper field name, not alias
+                # Map AI model fields to storage model fields correctly
                 name=ai_stardust.project_name,
                 description=ai_stardust.description,
                 keywords=ai_stardust.keywords,
                 dimension=ai_stardust.dimension,
                 confidence=ai_stardust.confidence,
-                suggestedProjectName=ai_stardust.project_name,
-                suggestedProjectDescription=ai_stardust.description,
-                suggestedDomain=ai_stardust.domain,
-                suggestedComplexity=5,
-                suggestedTimeHorizon="project",
-                # EXACT Convex schema field names
-                detectedAt=time.time(),
-                detectionMethod="ai_extraction",
-                evidenceStrength="moderate",
-                lifecycleStage="embryo",
+                suggested_project_name=ai_stardust.project_name,  # Use proper field name
+                suggested_project_description=ai_stardust.description,  # Use proper field name
+                suggested_domain=ai_stardust.domain,  # Use proper field name
+                suggested_complexity=5,
+                suggested_time_horizon="project",  # Use proper field name
+                # Set proper metadata fields
+                detected_at=time.time(),  # Use proper field name
+                detection_method="ai_extraction",  # Use proper field name
+                evidence_strength="moderate",  # Use proper field name
+                lifecycle_stage="embryo",  # Use proper field name
                 health=0.5,
                 energy=0.5,
-                sourceShardIds=[],
-                shardCount=0.0,
-                relatedNoteIds=[],
-                relatedConversationIds=[],
-                relatedCrystalIds=[],
-                symbioticPairs=[],
-                stardustId=None
+                source_shard_ids=[],  # Use proper field name
+                shard_count=0,  # Use proper field name and type
+                related_note_ids=[],  # Use proper field name
+                related_conversation_ids=[],  # Use proper field name
+                related_crystal_ids=[],  # Use proper field name
+                symbiotic_pairs=[],  # Use proper field name
+                stardust_id=None  # Use proper field name
             )
             
             # Create via Convex using bulletproof response handler
@@ -252,7 +322,62 @@ class StardustFactory:
     
     @staticmethod
     async def create_batch_from_ai_stardust(user_id: str, ai_stardust_list: List[StardustCandidateAI]) -> FactoryResult:
-        """Create multiple stardust from AI models."""
+        """Create multiple stardust from AI models using true batch operations."""
+        if not ai_stardust_list:
+            return FactoryResult(success=True, created_ids=[])
+        
+        try:
+            # Convert all AI stardust to storage format using proper Pydantic models
+            stardust_models = []
+            for ai_stardust in ai_stardust_list:
+                # Use proper field mapping with Pydantic model creation
+                stardust_data = StardustCreate(
+                    user_id=user_id,  # Use the proper field name, not alias
+                    # Map AI model fields to storage model fields correctly
+                    name=ai_stardust.project_name,
+                    description=ai_stardust.description,
+                    keywords=ai_stardust.keywords,
+                    dimension=ai_stardust.dimension,
+                    confidence=ai_stardust.confidence,
+                    suggested_project_name=ai_stardust.project_name,  # Use proper field name
+                    suggested_project_description=ai_stardust.description,  # Use proper field name
+                    suggested_domain=ai_stardust.domain,  # Use proper field name
+                    suggested_complexity=5,
+                    suggested_time_horizon="project",  # Use proper field name
+                    # Set proper metadata fields
+                    detected_at=time.time(),  # Use proper field name
+                    detection_method="ai_extraction",  # Use proper field name
+                    evidence_strength="moderate",  # Use proper field name
+                    lifecycle_stage="embryo",  # Use proper field name
+                    health=0.5,
+                    energy=0.5,
+                    source_shard_ids=[],  # Use proper field name
+                    shard_count=0,  # Use proper field name and type
+                    related_note_ids=[],  # Use proper field name
+                    related_conversation_ids=[],  # Use proper field name
+                    related_crystal_ids=[],  # Use proper field name
+                    symbiotic_pairs=[],  # Use proper field name
+                    stardust_id=None  # Use proper field name
+                )
+                stardust_models.append(stardust_data)
+            
+            # Use atomic batch creation for efficiency
+            from app.convex_toolkit.api.stardust_convex import save_stardust_batch
+            result = await save_stardust_batch(user_id, stardust_models)
+            
+            if result["success"]:
+                return FactoryResult(success=True, created_ids=result["stardust_ids"])
+            else:
+                return FactoryResult(success=False, created_ids=[], error=result.get("error", "Atomic batch creation failed"))
+                
+        except Exception as e:
+            logger.error(f"[STARDUST_FACTORY] Batch creation failed: {e}", exc_info=True)
+            # Fallback to individual creation
+            return await StardustFactory._create_individual_fallback(user_id, ai_stardust_list)
+    
+    @staticmethod
+    async def _create_individual_fallback(user_id: str, ai_stardust_list: List[StardustCandidateAI]) -> FactoryResult:
+        """Fallback to individual creation if batch fails."""
         created_ids = []
         errors = []
         
@@ -264,7 +389,7 @@ class StardustFactory:
                 errors.append(result.error)
         
         if errors:
-            return FactoryResult(success=False, error=f"Batch errors: {'; '.join(errors)}")
+            return FactoryResult(success=False, created_ids=[], error=f"Individual creation errors: {'; '.join(errors)}")
         else:
             return FactoryResult(success=True, created_ids=created_ids)
 

@@ -127,9 +127,15 @@ def get_intelligence_config(entity_type: str) -> Dict[str, Any]:
     # Try to discover response model dynamically
     models = _discover_response_models()
     
-    # Special handling for shard extraction - use dual-species model for both shards and stardust
-    if entity_type == "shard" and "dual_species" in models:
-        config["response_model"] = models["dual_species"]
+    # ALWAYS use dual-species model for shard extraction - never just shards
+    if entity_type == "shard":
+        if "dual_species" in models:
+            config["response_model"] = models["dual_species"]
+            logger.info(f"[CONFIG] ✅ Using dual-species model for shard extraction")
+        else:
+            logger.error(f"[CONFIG] ❌ Dual-species model not found! Available: {list(models.keys())}")
+            # Fallback to regular shard model but this should never happen
+            config["response_model"] = models.get(entity_type)
     elif entity_type in models:
         config["response_model"] = models[entity_type]
     
