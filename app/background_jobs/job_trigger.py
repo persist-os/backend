@@ -83,6 +83,8 @@ async def trigger_background_job(
         data = response.data or {}
         job_id = data.get("jobId")
         
+        logger.info(f"[TRIGGER:{job_type.value}] 🔍 Convex job created with jobId: {job_id}")
+        
         if not job_id:
             logger.error(
                 f"[TRIGGER:{job_type.value}] Convex record created but no jobId in response: {data}"
@@ -99,8 +101,9 @@ async def trigger_background_job(
     # STEP 2: Route to appropriate queue based on delay
     if delay_seconds > 0:
         # Use delayed job scheduler for jobs with delays
+        logger.info(f"[TRIGGER:{job_type.value}] 🔄 Routing to delayed job scheduler with job_id: {job_id}, delay: {delay_seconds}s")
         scheduler = get_delayed_job_scheduler()
-        success = await scheduler.schedule_delayed_job(
+        scheduled_job_id = await scheduler.schedule_delayed_job(
             job_type=job_type,
             user_id=user_id,
             payload=payload,
@@ -109,18 +112,18 @@ async def trigger_background_job(
             job_id=job_id
         )
         
-        if not success:
+        if not scheduled_job_id:
             logger.error(
-                f"[TRIGGER:{job_type.value}] Failed to schedule delayed job {job_id}"
+                f"[TRIGGER:{job_type.value}] ❌ Failed to schedule delayed job {job_id}"
             )
             return None
         
         delay_msg = f", delay={delay_seconds}s"
         logger.info(
-            f"[TRIGGER:{job_type.value}] ✅ Scheduled delayed job {job_id} "
-            f"for user {user_id}{delay_msg}"
+            f"[TRIGGER:{job_type.value}] ✅ Successfully scheduled delayed job {scheduled_job_id} "
+            f"for user {user_id}{delay_msg} (original Convex job_id: {job_id})"
         )
-        return job_id
+        return scheduled_job_id
     
     else:
         # Use immediate Redis Stream for jobs without delays

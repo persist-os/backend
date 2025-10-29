@@ -8,7 +8,7 @@ Fetches the most recent user insights and patterns as structured cognitive state
 import logging
 from typing import Optional, Dict, Any
 from app.convex_toolkit.api.shard_convex import get_shards
-from app.convex_toolkit.api.cognative_convex import get_all_cognitive_fields
+from app.convex_toolkit.api.cognitive_convex import get_all_cognitive_fields
 from app.convex_toolkit.convex_response_handler import unwrap_convex_list
 
 logger = logging.getLogger(__name__)

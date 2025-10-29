@@ -19,6 +19,8 @@ from app.convex_toolkit.api.projects import get_project_by_id
 from app.convex_toolkit.api.base import call_convex_api
 from app.services.context_cache_service import context_cache_service
 from app.agents.shared.context_formatter import context_formatter
+from app.agents.shared_services import record_cognitive_field_episode
+from app.rate_limiter.redis_client import get_redis_client
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +72,7 @@ class ContextEnrichmentService:
             "user_info_formatted": "",
             "vector_search_results": [],
             "shard_results": [],
+            "cognitive_field_results": [],
             "project_items": [],
             "user_data_raw": None,
             "enrichment_metadata": {
@@ -194,6 +197,14 @@ class ContextEnrichmentService:
                 result["shard_results"] = user_data["cognitive_fields"]["shards"]
                 logger.debug(f"[ContextEnrichment] Extracted {len(result['shard_results'])} shards for context formatter")
             
+            if user_data.get("cognitive_fields") and user_data["cognitive_fields"].get("fields"):
+                active_fields = [
+                    field for field in user_data["cognitive_fields"]["fields"]
+                    if not field.get("archived")
+                ]
+                result["cognitive_field_results"] = active_fields
+                result["enrichment_metadata"]["cognitive_field_count"] = len(active_fields)
+            
             logger.debug(f"[ContextEnrichment] User info processed - user: {user_id}")
         
         # Process vector search results
@@ -254,6 +265,30 @@ class ContextEnrichmentService:
             f"vector: {metadata['vector_search_performed']}, "
             f"chaos: {metadata.get('chaos_injected', False)}"
         )
+
+        if result["cognitive_field_results"]:
+            try:
+                await record_cognitive_field_episode(
+                    user_id=user_id,
+                    source="context_enrichment",
+                    cognitive_fields=result["cognitive_field_results"],
+                    reward_score=None,
+                    metadata=metadata
+                )
+            except Exception as episode_error:
+                logger.debug(
+                    "[ContextEnrichment] Cognitive field episode recording skipped: %s",
+                    episode_error,
+                )
+            try:
+                redis_client = await get_redis_client()
+                if redis_client:
+                    await redis_client.sadd("cognitive_field:merge:candidates", user_id)
+            except Exception as redis_error:
+                logger.debug(
+                    "[ContextEnrichment] Failed to flag merge candidate: %s",
+                    redis_error,
+                )
         
         return result
     
@@ -635,4 +670,3 @@ async def compute_engagement_score(
 
 # Create singleton instance
 context_enrichment_service = ContextEnrichmentService()
-

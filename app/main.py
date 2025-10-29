@@ -19,7 +19,9 @@ from app.routes.chatgpt_import import router as chatgpt_import_router
 from app.routes.content_sharing import router as content_sharing_router
 from app.routes.convergence_testing import router as convergence_testing_router
 from app.routes.convergence_config import router as convergence_config_router
+from app.routes.intelligence_processing import router as intelligence_processing_router
 from app.services.session_file_manager import session_file_manager
+
 
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
@@ -374,6 +376,9 @@ app.include_router(stardust_router, tags=["Stardust"])
 # Intelligence functionality now handled by unified intelligence system
 # from app.routes.intelligence import router as intelligence_router
 # app.include_router(intelligence_router, tags=["Intelligence"])
+
+# Intelligence processing test routes
+app.include_router(intelligence_processing_router, tags=["Intelligence Processing"])
 
 # ChatGPT Import routes
 app.include_router(chatgpt_import_router, tags=["ChatGPT Import"])

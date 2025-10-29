@@ -490,3 +490,84 @@ async def trigger_context_enrichment_feedback(
     )
     return job_id
 
+
+async def trigger_cognitive_field_merge(
+    user_id: str,
+    candidate_field_ids: Optional[List[str]] = None,
+    trigger_source: str = "usage_scheduler",
+    priority: JobPriority = JobPriority.LOW
+) -> Optional[str]:
+    """
+    Trigger usage-based cognitive field merge job.
+    
+    Args:
+        user_id: User identifier
+        candidate_field_ids: Optional list of cognitive field IDs to evaluate
+        trigger_source: Why the merge was triggered
+        priority: Job priority
+    
+    Returns:
+        job_id if successfully enqueued, None otherwise
+    """
+    queue = get_redis_job_queue()
+
+    metadata_payload = {
+        "candidate_count": len(candidate_field_ids or []),
+        "trigger_source": trigger_source,
+    }
+    redis_payload = {
+        "candidate_field_ids": candidate_field_ids or [],
+        "trigger_source": trigger_source,
+    }
+
+    try:
+        raw_response = await background_jobs_convex.create_job(
+            user_id=user_id,
+            job_type=JobType.COGNITIVE_FIELD_MERGE.value,
+            payload=metadata_payload,
+            priority=priority.value,
+        )
+        response = unwrap_convex_response(raw_response, context="create_job")
+
+        if not response.success:
+            logger.error(
+                f"[TRIGGER:CognitiveFieldMerge] Failed to create Convex job record: "
+                f"{response.error or response.message}"
+            )
+            return None
+
+        data = response.data or {}
+        job_id = data.get("jobId")
+
+        if not job_id:
+            logger.error(
+                f"[TRIGGER:CognitiveFieldMerge] Convex record created but no jobId in response: {data}"
+            )
+            return None
+
+    except Exception as exc:
+        logger.error(
+            f"[TRIGGER:CognitiveFieldMerge] Exception creating Convex job record: {exc}",
+            exc_info=True,
+        )
+        return None
+
+    redis_success = await queue.enqueue_job(
+        job_type=JobType.COGNITIVE_FIELD_MERGE,
+        user_id=user_id,
+        payload=redis_payload,
+        priority=priority,
+        job_id=job_id,
+    )
+
+    if not redis_success:
+        logger.error(
+            f"[TRIGGER:CognitiveFieldMerge] Failed to enqueue Redis job {job_id} (Convex record exists)"
+        )
+        return None
+
+    logger.info(
+        f"[TRIGGER:CognitiveFieldMerge] ✅ Scheduled merge job {job_id} for user {user_id} "
+        f"({len(redis_payload['candidate_field_ids'])} candidates, source={trigger_source})"
+    )
+    return job_id

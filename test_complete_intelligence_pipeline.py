@@ -237,7 +237,13 @@ async def test_executor_execution(results: PipelineTestResults):
         llm_mock_patch = None
         if not ENABLE_LLM_CALLS:
             llm_mock_patch = patch('app.agents.unified_intelligence.intelligence_agent.intelligence_agent._execute_agent_extraction')
-        
+
+        merge_executor = get_executor(JobType.COGNITIVE_FIELD_MERGE.value)
+        if merge_executor:
+            results.add_success("Cognitive field merge executor registered")
+        else:
+            results.add_error("Cognitive field merge executor not found")
+
         # Test shard extraction executor
         shard_executor = get_executor(JobType.SHARD_EXTRACTION.value)
         if shard_executor:

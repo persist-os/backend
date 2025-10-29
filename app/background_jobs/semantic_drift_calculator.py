@@ -42,7 +42,7 @@ async def compute_semantic_drift(user_id: str) -> float:
         float: 0 = no change, 1 = complete change
     """
     from app.convex_toolkit.api.intelligence_convex import get_user_intelligence_config
-    from app.convex_toolkit.api.cognative_convex import get_all_cognitive_fields
+    from app.convex_toolkit.api.cognitive_convex import get_all_cognitive_fields
     
     # Get last analysis baseline
     config_response = await get_user_intelligence_config(user_id)

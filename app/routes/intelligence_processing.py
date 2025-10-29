@@ -7,11 +7,12 @@ through background jobs. No blocking operations.
 
 import logging
 from typing import Dict, List, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.agents.unified_intelligence.intelligence_orchestrator import orchestrate_intelligence_processing
 from app.agents.unified_intelligence.intelligence_configs import get_all_entity_types
+from app.auth.api_keys.validation_utility import validate_api_key_with_cache
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,104 @@ async def process_intelligence_endpoint(request: IntelligenceRequest) -> Intelli
     except Exception as e:
         logger.error(f"[API:INTELLIGENCE] Processing failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+class AdminIntelligenceTestRequest(BaseModel):
+    """Admin test request for orchestrator flows."""
+    user_id: Optional[str] = None
+    content: Optional[str] = None
+    entity_types: Optional[List[str]] = None
+    source_type: str = "admin_test"
+    force_formation: bool = True
+
+
+@router.post("/api/v1/intelligence/admin/test-run", response_model=IntelligenceResponse)
+async def admin_test_intelligence_endpoint(
+    request: AdminIntelligenceTestRequest,
+    http_request: Request,
+) -> IntelligenceResponse:
+    """
+    Admin-only endpoint to trigger intelligence orchestration with sensible defaults.
+    
+    Designed for manual verification of shard/stardust/cognitive field creation.
+    """
+    logger.info(
+        "[API:INTELLIGENCE:ADMIN_TEST] Triggering test run for user %s",
+        request.user_id,
+    )
+
+    try:
+        auth_header = http_request.headers.get("Authorization", "")
+        if not auth_header or not auth_header.startswith("Bearer "):
+            raise HTTPException(
+                status_code=401,
+                detail="Missing or invalid Authorization header. API key required.",
+            )
+
+        api_key = auth_header.split(" ", 1)[1]
+        is_valid, key_data = await validate_api_key_with_cache(api_key)
+        if not is_valid or not key_data or not key_data.get("user_id"):
+            raise HTTPException(status_code=401, detail="Invalid API key")
+
+        derived_user_id = key_data["user_id"]
+        content = request.content or (
+            "Test orchestration content to validate shard, stardust, and cognitive field creation. "
+            "Include varied intents so dual-species extraction can produce meaningful outputs."
+        )
+        entity_types = request.entity_types or ["shard", "cognitive_field", "stardust"]
+        valid_entity_types = [t for t in entity_types if t in get_all_entity_types()]
+        if not valid_entity_types:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid entity types. Supported: {get_all_entity_types()}",
+            )
+
+        target_user_id = request.user_id or derived_user_id
+        if request.user_id and request.user_id != derived_user_id:
+            raise HTTPException(
+                status_code=403,
+                detail="API key does not match requested user_id",
+            )
+
+        result = await orchestrate_intelligence_processing(
+            user_id=target_user_id,
+            content=content,
+            entity_types=valid_entity_types,
+            source_type=request.source_type,
+            enable_formation_check=True,
+            enable_stardust_extraction=True,
+            force_formation=request.force_formation,
+            max_crystals=5,
+            max_stardust=5,
+            use_intelligent_detection=True,
+            chaos_level="medium",
+            max_chaos=2,
+        )
+
+        if result.success:
+            logger.info(
+                "[API:INTELLIGENCE:ADMIN_TEST] Triggered %s jobs for user %s",
+                len(result.triggered_jobs),
+                target_user_id,
+            )
+            return IntelligenceResponse(
+                success=True,
+                job_ids=result.triggered_jobs,
+                message=f"Triggered {len(result.triggered_jobs)} background jobs",
+                entity_types_processed=valid_entity_types,
+            )
+
+        raise HTTPException(status_code=500, detail=result.error or "Unknown failure")
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "[API:INTELLIGENCE:ADMIN_TEST] Test orchestration failed: %s",
+            exc,
+            exc_info=True,
+        )
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.get("/api/v1/intelligence/supported-types")

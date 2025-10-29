@@ -20,6 +20,7 @@ from typing import Dict, Any, Optional
 
 from app.background_jobs.redis_job_queue import get_redis_job_queue
 from app.background_jobs.types.job_types import JobType, JobPriority
+from app.background_jobs.job_triggers import trigger_cognitive_field_merge
 from app.rate_limiter.redis_client import get_redis_client, execute_with_retry
 
 logger = logging.getLogger(__name__)
@@ -39,11 +40,14 @@ class DelayedJobScheduler:
     DELAYED_JOBS_ZSET = "crystal:delayed_jobs"
     SCHEDULER_INTERVAL = 10  # Check every 10 seconds
     BATCH_SIZE = 50  # Process up to 50 jobs per cycle
+    MERGE_CANDIDATE_SET = "cognitive_field:merge:candidates"
+    MERGE_CHECK_INTERVAL = 60  # Seconds between merge scans
     
     def __init__(self):
         self.running = False
         self.queue = get_redis_job_queue()
         self._redis_available = True
+        self._last_merge_check = 0.0
     
     async def start(self):
         """Start the delayed job scheduler."""
@@ -53,6 +57,7 @@ class DelayedJobScheduler:
         while self.running:
             try:
                 await self._process_ready_jobs()
+                await self._process_merge_candidates()
                 await asyncio.sleep(self.SCHEDULER_INTERVAL)
             except asyncio.CancelledError:
                 logger.info("[DELAYED_SCHEDULER] Cancelled")
@@ -120,6 +125,53 @@ class DelayedJobScheduler:
             logger.error(f"[DELAYED_SCHEDULER] Error processing ready jobs: {e}", exc_info=True)
             self._redis_available = False
     
+    async def _process_merge_candidates(self):
+        """Schedule cognitive field merges for users flagged by usage data."""
+        if (time.time() - self._last_merge_check) < self.MERGE_CHECK_INTERVAL:
+            return
+
+        redis_client = await get_redis_client()
+        if not redis_client:
+            return
+
+        self._last_merge_check = time.time()
+
+        try:
+            candidate_ids = await redis_client.smembers(self.MERGE_CANDIDATE_SET)
+            if not candidate_ids:
+                return
+
+            removals = []
+            for raw_user_id in candidate_ids:
+                user_id = raw_user_id.decode() if isinstance(raw_user_id, bytes) else raw_user_id
+                try:
+                    await trigger_cognitive_field_merge(
+                        user_id=user_id,
+                        candidate_field_ids=None,
+                        trigger_source="usage_scheduler",
+                        priority=JobPriority.LOW
+                    )
+                    removals.append(raw_user_id)
+                except Exception as exc:
+                    logger.error(
+                        "[DELAYED_SCHEDULER] Failed to trigger cognitive field merge for %s: %s",
+                        user_id,
+                        exc,
+                        exc_info=True
+                    )
+
+            if removals:
+                pipe = redis_client.pipeline()
+                for member in removals:
+                    pipe.srem(self.MERGE_CANDIDATE_SET, member)
+                await pipe.execute()
+        except Exception as exc:
+            logger.error(
+                "[DELAYED_SCHEDULER] Error processing merge candidates: %s",
+                exc,
+                exc_info=True
+            )
+    
     async def _move_job_to_stream(self, job_info: Dict[str, Any]) -> bool:
         """Move a delayed job to the main Redis Stream."""
         try:
@@ -182,11 +234,18 @@ class DelayedJobScheduler:
             payload: Job payload
             delay_seconds: Delay in seconds
             priority: Job priority
-            job_id: Optional job ID
+            job_id: Convex job ID (required)
         
         Returns:
             job_id if successful, None otherwise
         """
+        logger.info(f"[DELAYED_SCHEDULER] 🔍 Scheduling delayed job - job_id: {job_id}, type: {job_type.value}, delay: {delay_seconds}s")
+        
+        # Validate that job_id is provided (should be Convex job ID)
+        if not job_id:
+            logger.error(f"[DELAYED_SCHEDULER] ❌ No job_id provided for delayed job {job_type.value} - job_id is required")
+            return None
+        
         if not self._redis_available:
             logger.warning(f"[DELAYED_SCHEDULER] Redis unavailable, delayed job not scheduled: {job_type.value}")
             return None
@@ -218,8 +277,8 @@ class DelayedJobScheduler:
             )
             
             logger.info(
-                f"[DELAYED_SCHEDULER] Scheduled {job_type.value} job for user {user_id} "
-                f"in {delay_seconds}s (execute_at: {execute_at})"
+                f"[DELAYED_SCHEDULER] ✅ Scheduled {job_type.value} job for user {user_id} "
+                f"in {delay_seconds}s (execute_at: {execute_at}) - job_id: {job_id}"
             )
             
             return job_id

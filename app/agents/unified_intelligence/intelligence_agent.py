@@ -189,16 +189,13 @@ class IntelligenceAgent:
             
             # Log what we're sending to the AI
             full_input = input_prompt + full_context
-            logger.info(f"[INTELLIGENCE_AGENT] 🔍 Full Input to AI: {full_input[:500]}...")
-            logger.info(f"[INTELLIGENCE_AGENT] 🔍 Content Length: {len(content)} characters")
+            logger.info(f"[INTELLIGENCE_AGENT] 🔍 Content Length: {len(full_input)} characters")
             
             # Execute the agent with the full context
             maybe_result = agent.run(
                 input=full_input,
                 context={"user_id": user_id, **kwargs}
             )
-            
-            logger.info(f"[INTELLIGENCE_AGENT] 🔍 Maybe Result: {maybe_result}")
             
             # Handle both sync and async RunOutput
             try:

@@ -127,7 +127,7 @@ async def enrich_chat_context(
             use_vector_search=True,
             vector_search_limit=strategy.get("limit", 5),
             vector_search_threshold=strategy.get("threshold", 0.35),
-            content_types=strategy.get("content_types", ["crystal", "note", "conversation", "shard", "stardust"]),
+            content_types=strategy.get("content_types", ["cognitive_field", "note", "conversation", "shard", "stardust"]),
             include_user_info=True
         )
         
@@ -146,7 +146,10 @@ async def enrich_chat_context(
                 "crystals": enrichment_result.get("crystals", {}),
                 "stardust": enrichment_result.get("stardust", {}),
                 "suggestions": enrichment_result.get("suggestions", {}),
-                "timestamp": int(enrichment_result.get("timestamp", 0))
+                "timestamp": int(enrichment_result.get("timestamp", 0)),
+                "cognitive_fields": {
+                    "count": len(enrichment_result.get("cognitive_field_results", []))
+                }
             }
             
             logger.debug(

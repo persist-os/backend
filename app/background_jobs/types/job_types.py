@@ -19,6 +19,7 @@ class JobType(str, Enum):
     CHAOS_GENERATION = "chaos_generation"  # Generate serendipitous chaos insights
     NATURAL_SELECTION_EVOLUTION = "natural_selection_evolution"  # Natural selection evolution using Convergence SDK
     EVOLUTION_MAB_REWARD = "evolution_mab_reward"  # Evolution MAB reward tracking
+    COGNITIVE_FIELD_MERGE = "cognitive_field_merge"  # Usage-triggered cognitive field merging
 class JobStatus(str, Enum):
     """Job execution status"""
     QUEUED = "queued"
@@ -133,4 +134,3 @@ class JobResult:
     data: Dict[str, Any]
     error: Optional[str] = None
     duration_seconds: Optional[float] = None
-

@@ -47,6 +47,7 @@ JOB_TIMEOUTS = {
     
     # Chaos Generation Jobs (LLM generation with multiple arms)
     JobType.CHAOS_GENERATION.value: 300,      # 5 minutes (LLM generation with multiple arms)
+    JobType.COGNITIVE_FIELD_MERGE.value: 300,  # 5 minutes (usage-based merge evaluation)
     
     # Default for unknown job types
     "default": 600,                            # 10 minutes
@@ -338,4 +339,3 @@ def get_worker_pool() -> WorkerPool:
     if _worker_pool is None:
         _worker_pool = WorkerPool(num_workers=3)
     return _worker_pool
-

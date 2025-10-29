@@ -159,7 +159,7 @@ class ProjectWidgetsRunner:
                 use_vector_search=True,
                 vector_search_limit=5,
                 vector_search_threshold=0.3,
-                content_types=["note", "crystal", "conversation", "shard", "stardust"],
+                content_types=["note", "cognitive_field", "conversation", "shard", "stardust"],
                 include_user_info=True,
                 project_id=project_id
             )

@@ -10,8 +10,20 @@ from typing import Dict, Any
 
 from app.background_jobs.executors import register_executor, register_hook
 from app.background_jobs.types.job_types import JobType
+from app.config import CONVEX_HTTP_URL
 
 logger = logging.getLogger(__name__)
+
+
+def _convex_configured() -> bool:
+    """Ensure Convex connectivity is configured before running expensive work."""
+    if CONVEX_HTTP_URL:
+        return True
+
+    logger.error(
+        "[EXECUTOR:COGNITIVE_FIELD] CONVEX_HTTP_URL is not configured; skipping formation job"
+    )
+    return False
 
 
 @register_executor(JobType.COGNITIVE_FIELD_FORMATION)
@@ -39,6 +51,14 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
     max_fields = payload.get("max_fields", 10)
     
     logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Forming cognitive fields for user {user_id}")
+
+    if not _convex_configured():
+        return {
+            "fields_created": 0,
+            "field_ids": [],
+            "success": False,
+            "error": "convex_not_configured"
+        }
     
     try:
         # Use unified system to process cognitive fields only

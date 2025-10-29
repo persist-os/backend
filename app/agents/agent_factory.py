@@ -53,13 +53,21 @@ class ModelProvider(str, Enum):
 
 
 class AIModelConfig(BaseModel):
-    """Configuration for AI model generation parameters."""
-    temperature: Optional[float] = None
-    max_tokens: Optional[int] = None
-    top_p: Optional[float] = None
+    """Configuration for AI model generation parameters.
+    
+    Optimized defaults for unique generation and creativity:
+    - temperature: 0.8 (balanced creativity without being too random)
+    - max_tokens: 1000 (reasonable limit to prevent excessive usage)
+    - top_p: 0.9 (maintains quality while allowing diversity)
+    - frequency_penalty: 0.3 (reduces repetition for unique output)
+    - presence_penalty: 0.2 (encourages new topics and ideas)
+    """
+    temperature: Optional[float] = 0.8  # Balanced creativity (0.7-1.0 range)
+    max_tokens: Optional[int] = 1000  # Reasonable hard limit to prevent excessive token usage
+    top_p: Optional[float] = 0.9  # Maintains quality while allowing diversity
     top_k: Optional[int] = None
-    frequency_penalty: Optional[float] = None
-    presence_penalty: Optional[float] = None
+    frequency_penalty: Optional[float] = 0.3  # Reduces repetition for unique output
+    presence_penalty: Optional[float] = 0.2  # Encourages new topics and ideas
     stop: Optional[Union[str, List[str]]] = None
     stop_sequences: Optional[List[str]] = None
     seed: Optional[int] = None
@@ -128,6 +136,25 @@ class AgentConfig(BaseModel):
         if isinstance(v, ModelProvider):
             return v.value
         return v
+
+
+def get_provider_credentials(
+    provider_name: Union[str, ModelProvider],
+    model_id: Optional[str] = None
+) -> ProviderConfig:
+    """
+    Resolve provider configuration using the same logic as agent creation.
+    
+    Args:
+        provider_name: Provider identifier (string or ModelProvider enum)
+        model_id: Optional explicit model override
+    
+    Returns:
+        ProviderConfig with credentials and model parameters populated.
+    """
+    normalized_name = provider_name.value if isinstance(provider_name, ModelProvider) else provider_name
+    temp_config = AgentConfig(agent_type="credential_probe", provider=normalized_name, model_id=model_id)
+    return _build_provider_config(temp_config)
 
 
 def create_agent(
@@ -289,25 +316,18 @@ def _build_agent_context(
     return context
 
 
-def _create_model_from_config(agent_config: AgentConfig) -> Any:
-    """Create a model instance using the provider registry.
-    
-    This function bridges AgentConfig to ProviderConfig and uses the
-    registry pattern to instantiate the appropriate model.
-    """
-    # Get default model if not specified
+def _build_provider_config(agent_config: AgentConfig) -> ProviderConfig:
+    """Create ProviderConfig from AgentConfig without instantiating the model."""
     model_id = agent_config.model_id or get_default_model(agent_config.provider)
-    
+
     if not model_id:
         raise ValueError(
             f"No model_id specified and no default for provider: {agent_config.provider}"
         )
-    
-    # Extract model settings
+
     settings = agent_config.model_settings or AIModelConfig()
-    
-    # Build provider configuration
-    provider_config = ProviderConfig(
+
+    return ProviderConfig(
         model_id=model_id,
         api_key=agent_config.api_key,
         endpoint=agent_config.endpoint,
@@ -328,8 +348,12 @@ def _create_model_from_config(agent_config: AgentConfig) -> Any:
         stop_sequences=settings.stop_sequences,
         seed=settings.seed,
     )
-    
-    # Get provider factory and create model
+
+
+def _create_model_from_config(agent_config: AgentConfig) -> Any:
+    """Create a model instance using the provider registry."""
+    provider_config = _build_provider_config(agent_config)
+
     provider_factory = get_provider(agent_config.provider)
     return provider_factory(provider_config)
 

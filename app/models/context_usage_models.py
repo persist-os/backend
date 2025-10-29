@@ -94,6 +94,7 @@ class ContextUsageLog(BaseModel):
     # Outcome tracking (optional, for MAB feedback)
     engagementScore: Optional[float] = Field(None, description="Engagement score for chat responses")
     userFeedback: Optional[str] = Field(None, description="Explicit user feedback if provided")
+    rewardScore: Optional[float] = Field(None, description="Reward score derived from analytics (0-1)")
 
 
 # =========================================================================

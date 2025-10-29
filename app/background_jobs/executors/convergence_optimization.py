@@ -5,6 +5,7 @@ Runs Convergence optimization for any system (MAB params, tool workflows, etc.).
 Saves results to Convex for production use.
 """
 
+import asyncio
 import logging
 import time
 from typing import Dict, Any
@@ -352,8 +353,30 @@ async def _execute_optimization_locked(
         )
         logger.info(f"[EXECUTOR:CONVERGENCE] Config preview: {str(convergence_config)[:200]}...")
         
-        # Run optimization with custom evaluator support
-        result = await _run_convergence_with_custom_evaluator(convergence_config)
+        # Run optimization with custom evaluator support (retry on transient failures)
+        max_attempts = 3
+        base_delay = 1.0
+        for attempt in range(max_attempts):
+            try:
+                result = await _run_convergence_with_custom_evaluator(convergence_config)
+                break
+            except Exception as run_error:
+                if attempt == max_attempts - 1:
+                    logger.error(
+                        "[EXECUTOR:CONVERGENCE] Optimization failed after retries: %s",
+                        run_error,
+                        exc_info=True,
+                    )
+                    raise
+
+                delay = base_delay * (2 ** attempt)
+                logger.warning(
+                    "[EXECUTOR:CONVERGENCE] Optimization attempt %s failed (%s). Retrying in %.1fs",
+                    attempt + 1,
+                    run_error,
+                    delay,
+                )
+                await asyncio.sleep(delay)
         
         logger.info(f"[EXECUTOR:CONVERGENCE] 📊 Optimization result: {result}")
         
@@ -459,4 +482,3 @@ async def _save_run_history_to_convex(
     except Exception as e:
         logger.error(f"[EXECUTOR:CONVERGENCE] ❌ Failed to save run history: {e}")
         # Don't raise - this is not critical for the optimization to succeed
-

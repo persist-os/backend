@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from app.agents.unified_intelligence.entity_factories import (
     ShardFactory, CognitiveFieldFactory, StardustFactory, DualSpeciesFactory, FactoryResult
 )
+from app.convex_toolkit.api.cognitive_convex import query_cognitive_field
 
 logger = logging.getLogger(__name__)
 
@@ -197,8 +198,12 @@ class UnifiedIntelligenceSystem:
                 storage_result = await self.storage_handler.store_ai_entities(user_id, entity_type, entities, **kwargs)
                 
                 if storage_result.success:
-                    results[entity_type] = storage_result.created_ids
-                    logger.info(f"[UNIFIED_INTELLIGENCE] Created {len(storage_result.created_ids)} {entity_type} entities")
+                    created_ids = storage_result.created_ids
+                    if entity_type == "cognitive_field" and created_ids:
+                        created_ids = await self._filter_archived_cognitive_fields(user_id, created_ids)
+
+                    results[entity_type] = created_ids
+                    logger.info(f"[UNIFIED_INTELLIGENCE] Created {len(created_ids)} {entity_type} entities")
                     
                     # Invalidate cache after successful entity creation
                     try:
@@ -250,6 +255,34 @@ class UnifiedIntelligenceSystem:
             # Add direct entity access for backward compatibility (empty lists)
             result.update({entity_type: [] for entity_type in entity_types})
             return result
+
+    async def _filter_archived_cognitive_fields(self, user_id: str, field_ids: List[str]) -> List[str]:
+        """Remove archived cognitive fields before returning to callers."""
+        filtered: List[str] = []
+
+        for field_id in field_ids:
+            try:
+                response = await query_cognitive_field(
+                    user_id=user_id,
+                    filters={"field_id": field_id},
+                    limit=1
+                )
+
+                if response.get("success") and response.get("data"):
+                    field_data = response["data"][0]
+                    if field_data.get("archived"):
+                        continue
+
+                filtered.append(field_id)
+            except Exception as exc:
+                logger.debug(
+                    "[UNIFIED_INTELLIGENCE] Archive check failed for %s: %s",
+                    field_id,
+                    exc,
+                )
+                filtered.append(field_id)
+
+        return filtered
     
     def _get_default_params(self) -> Dict[str, Any]:
         """Get sensible default parameters for LLM calls."""

@@ -4,6 +4,7 @@ This module ONLY handles Convex API calls, no business logic.
 Follows the same patterns as other convex_toolkit API modules.
 """
 
+import time
 from typing import Dict, Any, Optional, List, Union
 from app.convex_toolkit.api.base import call_convex_api
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
@@ -138,7 +139,13 @@ async def create_cognitive_field(
         )
         return unwrap_convex_response(response, context="create_cognitive_field")
     except Exception as e:
-        return {"success": False, "error": f"Failed to create cognitive field: {str(e)}"}
+        return {
+            "success": False,
+            "error": (
+                f"Failed to create cognitive field for user {create_data.user_id} "
+                f"field {create_data.field_id}: {str(e)}"
+            )
+        }
 
 
 async def mutate_cognitive_field(
@@ -167,7 +174,52 @@ async def mutate_cognitive_field(
         )
         return unwrap_convex_response(response, context="mutate_cognitive_field")
     except Exception as e:
-        return {"success": False, "error": f"Failed to mutate cognitive field: {str(e)}"}
+        return {
+            "success": False,
+            "error": f"Failed to mutate cognitive field {field_id}: {str(e)}"
+        }
+
+
+async def archive_cognitive_field(
+    field_id: str,
+    primary_field_id: str
+) -> Dict[str, Any]:
+    """
+    Archive a cognitive field and link it to a primary survivor.
+    
+    Args:
+        field_id: Field to archive
+        primary_field_id: Survivor field ID
+    
+    Returns:
+        Convex mutation response
+    """
+    update_model = create_cognitive_field_update_model(
+        archived=True,
+        archived_at=time.time(),
+        related_fields=[primary_field_id]
+    )
+    return await mutate_cognitive_field(field_id, update_model)
+
+
+async def update_primary_field_relations(
+    field_id: str,
+    related_fields: List[str]
+) -> Dict[str, Any]:
+    """
+    Update primary field relationships after merging.
+    
+    Args:
+        field_id: Primary field ID
+        related_fields: Fields merged into the primary field
+    
+    Returns:
+        Convex mutation response
+    """
+    update_model = create_cognitive_field_update_model(
+        related_fields=related_fields
+    )
+    return await mutate_cognitive_field(field_id, update_model)
 
 
 async def delete_cognitive_field(
@@ -190,7 +242,10 @@ async def delete_cognitive_field(
         )
         return unwrap_convex_response(response, context="delete_cognitive_field")
     except Exception as e:
-        return {"success": False, "error": f"Failed to delete cognitive field: {str(e)}"}
+        return {
+            "success": False,
+            "error": f"Failed to delete cognitive field {field_id}: {str(e)}"
+        }
 
 
 # ====================
@@ -240,7 +295,10 @@ async def query_cognitive_field(
         )
         return unwrap_convex_response(response, context="query_cognitive_field")
     except Exception as e:
-        return {"success": False, "error": f"Failed to query cognitive field: {str(e)}"}
+        return {
+            "success": False,
+            "error": f"Failed to query cognitive fields for user {user_id}: {str(e)}"
+        }
 
 
 async def get_all_cognitive_fields(
@@ -335,70 +393,3 @@ async def get_cognitive_fields_needing_optimization(
         return unwrap_convex_response(response, context="get_cognitive_fields_needing_optimization")
     except Exception as e:
         return {"success": False, "error": f"Failed to get cognitive fields needing optimization: {str(e)}"}
-
-
-# ====================
-# EXAMPLE USAGE FUNCTIONS
-# ====================
-
-async def example_create_cognitive_field_with_models(
-    user_id: str,
-    field_id: str,
-    source_shard_ids: List[str],
-    source_stardust_ids: List[str],
-    core_field_data: Dict[str, Any],
-    semantic_metadata_data: Dict[str, Any],
-    transparency_layer_data: Dict[str, Any],
-) -> Dict[str, Any]:
-    """
-    Example function showing how to create a cognitive field using the models.
-    
-    This demonstrates the proper pattern for using CognitiveFieldCreate model
-    with the convenience function for backward compatibility.
-    """
-    try:
-        # Create the model using convenience function
-        create_model = create_cognitive_field_model(
-            user_id=user_id,
-            field_id=field_id,
-            source_shard_ids=source_shard_ids,
-            source_stardust_ids=source_stardust_ids,
-            core_field=core_field_data,
-            semantic_metadata=semantic_metadata_data,
-            transparency_layer=transparency_layer_data,
-        )
-        
-        # Use the model with the API function
-        result = await create_cognitive_field(create_model)
-        return result
-        
-    except Exception as e:
-        return {"success": False, "error": f"Example creation failed: {str(e)}"}
-
-
-async def example_update_cognitive_field_with_models(
-    field_id: str,
-    status: Optional[str] = None,
-    usage_count: Optional[Union[int, str]] = None,
-    last_used: Optional[float] = None,
-) -> Dict[str, Any]:
-    """
-    Example function showing how to update a cognitive field using the models.
-    
-    This demonstrates the proper pattern for using CognitiveFieldUpdate model
-    with the convenience function for backward compatibility.
-    """
-    try:
-        # Create the update model using convenience function
-        update_model = create_cognitive_field_update_model(
-            status=status,
-            usage_count=usage_count,
-            last_used=last_used,
-        )
-        
-        # Use the model with the API function
-        result = await mutate_cognitive_field(field_id, update_model)
-        return result
-        
-    except Exception as e:
-        return {"success": False, "error": f"Example update failed: {str(e)}"}

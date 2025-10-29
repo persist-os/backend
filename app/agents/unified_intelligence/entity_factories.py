@@ -27,7 +27,7 @@ from app.models.stardust_models import StardustCreate
 
 # Import Convex functions
 from app.convex_toolkit.api.shard_convex import create_shard
-from app.convex_toolkit.api.cognative_convex import create_cognitive_field
+from app.convex_toolkit.api.cognitive_convex import create_cognitive_field
 from app.convex_toolkit.api.stardust_convex import create_stardust
 
 # Import bulletproof response handler
@@ -206,15 +206,105 @@ class CognitiveFieldFactory:
             # Generate unique field_id
             field_id = f"field_{int(time.time() * 1000)}"
             
-            # Create cognitive field using Convex API
-            result = await create_cognitive_field(
+            from app.models.cognitive_field_models import (
+                CoreField, FieldNode, FieldCrosslink,
+                SemanticMetadata, TransparencyLayer, TraceLink
+            )
+            from app.convex_toolkit.api.cognitive_convex import create_cognitive_field_model
+            import hashlib
+            
+            # Convert field_nodes from Dict to FieldNode objects
+            field_nodes = []
+            for idx, node_dict in enumerate(ai_field.field_nodes):
+                node_id = node_dict.get("node_id", f"node_{idx}")
+                field_nodes.append(FieldNode(
+                    node_id=node_id,
+                    coherence=node_dict.get("coherence", 0.5),
+                    entropy=node_dict.get("entropy", 0.5),
+                    temporal_drift=node_dict.get("temporal_drift", 0.0),
+                    embedding_vector=node_dict.get("embedding_vector"),
+                    last_updated=node_dict.get("last_updated", time.time())
+                ))
+            
+            # Convert crosslinks from Dict to FieldCrosslink objects
+            crosslinks = []
+            for idx, link_dict in enumerate(ai_field.crosslinks):
+                crosslinks.append(FieldCrosslink(
+                    source_node=link_dict.get("source_node", ""),
+                    target_node=link_dict.get("target_node", ""),
+                    weight=link_dict.get("weight", 0.5),
+                    relationship_type=link_dict.get("relationship_type", "semantic"),
+                    confidence=link_dict.get("confidence", 0.5)
+                ))
+            
+            # Create update signature from source IDs
+            source_ids_str = ",".join(sorted(ai_field.source_shard_ids + ai_field.source_stardust_ids))
+            update_signature = hashlib.sha256(source_ids_str.encode()).hexdigest()
+            
+            # Create CoreField
+            core_field = CoreField(
+                field_id=field_id,
+                user_id=user_id,
+                vector_space=None,  # Will be populated during processing
+                field_nodes=field_nodes,
+                crosslinks=crosslinks,
+                temporal_vector=ai_field.temporal_vector,
+                update_signature=update_signature,
+                last_processed=time.time()
+            )
+            
+            # Create SemanticMetadata
+            semantic_metadata = SemanticMetadata(
+                abstract_dimensions=ai_field.abstract_dimensions,
+                cross_domain_patterns=ai_field.cross_domain_patterns,
+                chaos_interpretations=ai_field.chaos_interpretations,
+                meta_inference_summary=ai_field.meta_inference_summary,
+                confidence_profile={"overall_confidence": ai_field.formation_confidence},
+                divergence_log=[]  # Will be populated during chaos processing
+            )
+            
+            # Create TraceLinks from source IDs
+            trace_links = []
+            total_sources = len(ai_field.source_shard_ids) + len(ai_field.source_stardust_ids)
+            contribution_weight = 1.0 / max(total_sources, 1)
+            
+            for shard_id in ai_field.source_shard_ids:
+                trace_links.append(TraceLink(
+                    source_type="shard",
+                    source_id=shard_id,
+                    contribution_weight=contribution_weight
+                ))
+            for stardust_id in ai_field.source_stardust_ids:
+                trace_links.append(TraceLink(
+                    source_type="stardust",
+                    source_id=stardust_id,
+                    contribution_weight=contribution_weight
+                ))
+            
+            # Create TransparencyLayer
+            transparency_layer = TransparencyLayer(
+                human_label=ai_field.human_label,
+                interpretive_summary=ai_field.interpretive_summary,
+                trace_links=trace_links,
+                temporal_note=ai_field.temporal_note,
+                stability_score=ai_field.stability_score,
+                ethical_disclosure="This cognitive field represents probabilistic interpretations of patterns in your content, not definitive psychological profiles."
+            )
+            
+            # Create CognitiveFieldCreate model
+            create_data = create_cognitive_field_model(
                 user_id=user_id,
                 field_id=field_id,
-                field_name=ai_field.human_label,
-                field_description=ai_field.interpretive_summary,
-                field_type="cognitive_field",
-                field_value=str(ai_field.model_dump())
+                source_shard_ids=ai_field.source_shard_ids,
+                source_stardust_ids=ai_field.source_stardust_ids,
+                core_field=core_field,
+                semantic_metadata=semantic_metadata,
+                transparency_layer=transparency_layer,
+                user_preferences=ai_field.inferred_preferences
             )
+            
+            # Create cognitive field using Convex API
+            result = await create_cognitive_field(create_data)
             
             if result.get("success"):
                 entity_id = result.get("data", {}).get("_id", field_id)
@@ -223,7 +313,18 @@ class CognitiveFieldFactory:
                 return FactoryResult(success=False, created_ids=[], error=f"Convex creation failed: {result.get('error')}")
                 
         except Exception as e:
-            logger.error(f"[COGNITIVE_FIELD_FACTORY] Creation failed: {e}", exc_info=True)
+            shard_ids = getattr(ai_field, "source_shard_ids", []) or []
+            stardust_ids = getattr(ai_field, "source_stardust_ids", []) or []
+            logger.error(
+                "[COGNITIVE_FIELD_FACTORY] Creation failed for user %s field_id %s "
+                "(shards=%s stardust=%s): %s",
+                user_id,
+                locals().get("field_id", "unknown"),
+                shard_ids,
+                stardust_ids,
+                e,
+                exc_info=True
+            )
             return FactoryResult(success=False, created_ids=[], error=str(e))
     
     @staticmethod
@@ -249,7 +350,7 @@ class CognitiveFieldFactory:
                 errors.append(result.error)
         
         if errors:
-            return FactoryResult(success=False, error=f"Individual creation errors: {'; '.join(errors)}")
+            return FactoryResult(success=False, created_ids=[], error=f"Individual creation errors: {'; '.join(errors)}")
         else:
             return FactoryResult(success=True, created_ids=created_ids)
 

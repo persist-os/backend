@@ -144,7 +144,7 @@ class IntelligenceOrchestrator:
         source_type: str,
         **kwargs
     ) -> str:
-        """Trigger cognitive field formation job."""
+        """Trigger cognitive field formation job with delay."""
         
         payload = {
             "content": content,
@@ -155,14 +155,19 @@ class IntelligenceOrchestrator:
             **kwargs
         }
         
+        # Add delay for cognitive field formation (similar to chaos generation)
+        # This allows shards to be fully processed before forming cognitive fields
+        delay_seconds = kwargs.get("delay_seconds", 60)  # Default 1 minute delay
+        
         job_id = await trigger_background_job(
             job_type=JobType.COGNITIVE_FIELD_FORMATION,
             user_id=user_id,
             payload=payload,
-            priority=JobPriority.NORMAL
+            priority=JobPriority.NORMAL,
+            delay_seconds=delay_seconds
         )
         
-        logger.info(f"[ORCHESTRATOR] Triggered cognitive field formation job: {job_id}")
+        logger.info(f"[ORCHESTRATOR] Triggered cognitive field formation job: {job_id} (delay: {delay_seconds}s)")
         return job_id
 
 # Global instance
