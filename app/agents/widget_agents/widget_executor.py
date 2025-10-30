@@ -20,72 +20,6 @@ metadata_agent = NoteMetadataAgent()
 
 logger = logging.getLogger(__name__)
 
-
-async def _select_model_with_convergence(widget_config: Dict[str, Any], user_id: str) -> ModelProvider:
-    """
-    Select optimal model using Convergence SDK optimization.
-    
-    Args:
-        widget_config: Widget configuration
-        user_id: User identifier
-        
-    Returns:
-        Selected model provider (Google or Azure)
-    """
-    try:
-        from convergence import run_optimization
-        
-        # Use Convergence SDK for model selection optimization
-        result = await run_optimization(
-            config_dict={
-                "api": {
-                    "name": "widget_model_selection",
-                    "endpoint": "internal_model_selection",
-                    "mock_mode": True
-                },
-                "search_space": {
-                    "parameters": {
-                        "model_provider": {"type": "categorical", "values": ["google", "azure"]},
-                        "temperature": {"type": "continuous", "min": 0.1, "max": 0.9},
-                        "max_tokens": {"type": "discrete", "values": [1000, 2000, 4000]}
-                    }
-                },
-                "evaluation": {
-                    "test_cases": {"inline": [{"input": {"widget_config": widget_config, "user_id": user_id}, "expected": {"quality": 0.8}}]},
-                    "metrics": {"quality": {"type": "maximize", "weight": 1.0}}
-                }
-            }
-        )
-        
-        if result["success"]:
-            model_provider = result["best_config"]["model_provider"]
-            # Map provider names to ModelProvider enum
-            if model_provider == "google":
-                selected_model = ModelProvider.GOOGLE
-                reasoning = f"Convergence-optimized Google Gemini selected (score: {result.get('best_score', 'N/A')})"
-            else:
-                selected_model = ModelProvider.AZURE
-                reasoning = f"Convergence-optimized Azure GPT-4o selected (score: {result.get('best_score', 'N/A')})"
-            
-            logger.info(f"[WIDGET_EXEC] {reasoning}")
-            return selected_model
-        else:
-            logger.warning(f"[WIDGET_EXEC] Convergence model selection failed: {result.get('error', 'Unknown error')}")
-            # Fallback to simple hash-based selection
-            user_hash = hash(user_id) % 2
-            selected_model = ModelProvider.GOOGLE if user_hash == 0 else ModelProvider.AZURE
-            logger.info(f"[WIDGET_EXEC] Using fallback selection: {selected_model.value}")
-            return selected_model
-            
-    except Exception as e:
-        logger.error(f"[WIDGET_EXEC] Convergence model selection error: {e}")
-        # Fallback to simple hash-based selection
-        user_hash = hash(user_id) % 2
-        selected_model = ModelProvider.GOOGLE if user_hash == 0 else ModelProvider.AZURE
-        logger.info(f"[WIDGET_EXEC] Using fallback selection: {selected_model.value}")
-        return selected_model
-
-
 async def execute_widget(
     widget_id: str,
     widget_config: Dict[str, Any],
@@ -139,18 +73,13 @@ async def execute_widget(
             f"shards: {metadata.get('relevant_shard_count', 0)}, "
             f"project_items: {metadata.get('project_items_count', 0)}"
         )
-        
-        # 2. Select appropriate model using Convergence optimization
-        selected_model = await _select_model_with_convergence(widget_config, user_id)
-        reasoning = f"Convergence-optimized model selection: {selected_model}"
-        logger.info(f"[WIDGET_EXEC] {reasoning}")
-        
-        # 3. Create agent using existing factory with selected model
+
+        # 3. Create agent using existing factory
         agent = create_agent(
             user_id=user_id,
             agent_config=AgentConfig(
                 agent_type="widget_default",
-                provider=selected_model,
+                provider=ModelProvider.AZURE,
                 debug_mode=False,
                 add_datetime_to_context=True
             )

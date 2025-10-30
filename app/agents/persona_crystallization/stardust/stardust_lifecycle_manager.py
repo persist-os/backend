@@ -154,38 +154,8 @@ class StardustLifecycleManager:
         Returns:
             Threshold value (0-1)
         """
-        try:
-            from convergence import run_optimization
-            
-            # Use Convergence SDK to get optimal threshold for user
-            result = await run_optimization(
-                config_dict={
-                    "api": {
-                        "name": "stardust_threshold_optimization",
-                        "endpoint": "internal_threshold",
-                        "mock_mode": False
-                    },
-                    "search_space": {
-                        "parameters": {
-                            "threshold": {"type": "continuous", "min": 0.1, "max": 1.0}
-                        }
-                    },
-                    "evaluation": {
-                        "test_cases": {"inline": [{"input": {"user_id": user_id}, "expected": {"quality": 0.8}}]},
-                        "metrics": {"quality": {"weight": 1.0, "type": "higher_is_better"}}
-                    }
-                }
-            )
-            
-            if result["success"]:
-                return result["best_config"]["threshold"]
-            else:
-                logger.warning(f"[STARDUST LIFECYCLE] Convergence threshold optimization failed: {result.get('error', 'Unknown error')}")
-                return 0.7  # Default: "high" confidence stardust only
-                
-        except Exception as e:
-            logger.warning(f"⚠️ [STARDUST LIFECYCLE] Failed to get Convergence threshold: {str(e)}, using default 0.7")
-            return 0.7  # Default: "high" confidence stardust only
+        return 0.7  # Default: "high" confidence stardust only, 
+        # TODO: Implement Convergence SDK
     
     async def approve_ghost_stardust(self, user_id: str, stardust_id: str) -> Dict[str, Any]:
         """
@@ -212,15 +182,6 @@ class StardustLifecycleManager:
             promotion_result = await self._promote_stardust_to_project(user_id, stardust_entity)
             
             if promotion_result.get('success'):
-                # Track for MAB
-                threshold = await self._get_user_stardust_threshold(user_id)
-                await self._track_stardust_promotion_for_convergence(
-                    user_id=user_id,
-                    stardust_data=stardust_data,
-                    project_id=promotion_result.get('project_id'),
-                    threshold=threshold
-                )
-                
                 # Update stats
                 self.promotion_stats["total_promotions"] += 1
                 self.promotion_stats["successful_promotions"] += 1
@@ -299,53 +260,6 @@ class StardustLifecycleManager:
         except Exception as e:
             logger.error(f"❌ [PROMOTION] Error promoting stardust: {str(e)}", exc_info=True)
             return {"success": False, "error": str(e)}
-    
-    async def _track_stardust_promotion_for_convergence(
-        self, 
-        user_id: str, 
-        stardust_data: Dict, 
-        project_id: str,
-        threshold: float
-    ):
-        """
-        Track stardust promotion event for Convergence learning.
-        
-        Convergence will use this feedback to continuously improve threshold
-        selection and stardust promotion decisions.
-        
-        Args:
-            user_id: User ID
-            stardust_data: Promoted stardust dict
-            project_id: Created project ID
-            threshold: Threshold that was used for this promotion
-        """
-        try:
-            # Import here to avoid circular dependency
-            from convergence import run_optimization
-            
-            # Record feedback with Convergence SDK for continuous learning
-            await run_optimization(
-                config_dict={
-                    "api": {
-                        "name": "stardust_promotion_feedback",
-                        "endpoint": "internal_feedback",
-                        "mock_mode": False
-                    },
-                    "feedback": {
-                        "user_id": user_id,
-                        "stardust_id": stardust_data.get("_id") or stardust_data.get("stardustId"),
-                        "project_id": project_id,
-                        "threshold_used": threshold,
-                        "stardust_confidence": stardust_data.get("confidence", 0.5),
-                        "reward": 1.0  # Successful promotion is positive feedback
-                    }
-                }
-            )
-            
-            logger.debug(f"📊 [STARDUST LIFECYCLE] Tracked promotion event for Convergence learning")
-            
-        except Exception as e:
-            logger.warning(f"⚠️ [STARDUST LIFECYCLE] Failed to track for Convergence: {str(e)}")
     
     async def evolve_stardust_lifecycle_stages(self, user_id: str) -> Dict[str, Any]:
         """

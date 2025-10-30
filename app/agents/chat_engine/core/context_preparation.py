@@ -25,48 +25,12 @@ async def _select_enrichment_strategy_with_convergence(user_id: str, agent_type:
         Strategy configuration dictionary
     """
     try:
-        from convergence import run_optimization
-        
-        # Use Convergence SDK for strategy selection optimization
-        result = await run_optimization(
-            config_dict={
-                "api": {
-                    "name": "context_enrichment_strategy",
-                    "endpoint": "internal_strategy_selection",
-                    "mock_mode": False
-                },
-                "search_space": {
-                    "parameters": {
-                        "threshold": {"type": "continuous", "min": 0.1, "max": 0.8},
-                        "limit": {"type": "discrete", "values": [3, 5, 8, 10]},
-                        "strategy_type": {"type": "categorical", "values": ["balanced_mixed", "quality_focused", "quantity_focused"]}
-                    }
-                },
-                "evaluation": {
-                    "test_cases": {"inline": [{"input": {"user_id": user_id, "agent_type": agent_type}, "expected": {"quality": 0.8}}]},
-                    "metrics": {"quality": {"weight": 1.0}}
-                }
-            }
-        )
-        
-        if result["success"]:
-            config = result["best_config"]
-            return {
-                "arm_id": config["strategy_type"],
-                "decision_id": result.get("optimization_run_id"),
-                "threshold": config["threshold"],
-                "limit": config["limit"],
-                "strategy_type": config["strategy_type"],
-                "content_types": ["crystal", "note", "conversation", "shard", "stardust"]
-            }
-        else:
-            logger.warning(f"[ContextPreparation] Convergence strategy selection failed: {result.get('error', 'Unknown error')}")
-            return None
-            
+        return None
     except Exception as e:
         logger.error(f"[ContextPreparation] Convergence strategy selection error: {e}")
         return None
 
+    # TODO: Implement Convergence SDK
 
 @dataclass
 class ContextEnrichmentResult:
@@ -98,22 +62,14 @@ async def enrich_chat_context(
     strategy = None
     
     try:
-        # SELECT CONVERGENCE STRATEGY (Thompson Sampling)
-        logger.info(f"[ContextPreparation] Starting Convergence strategy selection for user {user_id}")
-        strategy = await _select_enrichment_strategy_with_convergence(user_id, "chat")
-        
-        logger.info(f"[ContextPreparation] Convergence strategy selection completed: {strategy.get('arm_id') if strategy else 'None'}")
-        
         # Safety check: ensure strategy is valid
-        if not strategy or not isinstance(strategy, dict):
-            logger.warning(f"[ContextPreparation:Convergence] Invalid strategy returned, using fallback")
-            strategy = {
-                "arm_id": "balanced_mixed",
-                "decision_id": None,
-                "threshold": 0.35,
-                "limit": 5,
-                "content_types": ["crystal", "note", "conversation", "shard", "stardust"]
-            }
+        strategy = {
+            "arm_id": "balanced_mixed",
+            "decision_id": None,
+            "threshold": 0.35,
+            "limit": 5,
+            "content_types": ["cognitive_field", "note", "conversation", "shard", "stardust"]
+        }
         
         logger.debug(
             f"[ContextPreparation:Convergence] Strategy: {strategy.get('arm_id')} | "

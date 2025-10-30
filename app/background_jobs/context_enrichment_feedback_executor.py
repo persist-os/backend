@@ -61,28 +61,6 @@ async def execute_context_enrichment_feedback(
             f"conversation: {conversation_id} | message: {message_index}"
         )
         
-        # Import here to avoid circular dependencies
-        from convergence import run_optimization
-        
-        # Record feedback with Convergence SDK for continuous learning
-        await run_optimization(
-            config_dict={
-                "api": {
-                    "name": "context_enrichment_feedback",
-                    "endpoint": "internal_feedback",
-                    "mock_mode": False
-                },
-                "feedback": {
-                    "user_id": user_id,
-                    "agent_type": agent_type,
-                    "decision_id": decision_id,
-                    "conversation_id": conversation_id,
-                    "message_index": message_index,
-                    "reward": 1.0  # Successful enrichment is positive feedback
-                }
-            }
-        )
-        
         logger.info(
             f"[ContextEnrichmentFeedback] Successfully processed feedback for "
             f"user {user_id}, decision {decision_id}"
