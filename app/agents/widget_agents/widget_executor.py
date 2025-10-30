@@ -4,6 +4,7 @@ Executes widgets and generates note + conversation prompts
 """
 
 import logging
+import time
 import uuid
 from typing import Dict, Any, List, Tuple, Optional
 from enum import Enum
@@ -14,6 +15,8 @@ from app.agents.shared.context_formatter import context_formatter
 from app.services.context_usage_tracker import context_usage_tracker
 from app.convex_toolkit.api.smart_note_convex import update_note
 from app.convex_toolkit.api.widget_outputs_convex import create_widget_output
+from app.convex_toolkit.api.agno_run_events_convex import record_agno_run_events
+from app.models.smart_note_models import NoteMetadata, NoteType
 from app.agents.smart_notes.metadata_agent import NoteMetadataAgent
 
 metadata_agent = NoteMetadataAgent()
@@ -60,7 +63,7 @@ async def execute_widget(
             use_vector_search=True,  # Disabled - vector search not needed for widgets
             vector_search_limit=0,
             include_user_info=True,  # Include user crystals and behavioral patterns
-            content_types=["crystal", "shard"],
+            content_types=["cognitive_field", "shard"],
             project_id=project_id  # Include project-attached items
         )
         
@@ -81,7 +84,12 @@ async def execute_widget(
                 agent_type="widget_default",
                 provider=ModelProvider.AZURE,
                 debug_mode=False,
-                add_datetime_to_context=True
+                add_datetime_to_context=True,
+                telemetry_context={
+                    "widgetId": actual_widget_id,
+                    "projectId": project_id,
+                    "widgetType": widget_config.get("widget_type") or widget_config.get("type"),
+                },
             )
         )
         
@@ -90,8 +98,35 @@ async def execute_widget(
         
         # 5. Execute agent
         logger.info(f"[WIDGET_EXEC] Executing agent for widget: {widget_id}")
-        result = agent.run(prompt)
-        content = result.content if hasattr(result, 'content') else str(result)
+        if hasattr(agent, "run_with_events"):
+            run_output, run_events = agent.run_with_events(
+                input=prompt,
+                telemetry_context={
+                    "widgetId": actual_widget_id,
+                    "projectId": project_id,
+                    "widgetType": widget_config.get("widget_type") or widget_config.get("type"),
+                },
+            )
+        else:
+            run_output = agent.run(prompt)
+            run_events = []
+
+        if run_events:
+            run_id = getattr(run_output, "run_id", None)
+            now_ts = int(time.time() * 1000)
+            enriched_events = []
+            for event_model in run_events:
+                payload = event_model.to_convex_payload()
+                payload.setdefault("eventType", payload.get("event"))
+                if run_id and not payload.get("runId"):
+                    payload["runId"] = run_id
+                payload.setdefault("createdAt", now_ts)
+                payload.setdefault("agentId", actual_widget_id)
+                payload.setdefault("agentType", "widget")
+                payload.setdefault("metadata", {})
+                enriched_events.append(payload)
+            run_events = enriched_events
+        content = run_output.content if hasattr(run_output, 'content') else str(run_output)
         
         # 6. Parse opening message, note, and prompts
         opening_message, note_content, prompts = _parse_agent_output(content)
@@ -99,7 +134,14 @@ async def execute_widget(
         
         # 7. Generate AI metadata for widget note
         logger.info(f"[WIDGET_EXEC] Generating metadata for widget note")
-        metadata = await metadata_agent.generate_metadata(note_content)
+        try:
+            metadata = await metadata_agent.generate_metadata(note_content)
+        except ValueError as metadata_error:
+            logger.warning(
+                "[WIDGET_EXEC] Metadata agent failed, falling back to heuristic metadata: %s",
+                metadata_error,
+            )
+            metadata = _fallback_metadata(widget_config, note_content)
         
         # Extract note_type value (handle both enum and string)
         note_type_value = metadata.note_type.value if isinstance(metadata.note_type, Enum) else metadata.note_type
@@ -182,7 +224,29 @@ async def execute_widget(
         if not output_result.success:
             raise Exception(f"Failed to create widget output: {output_result.error}")
         
-        logger.info(f"[WIDGET_EXEC] Success - output: {output_id}, note: {note_id}, model: {selected_model.value}")
+        logger.info(f"[WIDGET_EXEC] Success - output: {output_id}, note: {note_id}, model: {ModelProvider.AZURE.value}")
+
+        if run_events:
+            try:
+                processed_events = []
+                for event in run_events:
+                    metadata = dict(event.get("metadata") or {})
+                    metadata.setdefault("projectId", project_id)
+                    metadata.setdefault("widgetId", actual_widget_id)
+                    if note_id:
+                        metadata.setdefault("noteId", note_id)
+                    metadata.setdefault("widgetOutputId", output_id)
+                    processed_events.append({**event, "metadata": metadata})
+
+                convex_response = await record_agno_run_events(processed_events)
+                if convex_response.is_error():
+                    logger.warning("[WIDGET_EXEC] Failed to persist Agno run events: %s", convex_response.error)
+            except Exception as telemetry_error:
+                logger.warning(
+                    "[WIDGET_EXEC] Failed to persist Agno run events: %s",
+                    telemetry_error,
+                    exc_info=True,
+                )
         
         # 12. Track context usage (for debugging and analytics)
         if enrichment_result and output_id:
@@ -463,3 +527,19 @@ def _parse_agent_output(content: str) -> Tuple[str, str, List[Dict[str, Any]]]:
     
     return opening_message, note_content, prompts
 
+
+def _fallback_metadata(widget_config: Dict[str, Any], note_content: str) -> NoteMetadata:
+    """Provide deterministic metadata when the metadata agent cannot parse output."""
+    widget_title = widget_config.get("title") or widget_config.get("name") or "Widget Insight"
+    note_preview = note_content.strip().split("\n", 1)[0][:120]
+    derived_title = widget_title if widget_title else (note_preview or "Widget Insight")
+    tags = ["widget-generated"]
+    widget_type = widget_config.get("widget_type") or widget_config.get("type")
+    if isinstance(widget_type, str):
+        tags.append(widget_type)
+
+    return NoteMetadata(
+        title=derived_title,
+        tags=list({tag.replace(" ", "-") for tag in tags if tag}),
+        note_type=NoteType.CONTENT_SCRIPT,
+    )

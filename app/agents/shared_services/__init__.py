@@ -27,7 +27,6 @@ from .embedding_service import (
     generate_content_embedding,
     batch_generate_content_embeddings
 )
-from app.agents.agent_factory import get_provider_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -145,9 +144,6 @@ __all__ = [
     "generate_text_embedding",
     "generate_content_embedding",
     "batch_generate_content_embeddings",
-
-    # Provider credentials helper
-    "get_provider_credentials",
 
     # Cognitive field RL helper
     "record_cognitive_field_episode",

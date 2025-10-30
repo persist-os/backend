@@ -33,12 +33,15 @@ from enum import Enum
 from pydantic import BaseModel, field_validator
 
 from agno.agent import Agent
+from agno.run.agent import RunEvent
 from app.utility import load_prompt
 from app.agents.model_providers import (
     get_provider,
     get_default_model,
     ProviderConfig,
 )
+from app.agents.shared.run_event_logger import run_agent_with_events
+from app.models.agent_invocation_models import AgentInvocationConfig, AgentInvocationResult
 import logging
 
 logger = logging.getLogger(__name__)
@@ -129,6 +132,12 @@ class AgentConfig(BaseModel):
     aws_secret_key: Optional[str] = None
     aws_region: Optional[str] = None
     
+    # Telemetry & streaming controls
+    stream: Optional[bool] = None
+    stream_intermediate_steps: Optional[bool] = None
+    store_events: Optional[bool] = None
+    events_to_skip: Optional[List[RunEvent]] = None
+
     @field_validator('provider', mode='before')
     @classmethod
     def normalize_provider(cls, v):
@@ -136,6 +145,42 @@ class AgentConfig(BaseModel):
         if isinstance(v, ModelProvider):
             return v.value
         return v
+
+
+class AgentInvocation:
+    """Lightweight orchestration wrapper for executing agents."""
+
+    def __init__(
+        self,
+        *,
+        agent: Agent,
+        invocation_config: AgentInvocationConfig,
+        agent_config: AgentConfig,
+    ) -> None:
+        self._agent = agent
+        self._invocation_config = invocation_config
+        self._agent_config = agent_config
+
+    def execute(self, *, input: Any, **run_kwargs: Any) -> AgentInvocationResult:
+        run_output, events = run_agent_with_events(
+            self._agent,
+            telemetry_context={
+                k: v
+                for k, v in {
+                    "agentType": self._agent_config.agent_type,
+                    "userId": self._invocation_config.user_id,
+                    "sessionId": self._invocation_config.session_id,
+                    "agentId": getattr(self._agent, "id", None),
+                    "agentName": getattr(self._agent, "name", None),
+                    **(self._invocation_config.telemetry_context or {}),
+                }.items()
+                if v is not None
+            },
+            input=input,
+            **run_kwargs,
+        )
+
+        return AgentInvocationResult(run_output=run_output, events=events)
 
 
 def get_provider_credentials(
@@ -247,6 +292,17 @@ def create_agent(
         }
     }
     
+    # Telemetry defaults (stream + store events on by default unless explicitly overridden)
+    stream_default = agent_config.stream if agent_config.stream is not None else True
+    store_events_default = agent_config.store_events if agent_config.store_events is not None else True
+    agent_kwargs.setdefault('stream', stream_default)
+    agent_kwargs.setdefault('store_events', store_events_default)
+
+    if agent_config.stream_intermediate_steps is not None:
+        agent_kwargs.setdefault('stream_intermediate_steps', agent_config.stream_intermediate_steps)
+    if agent_config.events_to_skip is not None:
+        agent_kwargs.setdefault('events_to_skip', agent_config.events_to_skip)
+    
     # Add prompts to agent kwargs if they exist
     if 'system' in prompts:
         agent_kwargs['system'] = prompts['system']
@@ -262,8 +318,68 @@ def create_agent(
         agent_kwargs.setdefault('parse_response', True)
 
     agent = Agent(**agent_kwargs)
-    
+
+    base_telemetry = {
+        "agentType": agent_config.agent_type,
+        "userId": user_id,
+        "sessionId": session_id,
+        "agentId": getattr(agent, "id", None),
+        "agentName": getattr(agent, "name", None),
+    }
+
+    def _run_with_events(*, telemetry_context: Optional[Dict[str, Any]] = None, **run_kwargs: Any):
+        merged_context = {k: v for k, v in base_telemetry.items() if v is not None}
+        if telemetry_context:
+            merged_context.update({k: v for k, v in telemetry_context.items() if v is not None})
+        return run_agent_with_events(agent, telemetry_context=merged_context, **run_kwargs)
+
+    setattr(agent, "run_with_events", _run_with_events)
+
     return agent
+
+
+def create_agent_invocation(
+    user_id: str,
+    session_id: Optional[str] = None,
+    *,
+    user_info: Optional[Union[str, Dict[str, Any]]] = None,
+    agent_type: Optional[str] = None,
+    agent_config: Optional[AgentConfig] = None,
+    invocation_config: Optional[AgentInvocationConfig] = None,
+    notepad_context: Optional[Dict[str, Any]] = None,
+    response_model: Optional[BaseModel] = None,
+    additional_context: Optional[Dict[str, Any]] = None,
+    **kwargs: Any,
+) -> AgentInvocation:
+    """Convenience helper that returns an invocation wrapper around the agent."""
+
+    invocation_config = invocation_config or AgentInvocationConfig(
+        user_id=user_id,
+        session_id=session_id,
+    )
+
+    base_agent_config = agent_config or AgentConfig(
+        agent_type=agent_type or "chat",
+        additional_context=additional_context,
+    )
+
+    agent = create_agent(
+        user_id=user_id,
+        session_id=session_id,
+        user_info=user_info,
+        agent_type=agent_type,
+        agent_config=base_agent_config,
+        notepad_context=notepad_context,
+        response_model=response_model,
+        additional_context=additional_context,
+        **kwargs,
+    )
+
+    return AgentInvocation(
+        agent=agent,
+        invocation_config=invocation_config,
+        agent_config=base_agent_config,
+    )
 
 
 def _load_agent_prompts(agent_config: AgentConfig) -> Dict[str, str]:

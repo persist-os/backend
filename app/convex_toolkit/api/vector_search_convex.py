@@ -31,7 +31,7 @@ async def similarity_search(
                 "userId": user_id,
                 "operation": "similarity_search",
                 "query": query,
-                "contentTypes": content_types or ["note", "crystal", "conversation", "shard", "stardust"],
+                "contentTypes": content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"],
                 "limit": limit,
                 "threshold": threshold
             }
@@ -165,7 +165,7 @@ async def search_with_context_grading(
                 "userId": user_id,
                 "operation": "search_with_context_grading",
                 "query": query,
-                "contentTypes": content_types or ["note", "crystal", "conversation", "shard", "stardust"],
+                "contentTypes": content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"],
                 "limit": limit,
                 "threshold": threshold
             }
@@ -211,7 +211,7 @@ async def search_by_embedding(
             args={
                 "userId": user_id,
                 "embedding": embedding,
-                "contentTypes": content_types or ["crystal"],
+                "contentTypes": content_types or ["cognitive_field"],
                 "limit": limit,
                 "threshold": threshold
             }
@@ -220,3 +220,16 @@ async def search_by_embedding(
     except Exception as e:
         logger.error(f"❌ [VECTOR_SEARCH_CONVEX] search_by_embedding failed: {e}", exc_info=True)
         return ConvexResponse.error_response(f"search_by_embedding failed: {str(e)}")
+
+async def migrate_crystal_content_types() -> ConvexResponse[Dict[str, Any]]:
+    """Migrate all existing 'crystal' content types to 'cognitive_field' for backwards compatibility"""
+    try:
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/migrateCrystalContentTypes",
+            method="POST",
+            args={}
+        )
+        return unwrap_convex_response(raw_response, context="migrate_crystal_content_types")
+    except Exception as e:
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] migrate_crystal_content_types failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"migrate_crystal_content_types failed: {str(e)}")

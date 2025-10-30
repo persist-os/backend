@@ -88,7 +88,7 @@ class ContextEnrichmentService:
                 "strategy_params": {
                     "threshold": vector_search_threshold,
                     "limit": vector_search_limit,
-                    "content_types": content_types or ["note", "crystal", "conversation", "shard", "stardust"],
+                    "content_types": content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"],
                     "project_id": project_id
                 }
             }
@@ -141,7 +141,7 @@ class ContextEnrichmentService:
                 logger.debug(f"[ContextEnrichment] Fetching vector search - user: {user_id}")
                 
                 # Use provided content types or default to all searchable types including shards and stardust
-                search_content_types = content_types or ["note", "crystal", "conversation", "shard", "stardust"]
+                search_content_types = content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"]
                 
                 # Define fetch function for cache
                 async def do_vector_search():

@@ -52,7 +52,7 @@ Generate a serendipitous insight that expands their perspective and challenges c
                 )
                 
                 # Generate insight using the contextual prompt
-                response = await agent.arun(contextual_prompt)
+                response = agent.run(contextual_prompt)
                 
                 # Extract content from RunOutput if needed
                 content = response

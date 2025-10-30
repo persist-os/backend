@@ -56,7 +56,7 @@ async def ask_ai_anything(
             user_id=user_id,
             user_message=body.userPrompt,  # Use user's prompt for vector search
             use_vector_search=True,
-            content_types=["shard", "crystal", "note"],  # Search all relevant content types
+            content_types=["shard", "cognitive_field", "note"],  # Search all relevant content types
             vector_search_limit=15,
             include_user_info=True
         )

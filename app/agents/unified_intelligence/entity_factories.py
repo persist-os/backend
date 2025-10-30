@@ -213,42 +213,110 @@ class CognitiveFieldFactory:
             from app.convex_toolkit.api.cognitive_convex import create_cognitive_field_model
             import hashlib
             
+            def _from_dict(data: Dict[str, Any], *keys: str, default: Any = None):
+                for key in keys:
+                    if key in data and data[key] not in (None, ""):
+                        return data[key]
+                return default
+
             # Convert field_nodes from Dict to FieldNode objects
             field_nodes = []
             for idx, node_dict in enumerate(ai_field.field_nodes):
-                node_id = node_dict.get("node_id", f"node_{idx}")
+                node_id = _from_dict(node_dict, "node_id", "nodeId", default=f"node_{idx}")
                 field_nodes.append(FieldNode(
                     node_id=node_id,
-                    coherence=node_dict.get("coherence", 0.5),
-                    entropy=node_dict.get("entropy", 0.5),
-                    temporal_drift=node_dict.get("temporal_drift", 0.0),
-                    embedding_vector=node_dict.get("embedding_vector"),
-                    last_updated=node_dict.get("last_updated", time.time())
+                    coherence=_from_dict(node_dict, "coherence", default=0.5),
+                    entropy=_from_dict(node_dict, "entropy", default=0.5),
+                    temporal_drift=_from_dict(node_dict, "temporal_drift", "temporalDrift", default=0.0),
+                    embedding_vector=_from_dict(node_dict, "embedding_vector", "embeddingVector"),
+                    last_updated=_from_dict(node_dict, "last_updated", "lastUpdated", default=time.time())
                 ))
             
             # Convert crosslinks from Dict to FieldCrosslink objects
             crosslinks = []
             for idx, link_dict in enumerate(ai_field.crosslinks):
+                source_node = _from_dict(link_dict, "source_node", "sourceNode")
+                target_node = _from_dict(link_dict, "target_node", "targetNode")
+
+                if not source_node or not target_node:
+                    logger.debug(
+                        "[COGNITIVE_FIELD_FACTORY] Skipping invalid crosslink %s -> %s",
+                        source_node,
+                        target_node
+                    )
+                    continue
+
                 crosslinks.append(FieldCrosslink(
-                    source_node=link_dict.get("source_node", ""),
-                    target_node=link_dict.get("target_node", ""),
-                    weight=link_dict.get("weight", 0.5),
-                    relationship_type=link_dict.get("relationship_type", "semantic"),
-                    confidence=link_dict.get("confidence", 0.5)
+                    source_node=source_node,
+                    target_node=target_node,
+                    weight=_from_dict(link_dict, "weight", default=0.5),
+                    relationship_type=_from_dict(link_dict, "relationship_type", "relationshipType", default="semantic"),
+                    confidence=_from_dict(link_dict, "confidence", default=0.5)
+                ))
+
+            # If no valid crosslinks were provided, create simple sequential links as a safe default
+            if not crosslinks and len(field_nodes) > 1:
+                logger.warning(
+                    "[COGNITIVE_FIELD_FACTORY] No valid crosslinks supplied; generating defaults."
+                )
+                for idx in range(len(field_nodes) - 1):
+                    crosslinks.append(FieldCrosslink(
+                        source_node=field_nodes[idx].node_id,
+                        target_node=field_nodes[idx + 1].node_id,
+                        weight=0.5,
+                        relationship_type="semantic",
+                        confidence=0.5
+                    ))
+            elif not crosslinks:
+                # Minimal fallback when a single node exists
+                crosslinks.append(FieldCrosslink(
+                    source_node=field_nodes[0].node_id if field_nodes else "node_0",
+                    target_node=field_nodes[0].node_id if field_nodes else "node_0",
+                    weight=0.5,
+                    relationship_type="self",
+                    confidence=0.5
                 ))
             
+            # Ensure at least one field node exists
+            if not field_nodes:
+                logger.warning(
+                    "[COGNITIVE_FIELD_FACTORY] No field nodes supplied; generating placeholder node."
+                )
+                field_nodes.append(FieldNode(
+                    node_id="node_0",
+                    coherence=0.5,
+                    entropy=0.5,
+                    temporal_drift=0.0,
+                    embedding_vector=[0.0, 0.0, 0.0, 0.0],
+                    last_updated=time.time()
+                ))
+
+            # Ensure temporal vector has a sensible default
+            temporal_vector = ai_field.temporal_vector or [0.0, 0.0, 0.0]
+
             # Create update signature from source IDs
             source_ids_str = ",".join(sorted(ai_field.source_shard_ids + ai_field.source_stardust_ids))
             update_signature = hashlib.sha256(source_ids_str.encode()).hexdigest()
             
+            raw_vector_space = getattr(ai_field, "vector_space", None)
+            if not raw_vector_space:
+                fallback_embedding = field_nodes[0].embedding_vector or [0.0, 0.0, 0.0, 0.0]
+                vector_space_payload = {
+                    "type": "placeholder",
+                    "dimensions": len(fallback_embedding),
+                    "comment": "TODO: populate vector space during post-processing"
+                }
+            else:
+                vector_space_payload = raw_vector_space
+
             # Create CoreField
             core_field = CoreField(
                 field_id=field_id,
                 user_id=user_id,
-                vector_space=None,  # Will be populated during processing
+                vector_space=vector_space_payload,
                 field_nodes=field_nodes,
                 crosslinks=crosslinks,
-                temporal_vector=ai_field.temporal_vector,
+                temporal_vector=temporal_vector,
                 update_signature=update_signature,
                 last_processed=time.time()
             )

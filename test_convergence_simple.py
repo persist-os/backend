@@ -47,7 +47,7 @@ async def create_test_data():
             params={
                 "threshold": 0.35,
                 "limit": 15,
-                "content_types": ["crystal", "note"],
+                "content_types": ["cognitive_field", "note"],
                 "shard_params": {
                     "limit": 5,
                     "dimensions": None,
@@ -84,7 +84,7 @@ async def create_test_data():
                 "params": {
                     "threshold": 0.40,
                     "limit": 10,
-                    "content_types": ["crystal"],
+                    "content_types": ["cognitive_field"],
                     "shard_params": {
                         "limit": 3,
                         "dimensions": None,
@@ -108,7 +108,7 @@ async def create_test_data():
                 "params": {
                     "threshold": 0.30,
                     "limit": 20,
-                    "content_types": ["crystal", "note", "conversation"],
+                    "content_types": ["cognitive_field", "note", "conversation"],
                     "shard_params": {
                         "limit": 8,
                         "dimensions": None,

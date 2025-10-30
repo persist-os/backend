@@ -17,6 +17,10 @@ import time
 from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
 
+from pydantic import ValidationError
+
+from agno.utils.string import parse_response_model_str
+
 from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
 from app.agents.unified_intelligence.intelligence_configs import INTELLIGENCE_CONFIGS
 from app.models.shard_models import DualSpeciesResponseAI
@@ -191,66 +195,96 @@ class IntelligenceAgent:
             full_input = input_prompt + full_context
             logger.info(f"[INTELLIGENCE_AGENT] 🔍 Content Length: {len(full_input)} characters")
             
-            # Execute the agent with the full context
-            maybe_result = agent.run(
-                input=full_input,
-                context={"user_id": user_id, **kwargs}
-            )
+            run_events: List[Any] = []
+
+            response_obj: Any
+
+            # Execute the agent with full context, preferring the debug-friendly run_with_events helper
+            if hasattr(agent, "run_with_events"):
+                try:
+                    response_obj, run_events = agent.run_with_events(
+                        input=full_input,
+                        context={"user_id": user_id, **kwargs}
+                    )
+                except Exception as run_events_error:
+                    logger.warning(
+                        "[INTELLIGENCE_AGENT] run_with_events failed (%s); falling back to agent.run",
+                        run_events_error,
+                        exc_info=True,
+                    )
+                    response_obj = agent.run(
+                        input=full_input,
+                        context={"user_id": user_id, **kwargs},
+                        stream=False
+                    )
+            else:
+                response_obj = agent.run(
+                    input=full_input,
+                    context={"user_id": user_id, **kwargs},
+                    stream=False
+                )
             
-            # Handle both sync and async RunOutput
+            # Handle both sync and async RunOutput (fallback safety)
             try:
                 import inspect
-                response = await maybe_result if inspect.isawaitable(maybe_result) else maybe_result
+                if inspect.isawaitable(response_obj):
+                    response_obj = await response_obj
+                elif inspect.isasyncgen(response_obj):
+                    response_obj = [item async for item in response_obj]
+                elif inspect.isgenerator(response_obj):
+                    response_obj = list(response_obj)
+
+                # If streaming yielded events, grab the final RunOutput element
+                if isinstance(response_obj, list):
+                    if not run_events:
+                        run_events = [
+                            chunk for chunk in response_obj
+                            if hasattr(chunk, "eventType") or hasattr(chunk, "event_type")
+                        ]
+                    response = next(
+                        (chunk for chunk in reversed(response_obj) if hasattr(chunk, "content")), 
+                        response_obj[-1] if response_obj else None
+                    )
+                else:
+                    response = response_obj
             except Exception as e:
                 logger.error(f"[INTELLIGENCE_AGENT] Error executing agent: {e}", exc_info=True)
                 return []
             
+            # Emit run events when debug mode is enabled to assist troubleshooting
+            if run_events and agent_config.debug_mode:
+                for event in run_events:
+                    try:
+                        logger.debug(
+                            "[INTELLIGENCE_AGENT] Event %s | %s",
+                            getattr(event, "eventType", "UnknownEvent"),
+                            getattr(event, "event", {})
+                        )
+                    except Exception:
+                        logger.debug("[INTELLIGENCE_AGENT] Event payload: %s", event)
+            
             # Extract structured response - check for parsed Pydantic model first
             try:
                 # Check if agent parsed the response into the Pydantic model
-                if hasattr(response, 'output_schema') and response.output_schema:
-                    structured_response = response.output_schema
-                    logger.info(f"[INTELLIGENCE_AGENT] ✅ Using parsed output_schema: {type(structured_response)}")
-                else:
-                    # Fallback to extracting raw content and parsing manually
-                    from app.utility.util_functions import extract_agent_output
-                    raw_content = extract_agent_output(response)
-                    
-                    if not raw_content:
-                        logger.error("[INTELLIGENCE_AGENT] Empty response from agent")
-                        return []
-                    
-                    # Check if raw_content is already a Pydantic model (shouldn't happen but handle gracefully)
-                    if hasattr(raw_content, 'model_dump'):
-                        structured_response = raw_content
-                        logger.info(f"[INTELLIGENCE_AGENT] ✅ Raw content is already Pydantic model: {type(raw_content)}")
-                    # Parse raw content into Pydantic model
-                    elif response_model:
-                        if isinstance(raw_content, str):
-                            import json
-                            try:
-                                # Try to parse as JSON first
-                                parsed_data = json.loads(raw_content)
-                                structured_response = response_model(**parsed_data)
-                                logger.info(f"[INTELLIGENCE_AGENT] ✅ Parsed JSON string into {type(structured_response)}")
-                            except (json.JSONDecodeError, ValueError):
-                                # If not JSON, try to find JSON block in text
-                                json_start = raw_content.find('{')
-                                json_end = raw_content.rfind('}') + 1
-                                if json_start >= 0 and json_end > json_start:
-                                    json_str = raw_content[json_start:json_end]
-                                    parsed_data = json.loads(json_str)
-                                    structured_response = response_model(**parsed_data)
-                                    logger.info(f"[INTELLIGENCE_AGENT] ✅ Extracted JSON block and parsed into {type(structured_response)}")
-                                else:
-                                    raise ValueError("No valid JSON found in agent output")
-                        elif isinstance(raw_content, dict):
-                            structured_response = response_model(**raw_content)
-                            logger.info(f"[INTELLIGENCE_AGENT] ✅ Parsed dict into {type(structured_response)}")
-                        else:
-                            raise ValueError(f"Unexpected raw content type: {type(raw_content)}")
+                structured_response = None
+
+                if response_model:
+                    candidate_output = None
+
+                    if hasattr(response, 'output_schema') and response.output_schema is not None:
+                        candidate_output = response.output_schema
+                        logger.info(f"[INTELLIGENCE_AGENT] ✅ Using output_schema instance: {type(candidate_output)}")
                     else:
-                        structured_response = raw_content
+                        from app.utility.util_functions import extract_agent_output
+                        candidate_output = extract_agent_output(response)
+
+                    if candidate_output is None:
+                        raise ValueError("Empty response received from agent")
+
+                    structured_response = self._coerce_to_response_model(candidate_output, response_model)
+                else:
+                    from app.utility.util_functions import extract_agent_output
+                    structured_response = extract_agent_output(response)
                 
                 # Validate response structure
                 if not structured_response:
@@ -275,6 +309,66 @@ class IntelligenceAgent:
                 exc_info=True
             )
             return []
+
+    def _coerce_to_response_model(self, raw_content: Any, response_model: Any) -> Any:
+        """
+        Guarantee that the agent output conforms to the expected Pydantic response model.
+        """
+        if response_model is None:
+            raise ValueError("Response model is required for structured intelligence outputs")
+
+        try:
+            # Already the desired model instance
+            if isinstance(raw_content, response_model):
+                return raw_content
+
+            # Another Pydantic model instance -> convert with model_dump
+            if hasattr(raw_content, "model_dump"):
+                data = raw_content.model_dump()
+                return response_model.model_validate(data)
+
+            # Native dict payload -> validate directly
+            if isinstance(raw_content, dict):
+                return response_model.model_validate(raw_content)
+
+            # String payload -> leverage Agno structured-output parser
+            if isinstance(raw_content, str):
+                parsed = parse_response_model_str(raw_content, response_model)
+                if parsed is None:
+                    preview = raw_content[:500] + ("..." if len(raw_content) > 500 else "")
+                    logger.error(
+                        "[INTELLIGENCE_AGENT] Parser returned None for raw string content preview: %s",
+                        preview,
+                    )
+                    raise ValueError("Structured parser returned None")
+
+                if isinstance(parsed, response_model):
+                    return parsed
+
+                if hasattr(parsed, "model_dump"):
+                    return response_model.model_validate(parsed.model_dump())
+
+                if isinstance(parsed, dict):
+                    return response_model.model_validate(parsed)
+
+                raise ValueError(f"Parser produced unsupported type: {type(parsed)}")
+
+            raise ValueError(f"Unsupported agent output type: {type(raw_content)}")
+
+        except ValidationError as validation_error:
+            logger.error(
+                "[INTELLIGENCE_AGENT] Response validation failed: %s",
+                validation_error,
+                exc_info=True,
+            )
+            raise
+        except Exception:
+            logger.error(
+                "[INTELLIGENCE_AGENT] Failed to coerce agent output into %s",
+                getattr(response_model, "__name__", repr(response_model)),
+                exc_info=True,
+            )
+            raise
 
     async def _convert_to_storage_format(
         self,

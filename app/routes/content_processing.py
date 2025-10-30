@@ -33,7 +33,7 @@ class ChatRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=10000)
     
     # Optional parameters
-    content_types: Optional[List[str]] = Field(default=["note", "crystal", "conversation", "shard", "stardust"])
+    content_types: Optional[List[str]] = Field(default=["note", "cognitive_field", "conversation", "shard", "stardust"])
     include_context: bool = Field(default=True)
     max_results: int = Field(default=10, ge=1, le=50)
     similarity_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
