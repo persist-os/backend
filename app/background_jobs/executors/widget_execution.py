@@ -64,7 +64,7 @@ async def execute_widget_background(
         # 2. Execute the widget
         execution_result = await execute_widget(
             widget_id=payload.widget_id,
-            widget_config=widget.get("config", {}),
+            widget_config=widget,  # ✅ Pass full widget object, not just config
             user_id=payload.user_id,
             project_id=payload.project_id,
             execution_prompt=payload.execution_prompt

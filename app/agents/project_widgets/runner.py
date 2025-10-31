@@ -14,6 +14,8 @@ from datetime import datetime
 
 from agno.agent import Agent
 from app.agents.project_widgets.agent import project_widgets_agent
+from app.agents.agent_factory import create_agent_invocation, AgentConfig
+from app.models.agent_invocation_models import AgentInvocationConfig, ContextProfile
 from app.agents.shared.context_enrichment_service import context_enrichment_service
 from app.agents.shared.context_formatter import ContextFormatter
 from app.services.context_usage_tracker import context_usage_tracker
@@ -195,27 +197,39 @@ class ProjectWidgetsRunner:
         
         logger.info(f"[WidgetGeneration] Total context size: {len(full_context)} chars")
         
-        # Execute the agent
-        maybe_result = self.agent.run(
-            input=f"Generate personalized widgets for this project using the enriched context below:\n\n{full_context}",
-            context={
-                "project_id": project_id,
-                "fingerprint_id": fingerprint_id,
-                "user_id": user_id
-            }
+        # Create agent invocation using factory (following intelligence_agent.py pattern)
+        invocation = create_agent_invocation(
+            user_id=user_id,
+            agent_config=AgentConfig(
+                agent_type="project_widgets",
+                provider="google",  # Use Gemini for better JSON handling
+                model_id="gemini-2.0-flash-exp",  # Fast, respects output_schema
+                output_schema=ProjectWidgetsConfig,  # CRITICAL: Tell agent to generate structured output
+                additional_context={
+                    "project_id": project_id,
+                    "fingerprint_id": fingerprint_id,
+                }
+            ),
+            invocation_config=AgentInvocationConfig(
+                user_id=user_id,
+                telemetry_context={
+                    "agentType": "project_widgets",
+                    "projectId": project_id,
+                    "fingerprintId": fingerprint_id
+                }
+            )
         )
         
-        # Handle both sync and async RunOutput
-        try:
-            import inspect
-            result = await maybe_result if inspect.isawaitable(maybe_result) else maybe_result
-        except TypeError:
-            result = maybe_result
+        # Execute agent - JSON format instructions are in prompts/project_widgets/instructions.txt
+        logger.info(f"[WidgetGeneration] Executing agent with output_schema={ProjectWidgetsConfig.__name__}")
+        result = await invocation.execute(
+            input=f"Generate personalized widgets for this project using the enriched context below:\n\n{full_context}"
+        )
         
-        logger.info(f"[WidgetGeneration] Agent execution completed. Result type: {type(result)}")
+        logger.info(f"[WidgetGeneration] Agent execution completed. Result type: {type(result.run_output)}")
         
         # Process and validate the result
-        widgets_config = self._process_agent_result(result)
+        widgets_config = self._process_agent_result(result.run_output)
         logger.info(f"[WidgetGeneration] SUCCESS - Generated {len(widgets_config.widgets)} widgets")
         
         return widgets_config, enrichment_result
@@ -375,55 +389,71 @@ class ProjectWidgetsRunner:
         
         return "\n".join(context_parts)
     
-    def _process_agent_result(self, result: Any) -> ProjectWidgetsConfig:
-        """Process and validate the agent result."""
+    def _process_agent_result(self, run_output: Any) -> ProjectWidgetsConfig:
+        """Process and validate the agent result (following layer_executor.py pattern)."""
         
-        # Handle Agno v2.0 RunOutput object
-        if hasattr(result, 'content') and hasattr(result, 'metadata'):
-            # This is a RunOutput object from Agno v2.0
-            logger.info(f"Processing Agno v2.0 RunOutput: content type={type(result.content)}")
+        try:
+            # Extract content from RunOutput (same pattern as layer_executor.py:154)
+            content = run_output.content if hasattr(run_output, 'content') else run_output
             
-            if isinstance(result.content, ProjectWidgetsConfig):
-                config = result.content
-            elif isinstance(result.content, dict):
-                config = ProjectWidgetsConfig(**result.content)
-            else:
-                # Try to parse JSON if it's a string
-                try:
-                    import json
-                    if isinstance(result.content, str):
-                        data = json.loads(result.content)
-                        config = ProjectWidgetsConfig(**data)
-                    else:
-                        config = ProjectWidgetsConfig(**result.content)
-                except (json.JSONDecodeError, TypeError, ValueError) as e:
-                    logger.error(f"Failed to parse agent result: {e}")
-                    # Return a minimal valid config
-                    return ProjectWidgetsConfig(
-                        project_id="unknown",
-                        fingerprint_id="unknown", 
-                        user_id="unknown",
-                        widgets=[]
+            # Check if already parsed (Pydantic model) or needs parsing (string)
+            if isinstance(content, ProjectWidgetsConfig):
+                # Already parsed by Agno via output_schema
+                logger.info(f"[WidgetGeneration] ✅ Got structured output directly from LLM")
+                config = content
+            elif isinstance(content, str):
+                # Need to parse JSON string - use robust JSON repair utility
+                logger.info(f"[WidgetGeneration] Parsing JSON output ({len(content)} chars)")
+                
+                # Try Agno's parser first (respects Pydantic validation)
+                from agno.utils.string import parse_response_model_str
+                config = parse_response_model_str(content, ProjectWidgetsConfig)
+                
+                # If Agno fails, use robust JSON repair
+                if not config:
+                    logger.warning(f"[WidgetGeneration] Agno parsing failed, using JSON repair utility")
+                    from app.utility.json_repair import repair_and_parse_json
+                    
+                    parsed_dict, error = repair_and_parse_json(
+                        content,
+                        context="widget_generation"
                     )
-        elif isinstance(result, ProjectWidgetsConfig):
-            # Direct Pydantic model
-            config = result
-        elif isinstance(result, dict):
-            config = ProjectWidgetsConfig(**result)
-        else:
-            # Fallback for unknown types
-            logger.warning(f"Unexpected result type: {type(result)}, creating minimal config")
+                    
+                    if parsed_dict:
+                        # Successfully repaired and parsed - validate with Pydantic
+                        config = ProjectWidgetsConfig(**parsed_dict)
+                        logger.info(f"[WidgetGeneration] ✅ JSON repair successful")
+                    else:
+                        logger.error(f"[WidgetGeneration] JSON repair failed: {error}")
+                        raise ValueError(f"Failed to parse JSON: {error}")
+                    
+            elif isinstance(content, dict):
+                # Dict response - convert to Pydantic
+                logger.info(f"[WidgetGeneration] Converting dict to ProjectWidgetsConfig")
+                config = ProjectWidgetsConfig(**content)
+            else:
+                raise ValueError(f"Unexpected content type: {type(content)}")
+            
+            # Validate orchestration metadata
+            self._validate_orchestration_metadata(config)
+            
+            logger.info(f"[WidgetGeneration] ✅ Successfully parsed {len(config.widgets)} widgets")
+            return config
+            
+        except Exception as e:
+            logger.error(f"[WidgetGeneration] Failed to process agent result: {e}", exc_info=True)
+            logger.error(f"[WidgetGeneration] Raw content type: {type(content)}")
+            if isinstance(content, str):
+                logger.error(f"[WidgetGeneration] Content length: {len(content)} chars")
+                logger.error(f"[WidgetGeneration] First 1000 chars: {content[:1000]}")
+                logger.error(f"[WidgetGeneration] Last 500 chars: {content[-500:]}")
+            # Return minimal valid config as fallback
             return ProjectWidgetsConfig(
                 project_id="unknown",
                 fingerprint_id="unknown",
-                user_id="unknown", 
+                user_id="unknown",
                 widgets=[]
             )
-        
-        # Validate orchestration metadata
-        self._validate_orchestration_metadata(config)
-        
-        return config
     
     def _validate_orchestration_metadata(self, config: ProjectWidgetsConfig) -> None:
         """Validate widget orchestration metadata for consistency."""

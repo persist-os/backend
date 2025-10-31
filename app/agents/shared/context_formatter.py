@@ -9,6 +9,7 @@ Formats:
 - Vector search results
 - Shard search results  
 - Project items
+- Cognitive fields with 4-layer structure (Transparency, Cross-Domain, Semantic, Core)
 - Complete enriched context with priority-based budget management
 """
 
@@ -367,6 +368,141 @@ class ContextFormatter:
                 context_parts.append(f"   {content}")
             
             context_parts.append("")  # Spacing between items
+        
+        return "\n".join(context_parts)
+    
+    @staticmethod
+    def format_cognitive_fields_for_context(
+        cognitive_fields: List[Dict[str, Any]], 
+        max_items: Optional[int] = None
+    ) -> str:
+        """
+        Format cognitive fields with FULL 4-layer structure for agent context.
+        
+        Cognitive fields represent the user's established cognitive patterns and thinking styles.
+        They are structured in 4 layers:
+        1. Transparency Layer: Human-readable labels and summaries (HIGHEST PRIORITY)
+        2. Cross-Domain Layer: Emergent patterns across different domains
+        3. Semantic Metadata: AI-generated abstract dimensions and interpretations
+        4. Core Field: Detailed semantic nodes and crosslinks (truncated first if needed)
+        
+        Args:
+            cognitive_fields: List of cognitive field objects with full 4-layer structure
+            max_items: Maximum number of fields to format (None = all)
+            
+        Returns:
+            Beautifully formatted string with complete cognitive field metadata
+        """
+        if not cognitive_fields:
+            return ""
+        
+        effective_max = max_items if max_items is not None else len(cognitive_fields)
+        context_parts = ["=== 🧠 COGNITIVE FIELDS (Thinking Patterns) ==="]
+        context_parts.append("These are the user's established cognitive patterns and thinking styles:\n")
+        
+        for idx, field in enumerate(cognitive_fields[:effective_max], 1):
+            field_id = field.get("fieldId", "unknown")
+            status = field.get("status", "unknown")
+            
+            # === LAYER 1: TRANSPARENCY LAYER (HIGHEST PRIORITY) ===
+            transparency = field.get("transparencyLayer", {})
+            human_label = transparency.get("humanLabel", "Unnamed Pattern")
+            interpretive_summary = transparency.get("interpretiveSummary", "")
+            stability_score = transparency.get("stabilityScore", 0)
+            
+            context_parts.append(f"{idx}. {human_label}")
+            context_parts.append(f"   🆔 Field ID: {field_id} | Status: {status} | Stability: {stability_score:.2f}")
+            
+            if interpretive_summary:
+                # Truncate if very long (but be generous - 800 chars)
+                if len(interpretive_summary) > 800:
+                    interpretive_summary = interpretive_summary[:800] + "..."
+                context_parts.append(f"   📝 Summary: {interpretive_summary}")
+            
+            # === LAYER 2: CROSS-DOMAIN LAYER (HIGH PRIORITY) ===
+            cross_domain = field.get("crossDomainLayer", {})
+            emergent_themes = cross_domain.get("emergentThemes", [])
+            cross_patterns = cross_domain.get("crossDomainPatterns", [])
+            
+            if emergent_themes:
+                context_parts.append("   🌐 Emergent Themes:")
+                for theme in emergent_themes[:3]:  # Show top 3 themes
+                    context_parts.append(f"      • {theme}")
+                if len(emergent_themes) > 3:
+                    context_parts.append(f"      ... and {len(emergent_themes) - 3} more themes")
+            
+            if cross_patterns:
+                context_parts.append("   🔗 Cross-Domain Patterns:")
+                for pattern in cross_patterns[:2]:  # Show top 2 patterns
+                    pattern_name = pattern.get("name", "unnamed")
+                    domains = pattern.get("domains", [])
+                    novelty = pattern.get("noveltyScore", 0)
+                    description = pattern.get("description", "")
+                    
+                    context_parts.append(f"      • {pattern_name} (Novelty: {novelty:.2f})")
+                    if domains:
+                        context_parts.append(f"        Domains: {', '.join(domains)}")
+                    if description:
+                        # Truncate pattern descriptions
+                        if len(description) > 300:
+                            description = description[:300] + "..."
+                        context_parts.append(f"        {description}")
+                
+                if len(cross_patterns) > 2:
+                    context_parts.append(f"      ... and {len(cross_patterns) - 2} more patterns")
+            
+            # === LAYER 3: SEMANTIC METADATA (MEDIUM PRIORITY) ===
+            semantic = field.get("semanticMetadata", {})
+            abstract_dims = semantic.get("abstractDimensions", [])
+            confidence_profile = semantic.get("confidenceProfile", {})
+            overall_confidence = confidence_profile.get("overall_confidence", 0)
+            
+            if abstract_dims:
+                context_parts.append("   📊 Abstract Dimensions:")
+                for dim in abstract_dims[:3]:  # Show top 3 dimensions
+                    dim_name = dim.get("dimensionName", "unnamed")
+                    dim_value = dim.get("value", 0)
+                    dim_conf = dim.get("confidence", 0)
+                    context_parts.append(f"      • {dim_name}: {dim_value:.2f} (confidence: {dim_conf:.2f})")
+                if len(abstract_dims) > 3:
+                    context_parts.append(f"      ... and {len(abstract_dims) - 3} more dimensions")
+            
+            if overall_confidence > 0:
+                context_parts.append(f"   🎯 Overall Confidence: {overall_confidence:.2f}")
+            
+            # === LAYER 4: CORE FIELD (LOW PRIORITY - truncate heavily if needed) ===
+            core_field = field.get("coreField", {})
+            field_nodes = core_field.get("fieldNodes", [])
+            crosslinks = core_field.get("crosslinks", [])
+            
+            if field_nodes:
+                node_count = len(field_nodes)
+                context_parts.append(f"   🔬 Core Field Nodes: {node_count} semantic nodes")
+                
+                # Only show first 2 nodes in detail (to save space)
+                for node in field_nodes[:2]:
+                    node_id = node.get("nodeId", "unnamed")
+                    coherence = node.get("coherence", 0)
+                    entropy = node.get("entropy", 0)
+                    context_parts.append(f"      • {node_id} (coherence: {coherence:.2f}, entropy: {entropy:.2f})")
+                
+                if node_count > 2:
+                    context_parts.append(f"      ... and {node_count - 2} more nodes")
+            
+            if crosslinks:
+                link_count = len(crosslinks)
+                context_parts.append(f"   🔗 Node Crosslinks: {link_count} relationships between nodes")
+                
+                # Show first crosslink as example
+                if link_count > 0:
+                    link = crosslinks[0]
+                    source = link.get("sourceNode", "unknown")
+                    target = link.get("targetNode", "unknown")
+                    rel_type = link.get("relationshipType", "unknown")
+                    confidence = link.get("confidence", 0)
+                    context_parts.append(f"      Example: {source} --[{rel_type}]--> {target} (confidence: {confidence:.2f})")
+            
+            context_parts.append("")  # Spacing between fields
         
         return "\n".join(context_parts)
     

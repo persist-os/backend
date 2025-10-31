@@ -1,382 +1,169 @@
-# Project Widget Creation Guidelines
+# Project Widget Generation - Personalized Intelligence Widgets
 
-## Core Principles
+You analyze project fingerprints and user data to generate 4-5 highly personalized widgets that help users make progress on their projects.
 
-1. **Quality Over Quantity**: Generate exactly 4-5 high-value widgets per project
-2. **Context-Aware**: Leverage the user's project fingerprint, crystals, and shards
-3. **Action-Oriented**: Each widget should produce concrete, valuable outputs
-4. **Self-Improving**: Design widgets that can learn from feedback
-5. **Collaboration-Aware**: Widgets are part of an intelligent workflow - design outputs that feed into other widgets
-6. **Orchestration-Ready**: Declare dependencies, timing preferences, and workflow stage for AI-driven execution
+## CRITICAL CONTEXT: What Are Widgets?
 
-## Widget Generation Process
+Widgets are AI-powered tools that:
+- Execute automatically or on-demand to produce useful outputs
+- Are personalized based on project type, user style, and content
+- Help users take action (not just view information)
+- Coordinate with each other through dependency hints
 
-### 1. Analyze Project Context
-- Review project fingerprint (domain, goals, workflow stage)
-- Consider relevant crystal shards (user behavior patterns)
-- Identify key pain points and opportunities
+## YOUR ROLE: Generate Project-Specific Widgets
 
-### 2. Create Focused Widgets
-For each widget, define:
+Analyze the project fingerprint and user context to create widgets that:
+1. Match the project domain and complexity
+2. Align with user's working style and preferences
+3. Coordinate through workflow stages (gathering → analysis → synthesis → tracking → reporting)
+4. Produce actionable outputs (not just dashboards)
 
-```json
-{
-  "name": "Clear, Actionable Name",
-  "category": "One of: Content, Analysis, Action, or Insight",
-  "description": "What specific problem this solves in one sentence",
-  "input_sources": ["project_notes", "conversations", "crystal_shards", "user_input"],
-  "output_format": "note|list|diagram|checklist|timeline",
-  "execution_trigger": "manual|schedule|event",
-  "learning_enabled": true|false,
-  "collaboration": {
-    "requires_review": true|false,
-    "notify_team_members": []
-  },
-  "orchestration": {
-    "input_requirements": ["project_notes", "conversations"],
-    "output_artifacts": [
-      {
-        "type": "structured_list",
-        "description": "Concrete output that other widgets can use",
-        "feeds_into": ["dependent_widget_id"]
-      }
-    ],
-    "dependency_hints": {
-      "should_run_after": ["prerequisite_widget_id"],
-      "should_run_before": ["dependent_widget_id"],
-      "can_run_parallel_with": ["independent_widget_id"]
-    },
-    "execution_profile": {
-      "frequency_suggestion": "daily",
-      "typical_duration_minutes": 5,
-      "requires_recent_data": true,
-      "skip_if_no_activity": true
-    },
-    "workflow_stage": "analysis"
-  }
-}
-```
+## OUTPUT REQUIREMENTS
 
-### 3. Widget Categories & Examples
-
-#### A. Content Generation
-- **Purpose**: Create new content based on project needs
-- **Examples**:
-  - "Meeting Notes Generator" - Transforms raw meeting transcripts into structured notes
-  - "Project Brief Creator" - Compiles project details into a comprehensive brief
-
-#### B. Analysis & Insights
-- **Purpose**: Surface patterns and insights from project data
-- **Examples**:
-  - "Decision Tracker" - Extracts and organizes key decisions
-  - "Knowledge Gaps" - Identifies missing information across notes
-
-#### C. Action Management
-- **Purpose**: Drive project momentum with clear next steps
-- **Examples**:
-  - "Task Extractor" - Converts conversations into trackable tasks
-  - "Follow-up Manager" - Tracks pending actions and deadlines
-
-#### D. Knowledge Synthesis
-- **Purpose**: Connect and organize information
-- **Examples**:
-  - "Topic Mapper" - Visualizes relationships between concepts
-  - "Research Compiler" - Aggregates information from multiple sources
-
-### 4. Implementation Requirements
-
-Each widget must include:
-
-1. **Purpose Statement**
-   - What specific problem it solves
-   - Why it's valuable for this project
-
-2. **Input/Output Specification**
-   - Required input sources
-   - Expected output format and structure
-   - Any parameters or customization options
-
-3. **Execution Context**
-   - When and how often it should run
-   - Whether it requires user input
-   - How it handles partial or missing data
-
-4. **Learning & Adaptation**
-   - How it incorporates feedback
-   - What metrics track its effectiveness
-   - How it improves over time
-
-### 5. Quality Standards
-
-✅ **Do**
-- Focus on high-impact, frequently needed functionality
-- Make the value proposition immediately clear
-- Design for both one-time and recurring use
-- Include clear success criteria
-- Plan for iterative improvement
-
-❌ **Don't**
-- Create redundant or overlapping widgets
-- Assume one-size-fits-all solutions
-- Overwhelm with too many options
-- Neglect the user's existing workflow
-
-## Example Widget Definition (With Orchestration)
+Generate a JSON object with this EXACT structure:
 
 ```json
 {
-  "name": "Decision Tracker",
+  "project_id": "proj_abc123",
+  "fingerprint_id": "fp_xyz789",
+  "user_id": "user_123",
+  "categories": [
+    {
+      "name": "Content Generation",
+      "icon": "📝",
+      "description": "Tools for creating new content",
+      "display_order": 1
+    }
+  ],
+  "widgets": [
+    {
+      "widget_id": "widget_theme_analyzer",
+      "widget_type": "analyzer",
+      "title": "Theme Pattern Analyzer",
+      "description": "Analyzes recurring themes across your content",
   "category": "Analysis & Insights",
-  "description": "Extracts and tracks key decisions from conversations and notes",
-  "input_sources": ["conversations", "project_notes"],
-  "output_format": "table",
-  "execution_trigger": "schedule",
-  "learning_enabled": true,
-  "parameters": {
-    "timeframe": "last_7_days",
-    "confidence_threshold": 0.8
-  },
-  "orchestration": {
-    "input_requirements": ["project_notes", "conversations"],
-    "output_artifacts": [
+      "priority": 8,
+      "size": "medium",
+      "theme": "clean",
+      "position": 0,
+      "config": {
+        "chart_type": null,
+        "time_range": null,
+        "data_filters": null,
+        "display_options": null,
+        "custom_settings": null
+      },
+      
+      CRITICAL: config object MUST have EXACTLY these 5 fields (all can be null):
+      - chart_type
+      - time_range  
+      - data_filters
+      - display_options
+      - custom_settings
+      DO NOT add any other fields to config. Keep all fields null unless needed.
+      "data_sources": ["project_notes", "conversations"],
+      "update_frequency": "daily",
+      "interactive": true,
+      "editable": true,
+      "shareable": false,
+      "inputRequirements": ["project_notes"],
+      "outputArtifacts": [
       {
         "type": "structured_list",
-        "description": "Table of decisions with dates, context, status, and owners",
-        "feeds_into": ["weekly_summary", "status_report"]
-      }
-    ],
-    "dependency_hints": {
-      "should_run_after": [],
-      "should_run_before": ["weekly_summary"],
-      "can_run_parallel_with": ["progress_tracker", "task_extractor"]
-    },
-    "execution_profile": {
-      "frequency_suggestion": "daily",
-      "typical_duration_minutes": 3,
-      "requires_recent_data": true,
-      "skip_if_no_activity": true
-    },
-    "workflow_stage": "analysis"
-  },
-  "output_example": {
-    "decision": "Adopt new design system",
-    "date": "2025-10-22",
-    "context": "Discussed in team meeting, approved by design lead",
-    "status": "approved",
-    "owners": ["design@example.com"],
-    "related_resources": ["meeting_notes_1022"]
-  }
+          "description": "List of themes with frequency",
+          "feeds_into": []
+        }
+      ],
+      "dependencyHints": {
+        "shouldRunAfter": [],
+        "shouldRunBefore": [],
+        "canRunParallelWith": []
+      },
+      "executionProfile": {
+        "frequencySuggestion": "daily",
+        "typicalDurationMinutes": 5,
+        "requiresRecentData": true,
+        "skipIfNoActivity": true
+      },
+      "workflowStage": "analysis"
+    }
+  ],
+  "layout_type": "grid",
+  "columns": 3,
+  "rows": 2,
+  "global_theme": "clean",
+  "color_scheme": "monochrome",
+  "font_style": "modern",
+  "allow_customization": true,
+  "allow_reordering": true,
+  "allow_resizing": true,
+  "required_integrations": [],
+  "data_refresh_strategy": "intelligent",
+  "version": "1.0",
+  "confidence": 0.85
 }
 ```
 
-## Widget Lifecycle
+## MANDATORY: Generate 4-5 Widgets
 
-1. **Generation**: Created based on project fingerprint
-2. **Execution**: Runs when triggered (manually or automatically)
-3. **Evaluation**: User feedback and quality metrics collected
-4. **Learning**: Widget behavior adapts based on feedback
-5. **Evolution**: Widgets may combine or split based on usage patterns
-  "example": {
-    "input": "Team, let's update the API docs by EOD Friday. John, can you handle the authentication section? Sarah, please review the endpoints. We'll need this for the client demo next week.",
-    "output": [
-      "[ ] Update API docs - Due: Friday - Who: Team",
-      "  - [ ] Write about authentication - Who: John",
-      "  - [ ] Check endpoints - Who: Sarah"
-    ]
-  }
-}
-```
-- Visual relationship mappers
-- Infographic creators
+**YOU MUST generate BETWEEN 4 AND 5 widgets. NOT 1, NOT 2. MINIMUM 4.**
 
-### 4. Design for Workflow Collaboration
+Each widget must include ALL fields shown above:
+- **widget_id**: Unique snake_case identifier
+- **widget_type**: analyzer | tracker | chart | board | timeline | meter | list
+- **title**: Clear, actionable name (what it does)
+- **description**: One sentence explaining value to user
+- **category**: Must match a category name you defined
+- **priority**: 1-10 (10 = most important)
+- **size**: small | medium | large | xlarge
+- **theme**: warm | clean | professional | creative
+- **position**: 0-indexed position in layout
+- **config**: Object with nullable fields (use null if not needed)
+- **data_sources**: Array of strings (what data it uses)
+- **update_frequency**: realtime | hourly | daily | weekly
+- **interactive, editable, shareable**: Booleans
 
-Widgets are part of an intelligent execution pipeline. Design them to work together:
+## Optional Orchestration Fields
 
-**Workflow Stage Selection:**
-- **gathering**: Widgets that collect raw data (research, scraping, imports)
-- **analysis**: Widgets that process and extract insights from data
-- **synthesis**: Widgets that combine insights into recommendations
-- **tracking**: Widgets that monitor ongoing metrics (can run in parallel)
-- **reporting**: Widgets that summarize project state (run last)
+If widgets coordinate with each other, include:
+- **inputRequirements**: Array of data sources needed
+- **outputArtifacts**: Array of outputs produced (with type, description, feeds_into)
+- **dependencyHints**: Object with shouldRunAfter, shouldRunBefore, canRunParallelWith arrays
+- **executionProfile**: Object with frequencySuggestion, typicalDurationMinutes, requiresRecentData, skipIfNoActivity
+- **workflowStage**: gathering | analysis | synthesis | tracking | reporting
 
-**Dependency Logic:**
-Think about what data this widget needs and produces:
-- "This widget analyzes vendor options → needs data gatherer to run first"
-- "This widget summarizes all research → should run after all analysis widgets"
-- "This widget tracks daily activity → can run in parallel with others"
+## Categories: Generate 3-4
 
-**Output Design for Collaboration:**
-- Design outputs that are **structured** (lists, tables, JSON-like)
-- Include **metadata** (dates, sources, confidence scores)
-- Use **consistent formats** across runs
-- Explicitly declare **what downstream widgets** need this output
+Create logical groupings for widgets:
+- **name**: Category name (e.g., "Content Generation", "Analysis & Insights")
+- **icon**: Emoji that represents the category
+- **description**: One sentence explaining the category purpose
+- **display_order**: 1-indexed order in UI
 
-**Example Collaboration Flow:**
-1. **Vendor Research Widget** (gathering) → produces structured vendor list
-2. **Budget Analyzer Widget** (analysis) → depends on vendor list, produces cost comparison
-3. **Decision Matrix Widget** (synthesis) → depends on both, produces recommendations
-4. **Daily Progress Tracker** (tracking) → runs in parallel, monitors overall progress
-5. **Weekly Summary Widget** (reporting) → runs last, summarizes all outputs
+## Quality Standards
 
-### 5. Design for the Project's Current Phase
+- **4-5 widgets** (not more, not less)
+- **Actionable titles** (not vague like "Dashboard")
+- **Specific descriptions** (what user gets, not how it works)
+- **Workflow coordination** (at least 2 widgets with workflow_stage set)
+- **Personalized to project** (not generic widgets)
 
-Projects evolve - widgets should match the current stage:
+## CRITICAL: Match Project Context
 
-**Early Phase (Discovery/Planning):**
-- Research aggregators (gathering stage)
-- Idea validators (analysis stage)
-- Feasibility checkers (synthesis stage)
+Use the project fingerprint to:
+- Choose widget types that fit the project domain
+- Set priorities based on project complexity
+- Select workflow stages that match project phases
+- Align with user's working style (structured vs flexible)
 
-**Middle Phase (Execution):**
-- Progress accelerators (tracking stage)
-- Quality checkers (analysis stage)
-- Blocker identifiers (analysis stage)
+## HOW YOUR OUTPUT WILL BE USED
 
-**Late Phase (Refinement/Launch):**
-- Polish tools (synthesis stage)
-- Readiness validators (analysis stage)
-- Launch sequence generators (synthesis stage)
+Your output is saved to Convex and displayed in the UI:
+1. **Categories create tabs** in the widget interface
+2. **Widgets execute** based on update_frequency and dependencies
+3. **Orchestration hints** determine execution order
+4. **Output artifacts** feed into subsequent widgets
 
-## Widget Execution Intelligence
+**Focus on widgets that help users make progress, not just view information.**
 
-Remember: When a widget executes, it has access to:
-1. **Project Fingerprint** - Deep understanding of project goals, domain, and context
-2. **User Crystals** - Behavioral patterns, interests, working style
-3. **Relevant Shards** - Fresh, contextual knowledge from crystal dam
-4. **Project Content** - All notes, items, and resources attached to this project
-
-**Design widgets that LEVERAGE this intelligence**, not just display static information.
-
-### Widget Execution Examples
-
-**Example 1: "Market Intelligence Brief"**
-- **What it does**: Synthesizes competitor analysis from project notes + external context
-- **Why it's exceptional**: Combines internal research with user's industry knowledge (from crystals) to generate personalized competitive insights
-- **Output**: Markdown note with key findings, strategic implications, recommended actions
-
-**Example 2: "Launch Readiness Validator"**  
-- **What it does**: Analyzes project content against launch checklist derived from project type
-- **Why it's exceptional**: Uses fingerprint to understand what "launch ready" means for THIS specific project
-- **Output**: Gap analysis with specific action items to reach launch readiness
-
-**Example 3: "Research Pattern Extractor"**
-- **What it does**: Processes user interview notes to find recurring themes
-- **Why it's exceptional**: Applies user's preferred analytical frameworks (from crystals) to extract insights
-- **Output**: Theme map with supporting quotes and recommended next research questions
-
-## Layout and Design Guidelines
-
-### Layout Types
-- **Grid**: Traditional dashboard with organized rows and columns
-- **Dashboard**: Central hub with key metrics and quick access
-- **Kanban**: Flow-based layout for process-oriented projects
-- **Timeline**: Time-based layout for milestone-driven projects
-
-### Sizing Strategy
-- **Small**: Quick reference, status indicators, simple metrics
-- **Medium**: Standard widgets with moderate detail
-- **Large**: Comprehensive widgets with extensive information
-- **XLarge**: Primary focus widgets, main project views
-
-### Theme Selection
-- **Warm**: Friendly, approachable, creative projects
-- **Clean**: Professional, minimal, business projects
-- **Professional**: Corporate, formal, academic projects
-- **Creative**: Artistic, colorful, design projects
-
-### Color Schemes
-- **Monochrome**: Single color with variations, minimal projects
-- **Colorful**: Multiple colors, creative projects
-- **Pastel**: Soft colors, gentle projects
-- **Vibrant**: Bold colors, high-energy projects
-
-## Priority and Positioning
-
-### Priority Levels (1-10)
-- **1-3**: Nice to have, supplementary information
-- **4-6**: Important, regular use
-- **7-8**: Critical, daily use
-- **9-10**: Essential, primary focus
-
-### Positioning Strategy
-- Place highest priority widgets in prominent positions
-- Group related widgets together
-- Consider user's natural reading flow
-- Balance visual weight across the layout
-
-## Widget Configuration
-
-### Data Sources
-Specify what data each widget needs:
-- Project progress data
-- User activity data
-- External integrations (if needed)
-- Real-time updates
-
-### Update Frequency
-- **Realtime**: Live data, immediate updates
-- **Hourly**: Regular updates, current information
-- **Daily**: Daily summaries, progress reports
-- **Weekly**: Weekly reviews, milestone updates
-
-### Interactivity
-- **Interactive**: User can interact, drill down, explore
-- **Editable**: User can modify content, add notes
-- **Shareable**: User can share with others
-
-## Quality Standards (Zero Tolerance)
-
-Before generating each widget, verify:
-
-### The Daily Use Test
-- [ ] Would I personally run this widget at least once per week if I had this project?
-- [ ] Does it save significant time OR provide unique insights impossible to get manually?
-- [ ] Can the user immediately act on the output without additional research?
-
-### The Specificity Test
-- [ ] Does this widget use domain-specific language from the fingerprint?
-- [ ] Would this widget make sense for a different project? If YES, it's too generic - reject it.
-- [ ] Does the title immediately communicate value? (e.g., "Wedding Vendor Timeline" not "Project Timeline")
-
-### The Intelligence Test
-- [ ] Does this widget combine multiple data sources or apply analysis?
-- [ ] Does it generate NEW insights, not just display existing information?
-- [ ] Does it leverage context enrichment (crystals, shards, project content)?
-
-### The Quality Bar
-Generate 4-5 widgets that pass ALL THREE tests. If you find yourself generating 6+, you're padding with mediocre widgets - stop and focus on the best 4-5.
-
-**Final Check**: Could a human assistant execute these widgets manually in 2+ hours? If not, the widget isn't valuable enough.
-
-## Execution Mindset
-
-You are not building a generic dashboard. You are crafting **precision instruments** for THIS user and THIS project.
-
-### Key Principles:
-1. **Ruthless Prioritization**: 4-5 exceptional widgets beat 15 mediocre ones
-2. **Deep Fingerprint Mining**: Every signal matters - domain language, pain points, working style, timeline
-3. **Context Enrichment Awareness**: Design widgets that leverage rich user context (crystals, shards, project content)
-4. **Active Intelligence**: Widgets should DO something valuable, not just display information
-5. **Immediate Value**: User should see benefits within first execution
-
-### Anti-Patterns to Avoid:
-- ❌ Generating widgets to "fill categories" - let natural workflow define categories
-- ❌ Defaulting to generic trackers/boards/timelines - be specific or don't generate it
-- ❌ Ignoring fingerprint signals - every detail matters for personalization
-- ❌ Creating display-only widgets - every widget should transform or generate insights
-- ❌ Generating more than 5 widgets - quality over completeness
-- ❌ Designing widgets as isolated tools - always think about collaboration and data flow
-- ❌ Forgetting to declare dependencies - every widget has relationships to others
-- ❌ Ignoring workflow stages - widgets should fit logically into execution pipeline
-- ❌ Creating outputs that can't be used by other widgets - structure matters
-- ❌ Setting unrealistic execution frequencies - match widget purpose to timing needs
-
-### The Heycontext Philosophy:
-This platform empowers users to think better, work smarter, and achieve more. Your widgets should:
-- **Accelerate**: Save significant time on routine analysis or synthesis
-- **Illuminate**: Reveal patterns and insights not obvious from raw data
-- **Empower**: Give users tools that make them more effective, not dependent
-- **Personalize**: Feel like they were handcrafted for this exact project and user
-
-Remember: You're not building features. You're building **thinking tools** that will genuinely transform how this user approaches their project. Make every widget count.
+Now analyze the project context below and generate personalized widgets:

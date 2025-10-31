@@ -5,7 +5,7 @@ Convex API functions for project widgets operations.
 import logging
 from typing import Dict, Any, Optional, List
 from app.convex_toolkit.api.base import call_convex_api
-from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_dict
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_dict, StandardConvexResponse
 
 logger = logging.getLogger(__name__)
 
@@ -257,6 +257,42 @@ async def delete_project_widgets(project_id: str, user_id: str) -> bool:
 # Orchestration Query Methods
 # ============================================================================
 
+async def get_all_project_widgets(
+    project_id: str,
+    user_id: Optional[str] = None
+) -> StandardConvexResponse[List[Dict[str, Any]]]:
+    """
+    Get all widgets for a project (no filtering).
+    
+    Args:
+        project_id: The ID of the project
+        user_id: Optional user ID for access validation
+        
+    Returns:
+        StandardConvexResponse containing list of all widgets for the project
+    """
+    try:
+        logger.info(f"[get_all_project_widgets] Fetching all widgets for project {project_id}")
+        
+        args = {"userId": user_id} if user_id else {}
+        result = await call_convex_api(
+            path=f"api/widgets/project/{project_id}",
+            method="GET",
+            args=args
+        )
+        
+        response = unwrap_convex_response(result, context="all_project_widgets")
+        
+        if response.success and response.data:
+            logger.info(f"[get_all_project_widgets] Found {len(response.data) if isinstance(response.data, list) else 0} widgets")
+        
+        return response
+        
+    except Exception as e:
+        logger.error(f"[get_all_project_widgets] Exception: {str(e)}", exc_info=True)
+        return StandardConvexResponse(success=False, error=str(e))
+
+
 async def get_widgets_by_workflow_stage(
     project_id: str,
     workflow_stage: str,
@@ -276,24 +312,15 @@ async def get_widgets_by_workflow_stage(
     try:
         logger.info(f"[get_widgets_by_workflow_stage] Fetching {workflow_stage} widgets for project {project_id}")
         
-        # Get all widgets for the project
-        args = {"userId": user_id} if user_id else {}
-        result = await call_convex_api(
-            path=f"api/widgets/project/{project_id}",
-            method="GET",
-            args=args
-        )
+        # Get all widgets first (using StandardConvexResponse)
+        widgets_result = await get_all_project_widgets(project_id, user_id)
         
-        wrapped = unwrap_convex_response(result, context="widgets_by_stage")
-        
-        if not wrapped.success or not wrapped.data:
-            logger.warning(f"[get_widgets_by_workflow_stage] No widgets found for project {project_id}")
+        if not widgets_result.success or not widgets_result.data:
             return []
         
         # Filter by workflow stage
-        all_widgets = wrapped.data if isinstance(wrapped.data, list) else []
         filtered_widgets = [
-            w for w in all_widgets
+            w for w in widgets_result.data
             if w.get("workflow_stage") == workflow_stage
         ]
         
@@ -303,7 +330,7 @@ async def get_widgets_by_workflow_stage(
         return filtered_widgets
         
     except Exception as e:
-        logger.error(f"[get_widgets_by_workflow_stage] Exception: {str(e)}")
+        logger.error(f"[get_widgets_by_workflow_stage] Exception: {str(e)}", exc_info=True)
         return []
 
 
