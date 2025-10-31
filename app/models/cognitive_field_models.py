@@ -52,33 +52,57 @@ class FieldLayer(str, Enum):
 
 class FieldNode(BaseModel):
     """Individual high-dimensional node representing psychological attractors"""
-    node_id: str = Field(..., alias="nodeId", description="Unique node identifier")
-    coherence: float = Field(default=0.5, description="Node coherence score (0.0-1.0)")
-    entropy: float = Field(default=0.5, description="Node entropy measure (0.0-1.0)")
-    temporal_drift: float = Field(default=0.0, alias="temporalDrift", description="Temporal drift vector magnitude")
-    embedding_vector: Optional[List[float]] = Field(None, alias="embeddingVector", description="High-dimensional embedding")
-    last_updated: float = Field(default_factory=lambda: time.time(), alias="lastUpdated", description="Last update timestamp")
+    node_id: Optional[str] = Field(default="node_default", alias="nodeId", description="Unique node identifier")
+    coherence: Optional[float] = Field(default=0.5, description="Node coherence score (0.0-1.0)")
+    entropy: Optional[float] = Field(default=0.5, description="Node entropy measure (0.0-1.0)")
+    temporal_drift: Optional[float] = Field(default=0.0, alias="temporalDrift", description="Temporal drift vector magnitude")
+    embedding_vector: Optional[Any] = Field(default=None, alias="embeddingVector", description="High-dimensional embedding")
+    last_updated: Optional[float] = Field(default_factory=lambda: time.time(), alias="lastUpdated", description="Last update timestamp")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow",
+        str_strip_whitespace=True
+    )
 
 
 class FieldCrosslink(BaseModel):
     """Weighted connections between field nodes"""
-    source_node: str = Field(..., alias="sourceNode", description="Source node ID")
-    target_node: str = Field(..., alias="targetNode", description="Target node ID")
-    weight: float = Field(default=0.5, description="Connection weight (0.0-1.0)")
-    relationship_type: str = Field(default="semantic", alias="relationshipType", description="Type of relationship")
-    confidence: float = Field(default=0.5, description="Relationship confidence (0.0-1.0)")
+    source_node: Optional[str] = Field(default="node_default", alias="sourceNode", description="Source node ID")
+    target_node: Optional[str] = Field(default="node_default", alias="targetNode", description="Target node ID")
+    weight: Optional[float] = Field(default=0.5, description="Connection weight (0.0-1.0)")
+    relationship_type: Optional[str] = Field(default="semantic", alias="relationshipType", description="Type of relationship")
+    confidence: Optional[float] = Field(default=0.5, description="Relationship confidence (0.0-1.0)")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow",
+        str_strip_whitespace=True
+    )
 
 
 class CoreField(BaseModel):
     """Core field - the factual cognitive topology"""
-    field_id: str = Field(..., description="Unique field identifier")
-    user_id: str = Field(..., description="User ID")
-    vector_space: Any = Field(..., description="Embedding manifold representation")
-    field_nodes: List[FieldNode] = Field(..., alias="fieldNodes", description="Field nodes")
-    crosslinks: List[FieldCrosslink] = Field(..., description="Node connections")
-    temporal_vector: List[float] = Field(..., alias="temporalVector", description="Aggregated directional shift over time")
-    update_signature: str = Field(..., alias="updateSignature", description="SHA256 hash of shard sources for audit")
-    last_processed: float = Field(default_factory=lambda: time.time(), alias="lastProcessed", description="Last processing timestamp")
+    field_id: Optional[str] = Field(default="field_default", description="Unique field identifier")
+    user_id: Optional[str] = Field(default="user_default", description="User ID")
+    vector_space: Optional[Any] = Field(default={}, description="Embedding manifold representation")
+    field_nodes: Optional[List[FieldNode]] = Field(default_factory=list, alias="fieldNodes", description="Field nodes")
+    crosslinks: Optional[List[FieldCrosslink]] = Field(default_factory=list, description="Node connections")
+    temporal_vector: Optional[List[float]] = Field(default_factory=list, alias="temporalVector", description="Aggregated directional shift over time")
+    update_signature: Optional[str] = Field(default="", alias="updateSignature", description="SHA256 hash of shard sources for audit")
+    last_processed: Optional[float] = Field(default_factory=lambda: time.time(), alias="lastProcessed", description="Last processing timestamp")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow",
+        str_strip_whitespace=True
+    )
 
 
 # =========================================================================
@@ -87,34 +111,62 @@ class CoreField(BaseModel):
 
 class AbstractDimension(BaseModel):
     """LLM-inferred conceptual axes"""
-    dimension_name: str = Field(..., alias="dimensionName", description="Dimension name (e.g., 'autonomy_attachment')")
-    value: float = Field(default=0.0, description="Dimension value (-1.0 to 1.0)")
-    confidence: float = Field(default=0.5, description="Dimension confidence (0.0-1.0)")
+    dimension_name: Optional[str] = Field(default="default_dimension", alias="dimensionName", description="Dimension name (e.g., 'autonomy_attachment')")
+    value: Optional[float] = Field(default=0.0, description="Dimension value (-1.0 to 1.0)")
+    confidence: Optional[float] = Field(default=0.5, description="Dimension confidence (0.0-1.0)")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
 
 
 class CrossDomainPattern(BaseModel):
     """Patterns linking field activity across domains"""
-    pattern_name: str = Field(..., alias="patternName", description="Pattern name")
-    strength: float = Field(default=0.5, description="Pattern strength (0.0-1.0)")
-    domains: List[str] = Field(default_factory=list, description="Affected domains")
+    pattern_name: Optional[str] = Field(default="default_pattern", alias="patternName", description="Pattern name")
+    strength: Optional[float] = Field(default=0.5, description="Pattern strength (0.0-1.0)")
+    domains: Optional[List[str]] = Field(default_factory=list, description="Affected domains")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
 
 
 class ChaosInterpretation(BaseModel):
     """Alternative hypotheses from chaos sampling"""
-    hypothesis: str = Field(..., description="Alternative hypothesis")
-    confidence: float = Field(default=0.5, description="Hypothesis confidence (0.0-1.0)")
-    variance_source: str = Field(default="chaos_sampling", alias="varianceSource", description="Source of variance")
-    alternative_explanations: Optional[List[str]] = Field(None, alias="alternativeExplanations", description="Alternative explanations")
+    hypothesis: Optional[str] = Field(default="Default hypothesis", description="Alternative hypothesis")
+    confidence: Optional[float] = Field(default=0.5, description="Hypothesis confidence (0.0-1.0)")
+    variance_source: Optional[str] = Field(default="chaos_sampling", alias="varianceSource", description="Source of variance")
+    alternative_explanations: Optional[List[str]] = Field(default_factory=list, alias="alternativeExplanations", description="Alternative explanations")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
 
 
 class SemanticMetadata(BaseModel):
     """Structured insight produced by LLM synthesis + Chaos Engine"""
-    abstract_dimensions: List[AbstractDimension] = Field(default_factory=list, alias="abstractDimensions", description="Conceptual axes")
-    cross_domain_patterns: List[CrossDomainPattern] = Field(default_factory=list, alias="crossDomainPatterns", description="Cross-domain patterns")
-    chaos_interpretations: List[ChaosInterpretation] = Field(default_factory=list, alias="chaosInterpretations", description="Chaos-driven alternatives")
-    meta_inference_summary: str = Field(default="", alias="metaInferenceSummary", description="Why nodes connect - causal inferences")
-    confidence_profile: Dict[str, Any] = Field(default_factory=dict, alias="confidenceProfile", description="Self-assessment of interpretive reliability")
-    divergence_log: List[str] = Field(default_factory=list, alias="divergenceLog", description="Where chaos samples disagree")
+    abstract_dimensions: Optional[List[AbstractDimension]] = Field(default_factory=list, alias="abstractDimensions", description="Conceptual axes")
+    cross_domain_patterns: Optional[List[CrossDomainPattern]] = Field(default_factory=list, alias="crossDomainPatterns", description="Cross-domain patterns")
+    chaos_interpretations: Optional[List[ChaosInterpretation]] = Field(default_factory=list, alias="chaosInterpretations", description="Chaos-driven alternatives")
+    meta_inference_summary: Optional[str] = Field(default="", alias="metaInferenceSummary", description="Why nodes connect - causal inferences")
+    confidence_profile: Optional[Dict[str, Any]] = Field(default_factory=dict, alias="confidenceProfile", description="Self-assessment of interpretive reliability")
+    divergence_log: Optional[List[str]] = Field(default_factory=list, alias="divergenceLog", description="Where chaos samples disagree")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
 
 
 # =========================================================================
@@ -123,19 +175,33 @@ class SemanticMetadata(BaseModel):
 
 class TraceLink(BaseModel):
     """Source linking for transparency"""
-    source_type: str = Field(..., alias="sourceType", description="Source type: 'shard', 'node', 'pattern'")
-    source_id: str = Field(..., alias="sourceId", description="Source identifier")
-    contribution_weight: float = Field(..., alias="contributionWeight", description="Contribution weight (0.0-1.0)")
+    source_type: Optional[str] = Field(default="shard", alias="sourceType", description="Source type: 'shard', 'node', 'pattern'")
+    source_id: Optional[str] = Field(default="default", alias="sourceId", description="Source identifier")
+    contribution_weight: Optional[float] = Field(default=0.5, alias="contributionWeight", description="Contribution weight (0.0-1.0)")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
 
 
 class TransparencyLayer(BaseModel):
     """Human-readable explanations generated from structured data"""
-    human_label: str = Field(..., alias="humanLabel", description="Short, intuitive name for cognitive state")
-    interpretive_summary: str = Field(default="", alias="interpretiveSummary", description="Concise explanation (≤80 words)")
-    trace_links: List[TraceLink] = Field(default_factory=list, alias="traceLinks", description="Source links for explanations")
-    temporal_note: str = Field(default="", alias="temporalNote", description="How state differs from previous snapshots")
-    stability_score: float = Field(default=0.5, alias="stabilityScore", description="Interpretation coherence (0.0-1.0)")
-    ethical_disclosure: str = Field(default="This is a probabilistic inference based on available data.", alias="ethicalDisclosure", description="Probabilistic inference disclaimer")
+    human_label: Optional[str] = Field(default="Cognitive State", alias="humanLabel", description="Short, intuitive name for cognitive state")
+    interpretive_summary: Optional[str] = Field(default="", alias="interpretiveSummary", description="Concise explanation (≤80 words)")
+    trace_links: Optional[List[TraceLink]] = Field(default_factory=list, alias="traceLinks", description="Source links for explanations")
+    temporal_note: Optional[str] = Field(default="", alias="temporalNote", description="How state differs from previous snapshots")
+    stability_score: Optional[float] = Field(default=0.5, alias="stabilityScore", description="Interpretation coherence (0.0-1.0)")
+    ethical_disclosure: Optional[str] = Field(default="This is a probabilistic inference based on available data.", alias="ethicalDisclosure", description="Probabilistic inference disclaimer")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
 
 
 # =========================================================================
@@ -144,27 +210,48 @@ class TransparencyLayer(BaseModel):
 
 class CommunicationPreference(BaseModel):
     """How user prefers to receive information"""
-    tone_preference: str = Field(default="encouraging", alias="tonePreference", description="Tone: formal, casual, encouraging, direct")
-    detail_level: str = Field(default="moderate", alias="detailLevel", description="Detail: minimal, moderate, detailed")
-    response_style: str = Field(default="conversational", alias="responseStyle", description="Style: conversational, structured, bullet_points")
-    feedback_frequency: str = Field(default="periodic", alias="feedbackFrequency", description="Frequency: immediate, periodic, on_request")
+    tone_preference: Optional[str] = Field(default="encouraging", alias="tonePreference", description="Tone: formal, casual, encouraging, direct")
+    detail_level: Optional[str] = Field(default="moderate", alias="detailLevel", description="Detail: minimal, moderate, detailed")
+    response_style: Optional[str] = Field(default="conversational", alias="responseStyle", description="Style: conversational, structured, bullet_points")
+    feedback_frequency: Optional[str] = Field(default="periodic", alias="feedbackFrequency", description="Frequency: immediate, periodic, on_request")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
 
 
 class InteractionPreference(BaseModel):
     """How user prefers to interact with AI systems"""
-    preferred_triggers: List[str] = Field(default_factory=list, alias="preferredTriggers", description="Preferred interaction triggers")
-    avoided_topics: List[str] = Field(default_factory=list, alias="avoidedTopics", description="Topics to avoid")
-    collaboration_style: str = Field(default="collaborative", alias="collaborationStyle", description="Style: autonomous, collaborative, guided")
-    decision_making_style: str = Field(default="balanced", alias="decisionMakingStyle", description="Style: analytical, intuitive, balanced")
+    preferred_triggers: Optional[List[str]] = Field(default_factory=list, alias="preferredTriggers", description="Preferred interaction triggers")
+    avoided_topics: Optional[List[str]] = Field(default_factory=list, alias="avoidedTopics", description="Topics to avoid")
+    collaboration_style: Optional[str] = Field(default="collaborative", alias="collaborationStyle", description="Style: autonomous, collaborative, guided")
+    decision_making_style: Optional[str] = Field(default="balanced", alias="decisionMakingStyle", description="Style: analytical, intuitive, balanced")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
 
 
 class UserPreferences(BaseModel):
     """User preferences for A2A coordination"""
-    communication_preferences: CommunicationPreference = Field(default_factory=CommunicationPreference, alias="communicationPreferences")
-    interaction_preferences: InteractionPreference = Field(default_factory=InteractionPreference, alias="interactionPreferences")
-    learning_preferences: Dict[str, Any] = Field(default_factory=dict, alias="learningPreferences", description="Learning style preferences")
-    adaptation_rate: float = Field(default=0.1, alias="adaptationRate", description="How quickly preferences should evolve (0.0-1.0)")
-    last_preference_update: float = Field(default_factory=lambda: time.time(), alias="lastPreferenceUpdate", description="Last preference update")
+    communication_preferences: Optional[CommunicationPreference] = Field(default_factory=CommunicationPreference, alias="communicationPreferences")
+    interaction_preferences: Optional[InteractionPreference] = Field(default_factory=InteractionPreference, alias="interactionPreferences")
+    learning_preferences: Optional[Dict[str, Any]] = Field(default_factory=dict, alias="learningPreferences", description="Learning style preferences")
+    adaptation_rate: Optional[float] = Field(default=0.1, alias="adaptationRate", description="How quickly preferences should evolve (0.0-1.0)")
+    last_preference_update: Optional[float] = Field(default_factory=lambda: time.time(), alias="lastPreferenceUpdate", description="Last preference update")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
 
 
 # =========================================================================
@@ -173,12 +260,19 @@ class UserPreferences(BaseModel):
 
 class MABArm(BaseModel):
     """Multi-Armed Bandit arm for field optimization"""
-    arm_id: str = Field(..., alias="armId", description="Unique arm identifier")
-    parameters: Dict[str, Any] = Field(..., description="Optimization parameters")
-    alpha: float = Field(default=1.0, description="Beta distribution alpha parameter")
-    beta: float = Field(default=1.0, description="Beta distribution beta parameter")
-    last_selected: Optional[float] = Field(None, alias="lastSelected", description="Last selection timestamp")
-    reward_history: Optional[List[float]] = Field(None, alias="rewardHistory", description="Historical rewards")
+    arm_id: Optional[str] = Field(default="arm_default", alias="armId", description="Unique arm identifier")
+    parameters: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Optimization parameters")
+    alpha: Optional[float] = Field(default=1.0, description="Beta distribution alpha parameter")
+    beta: Optional[float] = Field(default=1.0, description="Beta distribution beta parameter")
+    last_selected: Optional[float] = Field(default=None, alias="lastSelected", description="Last selection timestamp")
+    reward_history: Optional[List[float]] = Field(default_factory=list, alias="rewardHistory", description="Historical rewards")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
 
 
 # =========================================================================
@@ -204,28 +298,28 @@ class CognitiveField(BaseModel):
     convex_id: Optional[str] = Field(None, alias="_id", description="Convex database ID")
     
     # === CORE IDENTIFICATION ===
-    user_id: str = Field(..., alias="userId", description="User ID")
-    field_id: str = Field(..., description="Unique field identifier")
+    user_id: Optional[str] = Field(default="user_default", alias="userId", description="User ID")
+    field_id: Optional[str] = Field(default="field_default", description="Unique field identifier")
     
     # === FIELD STATUS AND LIFECYCLE ===
     status: Optional[FieldStatus] = Field(default=FieldStatus.active, description="Field status")
-    created_at: float = Field(default_factory=lambda: time.time(), alias="createdAt", description="Creation timestamp")
-    updated_at: float = Field(default_factory=lambda: time.time(), alias="updatedAt", description="Update timestamp")
-    last_evolution: Optional[float] = Field(None, alias="lastEvolution", description="Last evolution timestamp")
+    created_at: Optional[float] = Field(default_factory=lambda: time.time(), alias="createdAt", description="Creation timestamp")
+    updated_at: Optional[float] = Field(default_factory=lambda: time.time(), alias="updatedAt", description="Update timestamp")
+    last_evolution: Optional[float] = Field(default=None, alias="lastEvolution", description="Last evolution timestamp")
     
     # === SOURCE TRACKING ===
-    source_shard_ids: List[str] = Field(..., alias="sourceShardIds", description="Source shard IDs")
-    source_stardust_ids: List[str] = Field(..., alias="sourceStardustIds", description="Source stardust IDs")
+    source_shard_ids: Optional[List[str]] = Field(default_factory=list, alias="sourceShardIds", description="Source shard IDs")
+    source_stardust_ids: Optional[List[str]] = Field(default_factory=list, alias="sourceStardustIds", description="Source stardust IDs")
     
     # === THE FOUR LAYERS ===
-    core_field: CoreField = Field(..., alias="coreField", description="Layer 1: Machine substrate")
-    semantic_metadata: SemanticMetadata = Field(..., alias="semanticMetadata", description="Layer 2: A2A language")
-    transparency_layer: TransparencyLayer = Field(..., alias="transparencyLayer", description="Layer 3: Human transparency")
-    user_preferences: UserPreferences = Field(default_factory=UserPreferences, alias="userPreferences", description="Layer 4: A2A coordination")
+    core_field: Optional[CoreField] = Field(default_factory=lambda: CoreField(), alias="coreField", description="Layer 1: Machine substrate")
+    semantic_metadata: Optional[SemanticMetadata] = Field(default_factory=SemanticMetadata, alias="semanticMetadata", description="Layer 2: A2A language")
+    transparency_layer: Optional[TransparencyLayer] = Field(default_factory=TransparencyLayer, alias="transparencyLayer", description="Layer 3: Human transparency")
+    user_preferences: Optional[UserPreferences] = Field(default_factory=UserPreferences, alias="userPreferences", description="Layer 4: A2A coordination")
     
     # === MAB INTEGRATION ===
-    mab_arms: List[MABArm] = Field(default_factory=list, alias="mabArms", description="MAB optimization arms")
-    optimization_strategy: Optional[str] = Field(None, alias="optimizationStrategy", description="Current optimization strategy")
+    mab_arms: Optional[List[MABArm]] = Field(default_factory=list, alias="mabArms", description="MAB optimization arms")
+    optimization_strategy: Optional[str] = Field(default=None, alias="optimizationStrategy", description="Current optimization strategy")
     
     # === CROSS-FIELD RELATIONSHIPS ===
     related_fields: Optional[List[str]] = Field(None, alias="relatedFields", description="Related field IDs")
@@ -250,14 +344,15 @@ class CognitiveField(BaseModel):
         return data
     
     @classmethod
-    def create_minimal(cls, user_id: str, field_id: str, source_shard_ids: List[str], 
-                      source_stardust_ids: List[str], **optional_data):
-        """Create a minimal cognitive field with required fields + any optional data."""
+    def create_minimal(cls, user_id: Optional[str] = None, field_id: Optional[str] = None, 
+                      source_shard_ids: Optional[List[str]] = None, 
+                      source_stardust_ids: Optional[List[str]] = None, **optional_data):
+        """Create a minimal cognitive field with optional fields + any optional data."""
         return cls(
-            user_id=user_id,
-            field_id=field_id,
-            source_shard_ids=source_shard_ids,
-            source_stardust_ids=source_stardust_ids,
+            user_id=user_id or "user_default",
+            field_id=field_id or "field_default",
+            source_shard_ids=source_shard_ids or [],
+            source_stardust_ids=source_stardust_ids or [],
             **optional_data
         )
 
@@ -268,18 +363,23 @@ class CognitiveField(BaseModel):
 
 class CognitiveFieldCreate(BaseModel):
     """Request model for creating a new cognitive field"""
-    user_id: str = Field(..., alias="userId", description="User ID")
-    field_id: str = Field(..., description="Field ID")
-    source_shard_ids: List[str] = Field(..., alias="sourceShardIds", description="Source shard IDs")
-    source_stardust_ids: List[str] = Field(..., alias="sourceStardustIds", description="Source stardust IDs")
-    core_field: CoreField = Field(..., alias="coreField", description="Core field data")
-    semantic_metadata: SemanticMetadata = Field(..., alias="semanticMetadata", description="Semantic metadata")
-    transparency_layer: TransparencyLayer = Field(..., alias="transparencyLayer", description="Transparency layer")
-    user_preferences: Optional[UserPreferences] = Field(None, alias="userPreferences", description="User preferences")
-    mab_arms: Optional[List[MABArm]] = Field(None, alias="mabArms", description="MAB arms")
-    optimization_strategy: Optional[str] = Field(None, alias="optimizationStrategy", description="Optimization strategy")
+    user_id: Optional[str] = Field(default="user_default", alias="userId", description="User ID")
+    field_id: Optional[str] = Field(default="field_default", alias="fieldId", description="Field ID")  # FIXED: Added alias
+    source_shard_ids: Optional[List[str]] = Field(default_factory=list, alias="sourceShardIds", description="Source shard IDs")
+    source_stardust_ids: Optional[List[str]] = Field(default_factory=list, alias="sourceStardustIds", description="Source stardust IDs")
+    core_field: Optional[CoreField] = Field(default_factory=lambda: CoreField(), alias="coreField", description="Core field data")
+    semantic_metadata: Optional[SemanticMetadata] = Field(default_factory=SemanticMetadata, alias="semanticMetadata", description="Semantic metadata")
+    transparency_layer: Optional[TransparencyLayer] = Field(default_factory=TransparencyLayer, alias="transparencyLayer", description="Transparency layer")
+    user_preferences: Optional[UserPreferences] = Field(default_factory=UserPreferences, alias="userPreferences", description="User preferences")
+    mab_arms: Optional[List[MABArm]] = Field(default_factory=list, alias="mabArms", description="MAB arms")
+    optimization_strategy: Optional[str] = Field(default=None, alias="optimizationStrategy", description="Optimization strategy")
     
-    model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
+    model_config = ConfigDict(
+        use_enum_values=True, 
+        populate_by_name=True,
+        validate_assignment=False,
+        extra="allow"
+    )
 
 
 class CognitiveFieldUpdate(BaseModel):

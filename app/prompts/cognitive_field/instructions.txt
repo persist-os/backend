@@ -87,6 +87,38 @@ Recommended keys:
 
 </schema_reference>
 
+<concrete_example priority="CRITICAL">
+
+# CONCRETE EXAMPLE - FIELD NODE STRUCTURE
+
+**NEVER return empty objects like `[{},{},{}]` - ALWAYS populate ALL required fields!**
+
+Example of a properly filled field_node:
+
+```json
+{
+  "nodeId": "emotional_vulnerability_pattern",
+  "coherence": 0.85,
+  "entropy": 0.45,
+  "temporalDrift": -0.15,
+  "embeddingVector": [0.72, -0.35, 0.58, 0.12],
+  "lastUpdated": 1698765432,
+  "description": "Pattern of selective emotional openness in relationships",
+  "dominantTheme": "relationships",
+  "signalStrength": 0.90
+}
+```
+
+**Every field_node MUST have these 6 required fields filled:**
+1. `nodeId` - unique string identifier
+2. `coherence` - number 0.0-1.0
+3. `entropy` - number 0.0-1.0
+4. `temporalDrift` - number (can be negative)
+5. `embeddingVector` - array of 4-6 numbers
+6. `lastUpdated` - Unix timestamp
+
+</concrete_example>
+
 <generation_guidelines priority="IMPORTANT">
 
 # GENERATION GUIDELINES

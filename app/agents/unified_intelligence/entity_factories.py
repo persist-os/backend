@@ -374,11 +374,17 @@ class CognitiveFieldFactory:
             # Create cognitive field using Convex API
             result = await create_cognitive_field(create_data)
             
-            if result.get("success"):
-                entity_id = result.get("data", {}).get("_id", field_id)
-                return FactoryResult(success=True, created_ids=[entity_id])
+            # Handle response - may be dict or StandardConvexResponse
+            if isinstance(result, dict):
+                if result.get("success"):
+                    entity_id = result.get("data", {}).get("_id") or result.get("id") or field_id
+                    return FactoryResult(success=True, created_ids=[entity_id])
+                else:
+                    return FactoryResult(success=False, created_ids=[], error=f"Convex creation failed: {result.get('error')}")
             else:
-                return FactoryResult(success=False, created_ids=[], error=f"Convex creation failed: {result.get('error')}")
+                # StandardConvexResponse - extract ID safely
+                entity_id = getattr(result, 'id', field_id)
+                return FactoryResult(success=True, created_ids=[entity_id])
                 
         except Exception as e:
             shard_ids = getattr(ai_field, "source_shard_ids", []) or []

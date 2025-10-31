@@ -85,7 +85,6 @@ from .unified_intelligence_system import (
 # Intelligence agent for LLM interactions
 from .intelligence_agent import (
     IntelligenceAgent,
-    AgentResult,
     intelligence_agent
 )
 
@@ -151,7 +150,6 @@ __all__ = [
     # Intelligence agent
     "intelligence_agent",
     "IntelligenceAgent",
-    "AgentResult",
     
     # Configuration
     "get_intelligence_config",

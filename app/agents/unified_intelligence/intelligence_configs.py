@@ -102,7 +102,7 @@ def _get_default_config(entity_type: str) -> Dict[str, Any]:
         "default_params": {
             "model": "gemini-2.0-flash",
             "temperature": 0.3,
-            "max_tokens": 2000
+            "max_tokens": 8000  # INCREASED: Complex JSON needs more tokens
         },
         "description": f"Intelligence processing for {entity_type} entities"
     }

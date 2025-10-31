@@ -143,8 +143,7 @@ For each project mention, extract:
 - **Maximum 5 project mentions** per batch (prioritize strongest intent)
 - If no projects mentioned, return empty array
 
-CONVERSATION TO ANALYZE:
-{conversation_text}
+Analyze the conversation provided by the user below.
 
 Return as JSON object with this structure:
 {

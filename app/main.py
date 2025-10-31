@@ -10,7 +10,7 @@ import asyncio
 from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
-from app.routes import smart_notes_inline, onboarding, project_discovery, user
+from app.routes import smart_notes_inline, project_discovery, user
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.file_upload import router as file_upload_router
 from app.routes.embeddings import router as embeddings_router
@@ -327,7 +327,6 @@ async def health_check():
 # --- Routers ---
 # Main 
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
-app.include_router(onboarding.router)
 app.include_router(smart_note.router, prefix="/api/v1")
 app.include_router(smart_notes_inline.router, prefix="/api/v1")
 app.include_router(text_refinement_router, tags=["Text Refinement"])

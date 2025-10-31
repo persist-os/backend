@@ -1,0 +1,527 @@
+"""
+Post-processing actions for the unified agent execution pipeline.
+
+Each action is a reusable component that can be composed in the pipeline.
+Actions run after agent execution to handle common tasks like saving notes,
+updating projects, triggering follow-ups, etc.
+"""
+
+import logging
+from typing import Any, Dict, List, Optional
+from abc import ABC, abstractmethod
+
+from agno.run.agent import RunOutput
+from app.models.agno_run_event_model import AgnoRunEvent
+
+logger = logging.getLogger(__name__)
+
+
+class PostAction(ABC):
+    """Base class for all post-processing actions."""
+    
+    @abstractmethod
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """
+        Execute the post action.
+        
+        Args:
+            run_output: The agent's run output
+            events: List of events from the run
+            context: Shared context including user_id, session_id, enriched_context, etc.
+        """
+        pass
+
+
+class SaveNoteAction(PostAction):
+    """Save agent output as a note with AI-generated metadata."""
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Save the agent output as a note."""
+        try:
+            from app.convex_toolkit.api.smart_note_convex import update_note
+            from app.agents.smart_notes.metadata_agent import NoteMetadataAgent
+            
+            content = run_output.content if hasattr(run_output, 'content') else str(run_output)
+            user_id = context.get("user_id")
+            
+            if not content or not user_id:
+                logger.warning("[SaveNoteAction] Missing content or user_id")
+                return
+            
+            # Generate metadata
+            metadata_agent = NoteMetadataAgent()
+            metadata = await metadata_agent.generate_metadata(content)
+            
+            # Create note
+            note_result = await update_note(
+                note_id=None,  # Create new
+                updates={
+                    "title": metadata.title,
+                    "content": content,
+                    "tags": list(metadata.tags),
+                    "type": metadata.note_type.value if hasattr(metadata.note_type, 'value') else metadata.note_type,
+                    "titleGenerated": True,
+                    "typeGenerated": True,
+                },
+                user_id=user_id
+            )
+            
+            if note_result.get("success"):
+                context["note_id"] = note_result.get("noteId")
+                logger.info(f"[SaveNoteAction] Note created: {context['note_id']}")
+            else:
+                logger.error(f"[SaveNoteAction] Failed to create note: {note_result.get('error')}")
+                
+        except Exception as e:
+            logger.error(f"[SaveNoteAction] Error: {str(e)}", exc_info=True)
+
+
+class AddToProjectAction(PostAction):
+    """Add generated note to a project."""
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Add note to project if both exist."""
+        try:
+            note_id = context.get("note_id")
+            project_id = context.get("project_id")
+            user_id = context.get("user_id")
+            
+            if not all([note_id, project_id, user_id]):
+                logger.debug("[AddToProjectAction] Missing required IDs")
+                return
+            
+            from app.convex_toolkit.api.projects import add_content_to_project
+            
+            result = await add_content_to_project(
+                project_id=project_id,
+                user_id=user_id,
+                content_type="note",
+                content_id=note_id
+            )
+            
+            if result.get("success"):
+                logger.info(f"[AddToProjectAction] Note {note_id} added to project {project_id}")
+            else:
+                logger.warning(f"[AddToProjectAction] Failed: {result.get('error')}")
+                
+        except Exception as e:
+            logger.error(f"[AddToProjectAction] Error: {str(e)}", exc_info=True)
+
+
+class PublishBriefingAction(PostAction):
+    """Publish completion briefing to the briefing room."""
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Publish briefing about the completion."""
+        try:
+            from app.convex_toolkit.api import briefing_room_convex
+            
+            user_id = context.get("user_id")
+            widget_id = context.get("widget_id")
+            widget_title = context.get("widget_title", "Widget")
+            widget_type = context.get("widget_type", "unknown")
+            project_id = context.get("project_id")
+            
+            if not user_id:
+                return
+            
+            summary = f"Widget '{widget_title}' completed successfully."
+            if context.get("note_id"):
+                summary += " Note created for review."
+            
+            await briefing_room_convex.publish_widget_completion_briefing(
+                user_id=user_id,
+                widget_id=widget_id or "",
+                widget_title=widget_title,
+                widget_type=widget_type,
+                completed_at=int(context.get('timestamp', 0) * 1000) if context.get('timestamp') else 0,
+                summary=summary,
+                project_id=project_id
+            )
+            
+            logger.info(f"[PublishBriefingAction] Briefing published for {widget_id}")
+            
+        except Exception as e:
+            logger.error(f"[PublishBriefingAction] Error: {str(e)}", exc_info=True)
+
+
+class ScheduleFollowUpAction(PostAction):
+    """Schedule a follow-up job in Redis queue."""
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Schedule follow-up if configured."""
+        try:
+            follow_up_config = context.get("follow_up_config")
+            if not follow_up_config:
+                return
+            
+            from app.background_jobs.job_scheduler import schedule_job
+            
+            job_id = await schedule_job(
+                job_type=follow_up_config.get("job_type", "follow_up"),
+                payload=follow_up_config.get("payload", {}),
+                delay_seconds=follow_up_config.get("delay_seconds", 3600)
+            )
+            
+            logger.info(f"[ScheduleFollowUpAction] Scheduled job: {job_id}")
+            
+        except Exception as e:
+            logger.error(f"[ScheduleFollowUpAction] Error: {str(e)}", exc_info=True)
+
+
+class ConvergenceFeedbackAction(PostAction):
+    """Send execution feedback to Convergence for optimization."""
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Send feedback to Convergence."""
+        try:
+            from app.services.convergence_feedback_service import send_execution_feedback
+            
+            # Calculate basic metrics
+            latency_ms = None
+            for event in events:
+                if event.eventType == "RunCompleted":
+                    start_event = next((e for e in events if e.eventType == "RunStarted"), None)
+                    if start_event:
+                        latency_ms = event.createdAt - start_event.createdAt
+                    break
+            
+            await send_execution_feedback(
+                user_id=context.get("user_id"),
+                agent_type=context.get("agent_type"),
+                success=True,  # Assume success if we got here
+                latency_ms=latency_ms,
+                metadata={
+                    "session_id": context.get("session_id"),
+                    "project_id": context.get("project_id"),
+                    "widget_id": context.get("widget_id"),
+                }
+            )
+            
+            logger.debug("[ConvergenceFeedbackAction] Feedback sent")
+            
+        except Exception as e:
+            # Don't fail the pipeline for feedback errors
+            logger.debug(f"[ConvergenceFeedbackAction] Error (non-fatal): {str(e)}")
+
+
+class SuggestionTriggerAction(PostAction):
+    """Trigger suggestion generation for chat conversations."""
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Trigger suggestion generation."""
+        try:
+            conversation_id = context.get("conversation_id")
+            user_id = context.get("user_id")
+            
+            if not conversation_id or not user_id:
+                return
+            
+            from app.agents.chat_engine.chat_utilities.suggestion_agent import generate_suggestions
+            
+            suggestions = await generate_suggestions(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                last_message=run_output.content if hasattr(run_output, 'content') else ""
+            )
+            
+            if suggestions:
+                context["suggestions"] = suggestions
+                logger.info(f"[SuggestionTriggerAction] Generated {len(suggestions)} suggestions")
+                
+        except Exception as e:
+            logger.error(f"[SuggestionTriggerAction] Error: {str(e)}", exc_info=True)
+
+
+class PersistConversationAction(PostAction):
+    """Persist conversation messages to Convex."""
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Persist the conversation."""
+        try:
+            from app.agents.chat_engine.persistence.conversation_manager import persist_conversation
+            
+            user_id = context.get("user_id")
+            session_id = context.get("session_id")
+            user_message = context.get("user_message", "")
+            ai_response = run_output.content if hasattr(run_output, 'content') else str(run_output)
+            
+            if not all([user_id, session_id]):
+                logger.debug("[PersistConversationAction] Missing required IDs")
+                return
+            
+            final_session_id = await persist_conversation(
+                user_id=user_id,
+                session_id=session_id,
+                is_first_message=context.get("is_first_message", False),
+                user_message=user_message,
+                ai_response=ai_response,
+                conversation_title=context.get("conversation_title", "New Conversation"),
+                file_attachments=context.get("file_attachments"),
+                enrichment_metadata=context.get("enrichment_metadata"),
+                user_info=context.get("user_info"),
+                project_id=context.get("project_id"),
+                widget_id=context.get("widget_id"),
+                widget_output_id=context.get("widget_output_id"),
+                conversation_type=context.get("conversation_type", "general")
+            )
+            
+            context["final_session_id"] = final_session_id
+            logger.info(f"[PersistConversationAction] Conversation persisted: {final_session_id}")
+            
+        except Exception as e:
+            logger.error(f"[PersistConversationAction] Error: {str(e)}", exc_info=True)
+
+
+class AddToCrystalDamAction(PostAction):
+    """Add content to the crystal dam for processing."""
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Add content to crystal dam."""
+        try:
+            from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_chat_content
+            
+            user_id = context.get("user_id")
+            user_message = context.get("user_message", "")
+            ai_response = run_output.content if hasattr(run_output, 'content') else str(run_output)
+            
+            if not user_id:
+                return
+            
+            conversation_text = f"User: {user_message}\n\nAssistant: {ai_response}"
+            
+            success = await add_chat_content(
+                user_id=user_id,
+                content=conversation_text,
+                conversation_id=context.get("session_id"),
+                metadata={
+                    "is_first_message": context.get("is_first_message", False),
+                    "has_user_info": bool(context.get("user_info"))
+                },
+                project_id=context.get("project_id"),
+                widget_id=context.get("widget_id")
+            )
+            
+            if success:
+                logger.debug(f"[AddToCrystalDamAction] Content added for user {user_id}")
+            
+        except Exception as e:
+            logger.error(f"[AddToCrystalDamAction] Error: {str(e)}", exc_info=True)
+
+
+class GenerateConversationTitleAction(PostAction):
+    """Generate and update conversation title after first exchange."""
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Generate title if needed."""
+        try:
+            from app.background_jobs.job_trigger import trigger_background_job
+            from app.background_jobs.types.job_types import JobType, JobPriority
+            
+            session_id = context.get("session_id")
+            if not session_id:
+                return
+            
+            # Check if this is the right time for title generation
+            from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+            conversation_result = await get_conversation_by_id(
+                context.get("user_id"),
+                session_id
+            )
+            
+            if conversation_result.get("success"):
+                conversation = conversation_result.get("conversation", {})
+                message_count = conversation.get("messageCount", 0)
+                
+                # Generate title after first AI response (2 messages total)
+                if message_count == 2:
+                    job_id = await trigger_background_job(
+                        job_type=JobType.CONVERSATION_TITLE_GENERATION,
+                        user_id=context.get("user_id"),
+                        payload={
+                            "user_id": context.get("user_id"),
+                            "session_id": session_id,
+                            "user_message": context.get("user_message", ""),
+                            "ai_response": run_output.content if hasattr(run_output, 'content') else "",
+                            "user_info": context.get("user_info")
+                        },
+                        priority=JobPriority.LOW
+                    )
+                    
+                    if job_id:
+                        logger.debug(f"[GenerateConversationTitleAction] Title generation enqueued: {job_id}")
+                        
+        except Exception as e:
+            logger.error(f"[GenerateConversationTitleAction] Error: {str(e)}", exc_info=True)
+
+
+class TrackContextUsageAction(PostAction):
+    """Track context usage for analytics and debugging."""
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Track context usage."""
+        try:
+            from app.services.context_usage_tracker import context_usage_tracker
+            
+            enrichment_result = context.get("enriched_context")
+            if not enrichment_result:
+                return
+            
+            await context_usage_tracker.track_context_usage(
+                user_id=context.get("user_id"),
+                output_type=context.get("output_type", "agent"),
+                output_id=context.get("session_id") or context.get("note_id") or "",
+                enrichment_result=enrichment_result,
+                engagement_score=context.get("engagement_score")
+            )
+            
+            logger.debug("[TrackContextUsageAction] Context usage tracked")
+            
+        except Exception as e:
+            logger.debug(f"[TrackContextUsageAction] Error (non-fatal): {str(e)}")
+
+
+class EnqueueBackgroundTasksAction(PostAction):
+    """Enqueue background tasks for post-processing."""
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Enqueue configured background tasks."""
+        try:
+            from app.background_jobs.job_trigger import trigger_background_job
+            from app.background_jobs.types.job_types import JobType, JobPriority
+            
+            # Get task configuration
+            tasks = context.get("background_tasks", [])
+            
+            for task in tasks:
+                if isinstance(task, dict):
+                    job_type = task.get("job_type")
+                    payload = task.get("payload", {})
+                    priority = task.get("priority", JobPriority.LOW)
+                    
+                    if job_type:
+                        job_id = await trigger_background_job(
+                            job_type=job_type,
+                            user_id=context.get("user_id"),
+                            payload=payload,
+                            priority=priority
+                        )
+                        
+                        if job_id:
+                            logger.debug(f"[EnqueueBackgroundTasksAction] Enqueued {job_type}: {job_id}")
+                            
+        except Exception as e:
+            logger.error(f"[EnqueueBackgroundTasksAction] Error: {str(e)}", exc_info=True)
+
+
+# Registry of available actions
+ACTION_REGISTRY = {
+    "SaveNote": SaveNoteAction,
+    "AddToProject": AddToProjectAction,
+    "PublishBriefing": PublishBriefingAction,
+    "ScheduleFollowUp": ScheduleFollowUpAction,
+    "ConvergenceFeedback": ConvergenceFeedbackAction,
+    "SuggestionTrigger": SuggestionTriggerAction,
+    "PersistConversation": PersistConversationAction,
+    "AddToCrystalDam": AddToCrystalDamAction,
+    "GenerateConversationTitle": GenerateConversationTitleAction,
+    "TrackContextUsage": TrackContextUsageAction,
+    "EnqueueBackgroundTasks": EnqueueBackgroundTasksAction,
+}
+
+
+async def execute_post_actions(
+    action_names: List[str],
+    run_output: RunOutput,
+    events: List[AgnoRunEvent],
+    context: Dict[str, Any]
+) -> None:
+    """
+    Execute a list of post actions in order.
+    
+    Args:
+        action_names: List of action names to execute
+        run_output: Agent run output
+        events: List of run events
+        context: Shared context for all actions
+    """
+    for action_name in action_names:
+        action_class = ACTION_REGISTRY.get(action_name)
+        if not action_class:
+            logger.warning(f"[PostActions] Unknown action: {action_name}")
+            continue
+        
+        try:
+            action = action_class()
+            await action.execute(run_output, events, context)
+        except Exception as e:
+            # Log but don't fail the pipeline
+            logger.error(f"[PostActions] Action {action_name} failed: {str(e)}", exc_info=True)
+
+
+# Import other action modules to register them
+try:
+    from app.agents.shared import intelligence_post_actions
+    from app.agents.shared import generic_post_actions
+except ImportError as e:
+    logger.debug(f"[PostActions] Some action modules not available: {e}")

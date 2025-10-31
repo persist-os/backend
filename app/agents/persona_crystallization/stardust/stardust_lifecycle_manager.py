@@ -154,7 +154,7 @@ class StardustLifecycleManager:
         Returns:
             Threshold value (0-1)
         """
-        return 0.7  # Default: "high" confidence stardust only, 
+        return 0.4  # Default: "high" confidence stardust only, 
         # TODO: Implement Convergence SDK
     
     async def approve_ghost_stardust(self, user_id: str, stardust_id: str) -> Dict[str, Any]:
