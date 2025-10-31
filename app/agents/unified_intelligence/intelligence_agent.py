@@ -171,6 +171,9 @@ class IntelligenceAgent:
         
         try:
             # Create agent configuration with debug mode enabled
+            # CRITICAL: Do NOT use response_model in agent creation!
+            # Agno's output_schema auto-parsing is broken for Azure responses.
+            # Instead, we manually parse the text response using parse_response_model_str.
             agent_config = AgentConfig(
                 agent_type=entity_type,
                 debug_mode=True,  # Enable debug mode for full logging
@@ -178,11 +181,11 @@ class IntelligenceAgent:
                 add_datetime_to_context=True
             )
             
-            # Create agent with context
+            # Create agent WITHOUT response_model (we'll parse manually)
             agent = create_agent(
                 user_id=user_id,
                 agent_config=agent_config,
-                response_model=response_model,
+                # response_model=response_model,  # REMOVED: Causes Agno parsing failures
                 additional_context={"content": content, **kwargs}
             )
             
@@ -191,7 +194,7 @@ class IntelligenceAgent:
             if "additional_context" in kwargs:
                 full_context = f"{kwargs['additional_context']}\n\n{content}"
             
-            # Log what we're sending to the AI
+            # Prompts already include JSON format instructions, no need to add more
             full_input = input_prompt + full_context
             logger.info(f"[INTELLIGENCE_AGENT] 🔍 Content Length: {len(full_input)} characters")
             
@@ -263,36 +266,55 @@ class IntelligenceAgent:
                     except Exception:
                         logger.debug("[INTELLIGENCE_AGENT] Event payload: %s", event)
             
-            # Extract structured response - check for parsed Pydantic model first
+            # Extract and manually parse response (like metadata_agent does)
             try:
-                # Check if agent parsed the response into the Pydantic model
-                structured_response = None
-
+                # Get raw text output from response
+                from app.utility.util_functions import extract_agent_output
+                raw_output = extract_agent_output(response)
+                
+                if not raw_output:
+                    logger.error("[INTELLIGENCE_AGENT] Empty response from agent")
+                    return []
+                
+                # Log raw response for debugging
+                logger.info(f"[INTELLIGENCE_AGENT] Raw response preview: {str(raw_output)[:200]}...")
+                
+                # Manually parse using Agno's parser (like metadata_agent does)
                 if response_model:
-                    candidate_output = None
-
-                    if hasattr(response, 'output_schema') and response.output_schema is not None:
-                        candidate_output = response.output_schema
-                        logger.info(f"[INTELLIGENCE_AGENT] ✅ Using output_schema instance: {type(candidate_output)}")
-                    else:
-                        from app.utility.util_functions import extract_agent_output
-                        candidate_output = extract_agent_output(response)
-
-                    if candidate_output is None:
-                        raise ValueError("Empty response received from agent")
-
-                    structured_response = self._coerce_to_response_model(candidate_output, response_model)
+                    structured_response = parse_response_model_str(raw_output, response_model)
+                    
+                    if structured_response is None:
+                        logger.error(
+                            "[INTELLIGENCE_AGENT] parse_response_model_str returned None. "
+                            f"Raw content preview: {str(raw_output)[:500]}"
+                        )
+                        return []
+                    
+                    # Ensure we have the right type
+                    if not isinstance(structured_response, response_model):
+                        # Try to validate it
+                        if isinstance(structured_response, dict):
+                            structured_response = response_model.model_validate(structured_response)
+                        else:
+                            logger.error(
+                                f"[INTELLIGENCE_AGENT] Parser returned unexpected type: {type(structured_response)}"
+                            )
+                            return []
                 else:
-                    from app.utility.util_functions import extract_agent_output
-                    structured_response = extract_agent_output(response)
+                    structured_response = raw_output
                 
                 # Validate response structure
                 if not structured_response:
-                    logger.error("[INTELLIGENCE_AGENT] Empty structured response")
+                    logger.error("[INTELLIGENCE_AGENT] Empty structured response after parsing")
                     return []
                 
+                logger.info(f"[INTELLIGENCE_AGENT] ✅ Successfully parsed response into {type(structured_response)}")
+                
             except Exception as e:
-                logger.error(f"[INTELLIGENCE_AGENT] Failed to parse agent response: {e}", exc_info=True)
+                logger.error(
+                    f"[INTELLIGENCE_AGENT] Failed to parse agent response: {e}",
+                    exc_info=True
+                )
                 return []
             
             # Convert to storage format
@@ -310,65 +332,9 @@ class IntelligenceAgent:
             )
             return []
 
-    def _coerce_to_response_model(self, raw_content: Any, response_model: Any) -> Any:
-        """
-        Guarantee that the agent output conforms to the expected Pydantic response model.
-        """
-        if response_model is None:
-            raise ValueError("Response model is required for structured intelligence outputs")
-
-        try:
-            # Already the desired model instance
-            if isinstance(raw_content, response_model):
-                return raw_content
-
-            # Another Pydantic model instance -> convert with model_dump
-            if hasattr(raw_content, "model_dump"):
-                data = raw_content.model_dump()
-                return response_model.model_validate(data)
-
-            # Native dict payload -> validate directly
-            if isinstance(raw_content, dict):
-                return response_model.model_validate(raw_content)
-
-            # String payload -> leverage Agno structured-output parser
-            if isinstance(raw_content, str):
-                parsed = parse_response_model_str(raw_content, response_model)
-                if parsed is None:
-                    preview = raw_content[:500] + ("..." if len(raw_content) > 500 else "")
-                    logger.error(
-                        "[INTELLIGENCE_AGENT] Parser returned None for raw string content preview: %s",
-                        preview,
-                    )
-                    raise ValueError("Structured parser returned None")
-
-                if isinstance(parsed, response_model):
-                    return parsed
-
-                if hasattr(parsed, "model_dump"):
-                    return response_model.model_validate(parsed.model_dump())
-
-                if isinstance(parsed, dict):
-                    return response_model.model_validate(parsed)
-
-                raise ValueError(f"Parser produced unsupported type: {type(parsed)}")
-
-            raise ValueError(f"Unsupported agent output type: {type(raw_content)}")
-
-        except ValidationError as validation_error:
-            logger.error(
-                "[INTELLIGENCE_AGENT] Response validation failed: %s",
-                validation_error,
-                exc_info=True,
-            )
-            raise
-        except Exception:
-            logger.error(
-                "[INTELLIGENCE_AGENT] Failed to coerce agent output into %s",
-                getattr(response_model, "__name__", repr(response_model)),
-                exc_info=True,
-            )
-            raise
+    # REMOVED: _coerce_to_response_model method
+    # This method was part of the over-engineered approach using output_schema.
+    # We now parse directly using parse_response_model_str, like metadata_agent does.
 
     async def _convert_to_storage_format(
         self,
