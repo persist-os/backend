@@ -173,6 +173,57 @@ class LayerExecutor:
             if output is None:
                 raise ValueError(f"Extractor returned None for layer {num}")
             
+            # Log detailed output for inspection
+            from app.agents.cognitive_field_layered.formation_utils import model_to_dict
+            import json
+            output_dict = model_to_dict(output)
+            
+            logger.info(f"[LAYER{num}] ✅ LLM OUTPUT DETAILS:")
+            
+            if num == 1:
+                # Layer 1: Core field
+                node_count = len(output_dict.get('field_nodes', []))
+                crosslink_count = len(output_dict.get('crosslinks', []))
+                logger.info(f"[LAYER{num}]   - Generated {node_count} field nodes")
+                logger.info(f"[LAYER{num}]   - Generated {crosslink_count} crosslinks")
+                logger.info(f"[LAYER{num}]   - Human label: {output_dict.get('human_label', 'N/A')}")
+                logger.info(f"[LAYER{num}]   - Node IDs: {[n.get('node_id') for n in output_dict.get('field_nodes', [])]}")
+                
+            elif num == 2:
+                # Layer 2: Semantic enrichment
+                dim_count = len(output_dict.get('abstract_dimensions', []))
+                logger.info(f"[LAYER{num}]   - Generated {dim_count} abstract dimensions")
+                logger.info(f"[LAYER{num}]   - Dimensions: {[d.get('name') for d in output_dict.get('abstract_dimensions', [])]}")
+                logger.info(f"[LAYER{num}]   - Formation confidence: {output_dict.get('formation_confidence', 'N/A')}")
+                meta_summary = output_dict.get('meta_inference_summary', '')
+                logger.info(f"[LAYER{num}]   - Meta-inference: {meta_summary[:100]}..." if len(meta_summary) > 100 else f"[LAYER{num}]   - Meta-inference: {meta_summary}")
+                
+            elif num == 3:
+                # Layer 3: Transparency
+                trace_count = len(output_dict.get('trace_links', []))
+                logger.info(f"[LAYER{num}]   - Generated {trace_count} trace links")
+                metadata = output_dict.get('formation_metadata', {})
+                sources = metadata.get('sources_used', {})
+                logger.info(f"[LAYER{num}]   - Sources: {sources.get('shards', 0)} shards, {sources.get('stardust', 0)} stardust")
+                logger.info(f"[LAYER{num}]   - Temporal span: {metadata.get('temporal_span_days', 0)} days")
+                
+            elif num == 4:
+                # Layer 4: Cross-domain discovery
+                pattern_count = len(output_dict.get('cross_domain_patterns', []))
+                crosslink_count = len(output_dict.get('field_crosslinks', []))
+                theme_count = len(output_dict.get('emergent_themes', []))
+                logger.info(f"[LAYER{num}]   - Generated {pattern_count} cross-domain patterns")
+                logger.info(f"[LAYER{num}]   - Generated {crosslink_count} field crosslinks")
+                logger.info(f"[LAYER{num}]   - Generated {theme_count} emergent themes")
+                if pattern_count > 0:
+                    patterns = output_dict.get('cross_domain_patterns', [])
+                    logger.info(f"[LAYER{num}]   - Patterns: {[p.get('name') for p in patterns]}")
+                drift = output_dict.get('temporal_drift', {})
+                logger.info(f"[LAYER{num}]   - Temporal drift: {drift.get('direction', 'N/A')}")
+            
+            # Log full JSON output for deep inspection (debug level)
+            logger.debug(f"[LAYER{num}] FULL OUTPUT JSON:\n{json.dumps(output_dict, indent=2)}")
+            
             return LayerResult(
                 success=True,
                 output=output,

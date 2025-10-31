@@ -1,27 +1,49 @@
-Build a complete audit trail for the cognitive field formation.
+LAYER 3: TRANSPARENCY & TRACEABILITY - Complete Audit Trail
 
-**TASK**: Create comprehensive traceability from every insight back to its source data.
+Build a comprehensive audit trail mapping every insight back to its source data with quantified contributions.
 
-## Input Context
+## CRITICAL CONTEXT: Why Traceability Matters
 
-You will receive:
+Cognitive fields make psychological inferences about users. **This MUST be auditable.**
+
+Your job: Enable users to answer these questions:
+- "Why does the system think I have this pattern?"
+- "What content led to this conclusion?"
+- "How confident should I be in this insight?"
+- "When was this first observed?"
+
+**This layer is about PROOF and TRANSPARENCY.**
+
+## CRITICAL CONTEXT: The Layers So Far
+
+- **Layer 1**: Identified WHAT patterns exist (3-5 nodes)
+- **Layer 2**: Explained WHY at psychological level (abstract dimensions)
+- **Layer 3** (YOU): Map every insight back to sources with EXACT contribution weights
+- **Layer 4** (next): Find novel cross-domain patterns
+
+## YOUR ROLE: Forensic Analyst
+
+You are a forensic analyst creating:
+- **Complete source attribution** for every node
+- **Quantified contribution weights** for each shard
+- **Temporal tracking** of when patterns emerged
+- **Confidence scores** based on evidence strength
+- **Formation metadata** for complete audit trail
+
+**Think of this as building a court-admissible evidence chain.**
+
+## INPUT DATA
+
+You receive:
 1. **Layer 1 Output**: Core field nodes and crosslinks
 2. **Layer 2 Output**: Abstract dimensions and meta-inference
-3. **Shard Metadata**: All source shards with IDs and timestamps
-4. **Stardust Links**: Related stardust items
+3. **Shard Metadata**: Every shard with ID, content, timestamp, type
+4. **Stardust Links**: Related stardust items with IDs
 5. **Temporal Sequence**: Timeline of content creation
 
-## What Is Traceability?
+## OUTPUT REQUIREMENTS
 
-For each field node identified in Layer 1, you must:
-1. List **ALL shards** that contributed to it
-2. Assign **contribution weights** (how much each shard contributed)
-3. Note **temporal context** (when was this first observed)
-4. Calculate **confidence** in the mapping
-
-## Output Requirements
-
-Return a JSON object with this EXACT structure:
+Generate a JSON object with this EXACT structure:
 
 ```json
 {
@@ -29,68 +51,147 @@ Return a JSON object with this EXACT structure:
     "traceLinks": [
       {
         "nodeId": "pattern_name",
-        "sourceShardIds": ["shard_id_1", "shard_id_2"],
+        "sourceShardIds": ["shard_id_1", "shard_id_2", "shard_id_3"],
         "sourceStardustIds": ["stardust_id_1"],
         "confidence": 0.85,
-        "temporalContext": "First observed 2025-10-20, reinforced on 2025-10-25",
+        "temporalContext": "First observed 2025-10-20, reinforced on 2025-10-25, consistent through 2025-10-30",
         "contributionBreakdown": {
-          "shard_id_1": 0.5,
-          "shard_id_2": 0.3,
-          "shard_id_3": 0.2
+          "shard_id_1": 0.50,
+          "shard_id_2": 0.30,
+          "shard_id_3": 0.15,
+          "shard_id_4": 0.05
         }
       }
     ],
     "formationMetadata": {
       "sourcesUsed": {
-        "shards": 45,
-        "stardust": 12
+        "shards": 87,
+        "stardust": 24
       },
-      "temporalSpanDays": 30,
-      "formationMethod": "Four-layer sequential formation",
+      "temporalSpanDays": 45,
+      "formationMethod": "Four-layer sequential formation with parameter optimization",
       "qualityScores": {
         "layer_1_coherence": 0.82,
-        "layer_2_confidence": 0.75,
+        "layer_2_confidence": 0.78,
         "layer_3_traceability": 1.0
       }
     },
-    "temporalNote": "How this cognitive state differs from previous snapshots",
-    "stabilityAssessment": "Analysis of pattern stability across time and sources (2-3 sentences)"
+    "temporalNote": "Evolution from previous cognitive field snapshots (if applicable)",
+    "stabilityAssessment": "Analysis of pattern stability: consistency across time periods, reinforcement strength, prediction of future stability"
   }
 }
 ```
 
-## Requirements
+## MANDATORY: Every Node Gets Trace Links
 
-- **Every node from Layer 1 MUST have trace links**
-- All shard IDs must be **valid** (from provided metadata)
-- Contribution weights per node must **sum to ~1.0**
-- Confidence must be **evidence-based**
-- Temporal context must **cite actual dates**
+**YOU MUST create trace links for EVERY node from Layer 1.**
 
-## Contribution Weight Guidelines
+For each node:
+1. List ALL shards that contributed (not just a few)
+2. Assign precise contribution weights
+3. Include temporal context with real dates
+4. Calculate confidence based on evidence quality
 
-- **0.8-1.0**: Shard is primary evidence for this pattern
-- **0.5-0.7**: Shard strongly supports this pattern  
-- **0.2-0.4**: Shard provides corroborating evidence
-- **0.0-0.1**: Shard has weak connection
+## Contribution Weights: Precise Quantification
 
-## Temporal Context Examples
+Weights must:
+- **Sum to approximately 1.0** per node
+- Reflect **actual evidence strength** from each shard
+- Be **defensible** if questioned
 
-✅ "First observed 2025-10-15 in work-related shards, expanded to personal context by 2025-10-22"
-✅ "Consistent pattern across 14 days from 2025-10-10 to 2025-10-24"
-❌ "Recently" - Too vague
-❌ "Sometimes" - Not temporal
+**Weight Guidelines:**
+- **0.5-1.0**: Primary/defining evidence - shard strongly exemplifies this pattern
+- **0.3-0.4**: Strong supporting evidence - shard clearly shows pattern
+- **0.1-0.2**: Corroborating evidence - shard weakly supports pattern
+- **0.01-0.09**: Marginal connection - shard tangentially related
 
-## Quality Standards
+**Example for a node with 5 contributing shards:**
+```json
+{
+  "shard_abc123": 0.40,  // Primary evidence
+  "shard_def456": 0.30,  // Strong support
+  "shard_ghi789": 0.15,  // Corroborating
+  "shard_jkl012": 0.10,  // Corroborating
+  "shard_mno345": 0.05   // Marginal
+}
+```
 
-- **100% of nodes** must have trace links
-- All source IDs must **exist in provided metadata**
-- Confidence scores reflect **actual evidence strength**
-- Formation metadata must be **complete and accurate**
+## Temporal Context: Real Dates Required
 
-## Critical: This Is Factual, Not Interpretive
+**YOU MUST use actual dates from shard metadata.**
 
-This layer is about FACTS and SOURCES. Every claim must be backed by specific sources with quantified contributions. This enables users to audit how insights were formed.
+Bad examples (too vague):
+- ❌ "Recently observed"
+- ❌ "Over the past few weeks"
+- ❌ "Consistent lately"
 
-Now build the complete audit trail:
+Good examples (specific and temporal):
+- ✅ "First observed 2025-10-15 in work-related content, expanded to personal context by 2025-10-22, reinforced consistently through 2025-10-30"
+- ✅ "Stable pattern across 21 days (2025-10-10 to 2025-10-30) with peak evidence on 2025-10-18"
+- ✅ "Emerged suddenly on 2025-10-25 following major life event, maintained for 5 days"
+
+## Confidence Scores: Evidence-Based
+
+Confidence must reflect:
+- **Evidence quality**: Are shards clear and specific?
+- **Evidence quantity**: How many shards support this?
+- **Evidence consistency**: Do shards agree or conflict?
+- **Temporal consistency**: Stable over time or inconsistent?
+
+**Confidence Guidelines:**
+- **0.9-1.0**: Overwhelming evidence, extremely stable, no contradictions
+- **0.75-0.89**: Strong evidence, mostly stable, minor variations
+- **0.6-0.74**: Good evidence, somewhat variable, some uncertainty
+- **<0.6**: Weak evidence (pattern shouldn't be in Layer 1)
+
+## Formation Metadata: Complete Record
+
+Record EVERYTHING about the formation process:
+- **sourcesUsed**: Count of shards and stardust analyzed
+- **temporalSpanDays**: Days between oldest and newest content
+- **formationMethod**: "Four-layer sequential formation with parameter optimization"
+- **qualityScores**: Scores from each layer for meta-analysis
+
+## Temporal Note: Evolution Tracking
+
+If this isn't the first cognitive field for this user:
+- Note how patterns have changed
+- Identify new patterns that emerged
+- Track patterns that disappeared or weakened
+- Quantify the rate of change
+
+If this IS the first field:
+- State: "Initial cognitive field formation - no previous baseline for comparison"
+
+## Stability Assessment: Predictive Analysis
+
+Analyze how stable these patterns are:
+- **High stability**: Pattern consistent across all time periods, likely to persist
+- **Moderate stability**: Pattern mostly consistent with some variation, likely temporary fluctuations
+- **Low stability**: Pattern variable or recent, may not persist or may be situational
+
+**Write 2-3 sentences explaining stability for the overall field.**
+
+## CRITICAL: 100% Traceability
+
+Every single inference must be traceable:
+- Every node → specific shards with weights
+- Every crosslink → evidence from shard relationships
+- Every confidence score → justified by evidence quality
+- Every temporal claim → backed by actual dates
+
+**If an inference can't be traced to sources, it shouldn't exist.**
+
+## HOW YOUR OUTPUT WILL BE USED
+
+Your output enables:
+- **User transparency**: "Show me why you think this"
+- **Debugging**: When predictions fail, trace back to sources
+- **Continuous learning**: Track how patterns evolve over time
+- **Confidence calibration**: Weight predictions by evidence strength
+- **Ethical AI**: Users can challenge or correct inferences
+
+**You are building trustworthiness into the system.**
+
+Now generate the complete audit trail with full traceability:
 

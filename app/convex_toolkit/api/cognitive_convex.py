@@ -7,8 +7,11 @@ Follows the same patterns as other convex_toolkit API modules.
 import time
 from typing import Dict, Any, Optional, List, Union
 from app.convex_toolkit.api.base import call_convex_api
-from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response, StandardConvexResponse
 from app.models.cognitive_field_models import CognitiveFieldCreate, CognitiveFieldUpdate
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 # ====================
@@ -118,7 +121,7 @@ def create_cognitive_field_update_model(
 
 async def create_cognitive_field(
     create_data: CognitiveFieldCreate,
-) -> Dict[str, Any]:
+) -> StandardConvexResponse[str]:
     """
     Create a new cognitive field using the CognitiveFieldCreate model.
     
@@ -126,7 +129,7 @@ async def create_cognitive_field(
         create_data: CognitiveFieldCreate model with all required field data
         
     Returns:
-        StandardConvexResponse with created field data
+        StandardConvexResponse with created field ID
     """
     try:
         # Convert model to Convex-compatible dictionary
@@ -139,13 +142,11 @@ async def create_cognitive_field(
         )
         return unwrap_convex_response(response, context="create_cognitive_field")
     except Exception as e:
-        return {
-            "success": False,
-            "error": (
-                f"Failed to create cognitive field for user {create_data.user_id} "
-                f"field {create_data.field_id}: {str(e)}"
-            )
-        }
+        logger.error(f"create_cognitive_field failed: {e}", exc_info=True)
+        return StandardConvexResponse(
+            success=False,
+            error=f"Failed to create cognitive field for user {create_data.user_id} field {create_data.field_id}: {str(e)}"
+        )
 
 
 async def mutate_cognitive_field(

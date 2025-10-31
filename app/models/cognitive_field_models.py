@@ -205,7 +205,73 @@ class TransparencyLayer(BaseModel):
 
 
 # =========================================================================
-# 🌟 LAYER 4: USER PREFERENCES (A2A Coordination)
+# 🌟 LAYER 4: CROSS-DOMAIN DISCOVERY
+# =========================================================================
+
+class CrossDomainPattern(BaseModel):
+    """Novel pattern spanning multiple domains"""
+    name: Optional[str] = Field(default="", description="Pattern name")
+    description: Optional[str] = Field(default="", description="What makes this pattern interesting")
+    domains: Optional[List[str]] = Field(default_factory=list, description="Domains connected (e.g., 'work', 'personal')")
+    novelty_score: Optional[float] = Field(default=0.5, alias="noveltyScore", description="How unexpected (0.0-1.0)")
+    supporting_nodes: Optional[List[str]] = Field(default_factory=list, alias="supportingNodes", description="Node IDs involved")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
+
+
+class CrossDomainCrosslink(BaseModel):
+    """Suggested connection between nodes across different cognitive fields"""
+    from_node: Optional[str] = Field(default="", alias="fromNode", description="Source node ID")
+    to_node: Optional[str] = Field(default="", alias="toNode", description="Target node ID")
+    relationship: Optional[str] = Field(default="relates_to", description="Relationship type (reinforces/contradicts/extends)")
+    confidence: Optional[float] = Field(default=0.5, description="Confidence (0.0-1.0)")
+    rationale: Optional[str] = Field(default="", description="Why this connection exists")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
+
+
+class TemporalDrift(BaseModel):
+    """Assessment of how patterns are evolving"""
+    direction: Optional[str] = Field(default="stable", description="stable/evolving/shifting")
+    description: Optional[str] = Field(default="", description="How patterns are changing")
+    key_changes: Optional[List[str]] = Field(default_factory=list, alias="keyChanges", description="Specific changes observed")
+    confidence: Optional[float] = Field(default=0.5, description="Confidence in assessment (0.0-1.0)")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
+
+
+class CrossDomainLayer(BaseModel):
+    """Layer 4: Cross-domain pattern discovery and novel insights"""
+    cross_domain_patterns: Optional[List[CrossDomainPattern]] = Field(default_factory=list, alias="crossDomainPatterns", description="Cross-domain patterns")
+    field_crosslinks: Optional[List[CrossDomainCrosslink]] = Field(default_factory=list, alias="fieldCrosslinks", description="Inter-field connections")
+    temporal_drift: Optional[TemporalDrift] = Field(default_factory=TemporalDrift, alias="temporalDrift", description="Evolution assessment")
+    emergent_themes: Optional[List[str]] = Field(default_factory=list, alias="emergentThemes", description="Unexpected themes discovered")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
+        use_enum_values=True,
+        validate_assignment=False,
+        extra="allow"
+    )
+
+
+# =========================================================================
+# 🌟 USER PREFERENCES (Learned Over Time - Not From Layers)
 # =========================================================================
 
 class CommunicationPreference(BaseModel):
@@ -315,7 +381,10 @@ class CognitiveField(BaseModel):
     core_field: Optional[CoreField] = Field(default_factory=lambda: CoreField(), alias="coreField", description="Layer 1: Machine substrate")
     semantic_metadata: Optional[SemanticMetadata] = Field(default_factory=SemanticMetadata, alias="semanticMetadata", description="Layer 2: A2A language")
     transparency_layer: Optional[TransparencyLayer] = Field(default_factory=TransparencyLayer, alias="transparencyLayer", description="Layer 3: Human transparency")
-    user_preferences: Optional[UserPreferences] = Field(default_factory=UserPreferences, alias="userPreferences", description="Layer 4: A2A coordination")
+    cross_domain_layer: Optional[CrossDomainLayer] = Field(default_factory=CrossDomainLayer, alias="crossDomainLayer", description="Layer 4: Cross-domain discovery")
+    
+    # === USER PREFERENCES (Learned Over Time) ===
+    user_preferences: Optional[UserPreferences] = Field(default_factory=UserPreferences, alias="userPreferences", description="User preferences learned from interactions")
     
     # === MAB INTEGRATION ===
     mab_arms: Optional[List[MABArm]] = Field(default_factory=list, alias="mabArms", description="MAB optimization arms")
@@ -364,12 +433,13 @@ class CognitiveField(BaseModel):
 class CognitiveFieldCreate(BaseModel):
     """Request model for creating a new cognitive field"""
     user_id: Optional[str] = Field(default="user_default", alias="userId", description="User ID")
-    field_id: Optional[str] = Field(default="field_default", alias="fieldId", description="Field ID")  # FIXED: Added alias
+    field_id: Optional[str] = Field(default="field_default", alias="fieldId", description="Field ID")
     source_shard_ids: Optional[List[str]] = Field(default_factory=list, alias="sourceShardIds", description="Source shard IDs")
     source_stardust_ids: Optional[List[str]] = Field(default_factory=list, alias="sourceStardustIds", description="Source stardust IDs")
     core_field: Optional[CoreField] = Field(default_factory=lambda: CoreField(), alias="coreField", description="Core field data")
     semantic_metadata: Optional[SemanticMetadata] = Field(default_factory=SemanticMetadata, alias="semanticMetadata", description="Semantic metadata")
     transparency_layer: Optional[TransparencyLayer] = Field(default_factory=TransparencyLayer, alias="transparencyLayer", description="Transparency layer")
+    cross_domain_layer: Optional[CrossDomainLayer] = Field(default_factory=CrossDomainLayer, alias="crossDomainLayer", description="Cross-domain layer")
     user_preferences: Optional[UserPreferences] = Field(default_factory=UserPreferences, alias="userPreferences", description="User preferences")
     mab_arms: Optional[List[MABArm]] = Field(default_factory=list, alias="mabArms", description="MAB arms")
     optimization_strategy: Optional[str] = Field(default=None, alias="optimizationStrategy", description="Optimization strategy")
@@ -388,6 +458,7 @@ class CognitiveFieldUpdate(BaseModel):
     core_field: Optional[CoreField] = Field(None, alias="coreField")
     semantic_metadata: Optional[SemanticMetadata] = Field(None, alias="semanticMetadata")
     transparency_layer: Optional[TransparencyLayer] = Field(None, alias="transparencyLayer")
+    cross_domain_layer: Optional[CrossDomainLayer] = Field(None, alias="crossDomainLayer")
     user_preferences: Optional[UserPreferences] = Field(None, alias="userPreferences")
     mab_arms: Optional[List[MABArm]] = Field(None, alias="mabArms")
     optimization_strategy: Optional[str] = Field(None, alias="optimizationStrategy")

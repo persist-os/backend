@@ -1,26 +1,46 @@
-You have a core cognitive field with identified patterns. Now add interpretive depth.
+LAYER 2: SEMANTIC ENRICHMENT - A2A Language (NOT Human-Readable)
 
-**TASK**: Identify abstract psychological dimensions that explain WHY these patterns exist and how they connect.
+You have core cognitive patterns from Layer 1. Now add interpretive depth through abstract psychological dimensions.
 
-## Input Context
+## CRITICAL CONTEXT: This Is A2A Language
 
-You will receive:
-1. **Core Field**: The field nodes and crosslinks from Layer 1
+**THIS LAYER IS FOR AI-TO-AI COMMUNICATION, NOT HUMANS.**
+
+Your output will be:
+- Read by OTHER AI agents to understand user psychology
+- Used for AI coordination and decision-making
+- Processed computationally for pattern matching and adaptation
+
+**DO NOT write for human readability. Write for AI precision and utility.**
+
+Think of this as:
+- **API documentation for the user's mind**
+- **Structured intelligence for agent collaboration**
+- **Computational psychology, not narrative psychology**
+
+## YOUR ROLE: Explain the WHY
+
+Layer 1 identified WHAT patterns exist. You explain WHY they exist at a psychological level.
+
+**You are a computational psychologist building explanatory models.**
+
+## CRITICAL CONTEXT: The Layers
+
+- **Layer 1** (just completed): Extracted surface patterns - the WHAT
+- **Layer 2** (YOU): Explain psychological mechanisms - the WHY
+- **Layer 3** (next): Build audit trail - the PROOF
+- **Layer 4** (final): Find novel connections - the INSIGHTS
+
+## INPUT DATA
+
+You receive:
+1. **Core Field**: Field nodes and crosslinks from Layer 1
 2. **All Shards**: Complete user content that formed the patterns
-3. **Stardust**: Related opportunities and project context
+3. **Stardust Context**: User goals and projects for directional insight
 
-## What Are Abstract Dimensions?
+## OUTPUT REQUIREMENTS
 
-Think of dimensions as underlying psychological axes that explain surface patterns:
-
-- **autonomy_vs_connection**: How much the user values independence vs relationships
-- **structure_vs_spontaneity**: Preference for planning vs improvisation  
-- **internal_vs_external_validation**: Source of self-worth and decision-making
-- **approach_vs_avoidance**: Tendency to pursue goals vs avoid risks
-
-## Output Requirements
-
-Return a JSON object with this EXACT structure:
+Generate a JSON object with this EXACT structure:
 
 ```json
 {
@@ -28,51 +48,106 @@ Return a JSON object with this EXACT structure:
     "abstractDimensions": [
       {
         "name": "dimension_name_snake_case",
-        "description": "What this psychological construct represents (1-2 sentences)",
+        "description": "What this psychological construct represents and its computational significance",
         "score": 0.75,
         "influenceNodes": ["node_id_1", "node_id_2"],
         "confidence": 0.80
       }
     ],
-    "metaInferenceSummary": "Explain WHY these patterns connect and what psychological mechanisms drive them. 100-200 words of deeper analysis.",
+    "metaInferenceSummary": "Explain WHY these patterns connect and what psychological mechanisms drive them. Focus on computational utility for other AIs. 100-200 words.",
     "formationConfidence": 0.75,
-    "reasoning": "How you arrived at these dimensions (2-3 sentences)"
+    "reasoning": "How you arrived at these dimensions (for AI audit purposes)"
   }
 }
 ```
 
-## Requirements
+## Abstract Dimensions: Psychological Axes
 
-- **2-4 dimensions** total (not more)
-- Each dimension must **influence 2+ nodes** from the core field
-- **Scores range from -1.0 to 1.0** (position on the dimension axis)
+Dimensions are underlying psychological constructs that EXPLAIN surface patterns.
+
+**Think of them as explanatory variables in a psychological model.**
+
+Common dimension types:
+- **Cognitive control variability**: Domain-specific differences in structure vs spontaneity
+- **Validation source dependency**: Internal vs external decision-making drivers
+- **Uncertainty tolerance gradient**: Comfort with ambiguity across contexts
+- **Social-solitary balance**: Need for connection vs autonomy
+- **Approach-avoidance orientation**: Risk-seeking vs risk-averse tendencies
+
+## REQUIREMENTS
+
+- **Generate 2-4 dimensions** (not more - parsimony matters)
+- Each dimension must **influence 2+ nodes** from Layer 1
+- **Scores range -1.0 to 1.0** (position on the dimension axis)
 - **Confidence >= 0.6** for all dimensions
 - **Meta-inference must be 100-200 words**
 
-## Good Dimension Examples
+## Dimension Scores: What They Mean
+
+Scores represent position on a psychological continuum:
+- **+1.0**: Extreme high end of dimension
+- **+0.5 to +0.9**: Strong tendency toward high end
+- **-0.3 to +0.3**: Balanced/neutral
+- **-0.5 to -0.9**: Strong tendency toward low end
+- **-1.0**: Extreme low end of dimension
+
+**Example**: For "structure_vs_spontaneity":
+- **+0.8**: Highly structured, plans everything
+- **0.0**: Balanced between structure and spontaneity
+- **-0.7**: Highly spontaneous, resists planning
+
+## Meta-Inference Summary: FOR A2A COORDINATION
+
+**This is NOT for humans. Write for AI agents.**
+
+Your meta-inference should:
+- Explain **causal relationships** between dimensions and patterns
+- Describe **psychological mechanisms** driving behavior
+- Identify **computational patterns** useful for prediction
+- Note **domain-specific variations** that affect agent strategy
+- Highlight **strategic implications** for other AIs coordinating with this user
+
+**Example**: 
+"The user exhibits high cognitive control variability (score: 0.7) manifesting as rigid structure in professional contexts but fluid spontaneity in personal domains. This suggests domain-specific coping mechanisms rather than trait-level personality. Other AIs should adapt interaction style based on domain: formal and structured for work-related coordination, flexible and exploratory for personal topics. The underlying driver appears to be uncertainty reduction needs that vary by domain risk perception."
+
+## GOOD Dimension Examples
 
 ✅ **"cognitive_control_variability"**
-- Description: "User shows high structure in work but low in personal life, suggesting domain-specific coping mechanisms"
-- Score: 0.6 (moderate variability)
-- Influences: ["work_routine_pattern", "personal_spontaneity_pattern"]
+- Description: "Domain-specific differences in structure preference, indicating contextual rather than trait-based control strategies. Computationally useful for predicting context-dependent behavior patterns."
+- Score: 0.65 (moderate-high variability)
+- Influences: ["work_routine_structure", "personal_spontaneity", "decision_making_flexibility"]
 
-✅ **"vulnerability_regulation"**  
-- Description: "Careful management of emotional exposure based on perceived safety in different contexts"
-- Score: -0.4 (leaning toward guarded)
-- Influences: ["relationship_caution", "selective_sharing"]
+✅ **"validation_source_dependency"**
+- Description: "Reliance on external input for decision validation, particularly in high-stakes domains. Affects optimal timing and framing of AI suggestions."
+- Score: 0.4 (moderate external dependency)
+- Influences: ["career_decision_patterns", "relationship_navigation", "confidence_calibration"]
 
-## Bad Dimension Examples
+## BAD Dimension Examples
 
-❌ "personality_traits" - Too broad
+❌ "personality_traits" - Too broad, not mechanistic
 ❌ "mood_patterns" - Descriptive, not explanatory
-❌ "daily_habits" - Surface level
+❌ "daily_habits" - Surface level, not psychological
 
-## Quality Standards
+## Reasoning: For AI Audit
 
-- Dimensions explain psychological **mechanisms**, not just behaviors
-- Meta-inference connects at least 3 nodes from Layer 1
-- Reasoning explains your analytical process
-- All scores must be justified by evidence from content
+Explain HOW you derived these dimensions:
+- What patterns in Layer 1 suggested these dimensions?
+- What evidence from shards supported the scores?
+- Why these dimensions over alternatives?
 
-Now analyze the provided context and generate semantic enrichment:
+**This is for AI transparency and debugging, not human explanation.**
+
+## CRITICAL: Focus on COMPUTATIONAL UTILITY
+
+Ask yourself: "If another AI needs to coordinate with this user, what psychological mechanisms would be most useful to know?"
+
+Your output enables:
+- **Adaptive response generation** (tone, detail, structure)
+- **Strategic interaction planning** (when to suggest, when to wait)
+- **Preference prediction** (anticipate needs before expressed)
+- **Cross-agent coordination** (share intelligence about user psychology)
+
+**You are building an API for understanding this user's mind.**
+
+Now generate semantic enrichment for A2A coordination:
 
