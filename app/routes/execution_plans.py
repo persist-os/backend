@@ -68,13 +68,19 @@ async def generate_plan_endpoint(
             if not save_result.success:
                 logger.warning(f"[ExecutionPlan] Save failed: {save_result.error}")
             else:
-                plan_id = save_result.data  # Convex document ID
+                # Extract planId from response data
+                plan_id = save_result.data.get("planId") if isinstance(save_result.data, dict) else save_result.data
                 logger.info(f"[ExecutionPlan] Saved with ID: {plan_id}")
+        
+        # Build response with plan_id embedded in plan object
+        plan_dict = result.plan.model_dump(by_alias=True) if result.plan else None
+        if plan_dict and plan_id:
+            plan_dict["planId"] = plan_id  # Add planId to plan object for frontend
         
         return {
             "success": True,
-            "plan": result.plan.model_dump(by_alias=True) if result.plan else None,
-            "plan_id": plan_id  # Convex-generated ID
+            "plan": plan_dict,
+            "plan_id": plan_id  # Also at root for backward compatibility
         }
         
     except Exception as e:
@@ -86,13 +92,12 @@ class ExecutePlanRequest(BaseModel):
     """Request to execute a plan."""
     project_id: str
     plan_id: str
-    steps: list
+    steps: list  # Raw list - frontend structure differs from PlanStep
     execute_immediately: Optional[bool] = True
 
 
 @router.post("/execute")
 async def execute_plan_endpoint(
-    request: ExecutePlanRequest,
     http_request: Request
 ):
     """Trigger background execution of a plan."""
@@ -100,6 +105,18 @@ async def execute_plan_endpoint(
         # Authenticate
         auth_result = await auth_service.authenticate_request(http_request)
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
+        
+        # Parse body and log what we receive
+        body = await http_request.json()
+        logger.info(f"[ExecutionPlan] Received body: {body}")
+        
+        # Validate with Pydantic manually to see exact error
+        try:
+            request = ExecutePlanRequest(**body)
+        except Exception as validation_error:
+            logger.error(f"[ExecutionPlan] Validation error: {validation_error}")
+            raise HTTPException(status_code=422, detail=str(validation_error))
+        
         logger.info(f"[ExecutionPlan] Triggering execution - user: {user_id}, plan: {request.plan_id}")
         
         # Trigger background job

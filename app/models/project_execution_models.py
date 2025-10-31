@@ -12,6 +12,7 @@ from typing import List, Optional, Dict, Any, Literal
 class PlanStep(BaseModel):
     """Single step in execution plan."""
     widget_id: str = Field(..., alias="widgetId", description="Widget to execute")
+    widget_title: str = Field(..., alias="widgetTitle", description="Widget display title")
     execution_order: int = Field(..., alias="executionOrder", description="Execution sequence number")
     timing: str = Field(default="now", description="When to execute (now, in_X_minutes, in_X_hours)")
     rationale: str = Field(..., description="Why this widget should run")
