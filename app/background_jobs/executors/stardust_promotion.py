@@ -103,11 +103,11 @@ async def _consolidate_existing_stardust(user_id: str) -> int:
         
         # Fetch embryo/juvenile stardust only
         result = await get_stardust(user_id, include_promoted=False)
-        if not result.get("success"):
-            logger.warning(f"[STARDUST_CONSOLIDATION] Failed to fetch stardust: {result.get('error')}")
+        if not result.success:
+            logger.warning(f"[STARDUST_CONSOLIDATION] Failed to fetch stardust: {result.error}")
             return 0
         
-        all_stardust = result.get("data", [])
+        all_stardust = result.data or []
         consolidatable = [
             s for s in all_stardust 
             if s.get("lifecycleStage") in ["embryo", "juvenile"]

@@ -213,3 +213,164 @@ async def get_supported_entity_types() -> Dict[str, List[str]]:
         "supported_types": get_all_entity_types(),
         "description": "Entity types that can be processed by the intelligence system"
     }
+
+
+class DirectCognitiveFieldRequest(BaseModel):
+    """Request model for direct cognitive field generation."""
+    user_id: str
+
+
+class DirectCognitiveFieldResponse(BaseModel):
+    """Response model for direct cognitive field generation."""
+    success: bool
+    field_id: Optional[str] = None
+    message: str
+    shards_used: int = 0
+    stardust_used: int = 0
+    error: Optional[str] = None
+
+
+@router.post("/api/v1/intelligence/admin/generate-cognitive-field", response_model=DirectCognitiveFieldResponse)
+async def admin_generate_cognitive_field_endpoint(
+    request: DirectCognitiveFieldRequest,
+    http_request: Request,
+) -> DirectCognitiveFieldResponse:
+    """
+    Admin-only endpoint to directly generate a 4-layer cognitive field.
+    
+    Fetches available shards and stardust for the user, runs layered formation,
+    and saves to Convex. NO background jobs - direct execution.
+    
+    Args:
+        request: Request with user_id
+        http_request: FastAPI request for auth
+        
+    Returns:
+        Response with created field ID
+    """
+    logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Generating field for user {request.user_id}")
+    
+    try:
+        # Validate API key
+        auth_header = http_request.headers.get("Authorization", "")
+        if not auth_header or not auth_header.startswith("Bearer "):
+            raise HTTPException(
+                status_code=401,
+                detail="Missing or invalid Authorization header. API key required.",
+            )
+        
+        api_key = auth_header.split(" ", 1)[1]
+        is_valid, key_data = await validate_api_key_with_cache(api_key)
+        if not is_valid or not key_data or not key_data.get("user_id"):
+            raise HTTPException(status_code=401, detail="Invalid API key")
+        
+        derived_user_id = key_data["user_id"]
+        
+        # Validate user_id matches API key
+        if request.user_id != derived_user_id:
+            raise HTTPException(
+                status_code=403,
+                detail="API key does not match requested user_id",
+            )
+        
+        # Import required modules
+        from app.convex_toolkit.api.shard_convex import get_shards
+        from app.convex_toolkit.api.stardust_convex import get_stardust
+        from app.agents.cognitive_field_layered.layer_executor import LayerExecutor
+        from app.agents.unified_intelligence.entity_factories import CognitiveFieldFactory
+        
+        # Fetch shards for user
+        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Fetching shards for user {request.user_id}")
+        shards_response = await get_shards(request.user_id, limit=50)
+        
+        if not shards_response.success or not shards_response.data:
+            return DirectCognitiveFieldResponse(
+                success=False,
+                message="No shards found for user",
+                error=shards_response.error or "No shards available for cognitive field formation"
+            )
+        
+        shards = shards_response.data
+        shard_ids = [s.get("_id") for s in shards if s.get("_id")]
+        
+        if len(shard_ids) < 3:
+            return DirectCognitiveFieldResponse(
+                success=False,
+                message=f"Insufficient shards ({len(shard_ids)} found, need at least 3)",
+                shards_used=len(shard_ids),
+                error="Need at least 3 shards for cognitive field formation"
+            )
+        
+        # Fetch stardust for user
+        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Fetching stardust for user {request.user_id}")
+        stardust_response = await get_stardust(request.user_id)
+        
+        stardust_ids = []
+        stardust = []
+        if stardust_response.success and stardust_response.data:
+            stardust = stardust_response.data
+            stardust_ids = [s.get("_id") for s in stardust if s.get("_id")]
+        
+        logger.info(
+            f"[API:COGNITIVE_FIELD:DIRECT] Found {len(shard_ids)} shards, "
+            f"{len(stardust_ids)} stardust for user {request.user_id}"
+        )
+        
+        # Execute layered formation
+        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Starting layered formation for user {request.user_id}")
+        executor = LayerExecutor()
+        formation_result = await executor.execute_full_formation(
+            user_id=request.user_id,
+            shards=shards,
+            stardust=stardust if stardust_ids else []
+        )
+        
+        if not formation_result.success:
+            logger.error(f"[API:COGNITIVE_FIELD:DIRECT] Formation failed: {formation_result.errors_by_layer}")
+            return DirectCognitiveFieldResponse(
+                success=False,
+                message="Layered formation failed",
+                shards_used=len(shard_ids),
+                stardust_used=len(stardust_ids),
+                error=str(formation_result.errors_by_layer)
+            )
+        
+        # Create and save cognitive field
+        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Creating cognitive field for user {request.user_id}")
+        factory_result = await CognitiveFieldFactory.create_from_layered_formation(
+            user_id=request.user_id,
+            formation_result=formation_result,
+            source_shard_ids=shard_ids[:20],  # Limit to 20 shards
+            source_stardust_ids=stardust_ids[:10]  # Limit to 10 stardust
+        )
+        
+        if not factory_result.success:
+            logger.error(f"[API:COGNITIVE_FIELD:DIRECT] Factory failed: {factory_result.error}")
+            return DirectCognitiveFieldResponse(
+                success=False,
+                message="Failed to save cognitive field to Convex",
+                shards_used=len(shard_ids),
+                stardust_used=len(stardust_ids),
+                error=factory_result.error
+            )
+        
+        created_field_id = factory_result.created_ids[0] if factory_result.created_ids else None
+        
+        logger.info(
+            f"[API:COGNITIVE_FIELD:DIRECT] ✅ Successfully created field {created_field_id} "
+            f"for user {request.user_id}"
+        )
+        
+        return DirectCognitiveFieldResponse(
+            success=True,
+            field_id=created_field_id,
+            message=f"Successfully created cognitive field with {len(shard_ids)} shards and {len(stardust_ids)} stardust",
+            shards_used=len(shard_ids),
+            stardust_used=len(stardust_ids)
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[API:COGNITIVE_FIELD:DIRECT] Failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))

@@ -19,8 +19,14 @@ Follows standard toolkit pattern:
 import logging
 from typing import List, Optional, Dict, Any
 from .base import call_convex_api
-from app.convex_toolkit.convex_response_handler import ConvexResponseHandler, StandardConvexResponse
+from app.convex_toolkit.convex_response_handler import (
+    ConvexResponseHandler,
+    StandardConvexResponse,
+    unwrap_convex_response,
+    unwrap_convex_list
+)
 from app.models.stardust_models import StardustCreate, Stardust, StardustUpdate
+
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +36,7 @@ async def get_stardust(
     min_confidence: Optional[float] = None,
     include_promoted: bool = False,
     limit: Optional[int] = None
-) -> Dict[str, Any]:
+) -> StandardConvexResponse[List[Dict[str, Any]]]:
     """
     List all stardust for a user.
     
@@ -41,28 +47,27 @@ async def get_stardust(
         limit: Optional maximum number of stardust to return
     
     Returns:
-        Dict with structure: {"success": bool, "data": List[Dict], "error": Optional[str]}
+        StandardConvexResponse with stardust data
     """
-    path = "api/stardust/list"
-    
-    args = {
-        "userId": user_id,
-        "includePromoted": include_promoted,
-    }
-    
-    if min_confidence is not None:
-        args["minConfidence"] = min_confidence
-    
-    if limit is not None:
-        args["limit"] = limit
-    
-    response = await call_convex_api(path, method="POST", args=args)
-    unwrapped = ConvexResponseHandler.unwrap_convex_response(response, context="list_stardust")
-    
-    if unwrapped.success:
-        return {"success": True, "data": unwrapped.data}
-    else:
-        return {"success": False, "error": unwrapped.error or "Failed to list stardust"}
+    try:
+        path = "api/stardust/list"
+        
+        args = {
+            "userId": user_id,
+            "includePromoted": include_promoted,
+        }
+        
+        if min_confidence is not None:
+            args["minConfidence"] = min_confidence
+        
+        if limit is not None:
+            args["limit"] = limit
+        
+        response = await call_convex_api(path, method="POST", args=args)
+        return unwrap_convex_response(response, context="get_stardust")
+    except Exception as e:
+        logger.error(f"❌ [STARDUST_CONVEX] get_stardust failed: {e}", exc_info=True)
+        return StandardConvexResponse(success=False, error=f"get_stardust failed: {str(e)}")
 
 
 async def get_stardust_by_id(

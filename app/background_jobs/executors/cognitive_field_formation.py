@@ -84,8 +84,8 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
                 }
             
             stardust_response = await get_stardust(user_id, limit=50)
-            if not stardust_response:
-                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ get_stardust returned None for user {user_id}", exc_info=True)
+            if not stardust_response or not stardust_response.success:
+                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ get_stardust failed for user {user_id}: {stardust_response.error if stardust_response else 'None'}", exc_info=True)
                 return {
                     "fields_created": 0,
                     "field_ids": [],
@@ -111,9 +111,9 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
                     "error": error_msg
                 }
             
-            # Extract data - handle both response types
-            shards_data = shards_response.data if hasattr(shards_response, 'data') else shards_response.get("data", [])
-            stardust_data = stardust_response.data if hasattr(stardust_response, 'data') else stardust_response.get("data", [])
+            # Extract data - both now return StandardConvexResponse
+            shards_data = shards_response.data if shards_response.success else []
+            stardust_data = stardust_response.data if stardust_response.success else []
             
             # Validate data types
             shards = shards_data if isinstance(shards_data, list) else []

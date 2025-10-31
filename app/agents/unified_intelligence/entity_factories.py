@@ -359,26 +359,29 @@ class CognitiveFieldFactory:
             from app.convex_toolkit.api.cognitive_convex import create_cognitive_field
             from app.models.cognitive_field_models import CognitiveFieldCreate
             
-            field_dict = cognitive_field.to_convex_dict()
-            if not field_dict or not isinstance(field_dict, dict):
-                logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Failed to convert field to Convex format for user {user_id}", exc_info=True)
-                return FactoryResult(success=False, created_ids=[], error="Failed to convert field to Convex format")
+            # Create CognitiveFieldCreate directly - excludes auto-generated fields
+            create_model = CognitiveFieldCreate(
+                user_id=user_id,
+                field_id=field_id,
+                source_shard_ids=source_shard_ids,
+                source_stardust_ids=source_stardust_ids,
+                core_field=core_field,
+                semantic_metadata=semantic_metadata,
+                transparency_layer=transparency_layer,
+                user_preferences=cognitive_field.user_preferences,
+                mab_arms=cognitive_field.mab_arms,
+                optimization_strategy=cognitive_field.optimization_strategy
+            )
             
-            # Create model from dict, then call API function
-            create_model = CognitiveFieldCreate(**field_dict)
             response = await create_cognitive_field(create_model)
             
-            # Handle different response types
-            created_id = None
-            if isinstance(response, str):
-                created_id = response
-            elif isinstance(response, dict):
-                if not response.get("success"):
-                    error_msg = response.get("error", "Unknown Convex error")
-                    logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Convex save failed for user {user_id}: {error_msg}", exc_info=True)
-                    return FactoryResult(success=False, created_ids=[], error=f"Convex save failed: {error_msg}")
-                created_id = response.get("_id") or response.get("id")
+            # Handle StandardConvexResponse (ALWAYS use attributes, never dict access)
+            if not response.success:
+                error_msg = response.error or "Unknown Convex error"
+                logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Convex save failed for user {user_id}: {error_msg}", exc_info=True)
+                return FactoryResult(success=False, created_ids=[], error=f"Convex save failed: {error_msg}")
             
+            created_id = response.data
             if not created_id:
                 logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] No ID returned from Convex for user {user_id}", exc_info=True)
                 return FactoryResult(success=False, created_ids=[], error="No ID returned from Convex")
@@ -931,10 +934,10 @@ class StardustFactory:
             
             # Fetch all existing stardust
             result = await get_stardust(user_id, include_promoted=False)
-            if not result.get("success") or not result.get("data"):
+            if not result.success or not result.data:
                 return {"duplicate_found": False}
             
-            all_stardust = result.get("data", [])
+            all_stardust = result.data or []
             new_name_lower = new_name.lower()
             new_keywords_set = set(new_keywords or [])
             
