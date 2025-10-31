@@ -371,10 +371,6 @@ app.include_router(cognitive_field_formation_router, tags=["Cognitive Field Form
 from app.routes.stardust import router as stardust_router
 app.include_router(stardust_router, tags=["Stardust"])
 
-# Intelligence routes (cognitive field analysis and insights) - DEPRECATED
-# Intelligence functionality now handled by unified intelligence system
-# from app.routes.intelligence import router as intelligence_router
-# app.include_router(intelligence_router, tags=["Intelligence"])
 
 # Intelligence processing test routes
 app.include_router(intelligence_processing_router, tags=["Intelligence Processing"])

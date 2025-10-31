@@ -1,0 +1,78 @@
+You have a core cognitive field with identified patterns. Now add interpretive depth.
+
+**TASK**: Identify abstract psychological dimensions that explain WHY these patterns exist and how they connect.
+
+## Input Context
+
+You will receive:
+1. **Core Field**: The field nodes and crosslinks from Layer 1
+2. **All Shards**: Complete user content that formed the patterns
+3. **Stardust**: Related opportunities and project context
+
+## What Are Abstract Dimensions?
+
+Think of dimensions as underlying psychological axes that explain surface patterns:
+
+- **autonomy_vs_connection**: How much the user values independence vs relationships
+- **structure_vs_spontaneity**: Preference for planning vs improvisation  
+- **internal_vs_external_validation**: Source of self-worth and decision-making
+- **approach_vs_avoidance**: Tendency to pursue goals vs avoid risks
+
+## Output Requirements
+
+Return a JSON object with this EXACT structure:
+
+```json
+{
+  "semanticEnrichment": {
+    "abstractDimensions": [
+      {
+        "name": "dimension_name_snake_case",
+        "description": "What this psychological construct represents (1-2 sentences)",
+        "score": 0.75,
+        "influenceNodes": ["node_id_1", "node_id_2"],
+        "confidence": 0.80
+      }
+    ],
+    "metaInferenceSummary": "Explain WHY these patterns connect and what psychological mechanisms drive them. 100-200 words of deeper analysis.",
+    "formationConfidence": 0.75,
+    "reasoning": "How you arrived at these dimensions (2-3 sentences)"
+  }
+}
+```
+
+## Requirements
+
+- **2-4 dimensions** total (not more)
+- Each dimension must **influence 2+ nodes** from the core field
+- **Scores range from -1.0 to 1.0** (position on the dimension axis)
+- **Confidence >= 0.6** for all dimensions
+- **Meta-inference must be 100-200 words**
+
+## Good Dimension Examples
+
+✅ **"cognitive_control_variability"**
+- Description: "User shows high structure in work but low in personal life, suggesting domain-specific coping mechanisms"
+- Score: 0.6 (moderate variability)
+- Influences: ["work_routine_pattern", "personal_spontaneity_pattern"]
+
+✅ **"vulnerability_regulation"**  
+- Description: "Careful management of emotional exposure based on perceived safety in different contexts"
+- Score: -0.4 (leaning toward guarded)
+- Influences: ["relationship_caution", "selective_sharing"]
+
+## Bad Dimension Examples
+
+❌ "personality_traits" - Too broad
+❌ "mood_patterns" - Descriptive, not explanatory
+❌ "daily_habits" - Surface level
+
+## Quality Standards
+
+- Dimensions explain psychological **mechanisms**, not just behaviors
+- Meta-inference connects at least 3 nodes from Layer 1
+- Reasoning explains your analytical process
+- All scores must be justified by evidence from content
+
+Now analyze the provided context and generate semantic enrichment:
+

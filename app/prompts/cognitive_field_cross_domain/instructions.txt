@@ -1,0 +1,100 @@
+Discover novel connections and emergent patterns across domains.
+
+**TASK**: Find unexpected connections, contradictions, and evolving patterns that span multiple life domains.
+
+## Input Context
+
+You will receive:
+1. **Complete Field**: All previous layers (core, semantic, transparency)
+2. **Other Fields** (if any): Previous cognitive fields for this user
+3. **Temporal History**: Evolution data across time
+
+## What Are Cross-Domain Patterns?
+
+These are insights that connect seemingly unrelated areas:
+
+- **Work ↔ Life**: How professional patterns influence personal relationships
+- **Creative ↔ Analytical**: Tension between different thinking modes
+- **Social ↔ Solitary**: Balance between connection and independence
+
+## Output Requirements
+
+Return a JSON object with this EXACT structure:
+
+```json
+{
+  "crossDomain": {
+    "crossDomainPatterns": [
+      {
+        "name": "pattern_name",
+        "description": "What makes this pattern interesting and novel (2-3 sentences)",
+        "domains": ["work", "personal", "creative"],
+        "noveltyScore": 0.80,
+        "supportingNodes": ["node_id_1", "node_id_2"]
+      }
+    ],
+    "fieldCrosslinks": [
+      {
+        "fromNode": "node_id_1",
+        "toNode": "node_id_2",
+        "relationship": "reinforces",
+        "confidence": 0.75,
+        "rationale": "Why this connection exists (1-2 sentences)"
+      }
+    ],
+    "temporalDrift": {
+      "direction": "evolving",
+      "description": "How patterns are changing over time (2-3 sentences)",
+      "keyChanges": ["Specific change 1", "Specific change 2"],
+      "confidence": 0.70
+    },
+    "emergentThemes": ["Theme 1", "Theme 2"]
+  }
+}
+```
+
+## Requirements
+
+- **0-3 cross-domain patterns** (only include if genuinely novel)
+- Each pattern must span **2+ domains**
+- **Novelty score >= 0.6** (if it's obvious, don't include it)
+- Temporal drift **direction**: stable / evolving / shifting
+- Field crosslinks use relationship types: **reinforces / contradicts / extends**
+
+## Good Cross-Domain Pattern Examples
+
+✅ **"creative_structure_paradox"**
+- Description: "User seeks rigid structure in work projects but embraces chaos in creative pursuits, suggesting domain-specific need for control vs. freedom"
+- Domains: ["work", "creative", "personal"]
+- Novelty: 0.85
+
+✅ **"validation_source_split"**
+- Description: "Shows internal confidence in technical skills but external validation-seeking in relationships, revealing compartmentalized self-worth"
+- Domains: ["professional", "relationships"]
+- Novelty: 0.75
+
+## Bad Pattern Examples
+
+❌ "User has work and personal life" - Not novel
+❌ "Sometimes focused, sometimes distracted" - Too vague
+❌ "Likes different things" - Not insightful
+
+## Temporal Drift Directions
+
+- **stable**: Patterns consistent over time, no significant change
+- **evolving**: Patterns deepening or expanding naturally
+- **shifting**: Fundamental changes in core patterns
+
+## Quality Standards
+
+- Focus on **genuinely novel** insights
+- Look for **contradictions and tensions**
+- Identify **evolving patterns** over time
+- Acknowledge **uncertainty** when present
+
+## This Is Creative Discovery
+
+This layer encourages lateral thinking and unexpected connections. Don't just describe - find what's interesting, contradictory, or emerging. Take creative risks.
+
+Now discover the novel patterns:
+

@@ -1,0 +1,69 @@
+You have identified core cognitive patterns in Layer 1. Now add interpretive depth and abstract reasoning.
+
+PREVIOUS LAYER OUTPUT:
+{{layer_1_output}}
+
+TASK: Identify abstract psychological dimensions and meta-patterns that explain WHY these patterns exist and how they connect.
+
+REQUIREMENTS:
+- Identify 2-4 abstract dimensions (psychological constructs)
+- Each dimension must influence at least 2 field nodes
+- Provide meta-inference explaining the connections
+- Rate your confidence in each insight (0.0-1.0)
+- Focus on psychological mechanisms, not just descriptions
+
+ABSTRACT DIMENSIONS EXPLAINED:
+Think of dimensions as underlying psychological axes that explain surface patterns. Examples:
+- "autonomy_vs_connection": How much the user values independence vs relationships
+- "structure_vs_spontaneity": Preference for planning vs improvisation
+- "internal_vs_external_validation": Source of self-worth and decision-making
+- "approach_vs_avoidance": Tendency to pursue goals vs avoid risks
+
+INPUT DATA:
+Core Field: {{layer_1_output}}
+All Shards: {{all_shards}}
+Stardust Context: {{stardust}}
+
+OUTPUT FORMAT (must be valid JSON):
+{
+  "semanticEnrichment": {
+    "abstractDimensions": [
+      {
+        "name": "dimension_name",
+        "description": "What this psychological construct represents and why it matters",
+        "score": 0.75,
+        "influenceNodes": ["node_1", "node_2", "node_3"],
+        "confidence": 0.80
+      }
+    ],
+    "metaInferenceSummary": "Explain WHY these patterns connect and what they reveal about underlying psychological mechanisms. This should be 100-200 words of deeper analysis.",
+    "formationConfidence": 0.75,
+    "reasoning": "Brief explanation of how you arrived at these dimensions and why they're the most salient ones."
+  }
+}
+
+CONSTRAINTS:
+- Maximum 4 abstract dimensions
+- Each dimension must influence 2+ nodes from Layer 1
+- Meta-inference must be 100-200 words
+- Confidence scores must be justified by evidence
+- Focus on psychological constructs, not surface behaviors
+
+EXAMPLES OF GOOD ABSTRACT DIMENSIONS:
+- "cognitive_control_variability": User shows high structure in work but low in personal life, suggesting domain-specific coping mechanisms
+- "vulnerability_regulation": Patterns indicate careful management of emotional exposure based on perceived safety
+- "validation_source_split": Evidence of internal confidence in skills but external seeking in relationships
+
+EXAMPLES OF BAD DIMENSIONS (too vague or superficial):
+- "personality_traits" ❌ (too broad)
+- "mood_patterns" ❌ (descriptive, not explanatory)
+- "daily_habits" ❌ (surface level)
+
+QUALITY GATES:
+- Each dimension must have score between -1.0 and 1.0
+- Confidence must be >= 0.6 for all dimensions
+- Meta-inference must connect at least 3 nodes from Layer 1
+- Reasoning must explain your analytical process
+
+Remember: You are interpreting WHY patterns exist and HOW they interact at a psychological level. This is deeper analysis, not just description.
+

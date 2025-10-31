@@ -17,7 +17,7 @@ Integration:
 - Pattern Reuse: Follows existing shard/stardust processing patterns for consistency
 """
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 from typing import List, Optional, Dict, Any, Union
 from enum import Enum
 import time
@@ -87,9 +87,9 @@ class FieldCrosslink(BaseModel):
 
 class CoreField(BaseModel):
     """Core field - the factual cognitive topology"""
-    field_id: Optional[str] = Field(default="field_default", description="Unique field identifier")
-    user_id: Optional[str] = Field(default="user_default", description="User ID")
-    vector_space: Optional[Any] = Field(default={}, description="Embedding manifold representation")
+    field_id: Optional[str] = Field(default="field_default", alias="field_id", description="Unique field identifier")
+    user_id: Optional[str] = Field(default="user_default", alias="user_id", description="User ID")
+    vector_space: Optional[Any] = Field(default={}, alias="vectorSpace", description="Embedding manifold representation")
     field_nodes: Optional[List[FieldNode]] = Field(default_factory=list, alias="fieldNodes", description="Field nodes")
     crosslinks: Optional[List[FieldCrosslink]] = Field(default_factory=list, description="Node connections")
     temporal_vector: Optional[List[float]] = Field(default_factory=list, alias="temporalVector", description="Aggregated directional shift over time")
@@ -402,46 +402,77 @@ class CognitiveFieldUpdate(BaseModel):
 
 
 # =========================================================================
-# 🌟 AI-GENERATED MODELS
+# 🌟 AI-GENERATED MODELS (Minimal - Following CrystalShardAI Pattern)
 # =========================================================================
 
-class CognitiveFieldFormationAI(BaseModel):
+class FieldNodeAI(BaseModel):
     """
-    AI-generated cognitive field formation from shards and stardust.
-    
-    Represents a dynamic cognitive state container formed from user interactions.
+    AI-generated field node - ONLY semantic insights.
+    Minimal structure for lightweight LLM calls.
     """
+    node_id: str = Field(..., alias="nodeId", description="Unique node identifier (e.g., 'focus_routine')")
+    theme: str = Field(..., description="Node theme/pattern (e.g., 'work-life integration')")
+    description: str = Field(..., description="What this node represents")
+    coherence: float = Field(0.5, description="Internal consistency (0.0-1.0)")
     
-    model_config = ConfigDict(use_enum_values=True)
+    model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
+
+
+class CognitiveFieldAI(BaseModel):
+    """
+    AI-generated cognitive field - contains ONLY fields that require AI analysis.
     
-    # === CORE FIELD GENERATION ===
-    field_nodes: List[Dict[str, Any]] = Field(default_factory=list, alias="fieldNodes", description="Generated field nodes")
-    crosslinks: List[Dict[str, Any]] = Field(default_factory=list, description="Generated node connections")
-    temporal_vector: List[float] = Field(default_factory=list, alias="temporalVector", description="Temporal drift vector")
+    Follows the proven CrystalShardAI pattern for clean separation:
+    - LLM generates: Semantic insights (what patterns exist, how they connect)
+    - Code generates: IDs, timestamps, embeddings, hashes, source tracking
     
-    # === SEMANTIC METADATA GENERATION ===
-    abstract_dimensions: List[AbstractDimension] = Field(default_factory=list, alias="abstractDimensions", description="Inferred dimensions")
-    cross_domain_patterns: List[CrossDomainPattern] = Field(default_factory=list, alias="crossDomainPatterns", description="Cross-domain patterns")
-    chaos_interpretations: List[ChaosInterpretation] = Field(default_factory=list, alias="chaosInterpretations", description="Chaos alternatives")
-    meta_inference_summary: str = Field(default="", alias="metaInferenceSummary", description="Causal inference summary")
+    This minimal model enables lightweight Gemini 2.0 Flash calls instead of
+    massive Gemini 2.5 Pro calls that fail with empty objects.
+    """
+    model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
     
-    # === TRANSPARENCY GENERATION ===
-    human_label: str = Field(default="Cognitive Field", alias="humanLabel", description="Human-readable label")
-    interpretive_summary: str = Field(default="", alias="interpretiveSummary", description="Interpretive summary")
-    temporal_note: str = Field(default="", alias="temporalNote", description="Temporal change note")
-    stability_score: float = Field(default=0.5, alias="stabilityScore", description="Stability score")
+    # === CORE SEMANTIC INSIGHTS (AI-generated) ===
+    field_nodes: List[FieldNodeAI] = Field(..., alias="fieldNodes", description="3-5 cognitive pattern nodes", min_length=1)
+    human_label: str = Field(..., alias="humanLabel", description="Short name (e.g., 'Focused Problem Solver')")
+    interpretive_summary: str = Field(..., alias="interpretiveSummary", description="Plain English summary (≤80 words)")
     
-    # === PREFERENCE INFERENCE ===
-    inferred_preferences: UserPreferences = Field(default_factory=UserPreferences, alias="inferredPreferences", description="Inferred user preferences")
+    # === OPTIONAL SEMANTIC METADATA (AI-generated if time/budget allows) ===
+    abstract_dimensions: List[AbstractDimension] = Field(default_factory=list, alias="abstractDimensions", description="Psychological dimensions")
+    meta_inference_summary: str = Field(default="", alias="metaInferenceSummary", description="Why nodes connect")
     
-    # === FORMATION METADATA ===
-    formation_confidence: float = Field(default=0.5, alias="formationConfidence", description="Overall formation confidence")
-    source_shard_ids: List[str] = Field(default_factory=list, alias="sourceShardIds", description="Source shard IDs")
-    source_stardust_ids: List[str] = Field(default_factory=list, alias="sourceStardustIds", description="Source stardust IDs")
+    # === FORMATION CONFIDENCE (AI self-assessment) ===
+    formation_confidence: float = Field(0.7, alias="formationConfidence", description="AI confidence (0.0-1.0)")
+    
+    @field_validator("field_nodes")
+    @classmethod
+    def validate_nodes_not_empty(cls, nodes):
+        """Ensure no empty node objects."""
+        if not nodes:
+            raise ValueError("field_nodes cannot be empty")
+        for node in nodes:
+            if not node.node_id or not node.theme:
+                raise ValueError("field_nodes cannot contain incomplete nodes")
+        return nodes
+
+
+class CognitiveFieldFormationAI(CognitiveFieldAI):
+    """
+    DEPRECATED: Use CognitiveFieldAI instead.
+    Kept for backward compatibility during migration.
+    """
+    # === DEPRECATED FIELDS (kept for migration) ===
+    crosslinks: List[Dict[str, Any]] = Field(default_factory=list, description="DEPRECATED: Use programmatic crosslink generation")
+    temporal_vector: List[float] = Field(default_factory=list, alias="temporalVector", description="DEPRECATED: Computed from embeddings")
+    cross_domain_patterns: List[CrossDomainPattern] = Field(default_factory=list, alias="crossDomainPatterns", description="DEPRECATED")
+    chaos_interpretations: List[ChaosInterpretation] = Field(default_factory=list, alias="chaosInterpretations", description="DEPRECATED")
+    temporal_note: str = Field(default="", alias="temporalNote", description="DEPRECATED")
+    stability_score: float = Field(default=0.5, alias="stabilityScore", description="DEPRECATED")
+    inferred_preferences: UserPreferences = Field(default_factory=UserPreferences, alias="inferredPreferences", description="DEPRECATED")
+    source_shard_ids: List[str] = Field(default_factory=list, alias="sourceShardIds", description="DEPRECATED: Pass as parameter")
+    source_stardust_ids: List[str] = Field(default_factory=list, alias="sourceStardustIds", description="DEPRECATED: Pass as parameter")
 
 
 class CognitiveFieldResponseAI(BaseModel):
     """Response model for cognitive field formation"""
-    cognitive_field: CognitiveFieldFormationAI = Field(..., alias="cognitiveField", description="Formed cognitive field")
-    formation_metadata: Dict[str, Any] = Field(..., alias="formationMetadata", description="Formation metadata")
+    cognitive_field: CognitiveFieldAI = Field(..., alias="cognitiveField", description="Formed cognitive field")
     model_config = ConfigDict(use_enum_values=True, populate_by_name=True)

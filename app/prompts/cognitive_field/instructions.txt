@@ -15,6 +15,11 @@ Required top-level structure:
 }
 ```
 
+**CRITICAL - ZERO TOLERANCE**: Do NOT return empty objects in arrays. Every object MUST be fully populated.
+- ❌ INVALID: `"fieldNodes": [{},{},{}]` - This will FAIL validation
+- ❌ INVALID: `"crosslinks": [{},{}]` - This will FAIL validation
+- ✅ VALID: `"fieldNodes": [{"nodeId": "focus_pattern", "coherence": 0.85, "entropy": 0.3, ...}]`
+
 If a value is unknown, provide a sensible synthetic value rather than omitting the field. Every field
 declared below is mandatory unless explicitly marked optional.
 
@@ -27,18 +32,46 @@ declared below is mandatory unless explicitly marked optional.
 ## `cognitiveField` (object)
 
 - `fieldNodes` (array of objects, ≥1)
-  - Each node object MUST contain:
-    - `nodeId` (string, unique reference)
-    - `coherence` (number 0.0-1.0)
-    - `entropy` (number 0.0-1.0)
-    - `temporalDrift` (number, can be negative/positive)
-    - `embeddingVector` (array of numbers, maintain consistent length across nodes)
-    - `lastUpdated` (number, Unix timestamp in seconds)
-  - Optional but recommended keys: `description`, `dominantTheme`, `signalStrength`
+  - Each node object MUST contain ALL 6 fields (no empty objects allowed):
+    - `nodeId` (string, unique reference like "focus_routine_morning")
+    - `coherence` (number 0.0-1.0, how internally consistent the node is)
+    - `entropy` (number 0.0-1.0, degree of disorder/uncertainty)
+    - `temporalDrift` (number, can be negative/positive, rate of change)
+    - `embeddingVector` (array of 4-6 numbers between -1 and 1)
+    - `lastUpdated` (number, Unix timestamp in seconds, use current time like 1730335647)
+  
+  **CRITICAL**: Every field_nodes object MUST be fully populated. Do NOT return empty objects like [{},{},{}].
+  
+  **Example valid node:**
+  ```json
+  {
+    "nodeId": "relationship_validation_seeking",
+    "coherence": 0.85,
+    "entropy": 0.3,
+    "temporalDrift": 0.1,
+    "embeddingVector": [0.42, -0.31, 0.78, -0.15, 0.22],
+    "lastUpdated": 1730335647
+  }
+  ```
 
 - `crosslinks` (array of objects, ≥1)
-  - Fields: `sourceNode` (string, matches a nodeId), `targetNode` (string), `weight` (0.0-1.0),
-    `relationshipType` (string), `confidence` (0.0-1.0)
+  - Each crosslink object MUST contain ALL fields (no empty objects allowed):
+    - `sourceNode` (string, must match a nodeId from fieldNodes)
+    - `targetNode` (string, must match a different nodeId from fieldNodes)
+    - `weight` (number 0.0-1.0, strength of connection)
+    - `relationshipType` (string like "reinforces", "contradicts", "complements")
+    - `confidence` (number 0.0-1.0, how confident you are in this connection)
+  
+  **Example valid crosslink:**
+  ```json
+  {
+    "sourceNode": "relationship_validation_seeking",
+    "targetNode": "idealization_tendency",
+    "weight": 0.8,
+    "relationshipType": "reinforces",
+    "confidence": 0.9
+  }
+  ```
 
 - `temporalVector` (array of numbers, captures recent drift; at least 3 numbers)
 

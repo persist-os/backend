@@ -29,7 +29,7 @@ def _convex_configured() -> bool:
 @register_executor(JobType.COGNITIVE_FIELD_FORMATION)
 async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Execute cognitive field formation using unified intelligence system.
+    Execute cognitive field formation using layered, minimal, or unified approach.
     
     Args:
         user_id: User ID
@@ -37,20 +37,22 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
             content: str,
             source_type: str,
             force_formation: bool,
-            max_fields: int
+            max_fields: int,
+            use_layered: bool (default: False),
+            use_minimal: bool (default: True)
         }
     
     Returns:
         {fields_created: int, field_ids: list, success: bool}
     """
-    from app.agents.unified_intelligence.unified_intelligence_system import process_intelligence
-    
     content = payload.get("content", "")
     source_type = payload.get("source_type", "chat")
     force_formation = payload.get("force_formation", False)
     max_fields = payload.get("max_fields", 10)
+    use_layered = payload.get("use_layered", True)
+    use_minimal = payload.get("use_minimal", False)
     
-    logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Forming cognitive fields for user {user_id}")
+    logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Forming cognitive fields for user {user_id} (minimal={use_minimal})")
 
     if not _convex_configured():
         return {
@@ -61,26 +63,154 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
         }
     
     try:
-        # Use unified system to process cognitive fields only
-        results = await process_intelligence(
-            user_id=user_id,
-            content=content,
-            entity_types=["cognitive_field"],
-            source_type=source_type,
-            force_formation=force_formation,
-            max_fields=max_fields
-        )
+        if use_layered:
+            # Use four-layer optimized approach
+            logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Using layered formation for user {user_id}")
+            
+            from app.agents.cognitive_field_layered.layer_executor import layer_executor
+            from app.agents.unified_intelligence.entity_factories import CognitiveFieldFactory
+            from app.convex_toolkit.api.shard_convex import get_shards
+            from app.convex_toolkit.api.stardust_convex import get_stardust
+            
+            # Fetch shards and stardust
+            shards_response = await get_shards(user_id, limit=100)
+            if not shards_response:
+                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ get_shards returned None for user {user_id}", exc_info=True)
+                return {
+                    "fields_created": 0,
+                    "field_ids": [],
+                    "success": False,
+                    "error": "Failed to fetch shards - null response"
+                }
+            
+            stardust_response = await get_stardust(user_id, limit=50)
+            if not stardust_response:
+                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ get_stardust returned None for user {user_id}", exc_info=True)
+                return {
+                    "fields_created": 0,
+                    "field_ids": [],
+                    "success": False,
+                    "error": "Failed to fetch stardust - null response"
+                }
+            
+            # Handle different response types:
+            # get_shards returns StandardConvexResponse object
+            # get_stardust returns plain dict {"success": bool, "data": list}
+            shards_success = shards_response.success if hasattr(shards_response, 'success') else shards_response.get("success", False)
+            stardust_success = stardust_response.success if hasattr(stardust_response, 'success') else stardust_response.get("success", False)
+            
+            if not shards_success or not stardust_success:
+                shards_error = shards_response.error if hasattr(shards_response, 'error') else shards_response.get("error")
+                stardust_error = stardust_response.error if hasattr(stardust_response, 'error') else stardust_response.get("error")
+                error_msg = shards_error or stardust_error or "Failed to fetch data"
+                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ Failed to fetch data for user {user_id}: {error_msg}", exc_info=True)
+                return {
+                    "fields_created": 0,
+                    "field_ids": [],
+                    "success": False,
+                    "error": error_msg
+                }
+            
+            # Extract data - handle both response types
+            shards_data = shards_response.data if hasattr(shards_response, 'data') else shards_response.get("data", [])
+            stardust_data = stardust_response.data if hasattr(stardust_response, 'data') else stardust_response.get("data", [])
+            
+            # Validate data types
+            shards = shards_data if isinstance(shards_data, list) else []
+            stardust = stardust_data if isinstance(stardust_data, list) else []
+            
+            # Execute four-layer formation
+            formation_result = await layer_executor.execute_full_formation(
+                user_id=user_id,
+                shards=shards,
+                stardust=stardust
+            )
+            
+            if formation_result.success:
+                # Convert to cognitive field and save
+                shard_ids = [s.get("_id") for s in shards if s.get("_id")]
+                stardust_ids = [s.get("_id") for s in stardust if s.get("_id")]
+                
+                factory_result = await CognitiveFieldFactory.create_from_layered_formation(
+                    user_id=user_id,
+                    formation_result=formation_result,
+                    source_shard_ids=shard_ids,
+                    source_stardust_ids=stardust_ids
+                )
+                
+                if factory_result.success:
+                    logger.info(f"[EXECUTOR:COGNITIVE_FIELD] ✅ Created {len(factory_result.created_ids)} fields via layered approach")
+                    return {
+                        "fields_created": len(factory_result.created_ids),
+                        "field_ids": factory_result.created_ids,
+                        "success": True,
+                        "formation_time": formation_result.processing_time_seconds
+                    }
+                else:
+                    logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ Factory failed for user {user_id}: {factory_result.error}", exc_info=True)
+                    return {
+                        "fields_created": 0,
+                        "field_ids": [],
+                        "success": False,
+                        "error": factory_result.error
+                    }
+            else:
+                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ Layered formation failed for user {user_id}", exc_info=True)
+                return {
+                    "fields_created": 0,
+                    "field_ids": [],
+                    "success": False,
+                    "error": formation_result.errors_by_layer
+                }
         
-        fields = results.get("cognitive_field", [])
-        field_ids = [field.get("_id") for field in fields if field.get("_id")]
-        
-        logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Created {len(field_ids)} cognitive fields for user {user_id}")
-        
-        return {
-            "fields_created": len(field_ids),
-            "field_ids": field_ids,
-            "success": True
-        }
+        elif use_minimal:
+            # Use minimal approach (revolutionary pattern)
+            from app.agents.unified_intelligence.intelligence_agent import intelligence_agent
+            
+            result = await intelligence_agent.process_content_minimal(
+                user_id=user_id,
+                content=content
+            )
+            
+            if result.success:
+                field_ids = [e["_id"] for e in result.entities]
+                logger.info(f"[EXECUTOR:COGNITIVE_FIELD] ✅ Created {len(field_ids)} fields via minimal approach")
+                return {
+                    "fields_created": len(field_ids),
+                    "field_ids": field_ids,
+                    "success": True
+                }
+            else:
+                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ Minimal approach failed: {result.error}")
+                return {
+                    "fields_created": 0,
+                    "field_ids": [],
+                    "success": False,
+                    "error": result.error
+                }
+        else:
+            # Use unified system (legacy approach)
+            from app.agents.unified_intelligence.unified_intelligence_system import process_intelligence
+            
+            results = await process_intelligence(
+                user_id=user_id,
+                content=content,
+                entity_types=["cognitive_field"],
+                source_type=source_type,
+                force_formation=force_formation,
+                max_fields=max_fields
+            )
+            
+            fields = results.get("cognitive_field", [])
+            field_ids = [field.get("_id") for field in fields if field.get("_id")]
+            
+            logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Created {len(field_ids)} cognitive fields for user {user_id}")
+            
+            return {
+                "fields_created": len(field_ids),
+                "field_ids": field_ids,
+                "success": True
+            }
         
     except Exception as e:
         logger.error(f"[EXECUTOR:COGNITIVE_FIELD] Cognitive field formation failed: {e}", exc_info=True)

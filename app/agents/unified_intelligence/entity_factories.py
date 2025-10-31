@@ -13,12 +13,14 @@ If it compiles, it works. Period.
 
 import logging
 import time
+import uuid
+import hashlib
 from typing import List, Dict, Any, Optional
 from dataclasses import dataclass
 
 # Import AI models (what we receive)
 from app.models.shard_models import CrystalShardAI, DualSpeciesResponseAI
-from app.models.cognitive_field_models import CognitiveFieldFormationAI
+from app.models.cognitive_field_models import CognitiveFieldFormationAI, CognitiveFieldAI, FieldNodeAI, UserPreferences
 from app.models.stardust_models import StardustCandidateAI
 
 # Import storage models (what we create)
@@ -27,11 +29,13 @@ from app.models.stardust_models import StardustCreate
 
 # Import Convex functions
 from app.convex_toolkit.api.shard_convex import create_shard
-from app.convex_toolkit.api.cognitive_convex import create_cognitive_field
+from app.convex_toolkit.api.cognitive_convex import create_cognitive_field, create_cognitive_field_model
 from app.convex_toolkit.api.stardust_convex import create_stardust
 
 # Import bulletproof response handler
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_id
+
+from app.models.cognitive_field_models import CoreField, FieldNode, FieldCrosslink, SemanticMetadata, TransparencyLayer, TraceLink
 
 logger = logging.getLogger(__name__)
 
@@ -147,14 +151,20 @@ class ShardFactory:
             
             if result.success:
                 # Extract entity IDs from batch response
-                if isinstance(result.data, list):
-                    created_ids = result.data
-                else:
-                    # Fallback: if batch doesn't return IDs, create individually
-                    logger.warning("[SHARD_FACTORY] Batch operation didn't return IDs, falling back to individual creation")
-                    return await ShardFactory._create_individual_fallback(user_id, ai_shards)
+                # Batch response structure: { success, results: [{id, success, operation}], ... }
+                if isinstance(result.data, dict) and "results" in result.data:
+                    results = result.data["results"]
+                    created_ids = [
+                        r["id"] for r in results 
+                        if r.get("success") and r.get("id")
+                    ]
+                    if created_ids:
+                        logger.info(f"[SHARD_FACTORY] Batch created {len(created_ids)} shards successfully")
+                        return FactoryResult(success=True, created_ids=created_ids)
                 
-                return FactoryResult(success=True, created_ids=created_ids)
+                # Fallback: if batch doesn't return IDs properly, create individually
+                logger.warning("[SHARD_FACTORY] Batch operation didn't return expected structure, falling back to individual creation")
+                return await ShardFactory._create_individual_fallback(user_id, ai_shards)
             else:
                 return FactoryResult(success=False, created_ids=[], error=f"Batch creation failed: {result.error}")
                 
@@ -191,6 +201,366 @@ class CognitiveFieldFactory:
     - EXPLICIT field mapping to Convex API
     - ZERO parameter mismatches
     """
+    
+    @staticmethod
+    async def create_from_layered_formation(
+        user_id: str,
+        formation_result: 'LayeredFormationResult',
+        source_shard_ids: List[str],
+        source_stardust_ids: List[str]
+    ) -> FactoryResult:
+        """
+        Create cognitive field from four-layer formation result.
+        
+        Combines all layer outputs into a complete cognitive field with
+        proper embeddings, crosslinks, and trace links.
+        
+        Args:
+            user_id: User ID
+            formation_result: Result from layer_executor.execute_full_formation()
+            source_shard_ids: Source shard IDs
+            source_stardust_ids: Source stardust IDs
+            
+        Returns:
+            FactoryResult with created field ID
+        """
+        try:
+            # Only Layer 1 is required - other layers are optional enhancements
+            if not formation_result.layer_1_core:
+                return FactoryResult(
+                    success=False,
+                    created_ids=[],
+                    error=formation_result.errors_by_layer.get(1, "Layer 1 failed - cannot create field without core patterns")
+                )
+            
+            if not formation_result.success:
+                logger.warning(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Partial formation for user {user_id} - some layers failed but Layer 1 succeeded, proceeding with partial data")
+            
+            field_id = f"field_{uuid.uuid4().hex[:16]}"
+            logger.info(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Creating field {field_id} from layered formation")
+            
+            # Build complete cognitive field from layers
+            from app.models.cognitive_field_models import (
+                CognitiveField, CoreField, FieldNode, FieldCrosslink,
+                SemanticMetadata, AbstractDimension, CrossDomainPattern,
+                TransparencyLayer, TraceLink
+            )
+            
+            # Layer 1: Core field nodes with embeddings
+            from app.agents.shared_services.embedding_service import embedding_service, EmbeddingRequest
+            
+            layer_1 = formation_result.layer_1_core
+            
+            if not layer_1.field_nodes:
+                logger.warning(f"[COGNITIVE_FIELD_FACTORY_LAYERED] No field nodes in Layer 1 for user {user_id}")
+                return FactoryResult(success=False, created_ids=[], error="Layer 1 produced no field nodes")
+            
+            field_nodes_with_embeddings = []
+            
+            for ai_node in layer_1.field_nodes:
+                # Safe attribute extraction
+                theme = getattr(ai_node, 'theme', 'unknown')
+                description = getattr(ai_node, 'description', '')
+                node_id = getattr(ai_node, 'node_id', f'node_{len(field_nodes_with_embeddings)}')
+                coherence = getattr(ai_node, 'coherence', 0.5)
+                
+                # Generate embedding
+                embedding_text = f"{theme}: {description}"
+                embedding_result = await embedding_service.generate_embedding(
+                    EmbeddingRequest(
+                        text=embedding_text,
+                        content_type="cognitive_field_node",
+                        content_id=node_id,
+                        user_id=user_id
+                    )
+                )
+                
+                # Safe embedding extraction
+                embedding_vector = None
+                if embedding_result and embedding_result.success:
+                    embedding_vector = embedding_result.embedding
+                
+                field_nodes_with_embeddings.append(FieldNode(
+                    node_id=node_id,
+                    coherence=coherence,
+                    entropy=0.5,
+                    temporal_drift=0.0,
+                    embedding_vector=embedding_vector,
+                    last_updated=time.time()
+                ))
+            
+            # Crosslinks from Layer 1
+            crosslinks = [
+                FieldCrosslink(
+                    source_node=link.source_node,
+                    target_node=link.target_node,
+                    weight=link.weight,
+                    relationship_type=link.relationship_type,
+                    confidence=link.confidence
+                )
+                for link in (layer_1.crosslinks or [])
+            ]
+            
+            # Core field
+            core_field = CoreField(
+                field_id=field_id,
+                user_id=user_id,
+                field_nodes=field_nodes_with_embeddings,
+                crosslinks=crosslinks
+            )
+            
+            # Layer 2: Semantic metadata (if available)
+            semantic_metadata = SemanticMetadata()
+            if formation_result.layer_2_semantic:
+                layer_2 = formation_result.layer_2_semantic
+                semantic_metadata = SemanticMetadata(
+                    abstract_dimensions=[
+                        AbstractDimension(
+                            dimension_name=dim.name,
+                            value=dim.score,
+                            confidence=dim.confidence
+                        )
+                        for dim in (layer_2.abstract_dimensions or [])
+                    ],
+                    meta_inference_summary=layer_2.meta_inference_summary or "",
+                    confidence_profile={"overall_confidence": layer_2.formation_confidence}
+                )
+            
+            # Layer 3: Transparency (if available)
+            transparency_layer = TransparencyLayer(
+                human_label=layer_1.human_label,
+                interpretive_summary=layer_1.interpretive_summary
+            )
+            if formation_result.layer_3_transparency:
+                layer_3 = formation_result.layer_3_transparency
+                transparency_layer.trace_links = [
+                    TraceLink(
+                        source_type="shard",
+                        source_id=shard_id,
+                        contribution_weight=link.contribution_breakdown.get(shard_id, 0.0)
+                    )
+                    for link in (layer_3.trace_links or [])
+                    for shard_id in link.source_shard_ids
+                ]
+            
+            # Create complete cognitive field
+            cognitive_field = CognitiveField(
+                user_id=user_id,
+                field_id=field_id,
+                source_shard_ids=source_shard_ids,
+                source_stardust_ids=source_stardust_ids,
+                core_field=core_field,
+                semantic_metadata=semantic_metadata,
+                transparency_layer=transparency_layer
+            )
+            
+            # Save to Convex
+            from app.convex_toolkit.api.cognitive_convex import create_cognitive_field_model
+            
+            field_dict = cognitive_field.to_convex_dict()
+            if not field_dict or not isinstance(field_dict, dict):
+                logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Failed to convert field to Convex format for user {user_id}", exc_info=True)
+                return FactoryResult(success=False, created_ids=[], error="Failed to convert field to Convex format")
+            
+            response = await create_cognitive_field_model(field_dict)
+            
+            # Handle different response types
+            created_id = None
+            if isinstance(response, str):
+                created_id = response
+            elif isinstance(response, dict):
+                if not response.get("success"):
+                    error_msg = response.get("error", "Unknown Convex error")
+                    logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Convex save failed for user {user_id}: {error_msg}", exc_info=True)
+                    return FactoryResult(success=False, created_ids=[], error=f"Convex save failed: {error_msg}")
+                created_id = response.get("_id") or response.get("id")
+            
+            if not created_id:
+                logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] No ID returned from Convex for user {user_id}", exc_info=True)
+                return FactoryResult(success=False, created_ids=[], error="No ID returned from Convex")
+            
+            logger.info(f"[COGNITIVE_FIELD_FACTORY_LAYERED] ✅ Created field {created_id} for user {user_id}")
+            
+            return FactoryResult(success=True, created_ids=[created_id])
+            
+        except Exception as e:
+            logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Failed: {e}", exc_info=True)
+            return FactoryResult(success=False, created_ids=[], error=str(e))
+    
+    @staticmethod
+    async def create_from_ai_field_minimal(
+        user_id: str, 
+        ai_field: 'CognitiveFieldAI',
+        source_shard_ids: List[str],
+        source_stardust_ids: List[str]
+    ) -> FactoryResult:
+        """
+        Create cognitive field from minimal AI model - REVOLUTIONARY APPROACH.
+        
+        This method follows the proven CrystalShardAI pattern:
+        1. Fetch sources BEFORE calling LLM (passed as parameters with Convex IDs)
+        2. LLM generates ONLY semantic insights (field_nodes, labels, summary)
+        3. Code computes ALL metadata (embeddings, hashes, timestamps, trace_links)
+        
+        Args:
+            user_id: User ID
+            ai_field: Minimal AI-generated field (ONLY semantic insights)
+            source_shard_ids: List of Convex shard IDs (fetched BEFORE LLM call)
+            source_stardust_ids: List of Convex stardust IDs (fetched BEFORE LLM call)
+            
+        Returns:
+            FactoryResult with created cognitive field ID
+        """
+        try:
+            field_id = f"field_{uuid.uuid4().hex[:16]}"
+            logger.info(f"[COGNITIVE_FIELD_FACTORY_MINIMAL] Creating field {field_id} for user {user_id}")
+            logger.info(f"[COGNITIVE_FIELD_FACTORY_MINIMAL] Sources: {len(source_shard_ids)} shards, {len(source_stardust_ids)} stardust")
+            
+            # === STEP 1: GENERATE EMBEDDINGS FOR FIELD NODES ===
+            from app.agents.shared_services.embedding_service import embedding_service
+            
+            field_nodes_with_embeddings = []
+            for ai_node in ai_field.field_nodes:
+                # Generate embedding for node description
+                embedding_text = f"{ai_node.theme}: {ai_node.description}"
+                from app.agents.shared_services.embedding_service import EmbeddingRequest
+                
+                embedding_result = await embedding_service.generate_embedding(
+                    EmbeddingRequest(
+                        text=embedding_text,
+                        content_type="cognitive_field_node",
+                        content_id=ai_node.node_id,
+                        user_id=user_id
+                    )
+                )
+                
+                # Create FieldNode with embedding
+                field_node = FieldNode(
+                    node_id=ai_node.node_id,
+                    coherence=ai_node.coherence,
+                    entropy=0.5,  # Default - can be computed from shard distribution
+                    temporal_drift=0.0,  # Default - updated during evolution
+                    embedding_vector=embedding_result.embedding if embedding_result.success else [0.0] * 768,
+                    last_updated=time.time()
+                )
+                field_nodes_with_embeddings.append(field_node)
+            
+            logger.info(f"[COGNITIVE_FIELD_FACTORY_MINIMAL] Generated {len(field_nodes_with_embeddings)} field nodes with embeddings")
+            
+            # === STEP 2: COMPUTE VECTOR SPACE FROM EMBEDDINGS ===
+            import numpy as np
+            
+            embeddings = [node.embedding_vector for node in field_nodes_with_embeddings if node.embedding_vector]
+            if embeddings:
+                embeddings_array = np.array(embeddings)
+                vector_space = {
+                    "type": "computed",
+                    "dimensions": len(embeddings[0]),
+                    "mean_embedding": embeddings_array.mean(axis=0).tolist(),
+                    "std_embedding": embeddings_array.std(axis=0).tolist(),
+                    "node_count": len(embeddings)
+                }
+            else:
+                vector_space = {"type": "empty", "dimensions": 0}
+            
+            # === STEP 3: COMPUTE CROSSLINKS (Simple pattern matching) ===
+            crosslinks = []
+            if len(field_nodes_with_embeddings) > 1:
+                # Connect each node to the next (simple chain)
+                for i in range(len(field_nodes_with_embeddings) - 1):
+                    crosslinks.append(FieldCrosslink(
+                        source_node=field_nodes_with_embeddings[i].node_id,
+                        target_node=field_nodes_with_embeddings[i + 1].node_id,
+                        weight=0.7,
+                        relationship_type="related",
+                        confidence=0.7
+                    ))
+            
+            # === STEP 4: COMPUTE UPDATE SIGNATURE ===
+            source_ids_str = ",".join(sorted(source_shard_ids + source_stardust_ids))
+            update_signature = hashlib.sha256(source_ids_str.encode()).hexdigest()
+            
+            # === STEP 5: CREATE CORE FIELD ===
+            core_field = CoreField(
+                field_id=field_id,
+                user_id=user_id,
+                vector_space=vector_space,
+                field_nodes=field_nodes_with_embeddings,
+                crosslinks=crosslinks,
+                temporal_vector=[0.0, 0.0, 0.0],  # Computed during evolution
+                update_signature=update_signature,
+                last_processed=time.time()
+            )
+            
+            # === STEP 6: CREATE SEMANTIC METADATA ===
+            semantic_metadata = SemanticMetadata(
+                abstract_dimensions=ai_field.abstract_dimensions,
+                meta_inference_summary=ai_field.meta_inference_summary,
+                confidence_profile={"overall_confidence": ai_field.formation_confidence},
+                divergence_log=[]
+            )
+            
+            # === STEP 7: CREATE TRACE LINKS ===
+            trace_links = []
+            total_sources = len(source_shard_ids) + len(source_stardust_ids)
+            contribution_weight = 1.0 / max(total_sources, 1)
+            
+            for shard_id in source_shard_ids:
+                trace_links.append(TraceLink(
+                    source_type="shard",
+                    source_id=shard_id,
+                    contribution_weight=contribution_weight
+                ))
+            
+            for stardust_id in source_stardust_ids:
+                trace_links.append(TraceLink(
+                    source_type="stardust",
+                    source_id=stardust_id,
+                    contribution_weight=contribution_weight
+                ))
+            
+            # === STEP 8: CREATE TRANSPARENCY LAYER ===
+            transparency_layer = TransparencyLayer(
+                human_label=ai_field.human_label,
+                interpretive_summary=ai_field.interpretive_summary,
+                trace_links=trace_links,
+                temporal_note="Initial formation",
+                stability_score=0.7,
+                ethical_disclosure="This cognitive field represents probabilistic interpretations of patterns in your content, not definitive psychological profiles."
+            )
+            
+            # === STEP 9: CREATE COGNITIVE FIELD ===
+            create_data = create_cognitive_field_model(
+                user_id=user_id,
+                field_id=field_id,
+                source_shard_ids=source_shard_ids,
+                source_stardust_ids=source_stardust_ids,
+                core_field=core_field,
+                semantic_metadata=semantic_metadata,
+                transparency_layer=transparency_layer,
+                user_preferences=UserPreferences()  # Default preferences
+            )
+            
+            # === STEP 10: SAVE TO CONVEX ===
+            logger.info(f"[COGNITIVE_FIELD_FACTORY_MINIMAL] Saving to Convex...")
+            result = await create_cognitive_field(create_data)
+            
+            if isinstance(result, dict):
+                if result.get("success"):
+                    entity_id = result.get("data", {}).get("_id") or result.get("id") or field_id
+                    logger.info(f"[COGNITIVE_FIELD_FACTORY_MINIMAL] ✅ SUCCESS - Created field {entity_id}")
+                    return FactoryResult(success=True, created_ids=[entity_id])
+                else:
+                    logger.error(f"[COGNITIVE_FIELD_FACTORY_MINIMAL] ❌ FAILED - {result.get('error')}")
+                    return FactoryResult(success=False, created_ids=[], error=f"Convex creation failed: {result.get('error')}")
+            else:
+                entity_id = getattr(result, 'id', field_id)
+                logger.info(f"[COGNITIVE_FIELD_FACTORY_MINIMAL] ✅ SUCCESS - Created field {entity_id}")
+                return FactoryResult(success=True, created_ids=[entity_id])
+                
+        except Exception as e:
+            logger.error(f"[COGNITIVE_FIELD_FACTORY_MINIMAL] ❌ EXCEPTION - {str(e)}", exc_info=True)
+            return FactoryResult(success=False, created_ids=[], error=str(e))
     
     @staticmethod
     async def create_from_ai_field(user_id: str, ai_field: CognitiveFieldFormationAI) -> FactoryResult:
@@ -442,51 +812,100 @@ class StardustFactory:
     @staticmethod
     async def create_from_ai_stardust(user_id: str, ai_stardust: StardustCandidateAI) -> FactoryResult:
         """
-        Create stardust from AI model using proper Pydantic model conversion.
+        Create stardust with consolidation - checks for duplicates before creating.
         
-        IMPOSSIBLE to have parameter errors because:
-        1. ai_stardust is TYPED (StardustCandidateAI)
-        2. Uses proper field names from Pydantic model
-        3. No field name mismatches or manual mapping
+        Consolidation strategy:
+        1. Generate embedding for new stardust (name + description)
+        2. Search for similar existing stardust (cosine similarity > 0.85)
+        3. If duplicate found: Absorb into existing (update confidence, sources)
+        4. If no duplicate: Create new stardust and store embedding
+        
+        This prevents infinite stardust creation by consolidating duplicates immediately.
         """
         try:
-            # Use proper Pydantic model creation with correct field names
+            # Check for existing similar stardust before creating (AGGRESSIVE keyword matching)
+            search_text = f"{ai_stardust.project_name}: {ai_stardust.description}"
+            similar_result = await StardustFactory._find_similar_stardust(
+                user_id, 
+                search_text,
+                new_name=ai_stardust.project_name,
+                new_keywords=ai_stardust.keywords
+            )
+            
+            if similar_result.get("duplicate_found"):
+                # Absorb into existing stardust instead of creating new
+                existing_id = similar_result["existing_id"]
+                logger.info(f"[STARDUST_CONSOLIDATION] Absorbing into existing stardust {existing_id} (similarity: {similar_result['similarity']:.2f})")
+                
+                # Update existing stardust with new evidence
+                from app.convex_toolkit.api.stardust_convex import update_stardust
+                from app.models.stardust_models import StardustUpdate
+                
+                updates = StardustUpdate(
+                    confidence=min(1.0, similar_result["existing_confidence"] + 0.1),  # Boost confidence
+                    shard_count=similar_result.get("existing_shard_count", 0) + 1,
+                    evidence_strength="strong" if similar_result["existing_confidence"] > 0.7 else "moderate"
+                )
+                
+                update_result = await update_stardust(existing_id, updates)
+                
+                if update_result.get("success"):
+                    logger.info(f"[STARDUST_CONSOLIDATION] ✅ Absorbed into {existing_id}")
+                    return FactoryResult(success=True, created_ids=[existing_id], metadata={"consolidated": True})
+                else:
+                    logger.warning(f"[STARDUST_CONSOLIDATION] Failed to absorb, creating new instead")
+                    # Fall through to creation
+            
+            # No duplicate found - create new stardust (use LLM values directly)
             stardust_data = StardustCreate(
-                user_id=user_id,  # Use proper field name, not alias
-                # Map AI model fields to storage model fields correctly
+                user_id=user_id,
                 name=ai_stardust.project_name,
                 description=ai_stardust.description,
                 keywords=ai_stardust.keywords,
-                dimension=ai_stardust.dimension,
-                confidence=ai_stardust.confidence,
-                suggested_project_name=ai_stardust.project_name,  # Use proper field name
-                suggested_project_description=ai_stardust.description,  # Use proper field name
-                suggested_domain=ai_stardust.domain,  # Use proper field name
-                suggested_complexity=5,
-                suggested_time_horizon="project",  # Use proper field name
-                # Set proper metadata fields
-                detected_at=time.time(),  # Use proper field name
-                detection_method="ai_extraction",  # Use proper field name
-                evidence_strength="moderate",  # Use proper field name
-                lifecycle_stage="embryo",  # Use proper field name
+                dimension=ai_stardust.dimension,  # LLM-generated
+                confidence=ai_stardust.confidence,  # LLM-generated
+                suggested_project_name=ai_stardust.project_name,
+                suggested_project_description=ai_stardust.description,
+                suggested_domain=ai_stardust.domain,  # LLM-generated (creative|technical|etc)
+                suggested_time_horizon=ai_stardust.temporal_context,  # LLM-generated (immediate|soon|someday|ongoing)
+                detected_at=time.time(),
+                detection_method="ai_extraction",
+                lifecycle_stage="embryo",
                 health=0.5,
                 energy=0.5,
-                source_shard_ids=[],  # Use proper field name
-                shard_count=0,  # Use proper field name and type
-                related_note_ids=[],  # Use proper field name
-                related_conversation_ids=[],  # Use proper field name
-                related_crystal_ids=[],  # Use proper field name
-                symbiotic_pairs=[],  # Use proper field name
-                stardust_id=None  # Use proper field name
+                source_shard_ids=[],
+                shard_count=0,
+                related_note_ids=[],
+                related_conversation_ids=[],
+                related_crystal_ids=[],
+                symbiotic_pairs=[],
+                stardust_id=None
+                # Let defaults handle: evidence_strength, suggested_complexity
             )
             
-            # Create via Convex using bulletproof response handler
+            # Create via Convex
             raw_result = await create_stardust(user_id, stardust_data)
             result = unwrap_convex_response(raw_result, context="create_stardust")
             
             if result.success:
-                # Extract entity ID using bulletproof ID handler
                 entity_id = unwrap_convex_id(result.data, context="stardust_id") or "unknown"
+                
+                # Generate and store embedding for future consolidation
+                try:
+                    from app.agents.shared_services.embedding_service import embedding_service
+                    await embedding_service.generate_and_store_embedding(
+                        user_id=user_id,
+                        content_id=entity_id,
+                        content_type="stardust",
+                        title=ai_stardust.project_name,
+                        content=ai_stardust.description,
+                        metadata={"keywords": ai_stardust.keywords, "dimension": ai_stardust.dimension}
+                    )
+                    logger.info(f"[STARDUST_CONSOLIDATION] Stored embedding for new stardust {entity_id}")
+                except Exception as embed_error:
+                    logger.warning(f"[STARDUST_CONSOLIDATION] Failed to store embedding: {embed_error}")
+                    # Non-critical - stardust still created
+                
                 return FactoryResult(success=True, created_ids=[entity_id])
             else:
                 return FactoryResult(success=False, created_ids=[], error=f"Convex creation failed: {result.error}")
@@ -496,43 +915,105 @@ class StardustFactory:
             return FactoryResult(success=False, created_ids=[], error=str(e))
     
     @staticmethod
+    async def _find_similar_stardust(user_id: str, search_text: str, new_name: str = "", new_keywords: List[str] = None) -> Dict[str, Any]:
+        """
+        Find similar stardust using AGGRESSIVE keyword matching.
+        
+        Works WITHOUT embeddings (fallback for existing stardust).
+        Checks: exact name match, name contains, keyword overlap, description overlap.
+        """
+        try:
+            from app.convex_toolkit.api.stardust_convex import get_stardust
+            
+            # Fetch all existing stardust
+            result = await get_stardust(user_id, include_promoted=False)
+            if not result.get("success") or not result.get("data"):
+                return {"duplicate_found": False}
+            
+            all_stardust = result.get("data", [])
+            new_name_lower = new_name.lower()
+            new_keywords_set = set(new_keywords or [])
+            
+            # AGGRESSIVE matching against all existing stardust
+            for stardust in all_stardust:
+                stardust_id = stardust.get("_id")
+                stardust_name = stardust.get("name", "").lower()
+                stardust_keywords = set(stardust.get("keywords", []))
+                
+                is_duplicate = False
+                match_type = ""
+                
+                # 1. Exact name match
+                if new_name_lower == stardust_name:
+                    is_duplicate = True
+                    match_type = "EXACT_NAME"
+                
+                # 2. Name contains (e.g., "website" in "build a website")
+                elif new_name_lower in stardust_name or stardust_name in new_name_lower:
+                    if len(new_name_lower) > 5 or len(stardust_name) > 5:
+                        is_duplicate = True
+                        match_type = "NAME_CONTAINS"
+                
+                # 3. Keyword overlap >50%
+                elif new_keywords_set and stardust_keywords:
+                    shared = new_keywords_set & stardust_keywords
+                    total = new_keywords_set | stardust_keywords
+                    overlap = len(shared) / len(total) if total else 0
+                    if overlap > 0.5:
+                        is_duplicate = True
+                        match_type = f"KEYWORD_OVERLAP_{int(overlap*100)}%"
+                
+                if is_duplicate:
+                    logger.info(f"[STARDUST_CONSOLIDATION] 🎯 {match_type}: '{new_name}' matches existing '{stardust.get('name', '')}'")
+                    return {
+                        "duplicate_found": True,
+                        "existing_id": stardust_id,
+                        "similarity": 0.9,  # High confidence for keyword matches
+                        "existing_confidence": stardust.get("confidence", 0.5),
+                        "existing_shard_count": stardust.get("shardCount", 0),
+                        "match_type": match_type
+                    }
+            
+            return {"duplicate_found": False}
+            
+        except Exception as e:
+            logger.error(f"[STARDUST_CONSOLIDATION] Similarity check failed: {e}", exc_info=True)
+            return {"duplicate_found": False}  # Fail open - create new if check fails
+    
+    @staticmethod
     async def create_batch_from_ai_stardust(user_id: str, ai_stardust_list: List[StardustCandidateAI]) -> FactoryResult:
         """Create multiple stardust from AI models using true batch operations."""
         if not ai_stardust_list:
             return FactoryResult(success=True, created_ids=[])
         
         try:
-            # Convert all AI stardust to storage format using proper Pydantic models
+            # Convert all AI stardust to storage format (use LLM values directly)
             stardust_models = []
             for ai_stardust in ai_stardust_list:
-                # Use proper field mapping with Pydantic model creation
                 stardust_data = StardustCreate(
-                    user_id=user_id,  # Use the proper field name, not alias
-                    # Map AI model fields to storage model fields correctly
+                    user_id=user_id,
                     name=ai_stardust.project_name,
                     description=ai_stardust.description,
                     keywords=ai_stardust.keywords,
-                    dimension=ai_stardust.dimension,
-                    confidence=ai_stardust.confidence,
-                    suggested_project_name=ai_stardust.project_name,  # Use proper field name
-                    suggested_project_description=ai_stardust.description,  # Use proper field name
-                    suggested_domain=ai_stardust.domain,  # Use proper field name
-                    suggested_complexity=5,
-                    suggested_time_horizon="project",  # Use proper field name
-                    # Set proper metadata fields
-                    detected_at=time.time(),  # Use proper field name
-                    detection_method="ai_extraction",  # Use proper field name
-                    evidence_strength="moderate",  # Use proper field name
-                    lifecycle_stage="embryo",  # Use proper field name
+                    dimension=ai_stardust.dimension,  # LLM-generated
+                    confidence=ai_stardust.confidence,  # LLM-generated
+                    suggested_project_name=ai_stardust.project_name,
+                    suggested_project_description=ai_stardust.description,
+                    suggested_domain=ai_stardust.domain,  # LLM-generated
+                    suggested_time_horizon=ai_stardust.temporal_context,  # LLM-generated
+                    detected_at=time.time(),
+                    detection_method="ai_extraction",
+                    lifecycle_stage="embryo",
                     health=0.5,
                     energy=0.5,
-                    source_shard_ids=[],  # Use proper field name
-                    shard_count=0,  # Use proper field name and type
-                    related_note_ids=[],  # Use proper field name
-                    related_conversation_ids=[],  # Use proper field name
-                    related_crystal_ids=[],  # Use proper field name
-                    symbiotic_pairs=[],  # Use proper field name
-                    stardust_id=None  # Use proper field name
+                    source_shard_ids=[],
+                    shard_count=0,
+                    related_note_ids=[],
+                    related_conversation_ids=[],
+                    related_crystal_ids=[],
+                    symbiotic_pairs=[],
+                    stardust_id=None
+                    # Let defaults handle: evidence_strength, suggested_complexity
                 )
                 stardust_models.append(stardust_data)
             

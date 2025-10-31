@@ -58,8 +58,8 @@ class IntelligenceAgent:
         user_id: str,
         content: str,
         entity_type: str,
-        provider: str = "google",  # CHANGED: Use Gemini instead of Azure
-        model_id: Optional[str] = "gemini-2.0-flash-exp",  # Default Gemini model
+        provider: str = "google",  # Use Gemini for better JSON handling
+        model_id: Optional[str] = "gemini-2.0-flash-exp",
         model_settings: Optional[Dict[str, Any]] = None,
         **kwargs
     ) -> IntelligenceResult:
@@ -71,7 +71,7 @@ class IntelligenceAgent:
             content: Content to process
             entity_type: Type of entity to extract (shard, cognitive_field, stardust)
             provider: Model provider (google/gemini, azure, aws, grok, etc.)
-            model_id: Specific model to use (e.g., "gemini-2.0-flash-exp", "gpt-4o")
+            model_id: Specific model to use (e.g., "gemini-2.5-pro", "gpt-4o")
             model_settings: Model parameters (temperature, max_tokens, etc.)
             **kwargs: Additional context parameters
             
@@ -124,14 +124,13 @@ class IntelligenceAgent:
                 presence_penalty=0.2
             )
             
-            logger.info(f"[IntelligenceV2] ========== EXTRACTION DEBUG ==========")
-            logger.info(f"[IntelligenceV2] Entity Type: {entity_type}")
-            logger.info(f"[IntelligenceV2] Response Model: {response_model.__name__}")
-            logger.info(f"[IntelligenceV2] Content Length: {len(content)} chars")
-            logger.info(f"[IntelligenceV2] Content Preview (first 500 chars):\n{content[:500]}")
-            logger.info(f"[IntelligenceV2] Post Actions: {post_actions}")
-            logger.info(f"[IntelligenceV2] Model Settings: temp={final_model_settings.temperature}, max_tokens={final_model_settings.max_tokens}")
-            logger.info(f"[IntelligenceV2] ==========================================")
+            logger.info(
+                f"[IntelligenceV2] Processing {entity_type} - "
+                f"model={provider}/{model_id or 'default'}, "
+                f"temp={final_model_settings.temperature}, "
+                f"max_tokens={final_model_settings.max_tokens}, "
+                f"content_length={len(content)}"
+            )
             
             # Create invocation with unified pipeline
             invocation = create_agent_invocation(
@@ -168,11 +167,8 @@ class IntelligenceAgent:
                 # NOTE: output_schema tells Azure the structure, but we still parse manually
             )
             
-            # Execute with unified pipeline - EXACT SAME as widget_executor.py
-            logger.info(f"[IntelligenceV2] Executing agent with input length: {len(content)} chars")
-            logger.info(f"[IntelligenceV2] Input being passed to agent:\n{content[:1000]}")
+            # Execute with unified pipeline
             result = await invocation.execute(input=content)
-            logger.info(f"[IntelligenceV2] Agent execution complete")
             
             # Parse response manually with response_model (same as metadata_agent.py line 116)
             parsed_response = self._parse_raw_response(
@@ -264,36 +260,32 @@ class IntelligenceAgent:
                 logger.error(f"[IntelligenceV2] Empty response for {entity_type}")
                 return None
             
-            # Log the raw response for debugging
-            logger.info(
-                f"[IntelligenceV2] Raw response from Azure ({len(raw_output)} chars):\n"
-                f"{raw_output[:2000]}{'...' if len(raw_output) > 2000 else ''}"
-            )
+            logger.debug(f"[IntelligenceV2] Raw response length: {len(raw_output)} chars")
             
             # Parse with parse_response_model_str - EXACT same as metadata_agent.py
             parsed = parse_response_model_str(raw_output, response_model)
             
             if parsed is None:
-                preview = raw_output[:1000] + ("..." if len(raw_output) > 1000 else "")
                 logger.error(
-                    f"[IntelligenceV2] parse_response_model_str returned None for {entity_type}.\n"
-                    f"Response preview:\n{preview}"
+                    f"[IntelligenceV2] parse_response_model_str returned None for {entity_type}. "
+                    f"Response length: {len(raw_output)} chars"
                 )
+                logger.debug(f"[IntelligenceV2] Failed response preview: {raw_output[:200]}...")
                 return None
             
             # Validate - EXACT same as metadata_agent.py
             if isinstance(parsed, response_model):
-                logger.info(f"[IntelligenceV2] Successfully parsed {entity_type} (direct instance)")
+                logger.debug(f"[IntelligenceV2] Parsed {entity_type} (direct instance)")
                 return parsed
             
             if hasattr(parsed, "model_dump"):
                 result = response_model.model_validate(parsed.model_dump())
-                logger.info(f"[IntelligenceV2] Successfully parsed {entity_type} (via model_dump)")
+                logger.debug(f"[IntelligenceV2] Parsed {entity_type} (via model_dump)")
                 return result
             
             if isinstance(parsed, dict):
                 result = response_model.model_validate(parsed)
-                logger.info(f"[IntelligenceV2] Successfully parsed {entity_type} (via dict)")
+                logger.debug(f"[IntelligenceV2] Parsed {entity_type} (via dict)")
                 return result
             
             logger.error(f"[IntelligenceV2] Unexpected type {type(parsed)} for {entity_type}")
@@ -331,6 +323,180 @@ class IntelligenceAgent:
         
         return base_actions
     
+    async def process_content_minimal(
+        self,
+        user_id: str,
+        content: str = "",
+        **kwargs
+    ) -> IntelligenceResult:
+        """
+        REVOLUTIONARY MINIMAL APPROACH for cognitive field formation.
+        
+        Key innovations:
+        1. Fetch sources BEFORE LLM call (with real Convex IDs)
+        2. Pass content to LLM (not IDs - LLM doesn't know them)
+        3. LLM generates minimal field (only semantic insights)
+        4. Factory computes everything else (embeddings, crosslinks, metadata)
+        5. SAVES TO CONVEX
+        
+        Args:
+            user_id: User identifier
+            content: Optional content to process (if not provided, uses existing shards)
+            **kwargs: Additional context
+            
+        Returns:
+            IntelligenceResult with created cognitive field
+        """
+        start_time = time.time()
+        
+        try:
+            # STEP 1: Fetch sources BEFORE LLM call
+            from app.convex_toolkit.api.shard_convex import get_shards
+            from app.convex_toolkit.api.stardust_convex import get_stardust
+            
+            shards_response = await get_shards(user_id)
+            stardust_response = await get_stardust(user_id)
+            
+            # Handle different response types (ConvexResponse object vs dict)
+            if hasattr(shards_response, 'success'):
+                source_shard_ids = [s["_id"] for s in shards_response.data] if shards_response.success else []
+            else:
+                source_shard_ids = [s["_id"] for s in shards_response.get("data", [])] if shards_response.get("success") else []
+            
+            if hasattr(stardust_response, 'success'):
+                source_stardust_ids = [s["_id"] for s in stardust_response.data] if stardust_response.success else []
+            else:
+                source_stardust_ids = [s["_id"] for s in stardust_response.get("data", [])] if stardust_response.get("success") else []
+            
+            logger.debug(
+                f"[IntelligenceV2:Minimal] Fetched {len(source_shard_ids)} shards, "
+                f"{len(source_stardust_ids)} stardust"
+            )
+            
+            if not source_shard_ids:
+                logger.warning("[IntelligenceV2:Minimal] No shards found - cannot form cognitive field")
+                return IntelligenceResult(
+                    entities=[],
+                    success=False,
+                    error="No shards found to form cognitive field",
+                    processing_time=time.time() - start_time
+                )
+            
+            # STEP 2: Build prompt with shard CONTENT (not IDs)
+            shard_content_list = []
+            # Get shard data (handle both ConvexResponse and dict)
+            shard_data = shards_response.data if hasattr(shards_response, 'data') else shards_response.get("data", [])
+            
+            for i, s in enumerate(shard_data[:10]):  # Limit to 10 most recent
+                exact_quote = s.get('exact_quote', '')
+                what_it_reveals = s.get('what_it_reveals', '')
+                if exact_quote or what_it_reveals:
+                    shard_content_list.append(f"Shard {i+1}: {exact_quote} - {what_it_reveals}")
+            
+            shard_content = "\n".join(shard_content_list) if shard_content_list else content
+            
+            if not shard_content.strip():
+                logger.warning("[IntelligenceV2:Minimal] No shard content available")
+                return IntelligenceResult(
+                    entities=[],
+                    success=False,
+                    error="No content available for cognitive field formation",
+                    processing_time=time.time() - start_time
+                )
+            
+            logger.debug(f"[IntelligenceV2:Minimal] Prompt length: {len(shard_content)} chars")
+            
+            # STEP 3: Call LLM with minimal prompt
+            from app.models.cognitive_field_models import CognitiveFieldResponseAI
+            
+            agent_config = AgentConfig(
+                agent_type="cognitive_field_minimal",
+                provider="google",
+                model_id="gemini-2.0-flash-exp",
+                output_schema=CognitiveFieldResponseAI,
+                model_settings=AIModelConfig(
+                    temperature=0.7,
+                    max_tokens=2000
+                )
+            )
+            
+            invocation = create_agent_invocation(
+                user_id=user_id,
+                agent_config=agent_config
+            )
+            
+            result = await invocation.execute(input=shard_content)
+            
+            # STEP 4: Parse response
+            from app.utility.util_functions import extract_agent_output
+            from agno.utils.string import parse_response_model_str
+            
+            raw_output = extract_agent_output(result.run_output)
+            
+            # Check if already parsed (agent auto-parsed)
+            if isinstance(raw_output, CognitiveFieldResponseAI):
+                logger.debug(f"[IntelligenceV2:Minimal] Agent auto-parsed response")
+                parsed = raw_output
+            elif isinstance(raw_output, str):
+                logger.debug(f"[IntelligenceV2:Minimal] Raw output length: {len(raw_output)} chars")
+                parsed = parse_response_model_str(raw_output, CognitiveFieldResponseAI)
+            else:
+                logger.error(f"[IntelligenceV2:Minimal] Unexpected output type: {type(raw_output)}")
+                parsed = None
+            
+            if not parsed:
+                logger.error("[IntelligenceV2:Minimal] Failed to parse minimal cognitive field")
+                return IntelligenceResult(
+                    entities=[],
+                    success=False,
+                    error="Parse failed",
+                    processing_time=time.time() - start_time
+                )
+            
+            # STEP 5: Create via minimal factory
+            from app.agents.unified_intelligence.entity_factories import CognitiveFieldFactory
+            
+            factory_result = await CognitiveFieldFactory.create_from_ai_field_minimal(
+                user_id=user_id,
+                ai_field=parsed.cognitive_field,
+                source_shard_ids=source_shard_ids,
+                source_stardust_ids=source_stardust_ids
+            )
+            
+            processing_time = time.time() - start_time
+            
+            if factory_result.success:
+                logger.info(
+                    f"[IntelligenceV2:Minimal] Cognitive field saved - "
+                    f"{len(factory_result.created_ids)} created in {processing_time:.2f}s"
+                )
+                return IntelligenceResult(
+                    entities=[{"_id": id, "type": "cognitive_field"} for id in factory_result.created_ids],
+                    success=True,
+                    processing_time=processing_time,
+                    metadata={"method": "minimal_revolutionary"}
+                )
+            else:
+                logger.error(f"[IntelligenceV2:Minimal] Factory failed: {factory_result.error}")
+                return IntelligenceResult(
+                    entities=[],
+                    success=False,
+                    error=factory_result.error,
+                    processing_time=processing_time
+                )
+                
+        except Exception as e:
+            logger.error(
+                f"[IntelligenceV2:Minimal] Failed to process minimal cognitive field: {e}",
+                exc_info=True
+            )
+            return IntelligenceResult(
+                entities=[],
+                success=False,
+                error=str(e),
+                processing_time=time.time() - start_time
+            )
+    
     def _extract_entities_from_response(
         self,
         parsed_response: Any,
@@ -366,7 +532,7 @@ class IntelligenceAgent:
                 "stardust_candidates": parsed_response.stardust_candidates  # Keep as AI models
             }
             entities.append(dual_entity)
-            logger.info(
+            logger.debug(
                 f"[IntelligenceV2] Extracted {len(parsed_response.shards)} shards "
                 f"and {len(parsed_response.stardust_candidates)} stardust"
             )
@@ -377,14 +543,14 @@ class IntelligenceAgent:
             # The post action will handle storage via CognitiveFieldFactory
             field = parsed_response.cognitive_field
             entities.append(field)  # Keep as AI model, don't dump to dict
-            logger.info(f"[IntelligenceV2] Extracted cognitive field")
+            logger.debug(f"[IntelligenceV2] Extracted cognitive field")
         
         # Handle stardust response
         elif entity_type == "stardust" and hasattr(parsed_response, 'stardust_candidates'):
             # For stardust, we return the AI models
             # The post action will handle storage via StardustFactory
             entities.extend(parsed_response.stardust_candidates)  # Keep as AI models
-            logger.info(f"[IntelligenceV2] Extracted {len(parsed_response.stardust_candidates)} stardust")
+            logger.debug(f"[IntelligenceV2] Extracted {len(parsed_response.stardust_candidates)} stardust")
         
         return entities
 

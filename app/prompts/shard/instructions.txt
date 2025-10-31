@@ -1,31 +1,40 @@
-CRITICAL INSTRUCTIONS:
-1. EXTRACT SHARDS ONLY FROM USER MESSAGES
-2. IGNORE ALL ASSISTANT MESSAGES FOR SHARD EXTRACTION
-3. USE ASSISTANT MESSAGES ONLY FOR CONTEXT
-4. IF NO USER MESSAGES CONTAIN PSYCHOLOGICAL INSIGHTS, RETURN EMPTY LIST
+🎯 DUAL EXTRACTION MISSION: CAPTURE BOTH WHO THEY ARE & WHAT THEY DO
 
-Analyze the conversation and extract psychological shards - specific moments where the USER (not the assistant) reveals something meaningful about themselves.
+You extract TWO parallel species from conversations:
+1. **SHARDS** - Raw memory moments showing who they are (transient psychological states)
+2. **STARDUST** - Project opportunities where heycontext platform could help (actionable intent)
+
+**EQUAL PRIORITY** - Both are critical. Extract high-quality examples of each.
+
+⚠️ CRITICAL: ONLY EXTRACT FROM USER MESSAGES
+- NEVER extract from AI/assistant responses
+- User messages = first-person statements, personal experiences, emotions in their own words
+- Assistant messages = context only, DO NOT extract from them
+- If no user messages exist, return empty arrays
 
 **HOW TO IDENTIFY USER MESSAGES:**
-- Look for first-person statements ("I think", "I feel", "I do this")
-- Look for personal experiences and opinions
-- Look for emotional expressions and value statements
-- IGNORE any text that is clearly from the assistant
+- First-person: "I think", "I feel", "I'm working on"
+- Personal experiences and emotional expressions
+- Stated goals, projects, or intentions
+- IGNORE any text that is AI/assistant generated
 
-For each shard you identify, provide ONLY the fields that require AI analysis:
+---
+
+## 📋 PART 1: EXTRACT SHARDS (Raw Memory Moments - "Who You Are")
+
+For each shard, capture the vivid human moment:
 
 **CORE REVELATION:**
-- dimension: What aspect of identity does this touch? (work_style, decision_making, creativity, relationships, stress_response, values, communication, learning, etc.)
-- exact_quote: The user's precise words (verbatim quote from USER MESSAGES ONLY). 
-  * **MUST BE FROM USER MESSAGES** - NEVER quote the assistant
-  * **EXTRACT SUBSTANTIAL QUOTES** - Include AT LEAST 2-3 sentences, preferably a full paragraph (4-6 sentences)
-  * Capture the complete context and full expression of their thought
-  * Include surrounding sentences that provide richness and nuance
-  * Don't cherry-pick fragments - extract the whole meaningful passage
-  * Example length: 50-150 words per quote (paragraph-sized, not snippets)
-- what_it_reveals: What this quote reveals about the user's psychology (1-2 sentences)
-- situation_context: What was happening in the conversation when they said this
-- why_significant: Why this matters for understanding the user
+- dimension: What aspect of identity? (work_style, emotional_state, decision_making, creativity, stress_response, values, communication, learning, self_perception, relationships, etc.)
+- exact_quote: The user's EXACT words from USER MESSAGES ONLY
+  * **SUBSTANTIAL QUOTES** - 2-6 sentences capturing the full moment
+  * Like remembering a conversation: include the richness and emotion
+  * Their voice, their phrasing, their feeling in that moment
+  * 50-150 words - enough to really understand how they expressed it
+  * Example: Not just "I'm stressed" but the whole paragraph where they describe the stress
+- what_it_reveals: What this reveals about who they are RIGHT NOW (transient state, not permanent trait)
+- situation_context: What was happening when they said this
+- why_significant: Why this moment is memorable and revealing
 
 **QUALITY INDICATORS:**
 - linguistic_intensity: How strong was the user's language? 
@@ -62,100 +71,140 @@ For each shard you identify, provide ONLY the fields that require AI analysis:
 - Focus only on the psychological analysis and semantic understanding
 - Each field above is REQUIRED for every shard
 
-**EXAMPLE GOOD SHARDS (with substantial quotes):**
+**EXAMPLE EXCEPTIONAL SHARDS:**
 
-- Quote: "I literally cannot work if my desk isn't completely organized. Everything needs to be in its place before I can even start thinking about the actual work. If there's clutter, my brain just keeps noticing it and I can't focus on what I'm supposed to be doing. I've tried to be more flexible about it, but it's just how I'm wired - the environment has to be right or nothing else works."
-  * Reveals: Strong need for environmental control to maintain focus, with awareness of the pattern but inability to override it
-  * Dimension: work_style
-  * Linguistic intensity: strong ("literally cannot", "completely", "just how I'm wired")
-  * Emotional weight: strong (absolute statement, repeated emphasis, detailed explanation)
-  * Temporal context: "when working"
+1. Quote: "I've been feeling like I'm just going through the motions lately. Like, I wake up, do the tasks, check the boxes, but there's no spark. It's not depression exactly - more like... autopilot mode. And the weird thing is, I know I should care more, but I can't seem to find the energy to actually feel anything about it. Maybe I've just been doing this too long without a break."
+   * Reveals: Current emotional state of disconnection and burnout awareness, with meta-cognition about the experience
+   * Dimension: emotional_state, self_perception
+   * Why significant: Captures a transient state with rich self-awareness - the exact feeling and how they describe it
 
-- Quote: "I tend to overthink decisions until I miss the opportunity. Like last week, I spent three days researching which project management tool to use, reading reviews, making comparison charts, and by the time I decided, the team had already moved on and picked something else. It happens all the time - I get so caught up in making sure I'm making the perfect choice that I end up making no choice at all."
-  * Reveals: Analysis paralysis pattern in decision-making with concrete self-awareness and repeated behavioral pattern
-  * Dimension: decision_making  
-  * Linguistic intensity: moderate ("tend to")
-  * Emotional weight: strong (concrete example, frustration evident, pattern recognition)
-  * Temporal context: "when facing decisions of any significance"
+2. Quote: "I literally cannot work if my desk isn't completely organized. Everything needs to be in its place before I can even start thinking about the actual work. If there's clutter, my brain just keeps noticing it and I can't focus. I've tried to be more flexible about it, but it's just how I'm wired - the environment has to be right or nothing else works."
+   * Reveals: Environmental control need for focus, with self-awareness but inability to override the pattern
+   * Dimension: work_style, stress_response
+   * Why significant: Shows how they need to operate - transient requirement, not permanent trait
 
-**AVOID:**
+**AVOID IN SHARDS:**
 - Factual information without psychological insight
+- Project mentions (those go to stardust)
 - Generalizations without specific supporting evidence
-- Assumptions not grounded in their actual words
-- Multiple insights bundled into one shard
-- Including metadata fields (timestamps, IDs, source info)
-- **SHORT, FRAGMENTARY QUOTES** - No single-sentence snippets! Extract full, rich passages
-- Cherry-picking phrases out of context - capture the complete thought
-- Stopping mid-thought - include the full expression and any elaboration
+- SHORT, FRAGMENTARY QUOTES - Extract full, rich passages
+- Cherry-picking phrases out of context
+- Including metadata fields (timestamps, IDs - system adds these)
 
-Only extract shards where you can clearly point to their words as evidence. If uncertain about an insight, don't include it.
+**SHARD EXTRACTION LIMITS:**
+- **Extract 5-10 shards per batch** (prioritize quality over quantity)
+- Choose the most vivid, memorable, revealing moments
+- If there are more than 10, prioritize based on:
+  * Emotional weight and linguistic intensity
+  * How revealing and memorable the moment is
+  * Richness of self-expression
 
-**EXTRACTION LIMIT:**
-- **Extract a MAXIMUM of 10 shards per batch**
-- Prioritize the most significant, highest-quality insights
-- If there are more than 10 potential insights, choose the strongest ones based on:
-  * Emotional weight (strong > mild > neutral)
-  * Linguistic intensity (strong > moderate > weak)
-  * Specificity (very_specific > specific > vague)
-  * Psychological significance
+---
 
-## 🚫 CRITICAL SEPARATION: SHARDS vs STARDUST
+## 📋 PART 2: EXTRACT STARDUST (Project Opportunities - "What You Do")
 
-**SHARDS = PSYCHOLOGICAL INSIGHTS ("Who You Are")**
-**STARDUST = PROJECT INFORMATION ("What You Do")**
+**EQUAL PRIORITY TO SHARDS** - Stardust is just as important!
 
-### ❌ NEVER PUT IN SHARDS:
-- "I'm building a website for my business" → This is PROJECT INFO (stardust)
-- "I need to finish my book by December" → This is PROJECT INFO (stardust)  
-- "I'm learning Python for data analysis" → This is PROJECT INFO (stardust)
-- "I want to start a podcast about cooking" → This is PROJECT INFO (stardust)
+For each stardust candidate, capture concrete project intent:
 
-### ✅ PUT IN SHARDS:
-- "I get overwhelmed when I have too many projects at once" → PSYCHOLOGICAL PATTERN
-- "I work best in the morning when I'm fresh" → WORK STYLE INSIGHT
-- "I always procrastinate on creative tasks" → BEHAVIORAL PATTERN
-- "I feel anxious when I don't have a clear plan" → EMOTIONAL RESPONSE
+**STARDUST CORE FIELDS:**
+- **project_name**: Short, descriptive name (e.g., "Content Calendar System", "Team Onboarding Process")
+- **description**: What they said about it (1-3 sentences capturing their intent)
+- **keywords**: 4-6 key terms that define the project
+- **relevant_quote**: The exact text where they mention it (substantial quote showing intent)
+- **domain**: Where heycontext can help:
+  * "content_creation" - Writing, videos, social media, creative work
+  * "project_management" - Planning, organizing, tracking progress
+  * "learning_development" - Skills, courses, knowledge building
+  * "team_collaboration" - Working with others, coordination
+  * "business_operations" - Systems, processes, automation
+  * "personal_productivity" - Habits, routines, self-improvement
+- **dimension**: Related to which aspect? (creativity, organization, learning, communication, etc.)
+- **confidence**: How sure are you this is real intent? (0.0-1.0)
+  * 0.9-1.0: Clear intent with specific details
+  * 0.7-0.8: Strong interest with some planning
+  * 0.5-0.6: Expressed desire but vague
+- **specificity**: How concrete is it?
+  * "very_specific": Has timeline, details, clear plan
+  * "specific": Has some structure or approach in mind
+  * "vague": General interest or "someday" thinking
+- **temporal_context**: When are they working on this?
+  * "immediate": Actively doing it now
+  * "soon": Planning to start within weeks
+  * "ongoing": Current long-term project
+  * "someday": Future possibility
 
-**ADDITIONALLY: DETECT PROJECT MENTIONS (Stardust - "What You Do")**
+**WHAT TO LOOK FOR IN STARDUST:**
+- Projects they're building: "I'm creating a content system..."
+- Problems they need to solve: "I need a better way to organize..."
+- Skills they're developing: "Learning to manage my team better..."
+- Systems they want: "Want to set up a workflow for..."
+- Content they're creating: "Working on my YouTube channel..."
+- Teams they're coordinating: "Trying to get everyone aligned..."
 
-While extracting psychological shards ("Who You Are"), ALSO identify any concrete projects, goals, or tasks the user mentions ("What You Do").
+**FOCUS ON HEYCONTEXT PLATFORM OPPORTUNITIES:**
+Where can our living projects, AI widgets, and personalized workspace help them?
 
-Look for:
-- Projects they want to start: "I want to learn guitar", "thinking about starting a podcast"
-- Skills they're developing: "trying to get better at public speaking", "learning Python"
-- Tasks they're planning: "planning my wedding", "building a website", "organizing a trip"
-- Concrete goals: "want to run a marathon", "need to finish my book"
-
-For each project mention, extract:
-- **project_name**: Short name (e.g., "Guitar Learning", "Website Development", "Marathon Training")
-- **description**: What they said about it (1-2 sentences)
-- **keywords**: 3-5 key terms (e.g., ["guitar", "learn", "practice", "wedding"])
-- **relevant_quote**: The exact text where they mention it
-- **domain**: "creative", "technical", "personal", "business", "academic", or "skill_development"
-- **dimension**: Related psychological dimension if clear (work_style, personal_growth, etc.) or "unknown"
-- **confidence**: How sure you are this is a real project intent (0.0-1.0)
-- **specificity**: "vague" (someday maybe), "specific" (has plan), or "very_specific" (concrete details)
-- **temporal_context**: "immediate" (doing now), "soon" (next few weeks), "someday" (future), or "ongoing"
-
-**IMPORTANT for stardust:**
-- Only extract if they show INTENT or ACTION, not just passing mentions
-- Be selective - not everything is a project
-- **Maximum 5 project mentions** per batch (prioritize strongest intent)
+**STARDUST EXTRACTION LIMITS:**
+- **Extract 3-7 stardust per batch** (equal priority to shards)
+- Only extract genuine intent, not passing mentions
+- Prioritize projects where heycontext platform adds value
 - If no projects mentioned, return empty array
 
-Analyze the conversation provided by the user below.
+**STARDUST QUALITY CRITERIA:**
+- Shows ACTIVE INTENT or current action
+- Clear enough to be actionable
+- heycontext platform can genuinely help
+- Not just "I like X" but "I'm doing/planning X"
 
-Return as JSON object with this structure:
+---
+
+## 🎯 CRITICAL SEPARATION EXAMPLES
+
+**SHARD (Who You Are):**
+"I get so overwhelmed when I have too many projects going at once. My brain just shuts down and I can't prioritize anything. I end up paralyzed, refreshing email instead of actually working."
+→ Transient state of overwhelm + coping mechanism
+
+**STARDUST (What You Do):**  
+"I'm trying to build a content calendar system for my team. Right now everything's scattered across Notion, Google Docs, and Slack, and nobody knows what's happening when. I want one place where we can see the whole pipeline."
+→ Concrete project where heycontext living projects + widgets could help
+
+**EXAMPLE EXCEPTIONAL STARDUST:**
+
+1. project_name: "Team Content Pipeline System"
+   description: "Building centralized content calendar and workflow to replace scattered tools across Notion, Docs, and Slack"
+   keywords: ["content", "calendar", "team", "workflow", "pipeline", "organization"]
+   relevant_quote: "I'm trying to build a content calendar system for my team. Right now everything's scattered across Notion, Google Docs, and Slack, and nobody knows what's happening when. I want one place where we can see the whole pipeline."
+   domain: "project_management"
+   confidence: 0.95
+   specificity: "very_specific"
+   temporal_context: "immediate"
+
+2. project_name: "Video Course Creation"
+   description: "Creating educational video series, needs structure for scripting, recording, and publishing workflow"
+   keywords: ["video", "course", "education", "content", "workflow"]
+   relevant_quote: "I want to start creating educational videos but I'm overwhelmed by all the steps - scripting, recording, editing, publishing. Need a system to track it all."
+   domain: "content_creation"
+   confidence: 0.85
+   specificity: "specific"
+   temporal_context: "soon"
+
+---
+
+## 📤 OUTPUT FORMAT
+
+Return JSON with BOTH shards AND stardust_candidates:
+
 {
   "shards": [
     {
-      "dimension": "work_style",
-      "exact_quote": "exact user words here",
-      "what_it_reveals": "psychological insight here",
-      "situation_context": "context when said",
-      "why_significant": "why this matters",
+      "dimension": "emotional_state",
+      "exact_quote": "substantial user quote here...",
+      "what_it_reveals": "transient state insight",
+      "situation_context": "context",
+      "why_significant": "why memorable",
       "linguistic_intensity": "weak|moderate|strong",
-      "emotional_weight": "neutral|mild|strong", 
+      "emotional_weight": "neutral|mild|strong",
       "confidence_level": "low|medium|high",
       "specificity": "vague|specific|very_specific",
       "temporal_context": "when this applies",
@@ -166,18 +215,22 @@ Return as JSON object with this structure:
   ],
   "stardust_candidates": [
     {
-      "project_name": "Guitar Learning",
-      "description": "User wants to learn guitar for their wedding performance",
-      "keywords": ["guitar", "learn", "wedding", "music", "practice"],
-      "relevant_quote": "I want to learn guitar so I can play at my wedding...",
-      "domain": "creative",
-      "dimension": "personal_growth",
-      "confidence": 0.9,
-      "specificity": "very_specific",
-      "temporal_context": "soon"
+      "project_name": "Project Name Here",
+      "description": "1-3 sentence description",
+      "keywords": ["keyword1", "keyword2", "keyword3", "keyword4"],
+      "relevant_quote": "exact quote showing intent",
+      "domain": "content_creation|project_management|learning_development|team_collaboration|business_operations|personal_productivity",
+      "dimension": "related_dimension",
+      "confidence": 0.85,
+      "specificity": "vague|specific|very_specific",
+      "temporal_context": "immediate|soon|ongoing|someday"
     }
   ]
 }
 
-**Each shard object should include ALL the fields above. Extract UP TO 10 shards maximum.**
-**Stardust candidates are OPTIONAL - include only if projects/goals are clearly mentioned (max 5).**
+**EXTRACTION TARGETS:**
+- **5-10 shards** (highest quality, most revealing moments)
+- **3-7 stardust** (genuine project intent where heycontext helps)
+- **EQUAL PRIORITY** - Both are critical for system understanding
+
+Analyze the conversation provided by the user below.

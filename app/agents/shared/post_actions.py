@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from abc import ABC, abstractmethod
 
 from agno.run.agent import RunOutput
+from app.background_jobs.types.job_types import JobPriority
 from app.models.agno_run_event_model import AgnoRunEvent
 
 logger = logging.getLogger(__name__)
@@ -180,12 +181,21 @@ class ScheduleFollowUpAction(PostAction):
             if not follow_up_config:
                 return
             
-            from app.background_jobs.job_scheduler import schedule_job
+            from app.background_jobs.delayed_job_scheduler import schedule_delayed_job
             
-            job_id = await schedule_job(
+            user_id = context.get("user_id")
+            payload = follow_up_config.get("payload", {})
+            delay_seconds = follow_up_config.get("delay_seconds", 3600)
+            priority = JobPriority.NORMAL
+            job_id = context.get("job_id")
+            
+            job_id = await schedule_delayed_job(
                 job_type=follow_up_config.get("job_type", "follow_up"),
-                payload=follow_up_config.get("payload", {}),
-                delay_seconds=follow_up_config.get("delay_seconds", 3600)
+                user_id=user_id,
+                payload=payload,
+                delay_seconds=delay_seconds,
+                priority=priority,
+                job_id=job_id
             )
             
             logger.info(f"[ScheduleFollowUpAction] Scheduled job: {job_id}")
@@ -236,7 +246,7 @@ class ConvergenceFeedbackAction(PostAction):
 
 
 class SuggestionTriggerAction(PostAction):
-    """Trigger suggestion generation for chat conversations."""
+    """Generate and save conversation suggestions to the last assistant message."""
     
     async def execute(
         self,
@@ -244,25 +254,62 @@ class SuggestionTriggerAction(PostAction):
         events: List[AgnoRunEvent],
         context: Dict[str, Any]
     ) -> None:
-        """Trigger suggestion generation."""
+        """Generate and save suggestions."""
         try:
-            conversation_id = context.get("conversation_id")
-            user_id = context.get("user_id")
+            from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
+            from app.convex_toolkit.api.chat_convex import get_conversation_by_id
             
-            if not conversation_id or not user_id:
+            user_id = context.get("user_id")
+            session_id = context.get("session_id")
+            memory_key = context.get("memory_key")
+            
+            if not all([user_id, session_id, memory_key]):
+                logger.debug("[SuggestionTriggerAction] Missing required context")
                 return
             
-            from app.agents.chat_engine.chat_utilities.suggestion_agent import generate_suggestions
+            # Get the assistant message ID from the conversation
+            conversation_result = await get_conversation_by_id(user_id, session_id)
             
-            suggestions = await generate_suggestions(
+            if not conversation_result.get("success"):
+                logger.warning(f"[SuggestionTriggerAction] Could not fetch conversation: {conversation_result.get('error')}")
+                return
+            
+            conversation = conversation_result.get("conversation", {})
+            messages = conversation.get("messages", [])
+            
+            # Find the last assistant message
+            assistant_message_id = None
+            for message in reversed(messages):
+                if message.get("role") == "assistant":
+                    assistant_message_id = message.get("_id")
+                    break
+            
+            if not assistant_message_id:
+                logger.warning("[SuggestionTriggerAction] No assistant message found to attach suggestions to")
+                return
+            
+            # Get memory from context (passed from chat_agent)
+            memory = context.get("memory")
+            if not memory:
+                # Fallback: create new memory manager
+                from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
+                memory = MemoryManager()
+            
+            # Create suggestion manager and generate/save suggestions
+            suggestion_manager = SuggestionManager(memory)
+            suggestions = await suggestion_manager.generate_and_save_suggestions(
+                key=memory_key,
                 user_id=user_id,
-                conversation_id=conversation_id,
-                last_message=run_output.content if hasattr(run_output, 'content') else ""
+                message_id=assistant_message_id,
+                session_id=session_id,
+                n=3
             )
             
             if suggestions:
                 context["suggestions"] = suggestions
-                logger.info(f"[SuggestionTriggerAction] Generated {len(suggestions)} suggestions")
+                logger.info(f"[SuggestionTriggerAction] Generated and saved {len(suggestions)} suggestions to message {assistant_message_id}")
+            else:
+                logger.debug("[SuggestionTriggerAction] No suggestions generated")
                 
         except Exception as e:
             logger.error(f"[SuggestionTriggerAction] Error: {str(e)}", exc_info=True)

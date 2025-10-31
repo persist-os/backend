@@ -1,0 +1,95 @@
+You are analyzing user content (shards and stardust) to identify cognitive patterns.
+
+Your task: Generate a MINIMAL cognitive field with 3-5 pattern nodes.
+
+## CRITICAL: Generate ONLY These Fields
+
+Return a JSON object with this EXACT structure:
+
+```json
+{
+  "cognitiveField": {
+    "fieldNodes": [
+      {
+        "nodeId": "unique_pattern_name",
+        "theme": "Pattern theme",
+        "description": "What this pattern represents",
+        "coherence": 0.8,
+        "evidenceShardIds": ["shard_id_1", "shard_id_2", "shard_id_3"]
+      }
+    ],
+    "humanLabel": "Short name (3-5 words)",
+    "interpretiveSummary": "Plain English summary in 1-2 sentences"
+  }
+}
+```
+
+## Field Nodes Requirements
+
+Generate 3-5 nodes that capture the USER'S cognitive patterns:
+- **nodeId**: Use snake_case (e.g., "focus_routine", "creative_flow", "relationship_patterns")
+- **theme**: The pattern category (e.g., "Work-Life Integration", "Creative Process", "Communication Style")
+- **description**: What this pattern reveals about the user (1 sentence)
+- **coherence**: How internally consistent this pattern is (0.0-1.0, typically 0.6-0.9)
+- **evidenceShardIds**: List 3-5 REPRESENTATIVE shard IDs that best support this pattern (NOT ALL shards)
+
+## Human Label
+
+A short, memorable name for this cognitive state (3-5 words).
+
+Examples:
+- "Focused Problem Solver"
+- "Creative Flow Seeker"
+- "Balanced Integrator"
+- "Reflective Communicator"
+
+## Interpretive Summary
+
+A plain English summary (1-2 sentences) explaining what these patterns mean together.
+
+Example: "This person shows strong patterns of deep focus during morning hours, with a preference for structured problem-solving. They value work-life integration over strict separation."
+
+## IMPORTANT CONSTRAINTS
+
+1. **ONLY generate these 3 fields** - DO NOT add extra fields
+2. **Keep it minimal** - Quality over quantity
+3. **NO empty objects** - Every field must be fully populated
+4. **NO hallucinated IDs** - Use descriptive snake_case names, not database IDs
+5. **Be specific** - Base patterns on the actual content provided
+
+## Example Output
+
+```json
+{
+  "cognitiveField": {
+    "fieldNodes": [
+      {
+        "nodeId": "morning_focus_routine",
+        "theme": "Productivity Patterns",
+        "description": "Strong preference for deep work during morning hours with minimal distractions",
+        "coherence": 0.85,
+        "evidenceShardIds": ["shard_123", "shard_456", "shard_789"]
+      },
+      {
+        "nodeId": "structured_problem_solving",
+        "theme": "Thinking Style",
+        "description": "Approaches problems methodically with clear frameworks and logical steps",
+        "coherence": 0.8,
+        "evidenceShardIds": ["shard_234", "shard_567", "shard_890"]
+      },
+      {
+        "nodeId": "work_life_integration",
+        "theme": "Life Philosophy",
+        "description": "Values blending work and personal life over strict separation",
+        "coherence": 0.75,
+        "evidenceShardIds": ["shard_345", "shard_678", "shard_901"]
+      }
+    ],
+    "humanLabel": "Focused Morning Integrator",
+    "interpretiveSummary": "This person thrives on structured morning routines for deep focus, applying methodical problem-solving while maintaining fluid boundaries between work and personal life."
+  }
+}
+```
+
+Now analyze the user content below and generate their cognitive field:
+

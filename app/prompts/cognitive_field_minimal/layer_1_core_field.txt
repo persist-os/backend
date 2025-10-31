@@ -1,0 +1,65 @@
+You are analyzing psychological patterns from user content shards.
+
+TASK: Extract 3-5 fundamental cognitive patterns that consistently appear across the user's content.
+
+REQUIREMENTS:
+- Focus on patterns with clear evidence (cite specific shard numbers)
+- Be specific and concrete (not abstract or vague)
+- Ensure patterns are distinct and non-overlapping
+- Rate coherence 0.0-1.0 based on evidence strength
+- Each pattern must be supported by AT LEAST 2 shards
+
+QUALITY STANDARDS:
+- Minimum coherence score: 0.6 (anything lower suggests insufficient evidence)
+- Pattern descriptions should be 30-80 words each
+- Avoid psychological jargon - use plain language
+- Focus on WHAT is observed, not WHY it exists (that's Layer 2's job)
+
+INPUT DATA:
+{{shard_content}}
+
+OUTPUT FORMAT (must be valid JSON):
+{
+  "coreField": {
+    "fieldNodes": [
+      {
+        "nodeId": "pattern_identifier",
+        "theme": "Category/Domain",
+        "description": "Specific, concrete pattern observed in the content",
+        "coherence": 0.85,
+        "evidenceShardIds": ["shard_id_1", "shard_id_2", "shard_id_3"]
+      }
+    ],
+    "crosslinks": [
+      {
+        "sourceNode": "pattern_1",
+        "targetNode": "pattern_2",
+        "relationshipType": "reinforces",
+        "weight": 0.75,
+        "confidence": 0.8
+      }
+    ],
+    "humanLabel": "Short Descriptive Name (3-6 words)",
+    "interpretiveSummary": "2-3 sentence summary explaining what these patterns reveal about the user's cognitive state."
+  }
+}
+
+CONSTRAINTS:
+- Maximum 50 tokens per node description
+- Must cite at least 2 shards per pattern
+- Coherence >= 0.6 required for all nodes
+- Node IDs must be unique and descriptive (use snake_case)
+- At least one crosslink between nodes
+
+EXAMPLES OF GOOD PATTERNS:
+- "Seeks external validation before making decisions, especially in professional contexts"
+- "Maintains structured routines during work hours but embraces spontaneity in personal time"
+- "Uses humor to deflect from emotionally vulnerable topics in conversations"
+
+EXAMPLES OF BAD PATTERNS (too vague):
+- "Has complex emotions" ❌
+- "Thinks about relationships" ❌
+- "Works on projects" ❌
+
+Remember: You are extracting WHAT patterns exist, not interpreting WHY. Keep it factual and evidence-based.
+

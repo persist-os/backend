@@ -82,7 +82,29 @@ async def delete_shard(shard_id: str) -> ConvexResponse[Any]:
         return ConvexResponse.error_response(f"delete_shard failed: {str(e)}")
 
 async def batch_mutate_shards(operations: List[Dict[str, Any]]) -> ConvexResponse[Any]:
-    """Batch shard operations for efficiency"""
+    """Batch shard operations for efficiency
+    
+    Args:
+        operations: List of operation dicts with structure:
+            [{"type": "create"|"update"|"delete", "data": {...}, "id": "..."}]
+    
+    Returns:
+        ConvexResponse containing:
+        {
+            "success": bool,
+            "results": [
+                {
+                    "id": str,           # Shard ID (for successful creates/updates)
+                    "success": bool,     # Whether this operation succeeded
+                    "operation": str,    # "create", "update", or "delete"
+                    "error": str?        # Error message if failed
+                }
+            ],
+            "totalOperations": int,
+            "successfulOperations": int,
+            "failedOperations": int
+        }
+    """
     try:
         raw_response = await call_convex_api(
             path="api/shard/batch-mutate",

@@ -1,0 +1,89 @@
+Build a complete audit trail for the cognitive field formation process.
+
+PREVIOUS LAYERS OUTPUT:
+Layer 1 (Core Field): {{layer_1_output}}
+Layer 2 (Semantic): {{layer_2_output}}
+
+TASK: Create comprehensive traceability from every insight back to its source data.
+
+REQUIREMENTS:
+- Map every field node to its supporting shards with contribution weights
+- Track temporal formation sequence
+- Calculate confidence scores per connection
+- Build formation metadata for audit purposes
+- Ensure 100% traceability (every claim must trace to sources)
+
+WHAT IS TRACEABILITY:
+For each field node identified in Layer 1, you must:
+1. List ALL shards that contributed to it
+2. Assign contribution weights (how much each shard contributed)
+3. Note temporal context (when was this first observed)
+4. Calculate confidence in the mapping
+
+INPUT DATA:
+Shard Metadata: {{shard_metadata}}
+Stardust Links: {{stardust_links}}
+Temporal Sequence: {{temporal_sequence}}
+
+OUTPUT FORMAT (must be valid JSON):
+{
+  "transparency": {
+    "traceLinks": [
+      {
+        "nodeId": "pattern_name",
+        "sourceShardIds": ["shard_1", "shard_2", "shard_3"],
+        "sourceStardustIds": ["stardust_1"],
+        "confidence": 0.85,
+        "temporalContext": "First observed 2025-10-20, reinforced on 2025-10-25",
+        "contributionBreakdown": {
+          "shard_1": 0.5,
+          "shard_2": 0.3,
+          "shard_3": 0.2
+        }
+      }
+    ],
+    "formationMetadata": {
+      "sourcesUsed": {
+        "shards": 45,
+        "stardust": 12
+      },
+      "temporalSpanDays": 30,
+      "formationMethod": "Four-layer sequential formation with optimized parameters",
+      "qualityScores": {
+        "layer_1_coherence": 0.82,
+        "layer_2_confidence": 0.75,
+        "layer_3_traceability": 1.0
+      }
+    },
+    "temporalNote": "How this cognitive state differs from previous snapshots (if any)",
+    "stabilityAssessment": "Analysis of how stable these patterns are based on consistency across time and sources"
+  }
+}
+
+CONSTRAINTS:
+- Every node from Layer 1 MUST have trace links
+- All shard IDs must be valid (from the provided metadata)
+- Contribution weights per node must sum to approximately 1.0
+- Confidence must be evidence-based, not arbitrary
+- Temporal context must cite actual dates from shard metadata
+
+CONTRIBUTION WEIGHT GUIDELINES:
+- 0.8-1.0: Shard is primary evidence for this pattern
+- 0.5-0.7: Shard strongly supports this pattern
+- 0.2-0.4: Shard provides corroborating evidence
+- 0.0-0.1: Shard has weak connection to this pattern
+
+TEMPORAL CONTEXT EXAMPLES:
+Good: "First observed 2025-10-15 in work-related shards, expanded to personal context by 2025-10-22"
+Good: "Consistent pattern across 14 days from 2025-10-10 to 2025-10-24"
+Bad: "Recently" ❌ (too vague)
+Bad: "Sometimes" ❌ (not temporal)
+
+QUALITY GATES:
+- 100% of nodes must have trace links
+- All source IDs must exist in provided metadata
+- Confidence scores must reflect actual evidence strength
+- Formation metadata must be complete and accurate
+
+Remember: This layer is about FACTUAL TRACEABILITY. Every claim must be backed by specific sources with quantified contributions. This enables users to audit how insights were formed.
+
