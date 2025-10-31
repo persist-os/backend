@@ -23,7 +23,7 @@ class CoreFieldNodeAI(BaseModel):
     theme: str = Field(..., description="Node theme/category")
     description: str = Field(..., description="Specific pattern observed")
     coherence: float = Field(..., description="Evidence strength (0.0-1.0)", ge=0.0, le=1.0)
-    evidence_shard_ids: List[str] = Field(..., alias="evidenceShardIds", description="3-5 representative shard IDs", min_length=3, max_length=10)
+    evidence_shard_ids: List[str] = Field(..., alias="evidenceShardIds", description="Representative shard IDs", min_length=1)
     
     model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
 
@@ -41,10 +41,10 @@ class CoreFieldCrosslinkAI(BaseModel):
 
 class Layer1CoreFieldOutput(BaseModel):
     """Layer 1 output: Core cognitive patterns."""
-    field_nodes: List[CoreFieldNodeAI] = Field(..., alias="fieldNodes", description="3-5 core patterns", min_length=3, max_length=5)
+    field_nodes: List[CoreFieldNodeAI] = Field(..., alias="fieldNodes", description="Core patterns", min_length=1)
     crosslinks: List[CoreFieldCrosslinkAI] = Field(default_factory=list, description="Node connections")
-    human_label: str = Field(..., alias="humanLabel", description="Short descriptive name", min_length=5, max_length=50)
-    interpretive_summary: str = Field(..., alias="interpretiveSummary", description="2-3 sentence summary", min_length=50, max_length=300)
+    human_label: str = Field(..., alias="humanLabel", description="Short descriptive name")
+    interpretive_summary: str = Field(..., alias="interpretiveSummary", description="Summary of cognitive patterns")
     
     model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
     
@@ -52,8 +52,8 @@ class Layer1CoreFieldOutput(BaseModel):
     @classmethod
     def validate_nodes_not_empty(cls, nodes):
         """Ensure all nodes are properly populated."""
-        if not nodes or len(nodes) < 3:
-            raise ValueError("Must have at least 3 field nodes")
+        if not nodes or len(nodes) < 1:
+            raise ValueError("Must have at least 1 field node")
         for node in nodes:
             if not node.node_id or not node.theme or not node.description:
                 raise ValueError("All field nodes must be fully populated")
@@ -76,7 +76,7 @@ class AbstractDimensionAI(BaseModel):
     name: str = Field(..., description="Dimension name (e.g., 'autonomy_vs_connection')")
     description: str = Field(..., description="What this dimension represents")
     score: float = Field(..., description="Position on dimension (-1.0 to 1.0)", ge=-1.0, le=1.0)
-    influence_nodes: List[str] = Field(..., alias="influenceNodes", description="Node IDs influenced", min_length=2)
+    influence_nodes: List[str] = Field(..., alias="influenceNodes", description="Node IDs influenced", min_length=1)
     confidence: float = Field(..., description="Confidence in dimension (0.0-1.0)", ge=0.0, le=1.0)
     
     model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
@@ -84,10 +84,10 @@ class AbstractDimensionAI(BaseModel):
 
 class Layer2SemanticOutput(BaseModel):
     """Layer 2 output: Interpretive depth."""
-    abstract_dimensions: List[AbstractDimensionAI] = Field(..., alias="abstractDimensions", description="2-4 psychological dimensions", min_length=2, max_length=4)
-    meta_inference_summary: str = Field(..., alias="metaInferenceSummary", description="Why patterns connect", min_length=100, max_length=2000)
+    abstract_dimensions: List[AbstractDimensionAI] = Field(..., alias="abstractDimensions", description="Psychological dimensions", min_length=1)
+    meta_inference_summary: str = Field(..., alias="metaInferenceSummary", description="Why patterns connect")
     formation_confidence: float = Field(..., alias="formationConfidence", description="Overall confidence (0.0-1.0)", ge=0.0, le=1.0)
-    reasoning: str = Field(..., description="Why these dimensions were chosen", min_length=50, max_length=1000)
+    reasoning: str = Field(..., description="Why these dimensions were chosen")
     
     model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
 
@@ -106,11 +106,11 @@ class Layer2ResponseAI(BaseModel):
 class TraceLinkAI(BaseModel):
     """Detailed source trace for a field node."""
     node_id: str = Field(..., alias="nodeId", description="Field node ID")
-    source_shard_ids: List[str] = Field(..., alias="sourceShardIds", description="3-5 representative shard IDs", min_length=3, max_length=10)
-    source_stardust_ids: List[str] = Field(default_factory=list, alias="sourceStardustIds", description="1-3 stardust IDs", max_length=5)
+    source_shard_ids: List[str] = Field(..., alias="sourceShardIds", description="Representative shard IDs", min_length=1)
+    source_stardust_ids: List[str] = Field(default_factory=list, alias="sourceStardustIds", description="Stardust IDs")
     confidence: float = Field(..., description="Confidence in mapping (0.0-1.0)", ge=0.0, le=1.0)
-    temporal_context: str = Field(..., alias="temporalContext", description="When first observed", max_length=100)
-    contribution_breakdown: Dict[str, float] = Field(..., alias="contributionBreakdown", description="Top 5 shard contributors", max_length=5)
+    temporal_context: str = Field(..., alias="temporalContext", description="When first observed")
+    contribution_breakdown: Dict[str, float] = Field(..., alias="contributionBreakdown", description="Shard contributors")
     
     model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
 
@@ -127,10 +127,10 @@ class FormationMetadataAI(BaseModel):
 
 class Layer3TransparencyOutput(BaseModel):
     """Layer 3 output: Complete audit trail."""
-    trace_links: List[TraceLinkAI] = Field(..., alias="traceLinks", description="Source mappings for all nodes", min_length=3)
+    trace_links: List[TraceLinkAI] = Field(..., alias="traceLinks", description="Source mappings for all nodes", min_length=1)
     formation_metadata: FormationMetadataAI = Field(..., alias="formationMetadata", description="Formation audit data")
-    temporal_note: str = Field(..., alias="temporalNote", description="Temporal evolution note", min_length=20, max_length=200)
-    stability_assessment: str = Field(..., alias="stabilityAssessment", description="Stability analysis", min_length=50, max_length=300)
+    temporal_note: str = Field(..., alias="temporalNote", description="Temporal evolution note")
+    stability_assessment: str = Field(..., alias="stabilityAssessment", description="Stability analysis")
     
     model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
 
@@ -149,10 +149,10 @@ class Layer3ResponseAI(BaseModel):
 class CrossDomainPatternAI(BaseModel):
     """Novel pattern spanning multiple domains."""
     name: str = Field(..., description="Pattern name")
-    description: str = Field(..., description="What makes this pattern interesting", min_length=50, max_length=300)
-    domains: List[str] = Field(..., description="Domains connected (e.g., 'work', 'personal')", min_length=2)
+    description: str = Field(..., description="What makes this pattern interesting")
+    domains: List[str] = Field(..., description="Domains connected (e.g., 'work', 'personal')", min_length=1)
     novelty_score: float = Field(..., alias="noveltyScore", description="How unexpected (0.0-1.0)", ge=0.0, le=1.0)
-    supporting_nodes: List[str] = Field(..., alias="supportingNodes", description="Node IDs involved", min_length=2)
+    supporting_nodes: List[str] = Field(..., alias="supportingNodes", description="Node IDs involved", min_length=1)
     
     model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
 
@@ -163,7 +163,7 @@ class FieldCrosslinkAI(BaseModel):
     to_node: str = Field(..., alias="toNode", description="Target node ID")
     relationship: str = Field(..., description="Relationship type (reinforces/contradicts/extends)")
     confidence: float = Field(..., description="Confidence (0.0-1.0)", ge=0.0, le=1.0)
-    rationale: str = Field(..., description="Why this connection exists", min_length=30, max_length=200)
+    rationale: str = Field(..., description="Why this connection exists")
     
     model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
 
@@ -171,7 +171,7 @@ class FieldCrosslinkAI(BaseModel):
 class TemporalDriftAI(BaseModel):
     """Assessment of how patterns are evolving."""
     direction: str = Field(..., description="stable/evolving/shifting")
-    description: str = Field(..., description="How patterns are changing", min_length=50, max_length=300)
+    description: str = Field(..., description="How patterns are changing")
     key_changes: List[str] = Field(..., alias="keyChanges", description="Specific changes observed", min_length=1)
     confidence: float = Field(..., description="Confidence in assessment (0.0-1.0)", ge=0.0, le=1.0)
     
@@ -180,7 +180,7 @@ class TemporalDriftAI(BaseModel):
 
 class Layer4CrossDomainOutput(BaseModel):
     """Layer 4 output: Novel insights and connections."""
-    cross_domain_patterns: List[CrossDomainPatternAI] = Field(..., alias="crossDomainPatterns", description="0-3 cross-domain patterns", max_length=3)
+    cross_domain_patterns: List[CrossDomainPatternAI] = Field(..., alias="crossDomainPatterns", description="Cross-domain patterns")
     field_crosslinks: List[FieldCrosslinkAI] = Field(default_factory=list, alias="fieldCrosslinks", description="Inter-field connections")
     temporal_drift: TemporalDriftAI = Field(..., alias="temporalDrift", description="Evolution assessment")
     emergent_themes: List[str] = Field(default_factory=list, alias="emergentThemes", description="Unexpected themes discovered")

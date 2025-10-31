@@ -36,6 +36,7 @@ from app.convex_toolkit.api.stardust_convex import create_stardust
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_id
 
 from app.models.cognitive_field_models import CoreField, FieldNode, FieldCrosslink, SemanticMetadata, TransparencyLayer, TraceLink
+from app.agents.cognitive_field_layered.layer_models import LayeredFormationResult
 
 logger = logging.getLogger(__name__)
 
@@ -355,14 +356,17 @@ class CognitiveFieldFactory:
             )
             
             # Save to Convex
-            from app.convex_toolkit.api.cognitive_convex import create_cognitive_field_model
+            from app.convex_toolkit.api.cognitive_convex import create_cognitive_field
+            from app.models.cognitive_field_models import CognitiveFieldCreate
             
             field_dict = cognitive_field.to_convex_dict()
             if not field_dict or not isinstance(field_dict, dict):
                 logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Failed to convert field to Convex format for user {user_id}", exc_info=True)
                 return FactoryResult(success=False, created_ids=[], error="Failed to convert field to Convex format")
             
-            response = await create_cognitive_field_model(field_dict)
+            # Create model from dict, then call API function
+            create_model = CognitiveFieldCreate(**field_dict)
+            response = await create_cognitive_field(create_model)
             
             # Handle different response types
             created_id = None
