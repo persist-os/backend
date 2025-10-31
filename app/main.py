@@ -356,6 +356,10 @@ app.include_router(project_discovery.router, tags=["Project Discovery"])
 from app.routes.project_widgets import router as project_widgets_router
 app.include_router(project_widgets_router, tags=["Project Widgets"])
 
+# Execution Plans routes (AI-generated widget execution plans)
+from app.routes.execution_plans import router as execution_plans_router
+app.include_router(execution_plans_router, tags=["Execution Plans"])
+
 # Widget Runner routes (widget execution and outputs)
 from app.routes.widget_runner import router as widget_runner_router
 app.include_router(widget_runner_router, tags=["Widget Runner"])

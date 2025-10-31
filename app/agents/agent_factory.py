@@ -388,8 +388,8 @@ def create_agent(
     
     # Add prompts to agent kwargs if they exist
     if 'system' in prompts:
-        agent_kwargs['system'] = prompts['system']
-        logger.info(f"[AGENT_FACTORY] Loaded system prompt: {len(prompts['system'])} chars")
+        agent_kwargs['system_message'] = prompts['system']
+        logger.info(f"[AGENT_FACTORY] Loaded system_message: {len(prompts['system'])} chars")
     if 'description' in prompts:
         agent_kwargs['description'] = prompts['description']
         logger.info(f"[AGENT_FACTORY] Loaded description: {len(prompts['description'])} chars")

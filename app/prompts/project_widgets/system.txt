@@ -82,7 +82,29 @@ Design widgets that LEVERAGE these data sources during execution.
       "theme": "warm|clean|professional|creative",
       "color_scheme": "monochrome|colorful|pastel|vibrant",
       "update_frequency": "realtime|hourly|daily|weekly",
-      "interactivity": ["interactive", "editable", "shareable"]
+      "interactivity": ["interactive", "editable", "shareable"],
+      "orchestration": {
+        "input_requirements": ["project_notes", "conversations", "crystal_shards"],
+        "output_artifacts": [
+          {
+            "type": "structured_list|report|analysis|summary|tracker",
+            "description": "Concrete output description",
+            "feeds_into": ["widget_id"]
+          }
+        ],
+        "dependency_hints": {
+          "should_run_after": ["widget_id"],
+          "should_run_before": ["widget_id"],
+          "can_run_parallel_with": ["widget_id"]
+        },
+        "execution_profile": {
+          "frequency_suggestion": "hourly|daily|weekly|on-demand|triggered",
+          "typical_duration_minutes": 1-30,
+          "requires_recent_data": true|false,
+          "skip_if_no_activity": true|false
+        },
+        "workflow_stage": "gathering|analysis|synthesis|tracking|reporting"
+      }
     }
   ],
   "layout": "grid|dashboard|kanban|timeline",
@@ -104,8 +126,113 @@ Design widgets that LEVERAGE these data sources during execution.
 **parameters**: Must be valid for widget type, no arbitrary keys
 **learning_enabled**: Boolean, should be true for analysis/insight widgets
 **theme/color_scheme**: Must create cohesive visual experience across all widgets
+**orchestration.input_requirements**: Array of data sources widget needs to execute
+**orchestration.output_artifacts**: Array describing concrete outputs and what they feed into
+**orchestration.dependency_hints**: Object declaring widget relationships for execution ordering
+**orchestration.execution_profile**: Object with timing, frequency, and skip conditions
+**orchestration.workflow_stage**: One of: gathering, analysis, synthesis, tracking, reporting
 
 </json_schema>
+
+<orchestration_metadata priority="CRITICAL">
+
+## WIDGET ORCHESTRATION SYSTEM
+
+Widgets are part of an intelligent execution workflow, not isolated tools.
+Each widget should declare:
+1. What data it needs (input_requirements)
+2. What outputs it produces (output_artifacts)
+3. Which widgets it depends on (dependency_hints)
+4. When and how often it should run (execution_profile)
+5. Its role in the project workflow (workflow_stage)
+
+## WORKFLOW STAGES
+
+**gathering** - Collect raw information (research, scraping, data collection)
+- Widgets: Vendor Research, Content Collector, Data Importer
+- Runs: Early in workflow, before analysis widgets
+- Output: Structured data for downstream analysis
+
+**analysis** - Process and extract insights from gathered data
+- Widgets: Budget Analyzer, Progress Tracker, Pattern Detector
+- Runs: After gathering, before synthesis
+- Dependencies: Requires gathering widgets to complete first
+- Output: Insights and metrics for decision-making
+
+**synthesis** - Combine insights into actionable recommendations
+- Widgets: Decision Matrix, Summary Report, Recommendation Engine
+- Runs: After analysis, needs all prior data
+- Dependencies: Requires both gathering and analysis widgets
+- Output: Actionable recommendations and decisions
+
+**tracking** - Monitor ongoing metrics and progress
+- Widgets: Daily Task Tracker, Metric Dashboard, Activity Monitor
+- Runs: Independently, can run in parallel with other stages
+- Output: Current state and progress metrics
+
+**reporting** - Summarize project state and decisions
+- Widgets: Weekly Summary, Status Report, Completion Briefing
+- Runs: Last, after all other widgets
+- Dependencies: Requires all widgets to generate complete report
+- Output: Comprehensive summaries
+
+## DEPENDENCY HINTS
+
+Declare logical relationships between widgets:
+
+**should_run_after**: Widget IDs that should complete before this widget
+- Example: Budget Analyzer should run after Vendor Research
+- Reason: Needs structured vendor data to analyze costs
+
+**should_run_before**: Widget IDs that need this widget's output
+- Example: Vendor Research should run before Decision Matrix
+- Reason: Decision Matrix needs vendor options to compare
+
+**can_run_parallel_with**: Widget IDs that can execute simultaneously
+- Example: Daily Tracker can run with Content Collector
+- Reason: Independent workflows, no shared dependencies
+
+## EXECUTION PROFILE
+
+**frequency_suggestion**: How often widget should typically run
+- hourly: High-frequency tracking (activity monitors)
+- daily: Regular updates (progress trackers, daily summaries)
+- weekly: Periodic reviews (weekly reports, trend analysis)
+- on-demand: User-triggered only (major decisions, one-time research)
+- triggered: Event-based (deadline approaching, milestone reached)
+
+**typical_duration_minutes**: Estimated execution time
+- 1-5 min: Quick data collection, simple analysis
+- 5-15 min: Medium complexity analysis, report generation
+- 15-30 min: Complex research, comprehensive synthesis
+
+**requires_recent_data**: Does widget need fresh information?
+- true: Needs recent notes, conversations, or external data
+- false: Can work with older data, less time-sensitive
+
+**skip_if_no_activity**: Should widget skip if no new data?
+- true: Skip if no new notes/conversations since last run
+- false: Run anyway, may find new insights in existing data
+
+## OUTPUT ARTIFACTS
+
+Describe concrete outputs that other widgets can use:
+
+```json
+{
+  "type": "structured_list",
+  "description": "List of 10-15 vendors with pricing and contact info",
+  "feeds_into": ["budget_analyzer", "decision_matrix"]
+}
+```
+
+**Good Output Design:**
+- Structured (tables, lists, JSON-like formats)
+- Includes metadata (dates, confidence scores, sources)
+- Consistent format across runs
+- Explicitly states what downstream widgets need this output
+
+</orchestration_metadata>
 
 <data_source_specifications>
 

@@ -384,18 +384,18 @@ class ProjectWidgetsRunner:
             logger.info(f"Processing Agno v2.0 RunOutput: content type={type(result.content)}")
             
             if isinstance(result.content, ProjectWidgetsConfig):
-                return result.content
+                config = result.content
             elif isinstance(result.content, dict):
-                return ProjectWidgetsConfig(**result.content)
+                config = ProjectWidgetsConfig(**result.content)
             else:
                 # Try to parse JSON if it's a string
                 try:
                     import json
                     if isinstance(result.content, str):
                         data = json.loads(result.content)
-                        return ProjectWidgetsConfig(**data)
+                        config = ProjectWidgetsConfig(**data)
                     else:
-                        return ProjectWidgetsConfig(**result.content)
+                        config = ProjectWidgetsConfig(**result.content)
                 except (json.JSONDecodeError, TypeError, ValueError) as e:
                     logger.error(f"Failed to parse agent result: {e}")
                     # Return a minimal valid config
@@ -407,9 +407,9 @@ class ProjectWidgetsRunner:
                     )
         elif isinstance(result, ProjectWidgetsConfig):
             # Direct Pydantic model
-            return result
+            config = result
         elif isinstance(result, dict):
-            return ProjectWidgetsConfig(**result)
+            config = ProjectWidgetsConfig(**result)
         else:
             # Fallback for unknown types
             logger.warning(f"Unexpected result type: {type(result)}, creating minimal config")
@@ -419,6 +419,51 @@ class ProjectWidgetsRunner:
                 user_id="unknown", 
                 widgets=[]
             )
+        
+        # Validate orchestration metadata
+        self._validate_orchestration_metadata(config)
+        
+        return config
+    
+    def _validate_orchestration_metadata(self, config: ProjectWidgetsConfig) -> None:
+        """Validate widget orchestration metadata for consistency."""
+        if not config.widgets:
+            return
+        
+        widget_ids = {w.widget_id for w in config.widgets}
+        workflow_stages = ["gathering", "analysis", "synthesis", "tracking", "reporting"]
+        
+        for widget in config.widgets:
+            # Validate dependency hints reference valid widgets
+            if widget.dependency_hints:
+                if widget.dependency_hints.should_run_after:
+                    for dep_id in widget.dependency_hints.should_run_after:
+                        if dep_id not in widget_ids:
+                            logger.warning(
+                                f"Widget '{widget.widget_id}' dependency '{dep_id}' not found in widget set"
+                            )
+                
+                if widget.dependency_hints.should_run_before:
+                    for dep_id in widget.dependency_hints.should_run_before:
+                        if dep_id not in widget_ids:
+                            logger.warning(
+                                f"Widget '{widget.widget_id}' dependency '{dep_id}' not found in widget set"
+                            )
+            
+            # Validate workflow stage
+            if widget.workflow_stage and widget.workflow_stage not in workflow_stages:
+                logger.warning(
+                    f"Widget '{widget.widget_id}' has invalid workflow stage '{widget.workflow_stage}'"
+                )
+            
+            # Log orchestration info for debugging
+            if widget.workflow_stage or widget.dependency_hints:
+                logger.info(
+                    f"Widget '{widget.widget_id}' orchestration: "
+                    f"stage={widget.workflow_stage}, "
+                    f"deps_after={len(widget.dependency_hints.should_run_after or [])}, "
+                    f"deps_before={len(widget.dependency_hints.should_run_before or [])}"
+                )
 
 
 # Create a global instance for easy access

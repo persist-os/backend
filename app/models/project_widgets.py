@@ -8,8 +8,8 @@ These models ensure compatibility between:
 - API request/response formats
 """
 
-from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+from pydantic import BaseModel, Field, ConfigDict
+from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
 
 
@@ -20,6 +20,34 @@ class WidgetConfig(BaseModel):
     data_filters: Optional[Dict[str, Any]] = None
     display_options: Optional[Dict[str, Any]] = None
     custom_settings: Optional[Dict[str, Any]] = None
+
+
+class WidgetOutputArtifact(BaseModel):
+    """Output artifact description for widget collaboration."""
+    type: Literal["structured_list", "report", "analysis", "summary", "tracker"] = Field(..., description="Type of output artifact")
+    description: str = Field(..., description="What this output contains")
+    feeds_into: List[str] = Field(default_factory=list, description="Widget IDs that use this output")
+    
+    model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
+
+
+class WidgetDependencyHints(BaseModel):
+    """Dependency hints for widget orchestration."""
+    should_run_after: Optional[List[str]] = Field(None, alias="shouldRunAfter", description="Widget IDs to run after")
+    should_run_before: Optional[List[str]] = Field(None, alias="shouldRunBefore", description="Widget IDs to run before")
+    can_run_parallel_with: Optional[List[str]] = Field(None, alias="canRunParallelWith", description="Widget IDs that can run in parallel")
+    
+    model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
+
+
+class WidgetExecutionProfile(BaseModel):
+    """Execution profile for widget timing and skip conditions."""
+    frequency_suggestion: str = Field(..., alias="frequencySuggestion", description="Suggested execution frequency")
+    typical_duration_minutes: int = Field(..., alias="typicalDurationMinutes", description="Estimated duration")
+    requires_recent_data: bool = Field(..., alias="requiresRecentData", description="Needs fresh data")
+    skip_if_no_activity: bool = Field(..., alias="skipIfNoActivity", description="Skip if no new content")
+    
+    model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 
 
 class WidgetDataSource(BaseModel):
@@ -53,6 +81,15 @@ class Widget(BaseModel):
     interactive: bool = Field(default=True, description="User can interact")
     editable: bool = Field(default=True, description="User can edit")
     shareable: bool = Field(default=False, description="Can be shared")
+    
+    # Orchestration metadata
+    input_requirements: Optional[List[str]] = Field(None, alias="inputRequirements", description="Data sources needed for execution")
+    output_artifacts: Optional[List[WidgetOutputArtifact]] = Field(None, alias="outputArtifacts", description="Outputs produced")
+    dependency_hints: Optional[WidgetDependencyHints] = Field(None, alias="dependencyHints", description="Execution order hints")
+    execution_profile: Optional[WidgetExecutionProfile] = Field(None, alias="executionProfile", description="Timing and skip conditions")
+    workflow_stage: Optional[Literal["gathering", "analysis", "synthesis", "tracking", "reporting"]] = Field(None, alias="workflowStage", description="Stage in project workflow")
+    
+    model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 
 
 class WidgetCategory(BaseModel):

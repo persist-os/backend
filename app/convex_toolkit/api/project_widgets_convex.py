@@ -251,3 +251,230 @@ async def delete_project_widgets(project_id: str, user_id: str) -> bool:
     except Exception as e:
         logger.error(f"[delete_project_widgets] Exception during widgets deletion: {str(e)}")
         raise Exception(f"Failed to delete widgets: {str(e)}")
+
+
+# ============================================================================
+# Orchestration Query Methods
+# ============================================================================
+
+async def get_widgets_by_workflow_stage(
+    project_id: str,
+    workflow_stage: str,
+    user_id: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """
+    Get all widgets for a project filtered by workflow stage.
+    
+    Args:
+        project_id: The ID of the project
+        workflow_stage: The workflow stage (gathering, analysis, synthesis, tracking, reporting)
+        user_id: Optional user ID for access validation
+        
+    Returns:
+        List of widgets in the specified workflow stage
+    """
+    try:
+        logger.info(f"[get_widgets_by_workflow_stage] Fetching {workflow_stage} widgets for project {project_id}")
+        
+        # Get all widgets for the project
+        args = {"userId": user_id} if user_id else {}
+        result = await call_convex_api(
+            path=f"api/widgets/project/{project_id}",
+            method="GET",
+            args=args
+        )
+        
+        wrapped = unwrap_convex_response(result, context="widgets_by_stage")
+        
+        if not wrapped.success or not wrapped.data:
+            logger.warning(f"[get_widgets_by_workflow_stage] No widgets found for project {project_id}")
+            return []
+        
+        # Filter by workflow stage
+        all_widgets = wrapped.data if isinstance(wrapped.data, list) else []
+        filtered_widgets = [
+            w for w in all_widgets
+            if w.get("workflow_stage") == workflow_stage
+        ]
+        
+        logger.info(
+            f"[get_widgets_by_workflow_stage] Found {len(filtered_widgets)} widgets in stage '{workflow_stage}'"
+        )
+        return filtered_widgets
+        
+    except Exception as e:
+        logger.error(f"[get_widgets_by_workflow_stage] Exception: {str(e)}")
+        return []
+
+
+async def get_widget_dependencies(
+    project_id: str,
+    widget_id: str,
+    user_id: Optional[str] = None
+) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    Get all widgets that this widget depends on (should run after).
+    
+    Args:
+        project_id: The ID of the project
+        widget_id: The widget ID (not Convex ID) to get dependencies for
+        user_id: Optional user ID for access validation
+        
+    Returns:
+        Dict with "dependencies" key containing list of widgets this one depends on
+    """
+    try:
+        logger.info(f"[get_widget_dependencies] Finding dependencies for widget {widget_id}")
+        
+        # Get all widgets for the project
+        args = {"userId": user_id} if user_id else {}
+        result = await call_convex_api(
+            path=f"api/widgets/project/{project_id}",
+            method="GET",
+            args=args
+        )
+        
+        wrapped = unwrap_convex_response(result, context="widget_dependencies")
+        
+        if not wrapped.success or not wrapped.data:
+            return {"dependencies": []}
+        
+        all_widgets = wrapped.data if isinstance(wrapped.data, list) else []
+        
+        # Find the target widget
+        target_widget = next((w for w in all_widgets if w.get("widget_id") == widget_id), None)
+        if not target_widget:
+            logger.warning(f"[get_widget_dependencies] Widget {widget_id} not found")
+            return {"dependencies": []}
+        
+        # Get dependency hints
+        dep_hints = target_widget.get("dependency_hints", {})
+        should_run_after = dep_hints.get("should_run_after", []) if dep_hints else []
+        
+        # Find the actual widget objects
+        dependencies = [
+            w for w in all_widgets
+            if w.get("widget_id") in should_run_after
+        ]
+        
+        logger.info(
+            f"[get_widget_dependencies] Widget {widget_id} depends on {len(dependencies)} widgets"
+        )
+        return {"dependencies": dependencies}
+        
+    except Exception as e:
+        logger.error(f"[get_widget_dependencies] Exception: {str(e)}")
+        return {"dependencies": []}
+
+
+async def get_dependent_widgets(
+    project_id: str,
+    widget_id: str,
+    user_id: Optional[str] = None
+) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    Get all widgets that depend on this widget (should run after this one).
+    
+    Args:
+        project_id: The ID of the project
+        widget_id: The widget ID (not Convex ID) to find dependents for
+        user_id: Optional user ID for access validation
+        
+    Returns:
+        Dict with "dependents" key containing list of widgets that depend on this one
+    """
+    try:
+        logger.info(f"[get_dependent_widgets] Finding widgets that depend on {widget_id}")
+        
+        # Get all widgets for the project
+        args = {"userId": user_id} if user_id else {}
+        result = await call_convex_api(
+            path=f"api/widgets/project/{project_id}",
+            method="GET",
+            args=args
+        )
+        
+        wrapped = unwrap_convex_response(result, context="dependent_widgets")
+        
+        if not wrapped.success or not wrapped.data:
+            return {"dependents": []}
+        
+        all_widgets = wrapped.data if isinstance(wrapped.data, list) else []
+        
+        # Find widgets that list this widget in their should_run_after
+        dependents = []
+        for widget in all_widgets:
+            dep_hints = widget.get("dependency_hints", {})
+            should_run_after = dep_hints.get("should_run_after", []) if dep_hints else []
+            if widget_id in should_run_after:
+                dependents.append(widget)
+        
+        logger.info(
+            f"[get_dependent_widgets] Found {len(dependents)} widgets that depend on {widget_id}"
+        )
+        return {"dependents": dependents}
+        
+    except Exception as e:
+        logger.error(f"[get_dependent_widgets] Exception: {str(e)}")
+        return {"dependents": []}
+
+
+async def get_parallel_executable_widgets(
+    project_id: str,
+    user_id: Optional[str] = None
+) -> Dict[str, List[List[str]]]:
+    """
+    Get groups of widgets that can run in parallel (no dependencies between them).
+    
+    Args:
+        project_id: The ID of the project
+        user_id: Optional user ID for access validation
+        
+    Returns:
+        Dict with "parallel_groups" key containing groups of widget IDs that can run together
+    """
+    try:
+        logger.info(f"[get_parallel_executable_widgets] Finding parallel execution groups for project {project_id}")
+        
+        # Get all widgets for the project
+        args = {"userId": user_id} if user_id else {}
+        result = await call_convex_api(
+            path=f"api/widgets/project/{project_id}",
+            method="GET",
+            args=args
+        )
+        
+        wrapped = unwrap_convex_response(result, context="parallel_widgets")
+        
+        if not wrapped.success or not wrapped.data:
+            return {"parallel_groups": []}
+        
+        all_widgets = wrapped.data if isinstance(wrapped.data, list) else []
+        
+        # Group widgets by workflow stage (widgets in same stage can often run in parallel)
+        stage_groups: Dict[str, List[str]] = {}
+        for widget in all_widgets:
+            stage = widget.get("workflow_stage", "unknown")
+            if stage not in stage_groups:
+                stage_groups[stage] = []
+            
+            # Only include if widget explicitly allows parallel execution or has no dependencies
+            dep_hints = widget.get("dependency_hints", {})
+            can_parallel = dep_hints.get("can_run_parallel_with", []) if dep_hints else []
+            should_run_after = dep_hints.get("should_run_after", []) if dep_hints else []
+            
+            # Widget can run in parallel if it either declares parallel partners or has no dependencies
+            if can_parallel or not should_run_after:
+                stage_groups[stage].append(widget.get("widget_id"))
+        
+        # Convert to list of groups
+        parallel_groups = [widgets for stage, widgets in stage_groups.items() if len(widgets) > 1]
+        
+        logger.info(
+            f"[get_parallel_executable_widgets] Found {len(parallel_groups)} parallel execution groups"
+        )
+        return {"parallel_groups": parallel_groups}
+        
+    except Exception as e:
+        logger.error(f"[get_parallel_executable_widgets] Exception: {str(e)}")
+        return {"parallel_groups": []}

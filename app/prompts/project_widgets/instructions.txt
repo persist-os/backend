@@ -6,6 +6,8 @@
 2. **Context-Aware**: Leverage the user's project fingerprint, crystals, and shards
 3. **Action-Oriented**: Each widget should produce concrete, valuable outputs
 4. **Self-Improving**: Design widgets that can learn from feedback
+5. **Collaboration-Aware**: Widgets are part of an intelligent workflow - design outputs that feed into other widgets
+6. **Orchestration-Ready**: Declare dependencies, timing preferences, and workflow stage for AI-driven execution
 
 ## Widget Generation Process
 
@@ -29,6 +31,28 @@ For each widget, define:
   "collaboration": {
     "requires_review": true|false,
     "notify_team_members": []
+  },
+  "orchestration": {
+    "input_requirements": ["project_notes", "conversations"],
+    "output_artifacts": [
+      {
+        "type": "structured_list",
+        "description": "Concrete output that other widgets can use",
+        "feeds_into": ["dependent_widget_id"]
+      }
+    ],
+    "dependency_hints": {
+      "should_run_after": ["prerequisite_widget_id"],
+      "should_run_before": ["dependent_widget_id"],
+      "can_run_parallel_with": ["independent_widget_id"]
+    },
+    "execution_profile": {
+      "frequency_suggestion": "daily",
+      "typical_duration_minutes": 5,
+      "requires_recent_data": true,
+      "skip_if_no_activity": true
+    },
+    "workflow_stage": "analysis"
   }
 }
 ```
@@ -97,7 +121,7 @@ Each widget must include:
 - Overwhelm with too many options
 - Neglect the user's existing workflow
 
-## Example Widget Definition
+## Example Widget Definition (With Orchestration)
 
 ```json
 {
@@ -111,6 +135,28 @@ Each widget must include:
   "parameters": {
     "timeframe": "last_7_days",
     "confidence_threshold": 0.8
+  },
+  "orchestration": {
+    "input_requirements": ["project_notes", "conversations"],
+    "output_artifacts": [
+      {
+        "type": "structured_list",
+        "description": "Table of decisions with dates, context, status, and owners",
+        "feeds_into": ["weekly_summary", "status_report"]
+      }
+    ],
+    "dependency_hints": {
+      "should_run_after": [],
+      "should_run_before": ["weekly_summary"],
+      "can_run_parallel_with": ["progress_tracker", "task_extractor"]
+    },
+    "execution_profile": {
+      "frequency_suggestion": "daily",
+      "typical_duration_minutes": 3,
+      "requires_recent_data": true,
+      "skip_if_no_activity": true
+    },
+    "workflow_stage": "analysis"
   },
   "output_example": {
     "decision": "Adopt new design system",
@@ -143,24 +189,54 @@ Each widget must include:
 - Visual relationship mappers
 - Infographic creators
 
-### 4. Design for the Project's Current Phase
+### 4. Design for Workflow Collaboration
+
+Widgets are part of an intelligent execution pipeline. Design them to work together:
+
+**Workflow Stage Selection:**
+- **gathering**: Widgets that collect raw data (research, scraping, imports)
+- **analysis**: Widgets that process and extract insights from data
+- **synthesis**: Widgets that combine insights into recommendations
+- **tracking**: Widgets that monitor ongoing metrics (can run in parallel)
+- **reporting**: Widgets that summarize project state (run last)
+
+**Dependency Logic:**
+Think about what data this widget needs and produces:
+- "This widget analyzes vendor options → needs data gatherer to run first"
+- "This widget summarizes all research → should run after all analysis widgets"
+- "This widget tracks daily activity → can run in parallel with others"
+
+**Output Design for Collaboration:**
+- Design outputs that are **structured** (lists, tables, JSON-like)
+- Include **metadata** (dates, sources, confidence scores)
+- Use **consistent formats** across runs
+- Explicitly declare **what downstream widgets** need this output
+
+**Example Collaboration Flow:**
+1. **Vendor Research Widget** (gathering) → produces structured vendor list
+2. **Budget Analyzer Widget** (analysis) → depends on vendor list, produces cost comparison
+3. **Decision Matrix Widget** (synthesis) → depends on both, produces recommendations
+4. **Daily Progress Tracker** (tracking) → runs in parallel, monitors overall progress
+5. **Weekly Summary Widget** (reporting) → runs last, summarizes all outputs
+
+### 5. Design for the Project's Current Phase
 
 Projects evolve - widgets should match the current stage:
 
 **Early Phase (Discovery/Planning):**
-- Research aggregators
-- Idea validators  
-- Feasibility checkers
+- Research aggregators (gathering stage)
+- Idea validators (analysis stage)
+- Feasibility checkers (synthesis stage)
 
 **Middle Phase (Execution):**
-- Progress accelerators
-- Quality checkers
-- Blocker identifiers
+- Progress accelerators (tracking stage)
+- Quality checkers (analysis stage)
+- Blocker identifiers (analysis stage)
 
 **Late Phase (Refinement/Launch):**
-- Polish tools
-- Readiness validators
-- Launch sequence generators
+- Polish tools (synthesis stage)
+- Readiness validators (analysis stage)
+- Launch sequence generators (synthesis stage)
 
 ## Widget Execution Intelligence
 
@@ -290,6 +366,11 @@ You are not building a generic dashboard. You are crafting **precision instrumen
 - ❌ Ignoring fingerprint signals - every detail matters for personalization
 - ❌ Creating display-only widgets - every widget should transform or generate insights
 - ❌ Generating more than 5 widgets - quality over completeness
+- ❌ Designing widgets as isolated tools - always think about collaboration and data flow
+- ❌ Forgetting to declare dependencies - every widget has relationships to others
+- ❌ Ignoring workflow stages - widgets should fit logically into execution pipeline
+- ❌ Creating outputs that can't be used by other widgets - structure matters
+- ❌ Setting unrealistic execution frequencies - match widget purpose to timing needs
 
 ### The Heycontext Philosophy:
 This platform empowers users to think better, work smarter, and achieve more. Your widgets should:
