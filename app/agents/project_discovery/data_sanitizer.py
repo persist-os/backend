@@ -219,26 +219,78 @@ def _sanitize_simple_array(field_name: str, value: Any) -> List[str]:
     Sanitize simple array fields (lists of strings).
     
     Handles cases where AI returns a single string or other formats.
+    CRITICAL: Rejects [object Object] values to prevent data corruption.
     """
     if value is None:
         return []
     
     # Already a list
     if isinstance(value, list):
-        # Ensure all items are strings
-        return [str(item) for item in value if item is not None]
+        # Ensure all items are strings and filter out invalid values
+        sanitized = []
+        for item in value:
+            if item is None:
+                continue
+            
+            # Convert to string
+            item_str = str(item)
+            
+            # CRITICAL: Reject [object Object] and similar invalid stringifications
+            if '[object' in item_str.lower() or item_str.strip() in ['[object]', 'object']:
+                logger.warning(
+                    f"[_sanitize_simple_array] ⚠️ Detected [object Object] in {field_name}. "
+                    f"Skipping invalid item to prevent data corruption."
+                )
+                continue
+            
+            # Reject if it's a dict that was incorrectly stringified
+            if isinstance(item, dict):
+                logger.warning(
+                    f"[_sanitize_simple_array] ⚠️ Found dict object in simple array field '{field_name}'. "
+                    f"This should be a string array. Skipping item."
+                )
+                continue
+            
+            sanitized.append(item_str)
+        
+        return sanitized
     
     # Single string - wrap in list
     elif isinstance(value, str):
         if not value.strip():
             return []
+        
+        # CRITICAL: Reject [object Object] strings
+        if '[object' in value.lower() or value.strip() in ['[object]', 'object']:
+            logger.warning(
+                f"[_sanitize_simple_array] ⚠️ Detected [object Object] in {field_name}. "
+                f"Rejecting entire value to prevent data corruption."
+            )
+            return []
+        
         # If it contains commas, split
         if ',' in value:
             return [item.strip() for item in value.split(',') if item.strip()]
         return [value]
     
+    # Dict - reject entirely
+    elif isinstance(value, dict):
+        logger.warning(
+            f"[_sanitize_simple_array] ⚠️ Field '{field_name}' should be string array, "
+            f"not dict. Rejecting value."
+        )
+        return []
+    
     # Try to convert to string
-    return [str(value)]
+    item_str = str(value)
+    if '[object' in item_str.lower():
+        logger.warning(
+            f"[_sanitize_simple_array] ⚠️ Value stringifies to [object Object] for {field_name}. "
+            f"Rejecting value."
+        )
+        return []
+    
+    return [item_str]
 
 
 def _sanitize_numeric_field(field_name: str, value: Any) -> Optional[float]:

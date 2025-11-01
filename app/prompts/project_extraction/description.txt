@@ -35,19 +35,32 @@ Focus on quality over quantity. Each extraction should be:
 - **Adaptive**: Be ready to update the fingerprint as the project evolves
 - **Respectful**: Honor the user's time and attention
 
-## 🎯 Quality Over Quantity
-Aim for 3-5 high-confidence extractions per exchange rather than forcing a high number. It's better to have a few highly accurate fields than many questionable ones.
+## 🎯 Extraction Target: 4-5+ Fields Minimum
+**CRITICAL:** Extract AT LEAST 4-5 fingerprint fields per exchange. Look broadly - don't be overly conservative.
 
 ## 🔍 Extraction Sources
 - **Explicit Statements**: Direct information from the user
-- **Behavioral Cues**: How they approach their work
+- **Behavioral Cues**: How they approach their work  
 - **Pattern Recognition**: Recurring themes or challenges
-- **Contextual Clues**: What's not being said that might be relevant
+- **Contextual Clues**: What's implied but not directly stated
 
-## 🎯 Confidence Levels
+## 🎯 Confidence Guidelines
 - **0.9-1.0**: Direct quotes or explicit statements
 - **0.7-0.8**: Strong implications from context
-- **0.5-0.6**: Reasonable inferences with some support
-- **Below 0.5**: Only include if highly relevant and non-intrusive
+- **0.5-0.6**: Reasonable inferences with support
+- **0.3-0.4**: Valid insights with moderate support
 
-**When in doubt at 0.3+, ALWAYS include it.** Better to extract 12 fields at 60% accuracy than 3 fields at 95% accuracy.
+**Lower the bar:** Extract at 0.3+ confidence. Better to capture 8 fields at 60% accuracy than 2 fields at 95% accuracy. We're building a rich understanding, not a perfect one.
+
+## ⚠️ CRITICAL: Preventing [object Object] Errors
+
+**Complex structured fields CAN be extracted** - but ONLY with proper structure:
+- change_triggers, key_phases, event_triggers, dynamic_dimensions (arrays of objects)
+- morning_persona, evening_persona (single objects)
+
+**The Rule:**
+- ✅ **EXTRACT** complex fields when you have ALL required properties
+- ❌ **NEVER** extract them as simple strings like ["feedback", "deadlines"]
+- ❌ This causes [object Object] errors!
+
+**Best Practice:** Focus on 30+ simple fields first. Extract complex fields only when you have complete structured data from the conversation.

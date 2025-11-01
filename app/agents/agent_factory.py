@@ -32,8 +32,7 @@ from typing import Optional, Union, Dict, Any, List, Callable
 from enum import Enum
 from pydantic import BaseModel, field_validator
 
-from agno.agent import Agent
-from agno.run.agent import RunEvent
+from agno.agent import Agent, RunEvent
 from app.utility import load_prompt
 from app.agents.model_providers import (
     get_provider,
@@ -177,6 +176,9 @@ class AgentInvocation:
     async def execute(self, *, input: Any, **run_kwargs: Any) -> AgentInvocationResult:
         """Execute the agent with full pipeline: context → run → post actions."""
         
+        # Store run_kwargs for post actions
+        self._run_kwargs = run_kwargs
+        
         # Step 1: Context Enrichment (if profile specified)
         enriched_input = input
         if self._invocation_config.context_profile:
@@ -249,13 +251,14 @@ class AgentInvocation:
         if not self._context_cache:
             self._context_cache = {}
             
-        # Merge all context sources
+        # Merge all context sources including run_kwargs
         self._context_cache.update({
             "user_id": self._invocation_config.user_id,
             "session_id": self._invocation_config.session_id,
             "agent_type": self._agent_config.agent_type,
             **(self._invocation_config.telemetry_context or {}),
-            **(self._agent_config.additional_context or {})
+            **(self._agent_config.additional_context or {}),
+            **(getattr(self, '_run_kwargs', {}))  # Include run_kwargs passed to execute()
         })
         
         await execute_post_actions(

@@ -4,199 +4,92 @@ Project Discovery Agent - Live Conversation Facilitator
 Conducts natural, engaging conversations that gradually uncover deep insights 
 about users' working styles, goals, and project characteristics.
 
-This agent receives the same rich context as chat conversations (user info,
-crystals, and relevant content) to provide personalized discovery experiences.
+This agent uses the unified agent execution pipeline for context enrichment,
+telemetry, and consistent error handling.
 """
 
-from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
-from app.models.project_discovery_models import DiscoveryAgentContext, ProjectFingerprint
-from app.agents.shared.context_enrichment_service import context_enrichment_service
-from app.services.context_usage_tracker import context_usage_tracker
-from typing import Dict, Any, Optional
+from app.agents.agent_factory import create_agent_invocation, AgentConfig, AgentInvocation
+from app.models.agent_invocation_models import AgentInvocationConfig, ContextProfile
+from app.models.project_discovery_models import ProjectFingerprint
+from typing import Dict, Any, Optional, List
 from agno.utils.log import logger
 
 
-def create_discovery_agent(user_id: str, session_id: str) -> Any:
+def create_discovery_invocation(
+    user_id: str,
+    session_id: str,
+    project_id: str,
+    project_name: Optional[str] = None,
+    current_fingerprint: Optional[ProjectFingerprint] = None,
+    conversation_history: List[Dict[str, str]] = None
+) -> AgentInvocation:
     """
-    Create a discovery agent configured for live project discovery conversations.
+    Create discovery agent invocation with unified pipeline.
+    
+    Uses the unified agent execution pipeline for automatic context enrichment,
+    telemetry tracking, and consistent error handling.
     
     Args:
         user_id: The user's ID
         session_id: The session ID for conversation continuity
+        project_id: The project ID for context enrichment
+        project_name: Optional project name for context
+        current_fingerprint: Current fingerprint state for context
+        conversation_history: Previous conversation messages
         
     Returns:
-        Configured discovery agent instance
+        Configured AgentInvocation instance ready for execution
     """
     try:
-        logger.info(f"[create_discovery_agent] Creating discovery agent for user {user_id}, session {session_id}")
+        logger.info(f"[create_discovery_invocation] Creating invocation for user {user_id}, project {project_id}")
         
-        discovery_agent = create_agent(
-            user_id=user_id,
-            session_id=session_id,
-            agent_config=AgentConfig(
-                agent_type="project_discovery",
-                provider=ModelProvider.AZURE,
-                debug_mode=False,
-                add_datetime_to_context=True
-            ),
-            response_model=None,  # Natural text response
-            parse_response=False
-        )
-        
-        logger.info(f"[create_discovery_agent] Discovery agent created successfully")
-        return discovery_agent
-        
-    except Exception as e:
-        logger.error(f"[create_discovery_agent] Failed to create discovery agent: {str(e)}")
-        raise
-
-
-async def run_discovery_conversation(
-    user_id: str,
-    session_id: str,
-    user_message: str,
-    context: DiscoveryAgentContext
-) -> str:
-    """
-    Run a discovery conversation turn with full context enrichment.
-    
-    Fetches user info and crystals (like chat does) to provide personalized 
-    discovery conversations that understand the user's history and context.
-    Vector search is disabled by default to keep responses fast.
-    
-    Args:
-        user_id: The user's ID
-        session_id: The session ID
-        user_message: The user's latest message
-        context: Full discovery context including fingerprint state
-        
-    Returns:
-        AI assistant response
-    """
-    try:
-        logger.info(f"[run_discovery_conversation] Starting conversation turn for user {user_id}")
+        # Format fingerprint for context
+        fingerprint_context = _format_fingerprint_for_context(current_fingerprint)
         
         # Format conversation history for context
-        conversation_history_str = "\n".join([
+        conversation_str = "\n".join([
             f"**{msg['role'].title()}:** {msg['content']}" 
-            for msg in context.conversation_history
-        ]) if context.conversation_history else "No previous conversation"
+            for msg in (conversation_history or [])
+        ]) if conversation_history else "No previous conversation"
         
-        # Format current fingerprint state
-        fingerprint_str = _format_fingerprint_for_context(context.current_fingerprint)
-        
-        # Enrich context with user info, crystals, and project items
-        enrichment_result = None
-        try:
-            logger.info(f"[run_discovery_conversation] Enriching context with user info, crystals, and project items")
-            enrichment_result = await context_enrichment_service.enrich_context(
+        # Create invocation with unified pipeline
+        invocation = create_agent_invocation(
+            user_id=user_id,
+            session_id=session_id,
+            invocation_config=AgentInvocationConfig(
                 user_id=user_id,
-                user_message=user_message,
-                use_vector_search=False,  # Disabled for speed - discovery focuses on conversation
-                vector_search_limit=0,
-                include_user_info=True,
-                project_id=context.project_id  # Include project items
+                session_id=session_id,
+                context_profile=ContextProfile(
+                    include_user_info=True,
+                    include_shards=True,
+                    include_project_items=True,
+                    manual_overrides={"project_id": project_id}
+                ),
+                telemetry_context={
+                    "projectId": project_id,
+                    "projectName": project_name,
+                    "agentPurpose": "project_discovery"
+                },
+                post_actions=["AddToCrystalDam"]  # Add discovery conversations to crystal dam
+            ),
+            agent_config=AgentConfig(
+                agent_type="project_discovery",
+                provider="azure",
+                additional_context={
+                    "project_id": project_id,
+                    "project_name": project_name,
+                    "fingerprint_state": fingerprint_context,
+                    "conversation_history": conversation_str
+                }
             )
-            
-            metadata = enrichment_result.get("enrichment_metadata", {})
-            logger.info(
-                f"[run_discovery_conversation] Context enriched - "
-                f"user_info: {metadata.get('user_info_fetched', False)}, "
-                f"crystals: {metadata.get('crystal_count', 0)}, "
-                f"shards: {metadata.get('shard_count', 0)}, "
-                f"project_items: {metadata.get('project_items_count', 0)}"
-            )
-        except Exception as enrich_error:
-            logger.warning(f"[run_discovery_conversation] Context enrichment failed (non-fatal): {str(enrich_error)}")
-            import traceback
-            traceback.print_exc()
-            # Continue without enrichment rather than failing the whole conversation
-            enrichment_result = None
-        
-        # Create the discovery agent
-        agent = create_discovery_agent(user_id, session_id)
-        
-        # Build enriched prompt with ALL context (including project items)
-        if enrichment_result:
-            # Use the proper context enrichment method that includes project items
-            enriched_prompt = context_enrichment_service.build_enriched_agent_input(
-                user_message=user_message,
-                enrichment_result=enrichment_result,
-                conversation_history=conversation_history_str,
-                additional_context=f"""=== PROJECT DISCOVERY CONTEXT ===
-**Project:** {context.project_name or "Unnamed Project"}
-**First message:** {context.is_first_message}
-
-## CURRENT FINGERPRINT STATE
-{fingerprint_str}
-
----
-
-Respond to the user's message while building understanding of their project and working style.
-Use the context provided (user info, crystals, project items, relevant content) to personalize your questions and responses.""",
-                include_vector_context=False,  # Disabled for speed
-                include_shard_context=True,    # Include shards for discovery
-                include_project_items=True     # Include project items
-            )
-        else:
-            # Fallback if enrichment failed
-            enriched_prompt = f"""=== PROJECT DISCOVERY CONTEXT ===
-**Project:** {context.project_name or "Unnamed Project"}
-**First message:** {context.is_first_message}
-
-## CURRENT FINGERPRINT STATE
-{fingerprint_str}
-
-## CONVERSATION HISTORY
-{conversation_history_str}
-
-=== USER MESSAGE ===
-{user_message}
-
----
-
-Respond to the user's message while building understanding of their project and working style."""
-
-        response = agent.run(
-            input=enriched_prompt,
-            stream=False,
-            add_to_memory=False
         )
         
-        # Extract response content properly
-        if hasattr(response, 'get_content_as_string'):
-            response_content = response.get_content_as_string()
-        elif hasattr(response, 'content'):
-            response_content = str(response.content)
-        else:
-            response_content = str(response)
-        
-        # Track context usage (for debugging and analytics)
-        if enrichment_result and session_id:
-            try:
-                await context_usage_tracker.track_context_usage(
-                    user_id=user_id,
-                    output_type="project_discovery",
-                    output_id=session_id,
-                    enrichment_result=enrichment_result,
-                    engagement_score=None
-                )
-                logger.debug(f"[run_discovery_conversation] Context usage tracked - session: {session_id}")
-            except Exception as tracking_error:
-                logger.error(
-                    f"[run_discovery_conversation] Context tracking failed (non-fatal): {str(tracking_error)}",
-                    exc_info=True
-                )
-        
-        logger.info(f"[run_discovery_conversation] Discovery conversation completed successfully")
-        return response_content
+        logger.info(f"[create_discovery_invocation] Invocation created successfully")
+        return invocation
         
     except Exception as e:
-        logger.error(f"[run_discovery_conversation] Failed to run discovery conversation: {str(e)}")
-        import traceback
-        traceback.print_exc()
-        # Return a graceful fallback response
-        return "I'd love to learn more about your project! Could you tell me what you're working on and what you're hoping to achieve?"
+        logger.error(f"[create_discovery_invocation] Failed to create invocation: {str(e)}")
+        raise
 
 
 def _format_fingerprint_for_context(fingerprint: Optional[ProjectFingerprint]) -> str:

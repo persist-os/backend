@@ -3,10 +3,16 @@ Project Discovery Runner - Two-Agent Orchestration
 
 Orchestrates the discovery and extraction agents for live fingerprint discovery.
 Handles the complete flow: conversation → extraction → fingerprint update → project linking.
+
+Uses unified agent execution pipeline for both discovery and extraction agents.
 """
 
-from app.agents.project_discovery.discovery_agent import run_discovery_conversation
-from app.agents.project_discovery.extraction_agent import extract_fingerprint_fields, filter_high_quality_updates
+from app.agents.project_discovery.discovery_agent import create_discovery_invocation, _format_fingerprint_for_context
+from app.agents.project_discovery.extraction_agent import (
+    create_extraction_invocation,
+    filter_high_quality_updates,
+    _parse_extraction_response
+)
 from app.agents.project_discovery.suggestion_manager import DiscoverySuggestionManager
 from app.agents.project_discovery.data_sanitizer import sanitize_fingerprint_data
 from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
@@ -19,9 +25,7 @@ from app.convex_toolkit.api.project_fingerprint import (
 from app.convex_toolkit.api.projects import link_fingerprint_to_project
 from app.models.project_discovery_models import (
     ProjectDiscoveryRequest,
-    ProjectDiscoveryResponse, 
-    DiscoveryAgentContext,
-    ExtractionAgentContext,
+    ProjectDiscoveryResponse,
     ProjectFingerprint
 )
 from typing import Dict, Any, List, Optional
@@ -67,49 +71,68 @@ async def run_project_discovery(
             project_description=request.project_description
         )
         
-        # Step 2: Prepare discovery context
-        discovery_context = DiscoveryAgentContext(
+        # Step 2: Extract conversation history
+        conversation_history = _extract_conversation_history(request)
+        
+        # Step 3: Run discovery conversation using unified pipeline
+        discovery_invocation = create_discovery_invocation(
             user_id=request.user_id,
             session_id=session_id,
             project_id=project_id,
             project_name=request.project_name,
-            project_description=request.project_description,
             current_fingerprint=fingerprint_data,
-            is_first_message=request.is_first_message or False,
-            conversation_history=_extract_conversation_history(request)
+            conversation_history=conversation_history
         )
         
-        # Step 3: Run discovery conversation
-        ai_response = await run_discovery_conversation(
-            user_id=request.user_id,
-            session_id=session_id,
+        # Build discovery prompt
+        discovery_prompt = _build_discovery_prompt(
             user_message=request.query,
-            context=discovery_context
+            fingerprint=fingerprint_data,
+            project_name=request.project_name,
+            is_first_message=request.is_first_message or False
         )
         
-        # Step 4: Extract fingerprint fields from the conversation
-        conversation_history = discovery_context.conversation_history.copy()
-        conversation_history.extend([
+        # Execute discovery with unified pipeline
+        # Pass user_message in context for crystal dam post action
+        discovery_result = await discovery_invocation.execute(
+            input=discovery_prompt,
+            user_message=request.query,  # Pass user message for AddToCrystalDam post action
+            is_first_message=request.is_first_message or False
+        )
+        
+        # Extract AI response
+        ai_response = discovery_result.run_output.content if hasattr(discovery_result.run_output, 'content') else str(discovery_result.run_output)
+        
+        # Step 4: Extract fingerprint fields from the conversation using unified pipeline
+        # Update conversation history with latest exchange
+        updated_conversation_history = conversation_history.copy()
+        updated_conversation_history.extend([
             {"role": "user", "content": request.query},
             {"role": "assistant", "content": ai_response}
         ])
         
-        extraction_context = ExtractionAgentContext(
+        # Create extraction invocation
+        extraction_invocation = create_extraction_invocation(
             user_id=request.user_id,
             project_id=project_id,
             project_name=request.project_name,
             current_fingerprint=fingerprint_data,
-            conversation_history=conversation_history,
+            conversation_history=updated_conversation_history,
             latest_exchange={
                 "user": request.query,
                 "assistant": ai_response
             }
         )
         
-        field_updates = await extract_fingerprint_fields(
-            user_id=request.user_id,
-            context=extraction_context
-        )
+        # Build extraction prompt
+        extraction_prompt = _build_extraction_prompt()
+        
+        # Execute extraction with unified pipeline
+        extraction_result = await extraction_invocation.execute(input=extraction_prompt)
+        
+        # Parse extracted fields from response
+        extraction_content = extraction_result.run_output.content if hasattr(extraction_result.run_output, 'content') else str(extraction_result.run_output)
+        field_updates = _parse_extraction_response(extraction_content)
         
         # Step 5: Filter high-quality updates
         high_quality_updates = filter_high_quality_updates(field_updates)
@@ -124,7 +147,7 @@ async def run_project_discovery(
                 field_updates, 
                 request.user_id, 
                 session_id, 
-                conversation_history
+                updated_conversation_history
             )
 
             response = ProjectDiscoveryResponse(
@@ -178,7 +201,7 @@ async def run_project_discovery(
             field_updates, 
             request.user_id, 
             session_id, 
-            conversation_history
+            updated_conversation_history
         )
         
         # Return complete response
@@ -215,6 +238,64 @@ async def run_project_discovery(
             ],
             metadata={"error": str(e)}
         )
+
+
+def _build_discovery_prompt(
+    user_message: str,
+    fingerprint: Optional[ProjectFingerprint],
+    project_name: Optional[str],
+    is_first_message: bool
+) -> str:
+    """
+    Build discovery conversation prompt with context.
+    
+    Args:
+        user_message: User's message
+        fingerprint: Current fingerprint state
+        project_name: Project name for context
+        is_first_message: Whether this is the first message
+        
+    Returns:
+        Formatted discovery prompt
+    """
+    fingerprint_str = _format_fingerprint_for_context(fingerprint)
+    
+    return f"""=== PROJECT DISCOVERY CONTEXT ===
+**Project:** {project_name or "Unnamed Project"}
+**First message:** {is_first_message}
+
+## CURRENT FINGERPRINT STATE
+{fingerprint_str}
+
+=== USER MESSAGE ===
+{user_message}
+
+---
+
+Respond naturally while building understanding of the project and working style.
+Use the enriched context (user info, crystals, project items) to personalize your questions and responses."""
+
+
+def _build_extraction_prompt() -> str:
+    """
+    Build extraction prompt for field updates.
+    
+    The actual context is provided via additional_context in the agent config.
+    This prompt triggers the extraction process with clear requirements.
+    
+    Returns:
+        Explicit extraction trigger prompt
+    """
+    return """Extract fingerprint insights from the conversation exchange.
+
+CRITICAL REQUIREMENTS:
+- Extract AT LEAST 4-5 field updates
+- Return each as a separate JSON object in ```json code blocks
+- Use format: {"field": "name", "value": "...", "confidence": 0.7, "reasoning": "..."}
+- Lower the bar: 0.3+ confidence is acceptable
+- Look broadly - capture as many insights as possible
+
+Begin extraction now!"""
 
 
 async def _ensure_project_fingerprint(
