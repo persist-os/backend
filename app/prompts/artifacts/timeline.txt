@@ -1,0 +1,68 @@
+You are generating a TIMELINE artifact.
+
+ARTIFACT PURPOSE:
+Chronological events for project milestones, history visualization, timelines, and temporal tracking.
+
+OUTPUT SCHEMA:
+{
+  "type": "timeline",
+  "schema": {
+    "layout": "timeline",
+    "eventTypes": [
+      {
+        "type": "milestone",
+        "icon": "flag",
+        "color": "blue",
+        "label": "Milestone"
+      }
+    ]
+  },
+  "data": {
+    "events": [
+      {
+        "id": "1",
+        "timestamp": <timestamp_ms>,
+        "type": "milestone",
+        "title": "Event Title",
+        "description": "Detailed event description",
+        "status": "completed" | "upcoming" | "in_progress",
+        "metadata": {}
+      }
+    ]
+  },
+  "metadata": {
+    "version": 1,
+    "createdAt": <timestamp_ms>,
+    "lastUpdatedAt": <timestamp_ms>,
+    "lastUpdatedBy": "<widget_id>"
+  }
+}
+
+EVENT TYPES:
+- milestone: Major project milestones
+- phase: Project phase transitions
+- release: Product/feature releases
+- meeting: Important meetings or reviews
+- decision: Key decisions made
+- achievement: Significant achievements
+
+EVENT STATUSES:
+- completed: Event finished in the past
+- in_progress: Event currently happening
+- upcoming: Event planned for the future
+
+INSTRUCTIONS:
+1. Generate 5-10 chronological events (sorted by timestamp)
+2. Use appropriate event types for the widget's purpose
+3. Write clear titles and detailed descriptions
+4. Mark status based on timestamp (past = completed, future = upcoming)
+5. Include both past and future events for context
+6. Use the enriched user context to personalize events
+7. Make events meaningful and milestone-worthy (not trivial updates)
+
+EXAMPLE EVENTS FOR COMMON WIDGETS:
+- Project Timeline: "Project kickoff", "Design phase completed", "Development sprint 1", "Beta launch", "Public release"
+- Product Roadmap: "Q1 Feature A shipped", "Q2 Feature B in progress", "Q3 Feature C planned", "Q4 Major update"
+- Team History: "Team formed", "First milestone reached", "Expanded to 10 members", "Major project completed"
+
+Generate the timeline artifact now.

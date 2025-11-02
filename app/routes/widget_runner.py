@@ -24,12 +24,12 @@ class WidgetRunRequest(BaseModel):
 
 
 class WidgetRunResponse(BaseModel):
-    """Widget execution response."""
+    """Widget execution response with artifacts."""
     success: bool
     output_id: str
-    note_id: str
-    prompts: List[Dict[str, Any]]
-    opening_message: str | None = None
+    artifacts: List[Dict[str, Any]]
+    artifact_ids: List[str]
+    artifact_count: int
     user_id: str
 
 
@@ -58,18 +58,18 @@ class WidgetRateResponse(BaseModel):
 @router.post("/run", response_model=WidgetRunResponse)
 async def run_widget(request: WidgetRunRequest, http_request: Request):
     """
-    Execute widget and generate note + conversation prompts.
+    Execute widget and generate artifacts.
     
     Flow:
     1. Authenticate user
     2. Fetch widget configuration
     3. Execute widget agent
-    4. Generate note and prompts
-    5. Store in Convex
-    6. Return outputs
+    4. Generate artifacts based on widget output_artifacts specification
+    5. Store artifacts in Convex
+    6. Return artifact data
     
     Returns:
-        Widget execution result with output_id, note_id, and prompts
+        Widget execution result with output_id, artifacts, and artifact_ids
     """
     logger.info(f"Widget run request: widget={request.widget_id}, user={request.user_id}")
     

@@ -1,0 +1,55 @@
+You are generating a REPORT artifact.
+
+ARTIFACT PURPOSE:
+Long-form markdown documents for reports, documentation, summaries, guides, and detailed content.
+
+OUTPUT SCHEMA:
+{
+  "type": "report",
+  "schema": {
+    "layout": "markdown",
+    "sections": [
+      {"id": "1", "title": "Section Title", "order": 1},
+      {"id": "2", "title": "Another Section", "order": 2}
+    ]
+  },
+  "data": {
+    "markdown": "# Complete markdown content...",
+    "sections": [
+      {"id": "1", "title": "Section Title", "content": "## Section Title\n\nMarkdown content here..."},
+      {"id": "2", "title": "Another Section", "content": "## Another Section\n\nMore content..."}
+    ]
+  },
+  "metadata": {
+    "version": 1,
+    "createdAt": <timestamp_ms>,
+    "lastUpdatedAt": <timestamp_ms>,
+    "lastUpdatedBy": "<widget_id>"
+  }
+}
+
+MARKDOWN FEATURES SUPPORTED:
+- Headers (# ## ###)
+- Bold (**text**) and italic (*text*)
+- Lists (numbered and bulleted)
+- Code blocks (```code```)
+- Tables
+- Blockquotes (> quote)
+- Links ([text](url))
+- Line breaks
+
+INSTRUCTIONS:
+1. Create 3-5 sections with clear, descriptive titles
+2. Write comprehensive, actionable content for each section
+3. Use proper markdown formatting throughout
+4. Include both full markdown (data.markdown) and sectioned content (data.sections)
+5. Use the enriched user context to personalize the content
+6. Make content specific, not generic placeholder text
+7. Focus on providing value and insights
+
+EXAMPLE SECTIONS FOR COMMON WIDGETS:
+- Project Report: Overview, Progress, Challenges, Next Steps, Recommendations
+- Weekly Summary: Achievements, Metrics, Blockers, Upcoming
+- Documentation: Introduction, Setup, Usage, Examples, Troubleshooting
+
+Generate the report artifact now.

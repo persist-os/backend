@@ -24,28 +24,29 @@ class WidgetConfig(BaseModel):
 
 class WidgetOutputArtifact(BaseModel):
     """Output artifact description for widget collaboration."""
-    type: Literal["structured_list", "report", "analysis", "summary", "tracker"] = Field(..., description="Type of output artifact")
+    type: Literal["structured_list", "report", "analysis", "summary", "tracker", "timeline"] = Field(..., description="Type of output artifact")
     description: str = Field(..., description="What this output contains")
-    feeds_into: List[str] = Field(default_factory=list, description="Widget IDs that use this output")
+    feeds_into: List[str] = Field(default_factory=list, alias="feedsInto", description="Widget IDs that use this output")
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 
 
-class WidgetDependencyHints(BaseModel):
-    """Dependency hints for widget orchestration."""
-    should_run_after: Optional[List[str]] = Field(None, alias="shouldRunAfter", description="Widget IDs to run after")
-    should_run_before: Optional[List[str]] = Field(None, alias="shouldRunBefore", description="Widget IDs to run before")
-    can_run_parallel_with: Optional[List[str]] = Field(None, alias="canRunParallelWith", description="Widget IDs that can run in parallel")
+class WidgetCapabilities(BaseModel):
+    """Widget capabilities - what the widget agents can do."""
+    can_extract: Optional[List[str]] = Field(None, description="What data types can be extracted (tasks, decisions, etc.)")
+    can_analyze: Optional[List[str]] = Field(None, description="What analysis types supported (patterns, trends, etc.)")
+    can_generate: Optional[List[str]] = Field(None, description="What outputs can be generated (reports, summaries, etc.)")
+    can_track: Optional[List[str]] = Field(None, description="What can be tracked (changes, completions, etc.)")
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 
 
-class WidgetExecutionProfile(BaseModel):
-    """Execution profile for widget timing and skip conditions."""
-    frequency_suggestion: str = Field(..., alias="frequencySuggestion", description="Suggested execution frequency")
-    typical_duration_minutes: int = Field(..., alias="typicalDurationMinutes", description="Estimated duration")
-    requires_recent_data: bool = Field(..., alias="requiresRecentData", description="Needs fresh data")
-    skip_if_no_activity: bool = Field(..., alias="skipIfNoActivity", description="Skip if no new content")
+class WidgetExecutionHistory(BaseModel):
+    """Widget execution history for self-learning."""
+    avg_quality_score: Optional[float] = Field(None, description="Average quality score across executions")
+    avg_duration_minutes: Optional[float] = Field(None, description="Average execution duration")
+    total_executions: Optional[int] = Field(None, description="Total number of executions")
+    improvement_trend: Optional[str] = Field(None, description="Trend: increasing, stable, declining")
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 
@@ -66,28 +67,30 @@ class Widget(BaseModel):
     description: str = Field(default="", description="What this widget does")
     category: str = Field(default="General", description="Category/tab name")
     
-    # Layout and appearance (relaxed constraints)
-    priority: int = Field(default=5, ge=1, le=10, description="Priority (1=low, 10=high)")
-    size: str = Field(default="medium", description="Size: small, medium, large, xlarge")
-    theme: str = Field(default="clean", description="Theme: warm, clean, professional, creative")
-    position: int = Field(default=1, ge=1, description="Position in layout (1-based)")
+    # Layout and appearance (now optional - UI fields)
+    priority: Optional[int] = Field(default=5, ge=1, le=10, description="Priority (1=low, 10=high)")
+    size: Optional[str] = Field(default="medium", description="Size: small, medium, large, xlarge")
+    theme: Optional[str] = Field(default="clean", description="Theme: warm, clean, professional, creative")
+    position: Optional[int] = Field(default=1, ge=1, description="Position in layout (1-based)")
     
     # Configuration
-    config: WidgetConfig = Field(default_factory=WidgetConfig)
+    config: Optional[WidgetConfig] = Field(default_factory=WidgetConfig)
     data_sources: List[str] = Field(default_factory=list, description="Data source identifiers")
     update_frequency: str = Field(default="daily", description="Update frequency")
     
-    # Permissions
-    interactive: bool = Field(default=True, description="User can interact")
-    editable: bool = Field(default=True, description="User can edit")
-    shareable: bool = Field(default=False, description="Can be shared")
+    # Permissions (now optional - UI fields)
+    interactive: Optional[bool] = Field(default=True, description="User can interact")
+    editable: Optional[bool] = Field(default=True, description="User can edit")
+    shareable: Optional[bool] = Field(default=False, description="Can be shared")
     
-    # Orchestration metadata
-    input_requirements: Optional[List[str]] = Field(None, alias="inputRequirements", description="Data sources needed for execution")
-    output_artifacts: Optional[List[WidgetOutputArtifact]] = Field(None, alias="outputArtifacts", description="Outputs produced")
-    dependency_hints: Optional[WidgetDependencyHints] = Field(None, alias="dependencyHints", description="Execution order hints")
-    execution_profile: Optional[WidgetExecutionProfile] = Field(None, alias="executionProfile", description="Timing and skip conditions")
-    workflow_stage: Optional[Literal["gathering", "analysis", "synthesis", "tracking", "reporting"]] = Field(None, alias="workflowStage", description="Stage in project workflow")
+    # Widget Capabilities (NEW - what widget agents can do)
+    capabilities: Optional[WidgetCapabilities] = Field(None, description="Widget agent capabilities")
+    
+    # Execution History (NEW - self-learning data)
+    execution_history: Optional[WidgetExecutionHistory] = Field(None, description="Execution history for learning")
+    
+    # Artifact metadata (simplified - dynamic assignment in Phase 2)
+    output_artifacts: List[WidgetOutputArtifact] = Field(default_factory=list, alias="outputArtifacts", description="Outputs produced by this widget")
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 
@@ -222,13 +225,17 @@ def config_to_convex_format(config: ProjectWidgetsConfig) -> Dict[str, Any]:
     """
     Convert config to Convex-compatible format with proper field mapping.
     Excludes timestamp fields (generated_at, updated_at) as Convex sets these programmatically.
+    
+    CRITICAL: Uses by_alias=True to convert snake_case Python fields to camelCase Convex fields.
     """
+    # Use by_alias=True to convert snake_case to camelCase for Convex
+    # This ensures output_artifacts -> outputArtifacts, etc.
     payload = {
         "projectId": config.project_id,
         "fingerprintId": config.fingerprint_id,
         "userId": config.user_id,
-        "categories": [cat.dict() for cat in config.categories],
-        "widgets": [widget.dict() for widget in config.widgets],
+        "categories": [cat.dict(by_alias=True) for cat in config.categories],
+        "widgets": [widget.dict(by_alias=True) for widget in config.widgets],
         "layout_type": config.layout_type,
         "columns": config.columns,
         "rows": config.rows,

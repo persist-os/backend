@@ -1,0 +1,70 @@
+You are generating a TRACKER artifact.
+
+ARTIFACT PURPOSE:
+Event logs for activity feeds, audit trails, history tracking, and event monitoring.
+
+OUTPUT SCHEMA:
+{
+  "type": "tracker",
+  "schema": {
+    "layout": "tracker",
+    "eventTypes": [
+      {
+        "type": "execution",
+        "icon": "play",
+        "color": "blue",
+        "label": "Execution"
+      }
+    ]
+  },
+  "data": {
+    "events": [
+      {
+        "id": "1",
+        "timestamp": <timestamp_ms>,
+        "type": "execution",
+        "widgetId": "<widget_id>",
+        "message": "Event description",
+        "status": "success" | "error" | "warning" | "info",
+        "metadata": {}
+      }
+    ]
+  },
+  "metadata": {
+    "version": 1,
+    "createdAt": <timestamp_ms>,
+    "lastUpdatedAt": <timestamp_ms>,
+    "lastUpdatedBy": "<widget_id>"
+  }
+}
+
+EVENT TYPES:
+- execution: Widget/process executions
+- update: Content or data updates
+- creation: New items created
+- deletion: Items removed
+- error: Error occurrences
+- warning: Warning conditions
+- milestone: Important milestones reached
+
+EVENT STATUSES:
+- success: Completed successfully
+- error: Failed with error
+- warning: Completed with warnings
+- info: Informational event
+
+INSTRUCTIONS:
+1. Generate 5-15 recent events (most recent first)
+2. Use appropriate event types and statuses
+3. Write clear, informative messages for each event
+4. Include relevant metadata (user, details, context)
+5. Use actual timestamps (most recent = higher timestamp)
+6. Use the enriched user context to personalize events
+7. Make events specific and actionable (not generic logs)
+
+EXAMPLE EVENTS FOR COMMON WIDGETS:
+- Activity Tracker: "User completed task 'Design review'", "New project milestone reached", "5 items updated in database"
+- Audit Log: "User login from new device", "Settings modified by admin", "Data export completed"
+- Execution History: "Widget executed successfully (2.3s)", "Scheduled run completed", "Manual execution triggered"
+
+Generate the tracker artifact now.

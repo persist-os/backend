@@ -13,7 +13,6 @@ from typing import Dict, Any, Optional, List, Tuple
 from datetime import datetime
 
 from agno.agent import Agent
-from app.agents.project_widgets.agent import project_widgets_agent
 from app.agents.agent_factory import create_agent_invocation, AgentConfig
 from app.models.agent_invocation_models import AgentInvocationConfig, ContextProfile
 from app.agents.shared.context_enrichment_service import context_enrichment_service
@@ -22,6 +21,7 @@ from app.services.context_usage_tracker import context_usage_tracker
 from app.models.project_widgets import (
     ProjectWidgetsConfig,
     ProjectWidgetsResponse,
+    WidgetOutputArtifact,
     config_to_convex_format
 )
 from app.convex_toolkit.api.project_widgets_convex import create_project_widgets
@@ -32,9 +32,6 @@ logger = logging.getLogger(__name__)
 
 class ProjectWidgetsRunner:
     """Orchestrates the complete project widgets workflow."""
-    
-    def __init__(self):
-        self.agent = project_widgets_agent
     
     async def generate_and_save_widgets(
         self,
@@ -186,7 +183,7 @@ class ProjectWidgetsRunner:
             logger.error(f"[WidgetGeneration] Context enrichment failed: {str(e)}", exc_info=True)
             enriched_context = ""
         
-        # Combine fingerprint context with enriched context
+        # Combine all contexts
         full_context_parts = []
         if enriched_context:
             full_context_parts.append(enriched_context)
@@ -434,9 +431,6 @@ class ProjectWidgetsRunner:
             else:
                 raise ValueError(f"Unexpected content type: {type(content)}")
             
-            # Validate orchestration metadata
-            self._validate_orchestration_metadata(config)
-            
             logger.info(f"[WidgetGeneration] ✅ Successfully parsed {len(config.widgets)} widgets")
             return config
             
@@ -455,45 +449,6 @@ class ProjectWidgetsRunner:
                 widgets=[]
             )
     
-    def _validate_orchestration_metadata(self, config: ProjectWidgetsConfig) -> None:
-        """Validate widget orchestration metadata for consistency."""
-        if not config.widgets:
-            return
-        
-        widget_ids = {w.widget_id for w in config.widgets}
-        workflow_stages = ["gathering", "analysis", "synthesis", "tracking", "reporting"]
-        
-        for widget in config.widgets:
-            # Validate dependency hints reference valid widgets
-            if widget.dependency_hints:
-                if widget.dependency_hints.should_run_after:
-                    for dep_id in widget.dependency_hints.should_run_after:
-                        if dep_id not in widget_ids:
-                            logger.warning(
-                                f"Widget '{widget.widget_id}' dependency '{dep_id}' not found in widget set"
-                            )
-                
-                if widget.dependency_hints.should_run_before:
-                    for dep_id in widget.dependency_hints.should_run_before:
-                        if dep_id not in widget_ids:
-                            logger.warning(
-                                f"Widget '{widget.widget_id}' dependency '{dep_id}' not found in widget set"
-                            )
-            
-            # Validate workflow stage
-            if widget.workflow_stage and widget.workflow_stage not in workflow_stages:
-                logger.warning(
-                    f"Widget '{widget.widget_id}' has invalid workflow stage '{widget.workflow_stage}'"
-                )
-            
-            # Log orchestration info for debugging
-            if widget.workflow_stage or widget.dependency_hints:
-                logger.info(
-                    f"Widget '{widget.widget_id}' orchestration: "
-                    f"stage={widget.workflow_stage}, "
-                    f"deps_after={len(widget.dependency_hints.should_run_after or [])}, "
-                    f"deps_before={len(widget.dependency_hints.should_run_before or [])}"
-                )
 
 
 # Create a global instance for easy access

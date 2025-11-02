@@ -2,12 +2,17 @@
 Background job executor for widget execution.
 
 Handles both scheduled and on-demand widget executions with quality checks.
+Supports proactive widget questions via NeedsUserInputException.
 """
 import logging
 from typing import Dict, Any, Optional
 
 from app.background_jobs.types import JobType, WidgetExecutionPayload, JobResult
-from app.agents.widget_agents.widget_executor import execute_widget
+from app.agents.widget_agents.artifact_executor import execute_widget
+from app.agents.widget_agents.widget_question import (
+    NeedsUserInputException,
+    store_widget_question
+)
 from app.convex_toolkit.api.widget_outputs_convex import get_widget_output_by_id, mutate_widget_output_data
 from app.convex_toolkit.api.project_widgets_convex import get_widget_by_id
 from app.utility.quality_checker import QualityChecker
@@ -19,6 +24,42 @@ quality_checker = QualityChecker()
 
 # Quality threshold for auto-accepting widget outputs
 QUALITY_THRESHOLD = 0.6  # 0-1 scale
+
+
+async def _notify_widget_completion(
+    project_id: str,
+    widget_id: str,
+    user_id: str
+):
+    """
+    Notify orchestrator that widget completed.
+    Triggers execution of dependent widgets.
+    
+    Args:
+        project_id: Assignment ID (backend uses project)
+        widget_id: Completed widget ID
+        user_id: User ID
+    """
+    try:
+        from app.services.assignment_orchestrator import get_orchestrator
+        
+        orchestrator = await get_orchestrator()
+        await orchestrator.on_widget_completed(
+            project_id=project_id,
+            widget_id=widget_id,
+            user_id=user_id
+        )
+        
+        logger.info(
+            f"[WIDGET_EXEC] Notified orchestrator of completion: {widget_id}"
+        )
+        
+    except Exception as e:
+        logger.error(
+            f"[WIDGET_EXEC] Failed to notify completion for {widget_id}: {e}",
+            exc_info=True
+        )
+        # Don't fail the job if notification fails (graceful degradation)
 
 
 def register_executor(registry):
@@ -61,14 +102,45 @@ async def execute_widget_background(
                 error=error_msg
             ).__dict__
         
-        # 2. Execute the widget
-        execution_result = await execute_widget(
-            widget_id=payload.widget_id,
-            widget_config=widget,  # ✅ Pass full widget object, not just config
-            user_id=payload.user_id,
-            project_id=payload.project_id,
-            execution_prompt=payload.execution_prompt
-        )
+        # 2. Execute the widget (with proactive question support)
+        try:
+            execution_result = await execute_widget(
+                widget_id=payload.widget_id,
+                widget_config=widget,  # ✅ Pass full widget object, not just config
+                user_id=payload.user_id,
+                project_id=payload.project_id,
+                execution_prompt=payload.execution_prompt
+            )
+            
+        except NeedsUserInputException as e:
+            # Widget proactively asked for user input - this is NOT an error
+            logger.info(
+                f"[WIDGET_EXEC] Widget {payload.widget_id} needs user input: {e.question}"
+            )
+            
+            # Store question for user (add user_id to context for Convex)
+            context_with_user = {**e.context, "user_id": payload.user_id}
+            question_id = store_widget_question(
+                widget_id=payload.widget_id,
+                project_id=payload.project_id,
+                question=e.question,
+                context=context_with_user,
+                suggested_answers=e.suggested_answers
+            )
+            
+            # Return waiting status (NOT failure - graceful pause)
+            return JobResult(
+                success=True,  # Success because widget executed correctly
+                data={
+                    "widget_id": payload.widget_id,
+                    "status": "waiting_for_input",
+                    "question": e.question,
+                    "question_id": question_id,
+                    "context": e.context,
+                    "suggested_answers": e.suggested_answers
+                },
+                error=None  # No error - proactive question is expected behavior
+            ).__dict__
         
         output_id = execution_result.get("output_id")
         if not output_id:
@@ -128,7 +200,8 @@ async def execute_widget_background(
                 "widget_id": payload.widget_id,
                 "output_id": output_id,
                 "quality_score": quality_score,
-                "needs_review": quality_score < QUALITY_THRESHOLD
+                "needs_review": quality_score < QUALITY_THRESHOLD,
+                "status": "completed"
             }
         )
         
@@ -136,6 +209,13 @@ async def execute_widget_background(
             f"[WIDGET_EXEC] Completed successfully - "
             f"job_id: {job_id}, widget: {payload.widget_id}, "
             f"quality: {quality_score:.2f}"
+        )
+        
+        # 8. Notify orchestrator of completion (triggers dependent widgets)
+        await _notify_widget_completion(
+            project_id=payload.project_id,
+            widget_id=payload.widget_id,
+            user_id=payload.user_id
         )
         
         return result.__dict__

@@ -8,9 +8,10 @@ from typing import Dict, Any, Optional
 from fastapi import HTTPException, Request
 
 from app.auth.auth_service import auth_service
-from app.agents.widget_agents.widget_executor import execute_widget
+from app.agents.widget_agents.artifact_executor import execute_widget
 from app.convex_toolkit.api.project_widgets_convex import get_widget_by_id
 from app.convex_toolkit.api.widget_outputs_convex import get_latest_widget_output
+from app.convex_toolkit.api.widget_artifacts_convex import create_widget_artifacts
 from app.convex_toolkit.models.base import ConvexResponse
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ class WidgetAPIService:
         http_request: Request
     ) -> Dict[str, Any]:
         """
-        Execute widget and generate outputs.
+        Execute widget and generate artifacts.
         
         Args:
             request: Widget execution request with user_id, widget_id, project_id, execution_prompt (optional)
@@ -66,8 +67,9 @@ class WidgetAPIService:
             {
                 "success": bool,
                 "output_id": str,
-                "note_id": str,
-                "prompts": [{"text": str, "priority": int}],
+                "artifacts": List[Dict],
+                "artifact_ids": List[str],
+                "artifact_count": int,
                 "user_id": str
             }
         
@@ -118,12 +120,24 @@ class WidgetAPIService:
             
             logger.info(f"[WidgetAPI] Widget execution successful: {result.get('output_id')}")
             
+            # Persist artifacts to Convex
+            artifact_ids = []
+            if result.get("artifacts"):
+                artifact_ids = await create_widget_artifacts(
+                    widget_id=widget_id,
+                    project_id=project_id,
+                    user_id=authenticated_user_id,
+                    artifacts=result["artifacts"],
+                    execution_id=result["output_id"]
+                )
+                logger.info(f"[WidgetAPI] Persisted {len(artifact_ids)} artifacts")
+            
             return {
                 "success": True,
                 "output_id": result["output_id"],
-                "note_id": result["note_id"],
-                "prompts": result["prompts"],
-                "opening_message": result.get("opening_message"),
+                "artifacts": result.get("artifacts", []),
+                "artifact_ids": artifact_ids,
+                "artifact_count": len(result.get("artifacts", [])),
                 "user_id": authenticated_user_id
             }
             

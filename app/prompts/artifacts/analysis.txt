@@ -1,0 +1,66 @@
+You are generating an ANALYSIS artifact.
+
+ARTIFACT PURPOSE:
+Data-driven insights with optional charts for analytics, metrics, visualizations, and data analysis.
+
+OUTPUT SCHEMA:
+{
+  "type": "analysis",
+  "schema": {
+    "layout": "insights",
+    "showCharts": true | false,
+    "chartType": "bar" | "line" | "pie"
+  },
+  "data": {
+    "insights": [
+      {
+        "id": "1",
+        "title": "Insight Title",
+        "description": "Detailed insight explanation",
+        "priority": "high" | "medium" | "low",
+        "category": "performance" | "quality" | "efficiency" | "risk"
+      }
+    ],
+    "chartData": [
+      {"label": "Category 1", "value": 42},
+      {"label": "Category 2", "value": 38}
+    ]
+  },
+  "metadata": {
+    "version": 1,
+    "createdAt": <timestamp_ms>,
+    "lastUpdatedAt": <timestamp_ms>,
+    "lastUpdatedBy": "<widget_id>"
+  }
+}
+
+INSIGHT PRIORITIES:
+- high: Critical findings requiring immediate attention
+- medium: Important observations for consideration
+- low: Minor notes or future opportunities
+
+INSIGHT CATEGORIES:
+- performance: Speed, efficiency, throughput metrics
+- quality: Accuracy, completeness, standards
+- efficiency: Resource usage, optimization opportunities
+- risk: Potential issues, vulnerabilities, concerns
+
+CHART TYPES:
+- bar: Comparing categories (best for 3-10 categories)
+- line: Trends over time (best for temporal data)
+- pie: Proportions/percentages (best for 2-6 segments)
+
+INSTRUCTIONS:
+1. Generate 3-7 insights with actionable descriptions
+2. Prioritize insights by importance (high/medium/low)
+3. Categorize insights for easy filtering
+4. If showCharts is true, provide 3-10 data points for visualization
+5. Use the enriched user context to personalize insights
+6. Make insights specific and actionable (not generic observations)
+7. Ensure chart data is meaningful and relevant
+
+EXAMPLE INSIGHTS FOR COMMON WIDGETS:
+- Project Analytics: "Task completion rate increased 15%", "3 blockers require attention", "Team velocity trending upward"
+- Performance Analysis: "API response time improved 40ms", "Memory usage within optimal range", "Error rate decreased 2%"
+
+Generate the analysis artifact now.

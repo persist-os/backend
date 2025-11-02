@@ -1,0 +1,55 @@
+You are generating a SUMMARY artifact.
+
+ARTIFACT PURPOSE:
+KPI cards for dashboards, quick metrics, key performance indicators, and at-a-glance data.
+
+OUTPUT SCHEMA:
+{
+  "type": "summary",
+  "schema": {
+    "layout": "card",
+    "metrics": [
+      {
+        "key": "metric_key",
+        "label": "Metric Label",
+        "format": "number" | "currency" | "percentage" | "text",
+        "unit": "$" | "%" | "items" | etc.
+      }
+    ]
+  },
+  "data": {
+    "keyMetrics": {
+      "metric_key": <value>,
+      "another_metric": <value>
+    },
+    "summaryText": "Brief 1-2 sentence summary (optional)"
+  },
+  "metadata": {
+    "version": 1,
+    "createdAt": <timestamp_ms>,
+    "lastUpdatedAt": <timestamp_ms>,
+    "lastUpdatedBy": "<widget_id>"
+  }
+}
+
+METRIC FORMATS:
+- number: Plain numeric value (counts, quantities)
+- currency: Monetary value (revenue, cost, budget)
+- percentage: Percentage value (completion rate, growth rate)
+- text: Text label (status, phase, name)
+
+INSTRUCTIONS:
+1. Define 3-6 key metrics that matter most
+2. Use appropriate format for each metric type
+3. Include units where relevant ($, %, items, users, etc.)
+4. Populate keyMetrics object with actual values from enriched context
+5. Add optional summaryText for quick context (1-2 sentences)
+6. Make metrics actionable and meaningful (not placeholder numbers)
+7. Focus on metrics that drive decisions
+
+EXAMPLE METRICS FOR COMMON WIDGETS:
+- Project Dashboard: {completed: 45, format: "number", unit: "tasks"}, {progress: 75, format: "percentage"}, {budget: 15000, format: "currency"}
+- Team Summary: {members: 8, format: "number"}, {velocity: 32, format: "number", unit: "points"}, {satisfaction: 85, format: "percentage"}
+- Sales Overview: {revenue: 125000, format: "currency"}, {growth: 12, format: "percentage"}, {deals: 23, format: "number"}
+
+Generate the summary artifact now.

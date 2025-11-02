@@ -1,0 +1,1 @@
+Generates personalized artifacts for widgets using enriched user context and artifact schemas.
