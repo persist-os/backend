@@ -85,6 +85,49 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"Error cleaning up session files on startup: {e}")
     
+    # === SYNC SUBSCRIPTION PLANS TO CONVEX ===
+    logger.info("[STARTUP] Syncing subscription plans to Convex")
+    try:
+        from app.subscription.utility.price_config import PRICE_CONFIG
+        from app.convex_toolkit.api.subscription_plans_convex import sync_plans
+        
+        # Transform price config to plan format for Convex
+        plans_to_sync = []
+        sort_order = {"free": 0, "basic": 1, "pro": 2}
+        
+        for plan_key, plan_data in PRICE_CONFIG.items():
+            for interval_key, interval_data in plan_data.items():
+                plans_to_sync.append({
+                    "planKey": plan_key,
+                    "planName": plan_key.capitalize(),
+                    "interval": "month" if interval_key == "monthly" else "year",
+                    "priceId": interval_data["flat_price_id"],
+                    "productId": interval_data["product_id"],
+                    "meteredPriceId": interval_data.get("metered_price_id"),
+                    "amount": interval_data["flat_fee"],
+                    "currency": interval_data["currency"],
+                    "includedRequests": interval_data["included_requests"],
+                    "overage": interval_data["overage_rate"],
+                    "features": [
+                        f"{interval_data['included_requests']} requests/{'year' if interval_key == 'yearly' else 'month'}",
+                        f"${interval_data['overage_rate']:.3f} per additional request" if interval_data['overage_rate'] > 0 else "No overage charges",
+                        "Priority support" if plan_key == "pro" else "Standard support",
+                        "All features included"
+                    ],
+                    "isMetered": interval_data.get("metered_price_id") is not None,
+                    "active": True,
+                    "sortOrder": sort_order.get(plan_key, 99)
+                })
+        
+        sync_result = await sync_plans(plans_to_sync)
+        if sync_result.get("success"):
+            logger.info(f"[STARTUP] ✅ Synced {sync_result.get('syncedCount', 0)} plans to Convex")
+        else:
+            logger.error(f"[STARTUP] ❌ Failed to sync plans: {sync_result.get('error')}")
+    except Exception as e:
+        logger.error(f"[STARTUP] ❌ Error syncing plans to Convex: {e}")
+        # Continue startup even if plan sync fails
+    
     # === BACKGROUND JOB SYSTEM STARTUP ===
     logger.info("[STARTUP] Initializing background job system")
     

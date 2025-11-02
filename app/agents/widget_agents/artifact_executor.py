@@ -115,11 +115,42 @@ async def execute_widget(
             
             generated_artifacts.append(artifact_result)
         
+        logger.info(f"[WIDGET_ARTIFACT] Generated {len(generated_artifacts)} artifacts, saving to Convex...")
+        
+        # ✅ Save artifacts to Convex (widget_outputs table)
+        from app.convex_toolkit.api.widget_artifacts_convex import create_widget_artifacts
+        import uuid
+        
+        execution_id = str(uuid.uuid4())  # Unique execution ID for this widget run
+        
+        # Call Convex save
+        save_response = await create_widget_artifacts(
+            widget_id=widget_id,
+            project_id=project_id,
+            user_id=user_id,
+            artifacts=generated_artifacts,
+            execution_id=execution_id
+        )
+        
+        # ✅ LAW #2: Use attributes, not .get()
+        if not save_response.success:
+            logger.error(
+                f"[WIDGET_ARTIFACT] ❌ Failed to save artifacts: {save_response.error}"
+            )
+            # Don't fail entire execution if save fails - artifacts are generated
+            artifact_ids = []
+        else:
+            artifact_ids = save_response.data or []
+            logger.info(
+                f"[WIDGET_ARTIFACT] ✅ Saved {len(artifact_ids)} artifacts to Convex: {artifact_ids}"
+            )
+        
         logger.info(f"[WIDGET_ARTIFACT] Success - widget: {widget_id}, artifacts: {len(generated_artifacts)}")
         
         return {
-            "output_id": widget_id,
+            "output_id": execution_id,  # Return execution ID, not widget ID
             "artifacts": generated_artifacts,
+            "artifact_ids": artifact_ids,
             "project_id": project_id,
             "widget_id": widget_id
         }
@@ -204,15 +235,48 @@ async def _generate_artifact(
     # Execute - Google returns Pydantic model directly
     result = await invocation.execute(input=prompt)
     
+    # 🔍 DEBUG: Log raw result structure
+    logger.info(f"[WIDGET_ARTIFACT] Raw result type: {type(result)}")
+    logger.info(f"[WIDGET_ARTIFACT] Result attributes: {dir(result)}")
+    if hasattr(result, 'run_output'):
+        logger.info(f"[WIDGET_ARTIFACT] run_output type: {type(result.run_output)}")
+        logger.info(f"[WIDGET_ARTIFACT] run_output attributes: {dir(result.run_output)}")
+        if hasattr(result.run_output, 'content'):
+            logger.info(f"[WIDGET_ARTIFACT] content type: {type(result.run_output.content)}")
+    
     # Extract Pydantic model from result
     artifact_model = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
     
+    # 🔍 DEBUG: Log extracted model
+    logger.info(f"[WIDGET_ARTIFACT] Extracted model type: {type(artifact_model)}")
+    logger.info(f"[WIDGET_ARTIFACT] Is BaseModel: {isinstance(artifact_model, BaseModel)}")
+    
     if not isinstance(artifact_model, BaseModel):
         logger.error(f"[WIDGET_ARTIFACT] Expected Pydantic model, got {type(artifact_model)}")
+        logger.error(f"[WIDGET_ARTIFACT] Raw artifact_model value: {artifact_model}")
         raise ValueError(f"Invalid artifact output type: {type(artifact_model)}")
+    
+    # 🔍 DEBUG: Log raw Pydantic model before dict conversion
+    logger.info(f"[WIDGET_ARTIFACT] Pydantic model fields: {artifact_model.model_fields.keys() if hasattr(artifact_model, 'model_fields') else 'N/A'}")
+    try:
+        raw_dict = artifact_model.model_dump(by_alias=True)
+        logger.info(f"[WIDGET_ARTIFACT] ✅ RAW ARTIFACT DICT (by_alias=True): {raw_dict}")
+        logger.info(f"[WIDGET_ARTIFACT] Schema keys: {raw_dict.get('schema', {}).keys() if isinstance(raw_dict.get('schema'), dict) else 'N/A'}")
+        logger.info(f"[WIDGET_ARTIFACT] Data type: {type(raw_dict.get('data'))}, Data value: {raw_dict.get('data')}")
+        logger.info(f"[WIDGET_ARTIFACT] Metadata keys: {raw_dict.get('metadata', {}).keys() if isinstance(raw_dict.get('metadata'), dict) else 'N/A'}")
+    except Exception as dump_error:
+        logger.error(f"[WIDGET_ARTIFACT] Failed to dump model: {dump_error}", exc_info=True)
+        raise
     
     # Convert to dict for Convex storage
     artifact_dict = artifact_model.model_dump(by_alias=True)
+    
+    # 🔍 DEBUG: Log final artifact structure
+    logger.info(f"[WIDGET_ARTIFACT] Final artifact structure:")
+    logger.info(f"  - artifact_type: {artifact_type}")
+    logger.info(f"  - artifact_schema: {artifact_dict.get('schema', {})}")
+    logger.info(f"  - artifact_data: {artifact_dict.get('data', {})}")
+    logger.info(f"  - metadata: {artifact_dict.get('metadata', {})}")
     
     return {
         "artifact_type": artifact_type,

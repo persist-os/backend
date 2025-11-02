@@ -20,7 +20,7 @@ class JobType(str, Enum):
     NATURAL_SELECTION_EVOLUTION = "natural_selection_evolution"  # Natural selection evolution using Convergence SDK
     EVOLUTION_MAB_REWARD = "evolution_mab_reward"  # Evolution MAB reward tracking
     COGNITIVE_FIELD_MERGE = "cognitive_field_merge"  # Usage-triggered cognitive field merging
-    PLAN_EXECUTION = "plan_execution"  # Execute project execution plan
+
 class JobStatus(str, Enum):
     """Job execution status"""
     QUEUED = "queued"
@@ -127,15 +127,6 @@ class NaturalSelectionEvolutionPayload(JobPayload):
     entity_types: List[str] = field(default_factory=lambda: ["crystal", "stardust"])  # Types to evolve
     time_window_days: int = 7  # Days to look back for fitness calculation
     trigger_source: str = "scheduled"  # What triggered the evolution
-
-@dataclass
-class PlanExecutionPayload(JobPayload):
-    """Payload for execution plan jobs"""
-    plan_id: str  # Convex ID of execution plan
-    project_id: str
-    user_id: str
-    steps: List[Dict[str, Any]]  # Plan steps to execute
-    execute_immediately: bool = True  # Execute all steps or use timing delays
 
 @dataclass
 class JobResult:

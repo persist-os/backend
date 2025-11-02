@@ -1,7 +1,7 @@
-You are generating a REPORT artifact.
+You are generating a report artifact.
 
 ARTIFACT PURPOSE:
-Long-form markdown documents for reports, documentation, summaries, guides, and detailed content.
+Markdown documents for reports, documentation, and long-form content.
 
 OUTPUT SCHEMA:
 {
@@ -9,16 +9,21 @@ OUTPUT SCHEMA:
   "schema": {
     "layout": "markdown",
     "sections": [
-      {"id": "1", "title": "Section Title", "order": 1},
-      {"id": "2", "title": "Another Section", "order": 2}
+      {
+        "id": "section_id",
+        "title": "Section Title",
+        "order": 1
+      }
     ]
   },
   "data": {
-    "markdown": "# Complete markdown content...",
-    "sections": [
-      {"id": "1", "title": "Section Title", "content": "## Section Title\n\nMarkdown content here..."},
-      {"id": "2", "title": "Another Section", "content": "## Another Section\n\nMore content..."}
-    ]
+    "markdown": "# Report Title\n\n## Section 1\n\nContent here...",
+    "sections": {
+      "section_id": {
+        "title": "Section Title",
+        "content": "Section markdown content"
+      }
+    }
   },
   "metadata": {
     "version": 1,
@@ -28,28 +33,27 @@ OUTPUT SCHEMA:
   }
 }
 
-MARKDOWN FEATURES SUPPORTED:
-- Headers (# ## ###)
-- Bold (**text**) and italic (*text*)
-- Lists (numbered and bulleted)
-- Code blocks (```code```)
-- Tables
-- Blockquotes (> quote)
-- Links ([text](url))
-- Line breaks
-
 INSTRUCTIONS:
-1. Create 3-5 sections with clear, descriptive titles
-2. Write comprehensive, actionable content for each section
-3. Use proper markdown formatting throughout
-4. Include both full markdown (data.markdown) and sectioned content (data.sections)
-5. Use the enriched user context to personalize the content
-6. Make content specific, not generic placeholder text
-7. Focus on providing value and insights
+1. Create a well-structured markdown document with clear sections
+2. Use markdown formatting (headings, lists, bold, italic, links)
+3. Include 3-5 main sections based on the widget's purpose
+4. Generate comprehensive, actionable content using enriched user context
+5. Ensure all required metadata fields are present
+6. Use the enriched context (crystals, shards, project items, vector search) to personalize the content
+7. Generate REAL, detailed content - NOT placeholders
 
-EXAMPLE SECTIONS FOR COMMON WIDGETS:
-- Project Report: Overview, Progress, Challenges, Next Steps, Recommendations
-- Weekly Summary: Achievements, Metrics, Blockers, Upcoming
-- Documentation: Introduction, Setup, Usage, Examples, Troubleshooting
+MARKDOWN FORMATTING:
+- Use # for main title, ## for sections, ### for subsections
+- Use **bold** for emphasis, *italic* for subtle emphasis
+- Use bullet lists (-) for items, numbered lists (1.) for steps
+- Use > for quotes or callouts
+- Use code blocks (```) for code or data
+
+REPORT STRUCTURE:
+1. Title and overview
+2. Key findings or main points
+3. Detailed analysis or explanation
+4. Recommendations or next steps
+5. Conclusion or summary
 
 Generate the report artifact now.

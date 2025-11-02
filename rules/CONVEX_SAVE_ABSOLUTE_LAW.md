@@ -24,7 +24,7 @@ This document exists because **WE HAVE WASTED WEEKS** debugging the same 5 patte
 
 ## ⚡ THE ABSOLUTE LAWS (NEVER VIOLATE)
 
-### LAW #1: ALL CONVEX API FUNCTIONS RETURN StandardConvexResponse
+### LAW #1: ALL CONVEX API FUNCTIONS RETURN ConvexResponse
 
 **NEVER:**
 ```python
@@ -36,19 +36,24 @@ async def get_entity(...) -> Dict[str, Any]:  # ❌ FORBIDDEN
 
 **ALWAYS:**
 ```python
-async def get_entity(...) -> StandardConvexResponse[List[Dict]]:  # ✅ MANDATORY
+async def get_entity(...) -> ConvexResponse[List[Dict]]:  # ✅ MANDATORY
     try:
         response = await call_convex_api(...)
-        return unwrap_convex_response(response, context="get_entity")  # ✅ RETURNS StandardConvexResponse
+        return unwrap_convex_response(response, context="get_entity")  # ✅ RETURNS ConvexResponse
     except Exception as e:
         logger.error(f"get_entity failed: {e}", exc_info=True)
-        return StandardConvexResponse(success=False, error=f"get_entity failed: {str(e)}")  # ✅ ALSO StandardConvexResponse
+        return ConvexResponse(success=False, error=f"get_entity failed: {str(e)}")  # ✅ ALSO ConvexResponse
 ```
 
 **WHY THIS MATTERS:**
 - If even ONE function returns Dict, every caller must check `hasattr(response, 'success')` vs `response.get('success')`
 - This causes 50% of our bugs
 - Consistency is MANDATORY
+
+**CORRECT IMPORT:**
+```python
+from app.convex_toolkit.models.base import ConvexResponse
+```
 
 **VERIFICATION:**
 ```bash
@@ -60,18 +65,20 @@ grep -r "-> Dict\[str, Any\]:" app/convex_toolkit/api/ | grep "async def get_\|a
 
 ### LAW #2: ALWAYS Use .success, .data, .error - NEVER .get()
 
+**ConvexResponse is an OBJECT with ATTRIBUTES, not a dict.**
+
 **NEVER:**
 ```python
-if response.get("success"):  # ❌ FORBIDDEN
-    data = response["data"]  # ❌ FORBIDDEN
+if response.get("success"):  # ❌ FORBIDDEN - ConvexResponse has no .get() method
+    data = response["data"]  # ❌ FORBIDDEN - ConvexResponse is not subscriptable
     error = response.get("error")  # ❌ FORBIDDEN
 ```
 
 **ALWAYS:**
 ```python
-if response.success:  # ✅ MANDATORY
-    data = response.data  # ✅ MANDATORY
-    error = response.error  # ✅ MANDATORY
+if response.success:  # ✅ MANDATORY - Use attribute
+    data = response.data  # ✅ MANDATORY - Use attribute
+    error = response.error  # ✅ MANDATORY - Use attribute
 ```
 
 **NO EXCEPTIONS. NOT EVEN "JUST THIS ONCE".**
@@ -283,15 +290,13 @@ class CognitiveFieldCreate(BaseModel):
 # backend/app/convex_toolkit/api/cognitive_convex.py
 from typing import List, Dict, Any
 from app.convex_toolkit.api.base import call_convex_api
-from app.convex_toolkit.convex_response_handler import (
-    ConvexResponse,
-    unwrap_convex_response
-)
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+from app.convex_toolkit.models.base import ConvexResponse
 from app.models.cognitive_field_models import CognitiveFieldCreate
 
 async def create_cognitive_field(
     create_data: CognitiveFieldCreate
-) -> StandardConvexResponse[str]:  # ✅ Returns StandardConvexResponse
+) -> ConvexResponse[str]:  # ✅ Returns ConvexResponse
     """Create cognitive field - returns field ID."""
     try:
         args = create_data.model_dump(by_alias=True, exclude_none=True)
@@ -303,7 +308,7 @@ async def create_cognitive_field(
         return unwrap_convex_response(response, context="create_cognitive_field")
     except Exception as e:
         logger.error(f"create_cognitive_field failed: {e}", exc_info=True)
-        return ConvexResponse.error_response(f"Failed: {str(e)}")
+        return ConvexResponse(success=False, error=f"Failed: {str(e)}")
 ```
 
 ### Step 4: Use in Route/Executor
@@ -353,16 +358,16 @@ async def get_stardust(...) -> Dict[str, Any]:  # ❌ BAD! Inconsistent!
 # Result: Every caller needs hasattr() checks → BUGS
 ```
 
-**FIX: Make ALL functions return StandardConvexResponse**
+**FIX: Make ALL functions return ConvexResponse**
 
 ### Mistake #2: Using .get() "Just to Be Safe"
 ```python
 # ❌ WRONG THINKING: "I'll use .get() to be safe"
-if response.get("success"):  # ❌ BREAKS if response is StandardConvexResponse
+if response.get("success"):  # ❌ BREAKS - ConvexResponse is not a dict!
     data = response.get("data")
 ```
 
-**FIX: Use attributes. StandardConvexResponse IS the standard.**
+**FIX: Use attributes. ConvexResponse IS an object, not a dict.**
 
 ### Mistake #3: Forgetting populate_by_name
 ```python
@@ -399,18 +404,18 @@ await create_cognitive_field(model)  # ❌ Sends 'field_id' instead of 'fieldId'
 
 ### ✅ PERFECT: shard_convex.py
 ```python
-async def get_shards(user_id: str, limit: int = 1000) -> StandardConvexResponse[List[Dict[str, Any]]]:
+async def get_shards(user_id: str, limit: int = 1000) -> ConvexResponse[List[Dict[str, Any]]]:
     try:
         raw_response = await call_convex_api(...)
         return unwrap_convex_response(raw_response, context="get_shards")
     except Exception as e:
-        return StandardConvexResponse(success=False, error=f"get_shards failed: {str(e)}")
+        return ConvexResponse(success=False, error=f"get_shards failed: {str(e)}")
 ```
 
 **WHY IT'S PERFECT:**
-- Returns `ConvexResponse` (StandardConvexResponse)
+- Returns `ConvexResponse`
 - Uses try/except
-- Returns error_response on exception
+- Returns ConvexResponse on exception
 - Consistent with ALL other functions
 
 ### ✅ PERFECT: Usage Pattern

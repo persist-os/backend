@@ -45,9 +45,9 @@ class StructuredListArtifact(BaseModel):
     Use for: Tasks, items, records, contacts, structured data.
     """
     type: Literal["structured_list"] = "structured_list"
-    schema: StructuredListSchema
+    schema: StructuredListSchema = Field(..., description="Artifact schema definition")
     data: List[Dict[str, Any]] = Field(..., description="Array of data rows")
-    metadata: ArtifactMetadata
+    metadata: ArtifactMetadata = Field(..., description="Artifact metadata")
     
     model_config = ConfigDict(populate_by_name=True, protected_namespaces=())
 
@@ -71,9 +71,9 @@ class ReportArtifact(BaseModel):
     Use for: Reports, documentation, long-form content.
     """
     type: Literal["report"] = "report"
-    schema: ReportSchema
+    schema: ReportSchema = Field(..., description="Artifact schema definition")
     data: Dict[str, Any] = Field(..., description="Markdown content and sections")
-    metadata: ArtifactMetadata
+    metadata: ArtifactMetadata = Field(..., description="Artifact metadata")
     
     model_config = ConfigDict(populate_by_name=True, protected_namespaces=())
 
@@ -98,9 +98,9 @@ class AnalysisArtifact(BaseModel):
     Use for: Data analysis, metrics, visualizations.
     """
     type: Literal["analysis"] = "analysis"
-    schema: AnalysisSchema
+    schema: AnalysisSchema = Field(..., description="Artifact schema definition")
     data: Dict[str, Any] = Field(..., description="Insights and chart data")
-    metadata: ArtifactMetadata
+    metadata: ArtifactMetadata = Field(..., description="Artifact metadata")
     
     model_config = ConfigDict(populate_by_name=True, protected_namespaces=())
 
@@ -124,9 +124,9 @@ class SummaryArtifact(BaseModel):
     Use for: Dashboards, KPI tracking, quick metrics.
     """
     type: Literal["summary"] = "summary"
-    schema: SummarySchema
+    schema: SummarySchema = Field(..., description="Artifact schema definition")
     data: Dict[str, Any] = Field(..., description="Key metrics data")
-    metadata: ArtifactMetadata
+    metadata: ArtifactMetadata = Field(..., description="Artifact metadata")
     
     model_config = ConfigDict(populate_by_name=True, protected_namespaces=())
 
@@ -150,9 +150,9 @@ class TrackerArtifact(BaseModel):
     Use for: Activity feeds, audit trails, event logs.
     """
     type: Literal["tracker"] = "tracker"
-    schema: TrackerSchema
+    schema: TrackerSchema = Field(..., description="Artifact schema definition")
     data: Dict[str, Any] = Field(..., description="Events array")
-    metadata: ArtifactMetadata
+    metadata: ArtifactMetadata = Field(..., description="Artifact metadata")
     
     model_config = ConfigDict(populate_by_name=True, protected_namespaces=())
 
@@ -176,9 +176,9 @@ class TimelineArtifact(BaseModel):
     Use for: Project milestones, history, chronological events.
     """
     type: Literal["timeline"] = "timeline"
-    schema: TimelineSchema
+    schema: TimelineSchema = Field(..., description="Artifact schema definition")
     data: Dict[str, Any] = Field(..., description="Timeline events")
-    metadata: ArtifactMetadata
+    metadata: ArtifactMetadata = Field(..., description="Artifact metadata")
     
     model_config = ConfigDict(populate_by_name=True, protected_namespaces=())
 

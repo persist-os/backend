@@ -13,7 +13,6 @@ from .job_types import (
     WidgetExecutionPayload,
     ChatPostMessageTasksPayload,
     ConversationTitleGenerationPayload,
-    PlanExecutionPayload,
     JobResult
 )
 
@@ -30,6 +29,5 @@ __all__ = [
     "WidgetExecutionPayload",
     "ChatPostMessageTasksPayload",
     "ConversationTitleGenerationPayload",
-    "PlanExecutionPayload",
     "JobResult"
 ]

@@ -8,6 +8,7 @@ import logging
 from typing import Dict, Any, Optional
 
 from app.background_jobs.types import JobType, WidgetExecutionPayload, JobResult
+from app.background_jobs.executors import register_executor
 from app.agents.widget_agents.artifact_executor import execute_widget
 from app.agents.widget_agents.widget_question import (
     NeedsUserInputException,
@@ -41,9 +42,9 @@ async def _notify_widget_completion(
         user_id: User ID
     """
     try:
-        from app.services.assignment_orchestrator import get_orchestrator
+        from app.services.assignment_orchestrator import get_assignment_orchestrator
         
-        orchestrator = await get_orchestrator()
+        orchestrator = get_assignment_orchestrator()
         await orchestrator.on_widget_completed(
             project_id=project_id,
             widget_id=widget_id,
@@ -62,67 +63,77 @@ async def _notify_widget_completion(
         # Don't fail the job if notification fails (graceful degradation)
 
 
-def register_executor(registry):
-    """Register the executor with the job registry."""
-    registry.register_executor(JobType.WIDGET_EXECUTION, execute_widget_background)
-
-
+@register_executor(JobType.WIDGET_EXECUTION)
 async def execute_widget_background(
     user_id: str,
-    payload: WidgetExecutionPayload,
-    job_metadata: Optional[Dict[str, Any]] = None
+    payload: Dict[str, Any]
 ) -> Dict[str, Any]:
     """
     Execute widget in background with quality checks and notifications.
     
     Args:
         user_id: ID of the user who triggered the job
-        payload: Widget execution payload
-        job_metadata: Additional metadata about the job
+        payload: Widget execution payload dict with keys:
+            - widget_id: str
+            - project_id: str
+            - user_id: str
+            - execution_prompt: Optional[str]
+            - scheduled: bool
         
     Returns:
         Dictionary with execution results
     """
-    job_id = job_metadata.get("job_id", "unknown") if job_metadata else "unknown"
+    # Parse payload dict into typed object
+    try:
+        typed_payload = WidgetExecutionPayload(**payload)
+    except Exception as e:
+        logger.error(f"[WIDGET_EXEC] Invalid payload: {e}")
+        return JobResult(
+            success=False,
+            data={},
+            error=f"Invalid payload: {str(e)}"
+        ).__dict__
+    
+    job_id = payload.get("job_id", "unknown")
     logger.info(
         f"[WIDGET_EXEC] Starting background execution - "
-        f"job_id: {job_id}, widget: {payload.widget_id}, "
-        f"scheduled: {payload.scheduled}"
+        f"job_id: {job_id}, widget: {typed_payload.widget_id}, "
+        f"scheduled: {typed_payload.scheduled}"
     )
     
     try:
         # 1. Get widget configuration
-        widget = await get_widget_by_id(payload.project_id, payload.widget_id, payload.user_id)
+        widget = await get_widget_by_id(typed_payload.project_id, typed_payload.widget_id, typed_payload.user_id)
         if not widget:
-            error_msg = f"Widget not found: {payload.widget_id}"
+            error_msg = f"Widget not found: {typed_payload.widget_id}"
             logger.error(f"[WIDGET_EXEC] {error_msg}")
             return JobResult(
                 success=False,
-                data={"widget_id": payload.widget_id},
+                data={"widget_id": typed_payload.widget_id},
                 error=error_msg
             ).__dict__
         
         # 2. Execute the widget (with proactive question support)
         try:
             execution_result = await execute_widget(
-                widget_id=payload.widget_id,
+                widget_id=typed_payload.widget_id,
                 widget_config=widget,  # ✅ Pass full widget object, not just config
-                user_id=payload.user_id,
-                project_id=payload.project_id,
-                execution_prompt=payload.execution_prompt
+                user_id=typed_payload.user_id,
+                project_id=typed_payload.project_id,
+                execution_prompt=typed_payload.execution_prompt
             )
             
         except NeedsUserInputException as e:
             # Widget proactively asked for user input - this is NOT an error
             logger.info(
-                f"[WIDGET_EXEC] Widget {payload.widget_id} needs user input: {e.question}"
+                f"[WIDGET_EXEC] Widget {typed_payload.widget_id} needs user input: {e.question}"
             )
             
             # Store question for user (add user_id to context for Convex)
-            context_with_user = {**e.context, "user_id": payload.user_id}
+            context_with_user = {**e.context, "user_id": typed_payload.user_id}
             question_id = store_widget_question(
-                widget_id=payload.widget_id,
-                project_id=payload.project_id,
+                widget_id=typed_payload.widget_id,
+                project_id=typed_payload.project_id,
                 question=e.question,
                 context=context_with_user,
                 suggested_answers=e.suggested_answers
@@ -132,7 +143,7 @@ async def execute_widget_background(
             return JobResult(
                 success=True,  # Success because widget executed correctly
                 data={
-                    "widget_id": payload.widget_id,
+                    "widget_id": typed_payload.widget_id,
                     "status": "waiting_for_input",
                     "question": e.question,
                     "question_id": question_id,
@@ -142,80 +153,99 @@ async def execute_widget_background(
                 error=None  # No error - proactive question is expected behavior
             ).__dict__
         
-        output_id = execution_result.get("output_id")
-        if not output_id:
-            error_msg = "Widget execution did not return an output ID"
-            logger.error(f"[WIDGET_EXEC] {error_msg}")
-            return JobResult(
-                success=False,
-                data={"widget_id": payload.widget_id},
-                error=error_msg
-            ).__dict__
+        # Check if execution returned artifacts (artifact-first execution)
+        artifacts = execution_result.get("artifacts", [])
         
-        # 3. Get the full output for quality checking
-        output_response = await get_widget_output_by_id(payload.user_id, output_id)
-        if not output_response.success or not output_response.data:
-            error_msg = f"Failed to retrieve widget output: {output_id}"
-            logger.error(f"[WIDGET_EXEC] {error_msg}")
-            return JobResult(
-                success=False,
-                data={"widget_id": payload.widget_id, "output_id": output_id},
-                error=error_msg
-            ).__dict__
-        
-        # 4. Check output quality
-        output = output_response.data
-        quality_score = await quality_checker.assess_quality(
-            content=output.get("content", ""),
-            context={
-                "widget_id": payload.widget_id,
-                "widget_title": widget.get("title", ""),
-                "widget_description": widget.get("description", ""),
-                "project_id": payload.project_id,
-                "user_id": payload.user_id
-            }
-        )
-        
-        # 5. Update output with quality score
-        # Get the database ID first
-        output_db_id = output.get("_id")
-        if output_db_id:
-            await mutate_widget_output_data([
-                {
-                    "type": "update",
-                    "id": output_db_id,
-                    "data": {
-                        "quality_score": quality_score,
-                        "needs_review": quality_score < QUALITY_THRESHOLD
-                    }
+        if artifacts:
+            # ✅ Artifact-first execution - artifacts generated directly, no widget_output record
+            logger.info(
+                f"[WIDGET_EXEC] Artifact-first execution completed - "
+                f"Generated {len(artifacts)} artifacts"
+            )
+            
+            result = JobResult(
+                success=True,
+                data={
+                    "widget_id": typed_payload.widget_id,
+                    "artifacts_count": len(artifacts),
+                    "artifacts": artifacts,
+                    "status": "completed",
+                    "execution_mode": "artifact_first"
                 }
-            ])
-        
-        # 6. Widget briefing is handled elsewhere in the system
-        
-        # 7. Prepare result
-        result = JobResult(
-            success=True,
-            data={
-                "widget_id": payload.widget_id,
-                "output_id": output_id,
-                "quality_score": quality_score,
-                "needs_review": quality_score < QUALITY_THRESHOLD,
-                "status": "completed"
-            }
-        )
+            )
+        else:
+            # Legacy execution path (deprecated) - expects widget_output record
+            output_id = execution_result.get("output_id")
+            if not output_id:
+                error_msg = "Widget execution did not return artifacts or output ID"
+                logger.error(f"[WIDGET_EXEC] {error_msg}")
+                return JobResult(
+                    success=False,
+                    data={"widget_id": typed_payload.widget_id},
+                    error=error_msg
+                ).__dict__
+            
+            # 3. Get the full output for quality checking
+            output_response = await get_widget_output_by_id(typed_payload.user_id, output_id)
+            if not output_response.success or not output_response.data:
+                error_msg = f"Failed to retrieve widget output: {output_id}"
+                logger.error(f"[WIDGET_EXEC] {error_msg}")
+                return JobResult(
+                    success=False,
+                    data={"widget_id": typed_payload.widget_id, "output_id": output_id},
+                    error=error_msg
+                ).__dict__
+            
+            # 4. Check output quality
+            output = output_response.data
+            quality_score = await quality_checker.assess_quality(
+                content=output.get("content", ""),
+                context={
+                    "widget_id": typed_payload.widget_id,
+                    "widget_title": widget.get("title", ""),
+                    "widget_description": widget.get("description", ""),
+                    "project_id": typed_payload.project_id,
+                    "user_id": typed_payload.user_id
+                }
+            )
+            
+            # 5. Update output with quality score
+            output_db_id = output.get("_id")
+            if output_db_id:
+                await mutate_widget_output_data([
+                    {
+                        "type": "update",
+                        "id": output_db_id,
+                        "data": {
+                            "quality_score": quality_score,
+                            "needs_review": quality_score < QUALITY_THRESHOLD
+                        }
+                    }
+                ])
+            
+            result = JobResult(
+                success=True,
+                data={
+                    "widget_id": typed_payload.widget_id,
+                    "output_id": output_id,
+                    "quality_score": quality_score,
+                    "needs_review": quality_score < QUALITY_THRESHOLD,
+                    "status": "completed",
+                    "execution_mode": "legacy"
+                }
+            )
         
         logger.info(
             f"[WIDGET_EXEC] Completed successfully - "
-            f"job_id: {job_id}, widget: {payload.widget_id}, "
-            f"quality: {quality_score:.2f}"
+            f"job_id: {job_id}, widget: {typed_payload.widget_id}, "
+            f"mode: {result.data.get('execution_mode', 'unknown')}"
         )
         
         # 8. Notify orchestrator of completion (triggers dependent widgets)
         await _notify_widget_completion(
-            project_id=payload.project_id,
-            widget_id=payload.widget_id,
-            user_id=payload.user_id
+            project_id=typed_payload.project_id,
+            widget_id=typed_payload.widget_id,
+            user_id=typed_payload.user_id
         )
         
         return result.__dict__
@@ -228,6 +258,6 @@ async def execute_widget_background(
         
         return JobResult(
             success=False,
-            data={"widget_id": payload.widget_id},
+            data={"widget_id": typed_payload.widget_id if 'typed_payload' in locals() else "unknown"},
             error=error_msg
         ).__dict__

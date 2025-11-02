@@ -1,7 +1,7 @@
-You are generating a TIMELINE artifact.
+You are generating a timeline artifact.
 
 ARTIFACT PURPOSE:
-Chronological events for project milestones, history visualization, timelines, and temporal tracking.
+Chronological events for project milestones, history, and time-based tracking.
 
 OUTPUT SCHEMA:
 {
@@ -10,23 +10,26 @@ OUTPUT SCHEMA:
     "layout": "timeline",
     "eventTypes": [
       {
-        "type": "milestone",
-        "icon": "flag",
-        "color": "blue",
-        "label": "Milestone"
+        "type": "event_type_id",
+        "label": "Event Type Label",
+        "icon": "icon_name",
+        "color": "color_value"
       }
     ]
   },
   "data": {
     "events": [
       {
-        "id": "1",
-        "timestamp": <timestamp_ms>,
-        "type": "milestone",
+        "id": "event_id",
+        "type": "event_type_id",
         "title": "Event Title",
-        "description": "Detailed event description",
-        "status": "completed" | "upcoming" | "in_progress",
-        "metadata": {}
+        "description": "Event description",
+        "date": "YYYY-MM-DD",
+        "timestamp": <timestamp_ms>,
+        "status": "past" | "current" | "future",
+        "metadata": {
+          // Optional event-specific data
+        }
       }
     ]
   },
@@ -38,31 +41,25 @@ OUTPUT SCHEMA:
   }
 }
 
-EVENT TYPES:
-- milestone: Major project milestones
-- phase: Project phase transitions
-- release: Product/feature releases
-- meeting: Important meetings or reviews
-- decision: Key decisions made
-- achievement: Significant achievements
-
-EVENT STATUSES:
-- completed: Event finished in the past
-- in_progress: Event currently happening
-- upcoming: Event planned for the future
-
 INSTRUCTIONS:
-1. Generate 5-10 chronological events (sorted by timestamp)
-2. Use appropriate event types for the widget's purpose
-3. Write clear titles and detailed descriptions
-4. Mark status based on timestamp (past = completed, future = upcoming)
-5. Include both past and future events for context
-6. Use the enriched user context to personalize events
-7. Make events meaningful and milestone-worthy (not trivial updates)
+1. Define 3-5 event types relevant to the timeline purpose
+2. Each event type should have a label, icon suggestion, and color
+3. Generate 5-10 events spanning past, present, and future
+4. Events should be in chronological order (past to future)
+5. Include date (YYYY-MM-DD format) and timestamp for each event
+6. Mark status as past, current, or future based on date
+7. Use enriched user context to create realistic, project-relevant events
+8. Ensure all required metadata fields are present
+9. Generate REAL, specific events - NOT generic placeholders
 
-EXAMPLE EVENTS FOR COMMON WIDGETS:
-- Project Timeline: "Project kickoff", "Design phase completed", "Development sprint 1", "Beta launch", "Public release"
-- Product Roadmap: "Q1 Feature A shipped", "Q2 Feature B in progress", "Q3 Feature C planned", "Q4 Major update"
-- Team History: "Team formed", "First milestone reached", "Expanded to 10 members", "Major project completed"
+EVENT STATUS:
+- past: Events that already occurred
+- current: Current/ongoing events
+- future: Planned/upcoming events
+
+EVENT TYPE EXAMPLES:
+- Project timeline: kickoff, milestone, review, delivery
+- Product roadmap: research, design, development, launch
+- Personal journey: started, progress, achievement, goal
 
 Generate the timeline artifact now.

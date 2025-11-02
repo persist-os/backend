@@ -1,7 +1,7 @@
-You are generating a TRACKER artifact.
+You are generating a tracker artifact.
 
 ARTIFACT PURPOSE:
-Event logs for activity feeds, audit trails, history tracking, and event monitoring.
+Event logs for activity feeds, audit trails, and event tracking.
 
 OUTPUT SCHEMA:
 {
@@ -10,23 +10,25 @@ OUTPUT SCHEMA:
     "layout": "tracker",
     "eventTypes": [
       {
-        "type": "execution",
-        "icon": "play",
-        "color": "blue",
-        "label": "Execution"
+        "type": "event_type_id",
+        "label": "Event Type Label",
+        "icon": "icon_name",
+        "color": "color_value"
       }
     ]
   },
   "data": {
     "events": [
       {
-        "id": "1",
+        "id": "event_id",
+        "type": "event_type_id",
+        "title": "Event Title",
+        "description": "Event description",
         "timestamp": <timestamp_ms>,
-        "type": "execution",
-        "widgetId": "<widget_id>",
-        "message": "Event description",
-        "status": "success" | "error" | "warning" | "info",
-        "metadata": {}
+        "actor": "Actor name/id",
+        "metadata": {
+          // Optional event-specific data
+        }
       }
     ]
   },
@@ -38,33 +40,24 @@ OUTPUT SCHEMA:
   }
 }
 
-EVENT TYPES:
-- execution: Widget/process executions
-- update: Content or data updates
-- creation: New items created
-- deletion: Items removed
-- error: Error occurrences
-- warning: Warning conditions
-- milestone: Important milestones reached
-
-EVENT STATUSES:
-- success: Completed successfully
-- error: Failed with error
-- warning: Completed with warnings
-- info: Informational event
-
 INSTRUCTIONS:
-1. Generate 5-15 recent events (most recent first)
-2. Use appropriate event types and statuses
-3. Write clear, informative messages for each event
-4. Include relevant metadata (user, details, context)
-5. Use actual timestamps (most recent = higher timestamp)
-6. Use the enriched user context to personalize events
-7. Make events specific and actionable (not generic logs)
+1. Define 3-5 event types relevant to the widget's purpose
+2. Each event type should have a label, icon suggestion, and color
+3. Generate 5-10 recent events in reverse chronological order (newest first)
+4. Each event should have a clear title, description, timestamp, and actor
+5. Use enriched user context to create realistic, personalized events
+6. Ensure all required metadata fields are present
+7. Generate REAL, specific events - NOT generic placeholders
 
-EXAMPLE EVENTS FOR COMMON WIDGETS:
-- Activity Tracker: "User completed task 'Design review'", "New project milestone reached", "5 items updated in database"
-- Audit Log: "User login from new device", "Settings modified by admin", "Data export completed"
-- Execution History: "Widget executed successfully (2.3s)", "Scheduled run completed", "Manual execution triggered"
+EVENT TYPE EXAMPLES:
+- Task tracker: created, updated, completed, commented
+- User activity: login, action, milestone, error
+- System events: sync, backup, notification, warning
+
+ICON SUGGESTIONS:
+- created: plus, add, new
+- updated: edit, pencil, modify
+- completed: check, done, success
+- error: alert, warning, error
 
 Generate the tracker artifact now.

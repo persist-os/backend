@@ -136,6 +136,28 @@ def store_widget_question(
                 f"[WIDGET_QUESTION] Stored question {question_id} "
                 f"for widget {widget_id} in Convex"
             )
+            
+            # ✅ Increment Redis counter for pending questions (backend state tracking)
+            try:
+                from app.rate_limiter.redis_client import get_redis_client, execute_with_retry
+                
+                pending_questions_key = f"assignment:pending_questions:{project_id}"
+                loop.run_until_complete(
+                    execute_with_retry(
+                        lambda redis_client: redis_client.incr(pending_questions_key)
+                    )
+                )
+                # Set expiry (24 hours)
+                loop.run_until_complete(
+                    execute_with_retry(
+                        lambda redis_client: redis_client.expire(pending_questions_key, 86400)
+                    )
+                )
+                logger.info(f"[WIDGET_QUESTION] Incremented Redis counter for project {project_id}")
+            except Exception as redis_error:
+                logger.warning(f"[WIDGET_QUESTION] Failed to update Redis counter: {redis_error}")
+                # Don't fail the entire operation if Redis update fails
+            
             return question_id
         else:
             logger.error(

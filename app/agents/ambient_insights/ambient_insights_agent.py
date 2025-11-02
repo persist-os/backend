@@ -8,9 +8,11 @@ import logging
 from typing import Dict, Any
 import json
 
-from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
+from app.agents.agent_factory import create_agent_invocation, AgentConfig
+from app.models.agent_invocation_models import AgentInvocationConfig
 from app.models.ambient_insights_models import AmbientInsightRequest, AmbientInsightsResponse
 from app.convex_toolkit.api.users import save_insights, get_ambient_data_bundle
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -159,23 +161,24 @@ async def generate_insights(request: AmbientInsightRequest) -> AmbientInsightsRe
 
         user_data_json = json.dumps(user_data, default=str)
 
+        # Create invocation with Pydantic output schema (Gold Standard pattern)
         try:
-            agent_config = AgentConfig(
-                agent_type="ambient_insights",
-                provider=ModelProvider.GOOGLE,
-                debug_mode=False,
-                add_datetime_to_context=True
-            )
-
-            agent = create_agent(
+            invocation = create_agent_invocation(
                 user_id=request.user_id,
-                agent_config=agent_config,
-                response_model=AmbientInsightsResponse,
-                parse_response=True,
-                additional_context={"user_data": user_data}
+                invocation_config=AgentInvocationConfig(
+                    user_id=request.user_id,
+                    post_actions=[]  # No post actions for insights generation
+                ),
+                agent_config=AgentConfig(
+                    agent_type="ambient_insights",
+                    provider="google",  # MANDATE: Always Google for structured output
+                    model_id="gemini-2.0-flash-exp",
+                    output_schema=AmbientInsightsResponse,  # Pydantic model as schema
+                    additional_context={"user_data": user_data}
+                )
             )
         except Exception as agent_error:
-            logger.error(f"Failed to create agent: {str(agent_error)}")
+            logger.error(f"Failed to create agent invocation: {str(agent_error)}", exc_info=True)
             return AmbientInsightsResponse(
                 status="error",
                 insights=None,
@@ -196,9 +199,10 @@ async def generate_insights(request: AmbientInsightRequest) -> AmbientInsightsRe
         )
 
         try:
-            response = agent.run(user_message)
+            # Execute - Google returns Pydantic model directly (Gold Standard pattern)
+            result = await invocation.execute(input=user_message)
         except Exception as run_error:
-            logger.error(f"Failed to run agent: {str(run_error)}")
+            logger.error(f"Failed to execute agent: {str(run_error)}", exc_info=True)
             return AmbientInsightsResponse(
                 status="error",
                 insights=None,
@@ -206,26 +210,26 @@ async def generate_insights(request: AmbientInsightRequest) -> AmbientInsightsRe
                 error="Failed to generate insights"
             )
 
+        # Extract Pydantic model from result (Gold Standard pattern)
         try:
-            if hasattr(response, 'text'):
-                response_text = response.text
-            elif hasattr(response, 'get_content_as_string'):
-                response_text = response.get_content_as_string()
-            else:
-                response_text = str(response)
-        except Exception as extract_error:
-            logger.error(f"Failed to extract response text: {str(extract_error)}")
-            return AmbientInsightsResponse(
-                status="error",
-                insights=None,
-                greetings=None,
-                error="Failed to process AI response"
-            )
-
-        try:
-            parsed_response = AmbientInsightsResponse.parse_raw(response_text)
+            parsed_response = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
+            
+            # Validate it's a Pydantic model
+            if not isinstance(parsed_response, BaseModel):
+                logger.error(f"Expected Pydantic model, got {type(parsed_response)}")
+                # Try manual parsing as fallback
+                if hasattr(result.run_output, 'content'):
+                    raw_content = str(result.run_output.content)
+                else:
+                    raw_content = str(result.run_output)
+                parsed_response = AmbientInsightsResponse.parse_raw(raw_content)
+            
+            # Ensure it's the correct type
+            if not isinstance(parsed_response, AmbientInsightsResponse):
+                parsed_response = AmbientInsightsResponse.model_validate(parsed_response.model_dump() if hasattr(parsed_response, 'model_dump') else parsed_response)
+                
         except Exception as parse_error:
-            logger.error(f"Failed to parse response: {str(parse_error)}")
+            logger.error(f"Failed to extract/parse response: {str(parse_error)}", exc_info=True)
             return AmbientInsightsResponse(
                 status="error",
                 insights=None,

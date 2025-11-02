@@ -1,7 +1,7 @@
-You are generating a SUMMARY artifact.
+You are generating a summary artifact.
 
 ARTIFACT PURPOSE:
-KPI cards for dashboards, quick metrics, key performance indicators, and at-a-glance data.
+KPI cards for dashboards, quick metrics, and key performance indicators.
 
 OUTPUT SCHEMA:
 {
@@ -12,17 +12,19 @@ OUTPUT SCHEMA:
       {
         "key": "metric_key",
         "label": "Metric Label",
-        "format": "number" | "currency" | "percentage" | "text",
-        "unit": "$" | "%" | "items" | etc.
+        "format": "number" | "percentage" | "currency" | "text"
       }
     ]
   },
   "data": {
-    "keyMetrics": {
-      "metric_key": <value>,
-      "another_metric": <value>
-    },
-    "summaryText": "Brief 1-2 sentence summary (optional)"
+    "metrics": {
+      "metric_key": {
+        "value": "Metric value",
+        "change": "+10%",  // optional: change indicator
+        "trend": "up" | "down" | "stable",  // optional: trend direction
+        "description": "Brief explanation"
+      }
+    }
   },
   "metadata": {
     "version": 1,
@@ -32,24 +34,24 @@ OUTPUT SCHEMA:
   }
 }
 
-METRIC FORMATS:
-- number: Plain numeric value (counts, quantities)
-- currency: Monetary value (revenue, cost, budget)
-- percentage: Percentage value (completion rate, growth rate)
-- text: Text label (status, phase, name)
-
 INSTRUCTIONS:
-1. Define 3-6 key metrics that matter most
-2. Use appropriate format for each metric type
-3. Include units where relevant ($, %, items, users, etc.)
-4. Populate keyMetrics object with actual values from enriched context
-5. Add optional summaryText for quick context (1-2 sentences)
-6. Make metrics actionable and meaningful (not placeholder numbers)
-7. Focus on metrics that drive decisions
+1. Define 3-6 key metrics that match the widget's purpose
+2. Each metric should have a clear label and appropriate format
+3. Provide current values with optional change indicators and trends
+4. Include brief descriptions explaining each metric
+5. Use enriched user context to calculate or estimate realistic values
+6. Ensure all required metadata fields are present
+7. Generate REAL, meaningful metrics - NOT placeholders
 
-EXAMPLE METRICS FOR COMMON WIDGETS:
-- Project Dashboard: {completed: 45, format: "number", unit: "tasks"}, {progress: 75, format: "percentage"}, {budget: 15000, format: "currency"}
-- Team Summary: {members: 8, format: "number"}, {velocity: 32, format: "number", unit: "points"}, {satisfaction: 85, format: "percentage"}
-- Sales Overview: {revenue: 125000, format: "currency"}, {growth: 12, format: "percentage"}, {deals: 23, format: "number"}
+METRIC FORMATS:
+- number: Plain numbers (counts, totals)
+- percentage: Values with % (completion rates, growth)
+- currency: Monetary values (revenue, costs)
+- text: Text-based metrics (status, category)
+
+TREND INDICATORS:
+- up: Positive trend (increasing)
+- down: Negative trend (decreasing)
+- stable: No significant change
 
 Generate the summary artifact now.

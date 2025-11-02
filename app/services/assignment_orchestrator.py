@@ -85,22 +85,34 @@ class AssignmentOrchestrator:
         Returns:
             Dict with status and queued widget count
         """
-        logger.info(f"[ASSIGNMENT_ORCHESTRATOR] Starting assignment {project_id}")
+        logger.info(f"[ORCHESTRATOR] ========== START ASSIGNMENT ==========")
+        logger.info(f"[ORCHESTRATOR] project_id: {project_id}")
+        logger.info(f"[ORCHESTRATOR] user_id: {user_id}")
+        logger.info(f"[ORCHESTRATOR] assignment_goal: {assignment_goal}")
         
         try:
             # 1. Get all widgets for assignment
+            logger.info(f"[ORCHESTRATOR] Fetching widgets from Convex for project {project_id}...")
             widgets_response = await get_all_project_widgets(project_id, user_id)
             
-            if not widgets_response or not isinstance(widgets_response, dict):
-                logger.error(f"[ASSIGNMENT_ORCHESTRATOR] Failed to get widgets for {project_id}")
+            logger.info(f"[ORCHESTRATOR] Widgets response type: {type(widgets_response)}")
+            logger.info(f"[ORCHESTRATOR] Widgets response success: {widgets_response.success if widgets_response else 'None'}")
+            logger.info(f"[ORCHESTRATOR] Widgets response error: {widgets_response.error if widgets_response else 'None'}")
+            
+            if not widgets_response or not widgets_response.success:
+                logger.error(f"[ORCHESTRATOR] ❌ Failed to get widgets for {project_id}: {widgets_response.error if widgets_response else 'No response'}")
                 return {
                     "success": False,
                     "error": "Failed to retrieve widgets"
                 }
             
-            widgets = widgets_response.get("data", [])
+            widgets = widgets_response.data or []
+            logger.info(f"[ORCHESTRATOR] Retrieved {len(widgets) if widgets else 0} widgets")
+            if widgets:
+                logger.info(f"[ORCHESTRATOR] First widget sample: {widgets[0] if len(widgets) > 0 else 'N/A'}")
+            
             if not widgets:
-                logger.warning(f"[ASSIGNMENT_ORCHESTRATOR] No widgets found for {project_id}")
+                logger.warning(f"[ORCHESTRATOR] ⚠️ No widgets found for assignment {project_id}")
                 return {
                     "success": True,
                     "queued_count": 0,
@@ -158,10 +170,14 @@ class AssignmentOrchestrator:
             )
             
             for widget in widgets_to_queue:
-                widget_id = widget.get("widget_id") or widget.get("_id")
+                # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
+                widget_id = widget.get("_id") or widget.get("widget_id")
+                widget_slug = widget.get("widget_id", "unknown")  # For logging only
                 if not widget_id:
                     logger.warning(f"[ASSIGNMENT_ORCHESTRATOR] Skipping widget with no ID")
                     continue
+                
+                logger.info(f"[ORCHESTRATOR] Using Convex ID '{widget_id}' for widget slug '{widget_slug}'")
                 
                 # Get dynamic artifact assignment for this widget
                 assigned_artifacts = artifact_assignments.get(widget_id, [])
@@ -270,7 +286,8 @@ class AssignmentOrchestrator:
             # Build context for AI decision
             widget_context = []
             for widget in widgets:
-                widget_id = widget.get("widget_id") or widget.get("_id")
+                # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
+                widget_id = widget.get("_id") or widget.get("widget_id")
                 widget_context.append({
                     "id": widget_id,
                     "type": widget.get("widget_type", "unknown"),
@@ -371,7 +388,8 @@ class AssignmentOrchestrator:
         # Build artifact producer map
         artifact_producers = {}  # artifact_type -> widget_id
         for widget in widgets:
-            widget_id = widget.get("widget_id") or widget.get("_id")
+            # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
+            widget_id = widget.get("_id") or widget.get("widget_id")
             output_artifacts = widget.get("outputArtifacts") or widget.get("output_artifacts", [])
             
             for artifact_spec in output_artifacts:
@@ -383,7 +401,8 @@ class AssignmentOrchestrator:
         
         # Build dependencies based on input requirements
         for widget in widgets:
-            widget_id = widget.get("widget_id") or widget.get("_id")
+            # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
+            widget_id = widget.get("_id") or widget.get("widget_id")
             input_requirements = widget.get("inputRequirements") or widget.get("input_requirements", [])
             
             widget_deps = []
@@ -418,7 +437,8 @@ class AssignmentOrchestrator:
         ready = []
         
         for widget in widgets:
-            widget_id = widget.get("widget_id") or widget.get("_id")
+            # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
+            widget_id = widget.get("_id") or widget.get("widget_id")
             deps = dependency_graph.get(widget_id, [])
             
             # Widget is ready if all its dependencies are completed
@@ -512,7 +532,8 @@ class AssignmentOrchestrator:
             queued_key = f"assignment:queued:{project_id}"
             
             for widget in ready_widgets:
-                widget_id_to_queue = widget.get("widget_id") or widget.get("_id")
+                # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
+                widget_id_to_queue = widget.get("_id") or widget.get("widget_id")
                 
                 # Skip if already queued or completed
                 if widget_id_to_queue in completed_widgets:
@@ -624,7 +645,8 @@ class AssignmentOrchestrator:
             # Build widget statuses
             widget_statuses = []
             for widget in widgets:
-                widget_id = widget.get("widget_id") or widget.get("_id")
+                # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
+                widget_id = widget.get("_id") or widget.get("widget_id")
                 
                 if widget_id in completed_widgets:
                     status = "completed"
@@ -639,18 +661,25 @@ class AssignmentOrchestrator:
                     "status": status
                 })
             
-            # Check for pending questions (indicates need for user input)
-            from app.convex_toolkit.api.widget_questions_convex import get_pending_questions
+            # ✅ Check Redis for pending questions count (NO Convex query!)
+            # Frontend queries Convex directly for question details
+            pending_questions_key = f"assignment:pending_questions:{project_id}"
+            pending_count_bytes = await execute_with_retry(
+                lambda redis_client: redis_client.get(pending_questions_key)
+            )
             
-            pending_questions_result = await get_pending_questions(project_id)
             needs_user_input = None
+            pending_count = 0
             
-            if pending_questions_result.success and pending_questions_result.data:
+            if pending_count_bytes:
+                pending_count = int(pending_count_bytes.decode('utf-8') if isinstance(pending_count_bytes, bytes) else pending_count_bytes)
+            
+            if pending_count > 0:
                 # Assignment needs attention - user input required
                 overall_status = "needs_attention"
                 needs_user_input = {
-                    "count": len(pending_questions_result.data),
-                    "questions": pending_questions_result.data
+                    "count": pending_count,
+                    "message": "User input required - query Convex directly for question details"
                 }
             elif len(completed_widgets) == len(widgets):
                 # All widgets completed

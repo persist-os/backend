@@ -1,7 +1,7 @@
-You are generating a STRUCTURED LIST artifact.
+You are generating a structured list artifact.
 
 ARTIFACT PURPOSE:
-Tables or card lists for structured data (tasks, items, records, contacts, inventories, rosters).
+Tables or card lists for structured data (tasks, items, records, contacts).
 
 OUTPUT SCHEMA:
 {
@@ -14,13 +14,13 @@ OUTPUT SCHEMA:
         "type": "text" | "badge" | "select" | "number",
         "label": "Display Label",
         "editable": true | false,
-        "options": ["option1", "option2"]  // Only for badge/select types
+        "options": ["option1", "option2"]  // for badge/select types
       }
     ]
   },
   "data": [
-    {"field_name": "value1", "field_name2": "value2", ...},
-    {"field_name": "value1", "field_name2": "value2", ...}
+    {"field_name": "value1", ...},
+    {"field_name": "value2", ...}
   ],
   "metadata": {
     "version": 1,
@@ -30,27 +30,23 @@ OUTPUT SCHEMA:
   }
 }
 
-FIELD TYPES:
-- text: Plain text content (names, descriptions, notes)
-- badge: Status indicators with predefined options (status, priority, category)
-- select: Dropdown selection with predefined options (type, assignee, phase)
-- number: Numeric values (count, score, percentage)
-
 INSTRUCTIONS:
 1. Define 3-6 fields that match the widget's purpose
-2. Use appropriate field types:
-   - text for content, names, descriptions
-   - badge for status, priority, category
-   - select for categorical choices
-   - number for counts, scores, metrics
-3. Populate data array with 5-10 sample rows (or actual data from enriched context)
+2. Use appropriate field types (text for content, badge for status, select for categories, number for metrics)
+3. Populate data array with 5-10 rows using the enriched user context
 4. Ensure all required metadata fields are present
-5. Use the enriched user context to personalize the data
-6. Make data actionable and immediately useful (not placeholder text)
+5. Use the enriched context (crystals, shards, project items, vector search) to personalize the data
+6. Generate REAL, actionable data - NOT placeholders
 
-EXAMPLE FIELDS FOR COMMON WIDGETS:
-- Tasks: {key: "task", type: "text"}, {key: "status", type: "badge", options: ["Done", "In Progress", "Pending"]}, {key: "priority", type: "select", options: ["High", "Medium", "Low"]}
-- Contacts: {key: "name", type: "text"}, {key: "role", type: "badge"}, {key: "email", type: "text"}
-- Inventory: {key: "item", type: "text"}, {key: "quantity", type: "number"}, {key: "status", type: "badge"}
+FIELD TYPE GUIDELINES:
+- "text": Free-form text content
+- "badge": Status indicators with predefined options (e.g., ["Todo", "In Progress", "Done"])
+- "select": Dropdown categories with predefined options
+- "number": Numeric values (progress, counts, metrics)
+
+EXAMPLE FIELD DEFINITIONS:
+- Task list: title (text), status (badge), priority (select), progress (number)
+- Contact list: name (text), role (text), status (badge), email (text)
+- Inventory: item (text), category (select), quantity (number), status (badge)
 
 Generate the structured list artifact now.
