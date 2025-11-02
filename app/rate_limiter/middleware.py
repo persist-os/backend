@@ -330,25 +330,34 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     logger.warning(f"Failed to fetch subscription for user {normalized_user_id}: {sub_e}")
 
             if subscription_data:
-                # Extract plan and interval
-                plan_id = subscription_data.get("planId") or subscription_data.get("plan")
-                interval = subscription_data.get("interval") or "monthly"
-                if isinstance(plan_id, str):
-                    if plan_id.startswith("monthly_"):
-                        plan_key = plan_id.replace("monthly_", "")
-                        interval_key = "monthly"
-                    elif plan_id.startswith("yearly_"):
-                        plan_key = plan_id.replace("yearly_", "")
-                        interval_key = "yearly"
-                    else:
-                        plan_key = plan_id
-                        interval_key = interval
-                try:
-                    price_info = get_price_info(plan_key, interval_key)
-                    included_requests = int(price_info.get("included_requests", 50))
-                except Exception as price_e:
-                    logger.warning(f"Price config lookup failed for user {normalized_user_id} ({plan_key}, {interval_key}): {price_e}. Using default 50.")
-                    included_requests = 50
+                # CRITICAL FIX: Use includedRequests from Convex directly
+                # This is the ACTUAL user's quota from their subscription record
+                if "includedRequests" in subscription_data:
+                    included_requests = int(subscription_data.get("includedRequests"))
+                    logger.info(f"Using includedRequests from Convex for user {normalized_user_id}: {included_requests}")
+                else:
+                    # Fallback: Look up in price_config only if field missing
+                    plan_id = subscription_data.get("planId") or subscription_data.get("plan")
+                    interval = subscription_data.get("interval") or "monthly"
+                    
+                    if isinstance(plan_id, str):
+                        if plan_id.startswith("monthly_"):
+                            plan_key = plan_id.replace("monthly_", "")
+                            interval_key = "monthly"
+                        elif plan_id.startswith("yearly_"):
+                            plan_key = plan_id.replace("yearly_", "")
+                            interval_key = "yearly"
+                        else:
+                            plan_key = plan_id
+                            interval_key = interval
+                            
+                    try:
+                        price_info = get_price_info(plan_key, interval_key)
+                        included_requests = int(price_info.get("included_requests", 50))
+                        logger.info(f"Using includedRequests from price_config for user {normalized_user_id}: {included_requests}")
+                    except Exception as price_e:
+                        logger.warning(f"Price config lookup failed for user {normalized_user_id}: {price_e}. Using default 50.")
+                        included_requests = 50
 
             # Only enforce hard cap for free tier users
             if included_requests <= 50:
@@ -455,7 +464,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
             
             request_id = str(uuid.uuid4())
-            now = int(datetime.utcnow().timestamp())
+            now = int(datetime.utcnow().timestamp() * 1000)  # CRITICAL: Convert to milliseconds for Convex
             
             # Get client IP and user agent from request headers
             client_ip = request.client.host if request.client else "0.0.0.0"
