@@ -12,6 +12,9 @@ from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
 
+# Import family models for WidgetFamilyConfig
+from app.models.widget_family import WidgetFamily, ArtifactShell
+
 
 class WidgetConfig(BaseModel):
     """Widget-specific configuration data."""
@@ -138,6 +141,29 @@ class ProjectWidgetsConfig(BaseModel):
     confidence: float = Field(default=0.8, ge=0.0, le=1.0, description="AI confidence score")
     generated_at: Optional[str] = Field(None, description="Generation timestamp")
     updated_at: Optional[str] = Field(None, description="Last update timestamp")
+
+
+class WidgetFamilyConfig(BaseModel):
+    """
+    Output schema for widget family generation (LLM output).
+    
+    Contains BOTH widget families AND artifact shells.
+    This is used as output_schema for the LLM agent.
+    
+    CRITICAL: Uses explicit Pydantic models (WidgetFamily, ArtifactShell)
+    to ensure LLM generates correct nested structure.
+    """
+    project_id: str = Field(..., alias="projectId", description="Project ID")
+    fingerprint_id: str = Field(..., alias="fingerprintId", description="Fingerprint ID")
+    family_mission: str = Field(..., alias="familyMission", description="Overall mission for all families")
+    
+    # Widget families (NO artifact relationships) - Import from widget_family.py
+    widget_families: List[WidgetFamily] = Field(..., alias="widgetFamilies", description="List of widget family configurations")
+    
+    # Artifact shells (NO family relationships) - Import from widget_family.py
+    artifact_shells: List[ArtifactShell] = Field(..., alias="artifactShells", description="List of artifact shell templates")
+    
+    model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 
 
 class ProjectWidgetsResponse(BaseModel):

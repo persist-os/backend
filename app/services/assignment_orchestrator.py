@@ -24,6 +24,7 @@ from app.agents.agent_factory import create_agent_invocation, AgentConfig
 from app.rate_limiter.redis_client import get_redis_client, execute_with_retry
 from app.agents.shared_services.distributed_lock_manager import DistributedLockManager
 from pydantic import BaseModel
+from app.utils.widget_helpers import extract_widget_id, decode_redis_value
 
 logger = logging.getLogger(__name__)
 
@@ -119,14 +120,7 @@ class AssignmentOrchestrator:
                     "message": "No widgets to execute"
                 }
             
-            # 2. Dynamic artifact assignment (AI-powered)
-            artifact_assignments = await self.dynamic_artifact_assignment(
-                assignment_goal=assignment_goal or "Assignment execution",
-                widgets=widgets,
-                user_id=user_id
-            )
-            
-            # 3. Build dependency graph and queue widgets based on dependencies
+            # 2. Build dependency graph and queue widgets based on dependencies
             queued_jobs = []
             widget_dependencies = self._build_dependency_graph(widgets)
             
@@ -170,25 +164,15 @@ class AssignmentOrchestrator:
             )
             
             for widget in widgets_to_queue:
-                # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
-                widget_id = widget.get("_id") or widget.get("widget_id")
-                widget_slug = widget.get("widget_id", "unknown")  # For logging only
-                if not widget_id:
-                    logger.warning(f"[ASSIGNMENT_ORCHESTRATOR] Skipping widget with no ID")
+                # Extract widget ID using utility
+                try:
+                    widget_id = extract_widget_id(widget)
+                except ValueError as e:
+                    logger.warning(f"[ASSIGNMENT_ORCHESTRATOR] Skipping widget: {e}")
                     continue
+                widget_slug = widget.get("widget_id", "unknown")  # For logging only
                 
                 logger.info(f"[ORCHESTRATOR] Using Convex ID '{widget_id}' for widget slug '{widget_slug}'")
-                
-                # Get dynamic artifact assignment for this widget
-                assigned_artifacts = artifact_assignments.get(widget_id, [])
-                
-                # Override widget's output_artifacts if dynamic assignment provided
-                if assigned_artifacts:
-                    widget["output_artifacts"] = assigned_artifacts
-                    logger.info(
-                        f"[ASSIGNMENT_ORCHESTRATOR] Dynamically assigned {len(assigned_artifacts)} "
-                        f"artifacts to widget {widget_id}"
-                    )
                 
                 # Create payload for background job
                 payload = WidgetExecutionPayload(
@@ -262,115 +246,6 @@ class AssignmentOrchestrator:
                 "error": str(e)
             }
     
-    async def dynamic_artifact_assignment(
-        self,
-        assignment_goal: str,
-        widgets: List[Dict[str, Any]],
-        user_id: str
-    ) -> Dict[str, List[Dict[str, str]]]:
-        """
-        Use AI to dynamically decide which artifacts each widget should create.
-        
-        Args:
-            assignment_goal: User's goal for this assignment
-            widgets: List of widget configurations
-            user_id: User ID
-        
-        Returns:
-            Dict mapping widget_id to list of artifact specs
-            Example: {"widget_123": [{"type": "task_list", "description": "..."}]}
-        """
-        logger.info(f"[ASSIGNMENT_ORCHESTRATOR] Running dynamic artifact assignment")
-        
-        try:
-            # Build context for AI decision
-            widget_context = []
-            for widget in widgets:
-                # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
-                widget_id = widget.get("_id") or widget.get("widget_id")
-                widget_context.append({
-                    "id": widget_id,
-                    "type": widget.get("widget_type", "unknown"),
-                    "title": widget.get("title", "Untitled"),
-                    "capabilities": widget.get("capabilities", {}),
-                    "description": widget.get("description", "")
-                })
-            
-            # Create agent for artifact assignment planning
-            agent_config = AgentConfig(
-                agent_type="artifact_assignment_planner",
-                provider="google"
-            )
-            
-            agent = create_agent_invocation(
-                user_id=user_id,
-                agent_config=agent_config,
-                additional_context={
-                    "assignment_goal": assignment_goal,
-                    "widgets": widget_context
-                }
-            )
-            
-            # Run agent to get artifact assignments
-            prompt = f"""
-            Assignment Goal: {assignment_goal}
-            
-            Available Widgets:
-            {self._format_widgets_for_prompt(widget_context)}
-            
-            Decide which artifacts each widget should create.
-            
-            Rules:
-            1. Match widget capabilities to artifact requirements
-            2. Avoid duplicate artifacts (multiple widgets creating same thing)
-            3. Ensure all necessary artifacts are covered
-            4. Consider widget execution order (some artifacts feed into others)
-            5. Prioritize artifacts that provide most user value
-            
-            Return JSON mapping widget_id to artifact_types:
-            {{
-              "widget_123": [{{"type": "task_list", "description": "Track project tasks"}}],
-              "widget_456": [{{"type": "progress_report", "description": "Weekly progress summary"}}]
-            }}
-            """
-            
-            result = await agent.run_async(input_text=prompt)
-            
-            # Parse result (assuming structured output)
-            if isinstance(result, dict) and "artifact_assignments" in result:
-                assignments = result["artifact_assignments"]
-                logger.info(
-                    f"[ASSIGNMENT_ORCHESTRATOR] Dynamic assignment complete: "
-                    f"{len(assignments)} widgets assigned"
-                )
-                return assignments
-            else:
-                logger.warning(
-                    f"[ASSIGNMENT_ORCHESTRATOR] Agent returned unexpected format, "
-                    f"using default assignments"
-                )
-                return {}
-                
-        except Exception as e:
-            logger.error(
-                f"[ASSIGNMENT_ORCHESTRATOR] Dynamic artifact assignment failed: {e}",
-                exc_info=True
-            )
-            # Fall back to widgets' default output_artifacts
-            return {}
-    
-    def _format_widgets_for_prompt(self, widgets: List[Dict[str, Any]]) -> str:
-        """Format widgets for AI prompt."""
-        lines = []
-        for widget in widgets:
-            lines.append(
-                f"- {widget['id']}: {widget['title']} ({widget['type']}) "
-                f"- {widget.get('description', 'No description')}"
-            )
-            if widget.get('capabilities'):
-                lines.append(f"  Capabilities: {widget['capabilities']}")
-        return "\n".join(lines)
-    
     def _build_dependency_graph(self, widgets: List[Dict[str, Any]]) -> Dict[str, List[str]]:
         """
         Build dependency graph from widget input/output artifacts.
@@ -388,8 +263,8 @@ class AssignmentOrchestrator:
         # Build artifact producer map
         artifact_producers = {}  # artifact_type -> widget_id
         for widget in widgets:
-            # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
-            widget_id = widget.get("_id") or widget.get("widget_id")
+            # Extract widget ID using utility
+            widget_id = extract_widget_id(widget)
             output_artifacts = widget.get("outputArtifacts") or widget.get("output_artifacts", [])
             
             for artifact_spec in output_artifacts:
@@ -401,8 +276,8 @@ class AssignmentOrchestrator:
         
         # Build dependencies based on input requirements
         for widget in widgets:
-            # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
-            widget_id = widget.get("_id") or widget.get("widget_id")
+            # Extract widget ID using utility
+            widget_id = extract_widget_id(widget)
             input_requirements = widget.get("inputRequirements") or widget.get("input_requirements", [])
             
             widget_deps = []
@@ -437,8 +312,8 @@ class AssignmentOrchestrator:
         ready = []
         
         for widget in widgets:
-            # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
-            widget_id = widget.get("_id") or widget.get("widget_id")
+            # Extract widget ID using utility
+            widget_id = extract_widget_id(widget)
             deps = dependency_graph.get(widget_id, [])
             
             # Widget is ready if all its dependencies are completed
@@ -480,10 +355,8 @@ class AssignmentOrchestrator:
                 )
                 return
             
-            # Decode bytes to string if needed
-            if isinstance(dependencies_json, bytes):
-                dependencies_json = dependencies_json.decode('utf-8')
-            dependencies = json.loads(dependencies_json)
+            # Decode Redis value
+            dependencies = json.loads(decode_redis_value(dependencies_json))
             
             # Mark this widget as completed
             completed_key = f"assignment:completed:{project_id}"
@@ -503,10 +376,8 @@ class AssignmentOrchestrator:
                 )
                 return
             
-            # Decode bytes to string if needed
-            if isinstance(widgets_json, bytes):
-                widgets_json = widgets_json.decode('utf-8')
-            widgets = json.loads(widgets_json)
+            # Decode Redis value
+            widgets = json.loads(decode_redis_value(widgets_json))
             
             # Get completed widgets set
             completed_widgets_bytes = await execute_with_retry(
@@ -516,10 +387,7 @@ class AssignmentOrchestrator:
             # Convert bytes to strings
             completed_widgets = set()
             if completed_widgets_bytes:
-                completed_widgets = {
-                    w.decode('utf-8') if isinstance(w, bytes) else str(w) 
-                    for w in completed_widgets_bytes
-                }
+                completed_widgets = {decode_redis_value(w) for w in completed_widgets_bytes}
             
             # Find widgets that are now ready to execute
             ready_widgets = self._get_widgets_ready_to_execute(
@@ -532,8 +400,8 @@ class AssignmentOrchestrator:
             queued_key = f"assignment:queued:{project_id}"
             
             for widget in ready_widgets:
-                # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
-                widget_id_to_queue = widget.get("_id") or widget.get("widget_id")
+                # Extract widget ID using utility
+                widget_id_to_queue = extract_widget_id(widget)
                 
                 # Skip if already queued or completed
                 if widget_id_to_queue in completed_widgets:
@@ -618,35 +486,27 @@ class AssignmentOrchestrator:
                 )
             
             # Decode and parse widgets
-            if isinstance(widgets_json, bytes):
-                widgets_json = widgets_json.decode('utf-8')
-            widgets = json.loads(widgets_json)
+            widgets = json.loads(decode_redis_value(widgets_json))
             
             # Get completed widgets set
             completed_key = f"assignment:completed:{project_id}"
             completed_bytes = await execute_with_retry(
                 lambda redis_client: redis_client.smembers(completed_key)
             )
-            completed_widgets = {
-                w.decode('utf-8') if isinstance(w, bytes) else str(w)
-                for w in (completed_bytes or set())
-            }
+            completed_widgets = {decode_redis_value(w) for w in (completed_bytes or set())}
             
             # Get queued widgets set
             queued_key = f"assignment:queued:{project_id}"
             queued_bytes = await execute_with_retry(
                 lambda redis_client: redis_client.smembers(queued_key)
             )
-            queued_widgets = {
-                w.decode('utf-8') if isinstance(w, bytes) else str(w)
-                for w in (queued_bytes or set())
-            }
+            queued_widgets = {decode_redis_value(w) for w in (queued_bytes or set())}
             
             # Build widget statuses
             widget_statuses = []
             for widget in widgets:
-                # ✅ ALWAYS use Convex database ID (_id), not slug (widget_id)
-                widget_id = widget.get("_id") or widget.get("widget_id")
+                # Extract widget ID using utility
+                widget_id = extract_widget_id(widget)
                 
                 if widget_id in completed_widgets:
                     status = "completed"
@@ -672,7 +532,7 @@ class AssignmentOrchestrator:
             pending_count = 0
             
             if pending_count_bytes:
-                pending_count = int(pending_count_bytes.decode('utf-8') if isinstance(pending_count_bytes, bytes) else pending_count_bytes)
+                pending_count = int(decode_redis_value(pending_count_bytes))
             
             if pending_count > 0:
                 # Assignment needs attention - user input required

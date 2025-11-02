@@ -203,6 +203,49 @@ async def find_artifact_by_project_and_type(
         return ConvexResponse.error_response(str(e))
 
 
+async def get_project_artifacts(
+    project_id: str,
+    user_id: str,
+    limit: int = 100
+) -> ConvexResponse[List[Dict[str, Any]]]:
+    """
+    Get all artifacts for a project.
+    
+    Used by widgets to become artifact-aware - see what's already been created.
+    
+    Args:
+        project_id: Project ID
+        user_id: User ID for ownership verification
+        limit: Maximum number of artifacts to return (default 100)
+    
+    Returns:
+        ConvexResponse containing list of artifact documents
+    """
+    try:
+        response = await call_convex_api(
+            path="api/widgetOutputs/query",
+            method="POST",
+            args={
+                "userId": user_id,
+                "filters": {"projectId": project_id},
+                "limit": limit,
+                "orderBy": "desc"  # Just "asc" or "desc", not an object
+            }
+        )
+        
+        if isinstance(response, dict) and "data" in response:
+            return ConvexResponse(success=True, data=response["data"])
+        elif isinstance(response, list):
+            return ConvexResponse(success=True, data=response)
+        else:
+            logger.warning(f"[WIDGET_ARTIFACTS] Unexpected response format: {type(response)}")
+            return ConvexResponse(success=True, data=[])
+        
+    except Exception as e:
+        logger.error(f"[WIDGET_ARTIFACTS] Failed to get project artifacts: {e}", exc_info=True)
+        return ConvexResponse(success=False, error=str(e), data=[])
+
+
 async def get_widget_artifacts(
     widget_id: str,
     user_id: str,
@@ -227,7 +270,7 @@ async def get_widget_artifacts(
                 "userId": user_id,
                 "filters": {"widgetId": widget_id},
                 "limit": limit,
-                "orderBy": {"field": "createdAt", "direction": "desc"}
+                "orderBy": "desc"  # Just "asc" or "desc", not an object
             }
         )
         
@@ -265,7 +308,7 @@ async def get_artifacts_by_execution(
             args={
                 "userId": user_id,
                 "filters": {"outputId": execution_id},
-                "orderBy": {"field": "createdAt", "direction": "asc"}
+                "orderBy": "asc"  # Just "asc" or "desc", not an object
             }
         )
         
@@ -280,6 +323,85 @@ async def get_artifacts_by_execution(
     except Exception as e:
         logger.error(f"[WIDGET_ARTIFACTS] Failed to get execution artifacts: {e}", exc_info=True)
         return []
+
+
+async def save_artifacts_batch(
+    artifacts: List[Dict[str, Any]],
+    user_id: str,
+    project_id: str
+) -> ConvexResponse[List[str]]:
+    """
+    Save multiple artifacts in a single batch.
+    
+    Simplified version for artifact_executor_v2.
+    Handles both create and update operations based on presence of _id field.
+    
+    Args:
+        artifacts: List of artifact dicts with projectId, widgetId, artifactType, artifactData
+        user_id: User ID
+        project_id: Project ID
+    
+    Returns:
+        ConvexResponse containing list of artifact IDs
+    """
+    try:
+        if not artifacts:
+            logger.warning(f"[SAVE_BATCH] No artifacts to save")
+            return ConvexResponse(success=True, data=[])
+        
+        artifact_ids = []
+        
+        for artifact in artifacts:
+            # Check if this is an update (has _id) or create
+            artifact_id = artifact.get("_id")
+            
+            if artifact_id:
+                # Update existing artifact
+                logger.info(f"[SAVE_BATCH] Updating artifact {artifact_id}")
+                response = await call_convex_api(
+                    path="api/widgetOutputs/update",
+                    method="POST",
+                    args={
+                        "outputId": artifact_id,
+                        "userId": user_id,
+                        "updates": {
+                            "artifactData": artifact["artifactData"],
+                            "updatedAt": int(datetime.now().timestamp() * 1000)
+                        }
+                    }
+                )
+                artifact_ids.append(artifact_id)
+            else:
+                # Create new artifact
+                logger.info(f"[SAVE_BATCH] Creating new artifact of type {artifact.get('artifactType')}")
+                response = await call_convex_api(
+                    path="api/widgetOutputs/create",
+                    method="POST",
+                    args={
+                        "userId": user_id,
+                        "projectId": project_id,
+                        "widgetId": artifact["widgetId"],
+                        "outputId": f"{artifact['widgetId']}_{int(datetime.now().timestamp())}",
+                        "artifactType": artifact["artifactType"],
+                        "artifactData": artifact["artifactData"],
+                        "metadata": artifact.get("metadata", {})
+                    }
+                )
+                
+                # Extract artifact ID from response
+                if isinstance(response, dict):
+                    new_id = response.get("data") or response.get("id")
+                    if new_id:
+                        artifact_ids.append(new_id)
+                elif isinstance(response, str):
+                    artifact_ids.append(response)
+        
+        logger.info(f"[SAVE_BATCH] Saved {len(artifact_ids)} artifacts")
+        return ConvexResponse(success=True, data=artifact_ids)
+        
+    except Exception as e:
+        logger.error(f"[SAVE_BATCH] Failed to save artifacts: {e}", exc_info=True)
+        return ConvexResponse(success=False, error=str(e), data=[])
 
 
 async def update_artifact_collaboration(
@@ -320,4 +442,79 @@ async def update_artifact_collaboration(
     except Exception as e:
         logger.error(f"[WIDGET_ARTIFACTS] Failed to update artifact collaboration: {e}", exc_info=True)
         return False
+
+
+async def save_artifact_shells(
+    project_id: str,
+    user_id: str,
+    shells: List[Dict[str, Any]]
+) -> ConvexResponse[List[str]]:
+    """
+    Save artifact shells (empty templates) to Convex using batch mutation.
+    
+    These are created at project generation, NOT during widget execution.
+    Marked with isTemplate=true to distinguish from execution artifacts.
+    
+    Args:
+        project_id: Project ID
+        user_id: User ID
+        shells: List of artifact shell dicts (from WidgetFamilyConfig)
+    
+    Returns:
+        ConvexResponse with list of created artifact IDs
+    """
+    try:
+        # Build batch operations for all shells
+        operations = []
+        
+        for shell in shells:
+            # Create artifact with template marker
+            # Map from Python snake_case (from Pydantic) to Convex camelCase
+            create_data = {
+                "projectId": project_id,
+                "userId": user_id,
+                "widgetId": "artifact_shell_generator",  # Placeholder - no specific widget
+                "outputId": f"shell_{shell.get('artifactId', '')}_{int(datetime.now().timestamp() * 1000)}",
+                "noteId": "",  # Required field, empty for shells
+                "artifactType": shell["artifactType"],  # Already camelCase from model_dump(by_alias=True)
+                "artifactData": {},  # EMPTY - no fake data
+                "artifactSchema": shell.get("structure", {}),  # Use 'structure' field (renamed from 'schema')
+                "version": 0,  # Template version
+                # Store metadata in artifactData or as top-level field
+                "prompts": [],  # Required field, empty for shells
+                # NO createdAt - auto-generated by Convex mutation
+            }
+            
+            operations.append({
+                "type": "create",
+                "createData": create_data
+            })
+        
+        # Call batch mutation endpoint
+        response = await call_convex_api(
+            path="api/widgetOutputs/mutate",
+            method="POST",
+            args={"operations": operations}
+        )
+        
+        # Extract IDs from batch response
+        artifact_ids = []
+        if isinstance(response, dict) and response.get("success"):
+            data = response.get("data", {})
+            results = data.get("results", [])
+            
+            for result in results:
+                if result.get("success") and result.get("id"):
+                    artifact_ids.append(result["id"])
+                    logger.info(f"[ARTIFACT_SHELLS] Created shell with ID: {result['id']}")
+                else:
+                    error_msg = result.get("error", "Unknown error")
+                    logger.warning(f"[ARTIFACT_SHELLS] Failed to create shell: {error_msg}")
+        
+        logger.info(f"[ARTIFACT_SHELLS] ✅ Created {len(artifact_ids)}/{len(shells)} artifact shells")
+        return ConvexResponse(success=True, data=artifact_ids)
+        
+    except Exception as e:
+        logger.error(f"[ARTIFACT_SHELLS] Save failed: {e}", exc_info=True)
+        return ConvexResponse(success=False, error=str(e), data=[])
 

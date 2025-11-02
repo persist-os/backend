@@ -8,7 +8,7 @@ from typing import Dict, Any, Optional
 from fastapi import HTTPException, Request
 
 from app.auth.auth_service import auth_service
-from app.agents.widget_agents.artifact_executor import execute_widget
+from app.agents.widget_agents.artifact_executor_v2 import execute_widget
 from app.convex_toolkit.api.project_widgets_convex import get_widget_by_id
 from app.convex_toolkit.api.widget_outputs_convex import get_latest_widget_output
 from app.convex_toolkit.api.widget_artifacts_convex import create_widget_artifacts
@@ -123,14 +123,19 @@ class WidgetAPIService:
             # Persist artifacts to Convex
             artifact_ids = []
             if result.get("artifacts"):
-                artifact_ids = await create_widget_artifacts(
+                artifact_response = await create_widget_artifacts(
                     widget_id=widget_id,
                     project_id=project_id,
                     user_id=authenticated_user_id,
                     artifacts=result["artifacts"],
                     execution_id=result["output_id"]
                 )
-                logger.info(f"[WidgetAPI] Persisted {len(artifact_ids)} artifacts")
+                # Unwrap ConvexResponse
+                if artifact_response.success:
+                    artifact_ids = artifact_response.data or []
+                    logger.info(f"[WidgetAPI] Persisted {len(artifact_ids)} artifacts")
+                else:
+                    logger.error(f"[WidgetAPI] Failed to persist artifacts: {artifact_response.error}")
             
             return {
                 "success": True,

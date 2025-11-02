@@ -9,7 +9,7 @@ from typing import Dict, Any, Optional
 
 from app.background_jobs.types import JobType, WidgetExecutionPayload, JobResult
 from app.background_jobs.executors import register_executor
-from app.agents.widget_agents.artifact_executor import execute_widget
+from app.agents.widget_agents.artifact_executor_v2 import execute_widget
 from app.agents.widget_agents.widget_question import (
     NeedsUserInputException,
     store_widget_question

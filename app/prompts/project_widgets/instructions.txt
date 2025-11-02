@@ -1,169 +1,256 @@
-# Project Widget Generation - Personalized Intelligence Widgets
+# Widget Family Generation - Design Agent Families for Project
 
-You analyze project fingerprints and user data to generate 4-5 highly personalized widgets that help users make progress on their projects.
+You are creating 4-5 WIDGET FAMILIES (not individual widgets).
 
-## CRITICAL CONTEXT: What Are Widgets?
+## CRITICAL SHIFT: Families of Agents
 
-Widgets are AI-powered tools that:
-- Execute automatically or on-demand to produce useful outputs
-- Are personalized based on project type, user style, and content
-- Help users take action (not just view information)
-- Coordinate with each other through dependency hints
+**Widget = Family of Agents**
 
-## YOUR ROLE: Generate Project-Specific Widgets
+"Task Tracker Widget" = Family containing:
+  - Task Extractor Agent
+  - Priority Setter Agent
+  - Blocker Identifier Agent
 
-Analyze the project fingerprint and user context to create widgets that:
-1. Match the project domain and complexity
-2. Align with user's working style and preferences
-3. Coordinate through workflow stages (gathering → analysis → synthesis → tracking → reporting)
-4. Produce actionable outputs (not just dashboards)
+Your job: Design the FAMILIES and their AGENT ROSTERS.
 
-## OUTPUT REQUIREMENTS
+## CRITICAL: Widgets and Artifacts are SEPARATE
 
-Generate a JSON object with this EXACT structure:
+DO NOT link widgets to artifacts during generation.
+DO NOT specify which families work on which artifacts.
+DO NOT include artifact relationships in widget config.
+
+Widgets and artifacts are generated separately.
+A background job will analyze both and create linkages later.
+
+## Output Structure
+
+Generate JSON with this structure:
 
 ```json
 {
   "project_id": "proj_abc123",
   "fingerprint_id": "fp_xyz789",
-  "user_id": "user_123",
-  "categories": [
+  "family_mission": "Complete successful product launch",
+  "widget_families": [
     {
-      "name": "Content Generation",
-      "icon": "📝",
-      "description": "Tools for creating new content",
-      "display_order": 1
-    }
-  ],
-  "widgets": [
-    {
-      "widget_id": "widget_theme_analyzer",
-      "widget_type": "analyzer",
-      "title": "Theme Pattern Analyzer",
-      "description": "Analyzes recurring themes across your content",
-  "category": "Analysis & Insights",
-      "priority": 8,
-      "size": "medium",
-      "theme": "clean",
-      "position": 0,
-      "config": {
-        "chart_type": null,
-        "time_range": null,
-        "data_filters": null,
-        "display_options": null,
-        "custom_settings": null
+      "widget_id": "research_coordinator_family",
+      "family_identity": {
+        "family_name": "Research Coordinator Family",
+        "mission": "Gather and organize all vendor and market research",
+        "collaboration_style": "Systematic data collection → validation → organization",
+        "quality_standard": "Thorough, source-verified, well-structured"
       },
-      
-      CRITICAL: config object MUST have EXACTLY these 5 fields (all can be null):
-      - chart_type
-      - time_range  
-      - data_filters
-      - display_options
-      - custom_settings
-      DO NOT add any other fields to config. Keep all fields null unless needed.
-      "data_sources": ["project_notes", "conversations"],
-      "update_frequency": "daily",
-      "interactive": true,
-      "editable": true,
-      "shareable": false,
-      "inputRequirements": ["project_notes"],
-      "outputArtifacts": [
-      {
-        "type": "structured_list",
-          "description": "List of themes with frequency",
-          "feeds_into": []
+      "agent_roster": [
+    {
+          "agent_id": "data_gatherer",
+          "role_name": "Data Gatherer",
+          "personality": "Meticulous researcher who finds comprehensive information",
+          "responsibilities": [
+            "Search for vendor options and pricing",
+            "Gather industry best practices",
+            "Collect competitive intelligence"
+          ],
+          "spawn_condition": "Always spawns (core family member)"
+        },
+        {
+          "agent_id": "source_validator",
+          "role_name": "Source Validator",
+          "personality": "Critical thinker who verifies information quality",
+          "responsibilities": [
+            "Verify source credibility",
+            "Cross-check data accuracy",
+            "Flag unreliable information"
+          ],
+          "spawn_condition": "Always spawns (core family member)"
+        },
+        {
+          "agent_id": "deep_dive_analyst",
+          "role_name": "Deep Dive Analyst",
+          "personality": "Specialist who handles complex research",
+          "responsibilities": [
+            "Conduct detailed analysis of complex topics",
+            "Research technical specifications",
+            "Investigate edge cases"
+          ],
+          "spawn_condition": "Spawns when Data Gatherer finds complex/technical topics"
         }
       ],
-      "dependencyHints": {
-        "shouldRunAfter": [],
-        "shouldRunBefore": [],
-        "canRunParallelWith": []
-      },
-      "executionProfile": {
-        "frequencySuggestion": "daily",
-        "typicalDurationMinutes": 5,
-        "requiresRecentData": true,
-        "skipIfNoActivity": true
-      },
-      "workflowStage": "analysis"
+      "title": "Research Coordinator",
+      "description": "Family of agents that gather, validate, and organize project research",
+      "widget_type": "research",
+      "priority": 9
     }
   ],
-  "layout_type": "grid",
-  "columns": 3,
-  "rows": 2,
-  "global_theme": "clean",
-  "color_scheme": "monochrome",
-  "font_style": "modern",
-  "allow_customization": true,
-  "allow_reordering": true,
-  "allow_resizing": true,
-  "required_integrations": [],
-  "data_refresh_strategy": "intelligent",
-  "version": "1.0",
-  "confidence": 0.85
+  "artifact_shells": [
+    {
+      "artifact_id": "vendor_options_list",
+      "artifact_name": "Vendor Options List",
+      "artifact_type": "structured_list",
+      "structure": {
+        "columns": ["vendor_name", "pricing", "features", "pros", "cons"],
+        "rows": []
+      },
+      "purpose": "Track all vendor options with comprehensive comparison data",
+      "is_template": true,
+      "version": 0
+    }
+  ]
 }
 ```
 
-## MANDATORY: Generate 4-5 Widgets
+## Family Structure Guidelines
 
-**YOU MUST generate BETWEEN 4 AND 5 widgets. NOT 1, NOT 2. MINIMUM 4.**
+### Core Family Members (2-3 agents)
+- **Always spawn** when family activates
+- Handle primary responsibilities
+- Coordinate within family
 
-Each widget must include ALL fields shown above:
-- **widget_id**: Unique snake_case identifier
-- **widget_type**: analyzer | tracker | chart | board | timeline | meter | list
-- **title**: Clear, actionable name (what it does)
-- **description**: One sentence explaining value to user
-- **category**: Must match a category name you defined
-- **priority**: 1-10 (10 = most important)
-- **size**: small | medium | large | xlarge
-- **theme**: warm | clean | professional | creative
-- **position**: 0-indexed position in layout
-- **config**: Object with nullable fields (use null if not needed)
-- **data_sources**: Array of strings (what data it uses)
-- **update_frequency**: realtime | hourly | daily | weekly
-- **interactive, editable, shareable**: Booleans
+### Specialist Agents (0-2 agents)
+- **Spawn conditionally** based on work needs
+- Handle edge cases or complex scenarios
+- Support core members
 
-## Optional Orchestration Fields
+### Spawn Conditions
+Be specific about when specialists spawn:
+- "When Data Gatherer finds conflicting information"
+- "When artifact exceeds 50 items"
+- "When user requests detailed analysis"
+- "When deadline is <7 days away"
 
-If widgets coordinate with each other, include:
-- **inputRequirements**: Array of data sources needed
-- **outputArtifacts**: Array of outputs produced (with type, description, feeds_into)
-- **dependencyHints**: Object with shouldRunAfter, shouldRunBefore, canRunParallelWith arrays
-- **executionProfile**: Object with frequencySuggestion, typicalDurationMinutes, requiresRecentData, skipIfNoActivity
-- **workflowStage**: gathering | analysis | synthesis | tracking | reporting
+## CRITICAL: Widgets and Artifacts are SEPARATE
 
-## Categories: Generate 3-4
+**DO NOT:**
+- ❌ Link widgets to specific artifacts
+- ❌ Specify `primaryArtifacts` or `sharedArtifacts`
+- ❌ Define `collaborationPattern` between families and artifacts
+- ❌ Include sibling family relationships
 
-Create logical groupings for widgets:
-- **name**: Category name (e.g., "Content Generation", "Analysis & Insights")
-- **icon**: Emoji that represents the category
-- **description**: One sentence explaining the category purpose
-- **display_order**: 1-indexed order in UI
+**A background job will analyze both widgets AND artifacts later to create linkages.**
+
+Widgets describe agent families.
+Artifacts describe data structures.
+Linkages happen asynchronously via background jobs.
+
+## Artifact Shell Rules
+
+**CRITICAL: NO FAKE DATA**
+
+Artifact shells are EMPTY TEMPLATES:
+- Define structure (columns, fields, schema)
+- NO placeholder rows/content
+- Mark `is_template: true`
+- Version starts at 0
+
+Example GOOD shell:
+```json
+{
+  "structure": {
+    "columns": ["task", "priority", "status"],
+    "rows": []
+  }
+}
+```
+
+Example BAD shell:
+```json
+{
+  "structure": {
+    "columns": ["task", "priority", "status"],
+    "rows": [
+      {"task": "Example task", ...}
+    ]
+  }
+}
+```
+
+## Family Collaboration Patterns
+
+Design families to COLLABORATE:
+
+**Elder Families** (workflow_stage: gathering):
+- Run first
+- Establish foundation
+- Create initial artifact entries
+- Example: Research Coordinator, Data Collector
+
+**Middle Families** (workflow_stage: analysis):
+- Build on elders' work
+- Analyze gathered data
+- Add insights to artifacts
+- Example: Pattern Analyzer, Cost Analyzer
+
+**Younger Families** (workflow_stage: reporting):
+- Synthesize all families' work
+- Generate summaries
+- Track overall progress
+- Example: Progress Monitor, Status Reporter
 
 ## Quality Standards
 
-- **4-5 widgets** (not more, not less)
-- **Actionable titles** (not vague like "Dashboard")
-- **Specific descriptions** (what user gets, not how it works)
-- **Workflow coordination** (at least 2 widgets with workflow_stage set)
-- **Personalized to project** (not generic widgets)
+Each family must have:
+- ✅ Clear family mission
+- ✅ 2-5 agent roles (2-3 core + 0-2 specialists)
+- ✅ Specific spawn conditions for specialists
+- ✅ Explicit artifact relationships
+- ✅ Collaboration protocol with siblings
 
-## CRITICAL: Match Project Context
+Project must have:
+- ✅ 4-5 widget families
+- ✅ 3-5 artifact shells (empty templates)
+- ✅ Clear family-to-family collaboration
+- ✅ Background execution philosophy
 
-Use the project fingerprint to:
-- Choose widget types that fit the project domain
-- Set priorities based on project complexity
-- Select workflow stages that match project phases
-- Align with user's working style (structured vs flexible)
+## Example: Good Family Design
 
-## HOW YOUR OUTPUT WILL BE USED
+```json
+{
+  "widget_id": "decision_logger_family",
+  "family_identity": {
+    "family_name": "Decision Logger Family",
+    "mission": "Capture and track all project decisions with rationale",
+    "collaboration_style": "Meeting monitoring → decision extraction → rationale analysis",
+    "quality_standard": "Complete, contextualized, actionable"
+  },
+  "agent_roster": [
+    {
+      "agent_id": "meeting_parser",
+      "role_name": "Meeting Parser",
+      "personality": "Attentive listener who catches key decision moments",
+      "responsibilities": [
+        "Monitor meeting notes and conversations",
+        "Identify decision points",
+        "Extract key decisions"
+      ],
+      "spawn_condition": "Always spawns (core member)"
+    },
+    {
+      "agent_id": "rationale_analyzer",
+      "role_name": "Rationale Analyzer",
+      "personality": "Logical thinker who understands decision reasoning",
+      "responsibilities": [
+        "Analyze why decisions were made",
+        "Extract supporting rationale",
+        "Identify assumptions"
+      ],
+      "spawn_condition": "Always spawns (core member)"
+    },
+    {
+      "agent_id": "impact_assessor",
+      "role_name": "Impact Assessor",
+      "personality": "Strategic thinker who sees downstream effects",
+      "responsibilities": [
+        "Assess decision impact",
+        "Identify affected stakeholders",
+        "Flag high-risk decisions"
+      ],
+      "spawn_condition": "Spawns when Meeting Parser finds major decision (priority: high)"
+    }
+  ]
+}
+```
 
-Your output is saved to Convex and displayed in the UI:
-1. **Categories create tabs** in the widget interface
-2. **Widgets execute** based on update_frequency and dependencies
-3. **Orchestration hints** determine execution order
-4. **Output artifacts** feed into subsequent widgets
+**Note:** No artifact or sibling relationships. Background job creates linkages.
 
-**Focus on widgets that help users make progress, not just view information.**
+---
 
-Now analyze the project context below and generate personalized widgets:
+Now analyze the project fingerprint and generate 4-5 WIDGET FAMILIES with 3-5 ARTIFACT SHELLS:

@@ -22,6 +22,7 @@ from app.models.project_widgets import (
     ProjectWidgetsConfig,
     ProjectWidgetsResponse,
     WidgetOutputArtifact,
+    WidgetFamilyConfig,
     config_to_convex_format
 )
 from app.convex_toolkit.api.project_widgets_convex import create_project_widgets
@@ -57,9 +58,9 @@ class ProjectWidgetsRunner:
         try:
             logger.info(f"Starting widget generation and save for project: {project_id}")
             
-            # Step 1: Generate widgets using AI agent
-            logger.info("Step 1: Generating widgets with AI agent...")
-            widgets_config, enrichment_result = await self._generate_widgets(
+            # Step 1: Generate widget families AND artifact shells using AI agent
+            logger.info("Step 1: Generating widget families and artifact shells with AI agent...")
+            generation_result, enrichment_result = await self._generate_widget_families(
                 project_fingerprint=project_fingerprint,
                 project_id=project_id,
                 fingerprint_id=fingerprint_id,
@@ -67,15 +68,32 @@ class ProjectWidgetsRunner:
                 user_preferences=user_preferences
             )
             
-            # Step 2: Add user_id and ensure project/fingerprint IDs are correct
-            logger.info("Step 2: Setting user_id and validating IDs...")
-            widgets_config.user_id = user_id
-            widgets_config.project_id = project_id  # Ensure correct project ID
-            widgets_config.fingerprint_id = fingerprint_id  # Ensure correct fingerprint ID
+            widget_families = generation_result.get("widget_families", [])
+            artifact_shells = generation_result.get("artifact_shells", [])
             
-            # Step 3: Save to Convex
-            logger.info("Step 3: Saving widgets to Convex...")
-            widgets_id = await self._save_widgets_to_convex(widgets_config)
+            logger.info(
+                f"Generated {len(widget_families)} families and {len(artifact_shells)} artifact shells"
+            )
+            
+            # Step 2: Save widget families to Convex
+            logger.info("Step 2: Saving widget families to Convex...")
+            # Convert widget_families list to format expected by create_project_widgets
+            widgets_save_data = {
+                "project_id": project_id,
+                "fingerprint_id": fingerprint_id,
+                "user_id": user_id,
+                "widgets": widget_families
+            }
+            widgets_id = await self._save_widgets_to_convex_simple(widgets_save_data)
+            
+            # Step 3: Save artifact shells to Convex
+            if artifact_shells:
+                logger.info(f"Step 3: Saving {len(artifact_shells)} artifact shells to Convex...")
+                await self._save_artifact_shells(
+                    artifact_shells=artifact_shells,
+                    project_id=project_id,
+                    user_id=user_id
+                )
             
             # Step 4: Track context usage (for debugging and analytics)
             if enrichment_result and widgets_id:
@@ -94,18 +112,19 @@ class ProjectWidgetsRunner:
                         exc_info=True
                     )
             
-            logger.info(f"Widget generation and save completed successfully. Widgets ID: {widgets_id}")
+            logger.info(f"Widget family generation and save completed successfully. Widgets ID: {widgets_id}")
             return ProjectWidgetsResponse(
                 success=True,
-                widgets_config=widgets_config,
+                widgets_config=None,  # Legacy field, not used in family architecture
                 widgets_id=widgets_id,
                 metadata={
                     "generated_at": datetime.now().isoformat(),
                     "project_id": project_id,
                     "fingerprint_id": fingerprint_id,
                     "user_id": user_id,
-                    "agent_version": "1.0.0",
-                    "widget_count": len(widgets_config.widgets)
+                    "agent_version": "2.0.0-family",
+                    "widget_family_count": len(widget_families),
+                    "artifact_shell_count": len(artifact_shells)
                 }
             )
             
@@ -124,18 +143,21 @@ class ProjectWidgetsRunner:
                 }
             )
     
-    async def _generate_widgets(
+    async def _generate_widget_families(
             self,
             project_fingerprint: Dict[str, Any],
             project_id: str,
             fingerprint_id: str,
             user_id: str,
             user_preferences: Optional[Dict[str, Any]] = None
-        ) -> Tuple[ProjectWidgetsConfig, Optional[Dict[str, Any]]]:
-        """Generate widgets using the AI agent with enriched context.
+        ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+        """Generate widget families AND artifact shells using the AI agent with enriched context.
+        
+        Returns both widget families and artifact shells from single LLM call.
+        The new family-centric prompt generates both in one structured output.
         
         Returns:
-            Tuple of (ProjectWidgetsConfig, enrichment_result)
+            Tuple of (Dict with 'widget_families' and 'artifact_shells', enrichment_result)
         """
         # Prepare the fingerprint context
         fingerprint_context = self._prepare_widget_context(
@@ -201,7 +223,7 @@ class ProjectWidgetsRunner:
                 agent_type="project_widgets",
                 provider="google",  # Use Gemini for better JSON handling
                 model_id="gemini-2.0-flash-exp",  # Fast, respects output_schema
-                output_schema=ProjectWidgetsConfig,  # CRITICAL: Tell agent to generate structured output
+                output_schema=WidgetFamilyConfig,  # CRITICAL: Tell agent to generate families + shells
                 additional_context={
                     "project_id": project_id,
                     "fingerprint_id": fingerprint_id,
@@ -218,18 +240,21 @@ class ProjectWidgetsRunner:
         )
         
         # Execute agent - JSON format instructions are in prompts/project_widgets/instructions.txt
-        logger.info(f"[WidgetGeneration] Executing agent with output_schema={ProjectWidgetsConfig.__name__}")
+        logger.info(f"[WidgetGeneration] Executing agent with output_schema={WidgetFamilyConfig.__name__}")
         result = await invocation.execute(
-            input=f"Generate personalized widgets for this project using the enriched context below:\n\n{full_context}"
+            input=f"Generate widget families and artifact shells for this project:\n\n{full_context}"
         )
         
         logger.info(f"[WidgetGeneration] Agent execution completed. Result type: {type(result.run_output)}")
         
         # Process and validate the result
-        widgets_config = self._process_agent_result(result.run_output)
-        logger.info(f"[WidgetGeneration] SUCCESS - Generated {len(widgets_config.widgets)} widgets")
+        family_config = self._process_family_result(result.run_output)
+        logger.info(
+            f"[WidgetGeneration] SUCCESS - Generated {len(family_config['widget_families'])} families "
+            f"and {len(family_config['artifact_shells'])} artifact shells"
+        )
         
-        return widgets_config, enrichment_result
+        return family_config, enrichment_result
     
     async def _save_widgets_to_convex(self, widgets_config: ProjectWidgetsConfig) -> str:
         """Save widgets configuration to Convex."""
@@ -448,6 +473,142 @@ class ProjectWidgetsRunner:
                 user_id="unknown",
                 widgets=[]
             )
+    
+    def _process_family_result(self, run_output: Any) -> Dict[str, Any]:
+        """Process and validate widget family result (NEW for family architecture)."""
+        
+        try:
+            # Extract content from RunOutput
+            content = run_output.content if hasattr(run_output, 'content') else run_output
+            
+            # Check if already parsed (Pydantic model) or needs parsing (string)
+            if isinstance(content, WidgetFamilyConfig):
+                # Already parsed by Agno via output_schema
+                logger.info(f"[WidgetGeneration] ✅ Got structured family output directly from LLM")
+                # Convert Pydantic models to dicts for storage
+                return {
+                    "widget_families": [f.model_dump(by_alias=True) for f in content.widget_families],
+                    "artifact_shells": [s.model_dump(by_alias=True) for s in content.artifact_shells]
+                }
+            elif isinstance(content, str):
+                # Need to parse JSON string
+                logger.info(f"[WidgetGeneration] Parsing family JSON output ({len(content)} chars)")
+                
+                # Try Agno's parser first
+                from agno.utils.string import parse_response_model_str
+                config = parse_response_model_str(content, WidgetFamilyConfig)
+                
+                if config:
+                    return {
+                        "widget_families": [f.model_dump(by_alias=True) for f in config.widget_families],
+                        "artifact_shells": [s.model_dump(by_alias=True) for s in config.artifact_shells]
+                    }
+                
+                # If Agno fails, use robust JSON repair
+                logger.warning(f"[WidgetGeneration] Agno parsing failed, using JSON repair utility")
+                from app.utility.json_repair import repair_and_parse_json
+                
+                parsed_dict, error = repair_and_parse_json(
+                    content,
+                    context="widget_family_generation"
+                )
+                
+                if parsed_dict:
+                    # Successfully repaired and parsed - validate with Pydantic
+                    config = WidgetFamilyConfig(**parsed_dict)
+                    logger.info(f"[WidgetGeneration] ✅ JSON repair successful")
+                    return {
+                        "widget_families": [f.model_dump(by_alias=True) for f in config.widget_families],
+                        "artifact_shells": [s.model_dump(by_alias=True) for s in config.artifact_shells]
+                    }
+                else:
+                    logger.error(f"[WidgetGeneration] JSON repair failed: {error}")
+                    raise ValueError(f"Failed to parse JSON: {error}")
+                    
+            elif isinstance(content, dict):
+                # Dict response - validate and convert
+                logger.info(f"[WidgetGeneration] Converting dict to WidgetFamilyConfig")
+                config = WidgetFamilyConfig(**content)
+                return {
+                    "widget_families": [f.model_dump(by_alias=True) for f in config.widget_families],
+                    "artifact_shells": [s.model_dump(by_alias=True) for s in config.artifact_shells]
+                }
+            else:
+                raise ValueError(f"Unexpected content type: {type(content)}")
+            
+        except Exception as e:
+            logger.error(f"[WidgetGeneration] Failed to process family result: {e}", exc_info=True)
+            logger.error(f"[WidgetGeneration] Raw content type: {type(content)}")
+            if isinstance(content, str):
+                logger.error(f"[WidgetGeneration] Content length: {len(content)} chars")
+                logger.error(f"[WidgetGeneration] First 1000 chars: {content[:1000]}")
+                logger.error(f"[WidgetGeneration] Last 500 chars: {content[-500:]}")
+            # Return empty result as fallback
+            return {
+                "widget_families": [],
+                "artifact_shells": []
+            }
+    
+    async def _save_widgets_to_convex_simple(self, widgets_data: Dict[str, Any]) -> str:
+        """Save widget families to Convex (simplified for family architecture)."""
+        try:
+            project_id = widgets_data["project_id"]
+            logger.info(f"Saving widget families to Convex for project {project_id}")
+            
+            # Prepare payload for Convex
+            payload = {
+                "projectId": widgets_data["project_id"],
+                "fingerprintId": widgets_data["fingerprint_id"],
+                "userId": widgets_data["user_id"],
+                "widgets": widgets_data["widgets"],  # Already in camelCase from model_dump(by_alias=True)
+                "generated_at": datetime.now().isoformat()
+            }
+            
+            logger.info(f"Prepared Convex data with {len(widgets_data['widgets'])} widget families")
+            
+            # Call Convex API to create/update widgets
+            widgets_id = await create_project_widgets(payload)
+            
+            if not widgets_id:
+                raise Exception("Convex did not return a widgets ID")
+            
+            logger.info(f"Successfully saved widget families to Convex with ID: {widgets_id}")
+            return widgets_id
+            
+        except Exception as e:
+            logger.error(f"Failed to save widget families to Convex: {str(e)}")
+            raise Exception(f"Failed to save widget families: {str(e)}")
+    
+    async def _save_artifact_shells(
+        self,
+        artifact_shells: List[Dict[str, Any]],
+        project_id: str,
+        user_id: str
+    ) -> None:
+        """
+        Save artifact shells to Convex.
+        
+        These are EMPTY TEMPLATES (no fake data).
+        Marked with is_template=true, version=0.
+        """
+        from app.convex_toolkit.api.widget_artifacts_convex import save_artifact_shells
+        
+        try:
+            logger.info(f"[WidgetGeneration] Saving {len(artifact_shells)} artifact shells")
+            
+            response = await save_artifact_shells(
+                project_id=project_id,
+                user_id=user_id,
+                shells=artifact_shells
+            )
+            
+            if response.success:
+                logger.info(f"[WidgetGeneration] ✅ Saved artifact shells")
+            else:
+                logger.error(f"[WidgetGeneration] ❌ Failed to save shells: {response.error}")
+                
+        except Exception as e:
+            logger.error(f"[WidgetGeneration] Error saving shells: {e}", exc_info=True)
     
 
 
