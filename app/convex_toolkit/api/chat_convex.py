@@ -557,3 +557,81 @@ async def update_message_suggestions(
         import traceback
         traceback.print_exc()
         return {"success": False, "error": str(e)}
+
+
+async def get_or_create_project_conversation(
+    project_id: str,
+    user_id: str
+) -> Dict[str, Any]:
+    """
+    Get existing project-scoped conversation or create if doesn't exist.
+    
+    Project conversations are created automatically when project goes live.
+    This function is used to retrieve the conversation for widget communication.
+    
+    ONE conversation per project with conversationType="project_scoped".
+    This is the SOURCE OF TRUTH for all widget activity, questions, and communication.
+    
+    Args:
+        project_id: Project ID
+        user_id: User ID
+    
+    Returns:
+        Dict with conversation_id on success
+    """
+    try:
+        # Try to find existing project-scoped conversation
+        result = await call_convex_api(
+            path="api/conversations/getProjectScoped",
+            method="POST",
+            args={
+                "projectId": project_id,
+                "userId": user_id
+            }
+        )
+        
+        unwrapped = unwrap_convex_response(result, context="get_project_scoped_conversation")
+        
+        if unwrapped.success and unwrapped.data:
+            # Conversation exists - return its ID
+            conversation = unwrapped.data
+            conversation_id = conversation.get("_id")
+            logger.info(f"[get_or_create_project_conversation] Found existing conversation {conversation_id} for project {project_id}")
+            return {"success": True, "data": conversation_id}
+        
+        # No conversation exists - create new project-scoped conversation
+        logger.info(f"[get_or_create_project_conversation] Creating new project-scoped conversation for project {project_id}")
+        
+        # Get project name for conversation title
+        from .projects import get_project
+        project_response = await get_project(project_id, user_id)
+        
+        if not project_response.get("success"):
+            logger.error(f"[get_or_create_project_conversation] Project not found: {project_id}")
+            return {"success": False, "error": "Project not found"}
+        
+        project = project_response.get("data", {})
+        project_name = project.get("name", "Untitled Project")
+        
+        # Create conversation with empty messages array
+        create_result = await create_conversation(
+            user_id=user_id,
+            title=f"{project_name} - Families",
+            messages=[],  # Empty - families will add messages as they work
+            project_id=project_id,
+            conversation_type="project_scoped"
+        )
+        
+        if create_result.get("success"):
+            conversation_id = create_result.get("data")
+            logger.info(f"[get_or_create_project_conversation] Created conversation {conversation_id} for project {project_id}")
+            return {"success": True, "data": conversation_id}
+        else:
+            logger.error(f"[get_or_create_project_conversation] Failed to create conversation: {create_result.get('error')}")
+            return create_result
+        
+    except Exception as e:
+        logger.error(f"[get_or_create_project_conversation] Exception: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return {"success": False, "error": str(e)}

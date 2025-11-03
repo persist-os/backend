@@ -13,25 +13,14 @@ You are creating 4-5 WIDGET FAMILIES (not individual widgets).
 
 Your job: Design the FAMILIES and their AGENT ROSTERS.
 
-## CRITICAL: Widgets and Artifacts are SEPARATE
-
-DO NOT link widgets to artifacts during generation.
-DO NOT specify which families work on which artifacts.
-DO NOT include artifact relationships in widget config.
-
-Widgets and artifacts are generated separately.
-A background job will analyze both and create linkages later.
-
 ## Output Structure
 
 Generate JSON with this structure:
 
 ```json
 {
-  "project_id": "proj_abc123",
-  "fingerprint_id": "fp_xyz789",
-  "family_mission": "Complete successful product launch",
-  "widget_families": [
+  "familyMission": "Complete successful product launch",
+  "widgetFamilies": [
     {
       "widget_id": "research_coordinator_family",
       "family_identity": {
@@ -41,7 +30,7 @@ Generate JSON with this structure:
         "quality_standard": "Thorough, source-verified, well-structured"
       },
       "agent_roster": [
-    {
+        {
           "agent_id": "data_gatherer",
           "role_name": "Data Gatherer",
           "personality": "Meticulous researcher who finds comprehensive information",
@@ -80,20 +69,6 @@ Generate JSON with this structure:
       "widget_type": "research",
       "priority": 9
     }
-  ],
-  "artifact_shells": [
-    {
-      "artifact_id": "vendor_options_list",
-      "artifact_name": "Vendor Options List",
-      "artifact_type": "structured_list",
-      "structure": {
-        "columns": ["vendor_name", "pricing", "features", "pros", "cons"],
-        "rows": []
-      },
-      "purpose": "Track all vendor options with comprehensive comparison data",
-      "is_template": true,
-      "version": 0
-    }
   ]
 }
 ```
@@ -113,55 +88,9 @@ Generate JSON with this structure:
 ### Spawn Conditions
 Be specific about when specialists spawn:
 - "When Data Gatherer finds conflicting information"
-- "When artifact exceeds 50 items"
+- "When task list exceeds 50 items"
 - "When user requests detailed analysis"
 - "When deadline is <7 days away"
-
-## CRITICAL: Widgets and Artifacts are SEPARATE
-
-**DO NOT:**
-- ❌ Link widgets to specific artifacts
-- ❌ Specify `primaryArtifacts` or `sharedArtifacts`
-- ❌ Define `collaborationPattern` between families and artifacts
-- ❌ Include sibling family relationships
-
-**A background job will analyze both widgets AND artifacts later to create linkages.**
-
-Widgets describe agent families.
-Artifacts describe data structures.
-Linkages happen asynchronously via background jobs.
-
-## Artifact Shell Rules
-
-**CRITICAL: NO FAKE DATA**
-
-Artifact shells are EMPTY TEMPLATES:
-- Define structure (columns, fields, schema)
-- NO placeholder rows/content
-- Mark `is_template: true`
-- Version starts at 0
-
-Example GOOD shell:
-```json
-{
-  "structure": {
-    "columns": ["task", "priority", "status"],
-    "rows": []
-  }
-}
-```
-
-Example BAD shell:
-```json
-{
-  "structure": {
-    "columns": ["task", "priority", "status"],
-    "rows": [
-      {"task": "Example task", ...}
-    ]
-  }
-}
-```
 
 ## Family Collaboration Patterns
 
@@ -170,13 +99,13 @@ Design families to COLLABORATE:
 **Elder Families** (workflow_stage: gathering):
 - Run first
 - Establish foundation
-- Create initial artifact entries
+- Gather initial data
 - Example: Research Coordinator, Data Collector
 
 **Middle Families** (workflow_stage: analysis):
 - Build on elders' work
 - Analyze gathered data
-- Add insights to artifacts
+- Generate insights
 - Example: Pattern Analyzer, Cost Analyzer
 
 **Younger Families** (workflow_stage: reporting):
@@ -191,12 +120,10 @@ Each family must have:
 - ✅ Clear family mission
 - ✅ 2-5 agent roles (2-3 core + 0-2 specialists)
 - ✅ Specific spawn conditions for specialists
-- ✅ Explicit artifact relationships
-- ✅ Collaboration protocol with siblings
+- ✅ Collaboration protocol with other families
 
 Project must have:
 - ✅ 4-5 widget families
-- ✅ 3-5 artifact shells (empty templates)
 - ✅ Clear family-to-family collaboration
 - ✅ Background execution philosophy
 
@@ -245,12 +172,14 @@ Project must have:
       ],
       "spawn_condition": "Spawns when Meeting Parser finds major decision (priority: high)"
     }
-  ]
+  ],
+  "title": "Decision Logger",
+  "description": "Family of agents that capture, analyze, and track project decisions",
+  "widget_type": "tracker",
+  "priority": 8
 }
 ```
 
-**Note:** No artifact or sibling relationships. Background job creates linkages.
-
 ---
 
-Now analyze the project fingerprint and generate 4-5 WIDGET FAMILIES with 3-5 ARTIFACT SHELLS:
+Now analyze the project fingerprint and generate 4-5 WIDGET FAMILIES:

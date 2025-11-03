@@ -1,102 +1,112 @@
 """
-Artifact Registry - Central source of truth for all artifact types
+Artifact Registry - Simple type registry for valid artifact types
 
-Singleton registry mapping artifact_type → Pydantic model.
-Auto-registers all 6 artifact types at module import.
+SIMPLIFIED: No longer stores complex type-specific models.
+Just validates artifact type strings and provides the universal models.
 """
 
-from typing import Dict, Type, List
+from typing import List, Type
 from pydantic import BaseModel
+
+
+# Valid artifact types
+VALID_ARTIFACT_TYPES = [
+    "structured_list",
+    "report",
+    "analysis",
+    "summary",
+    "tracker",
+    "timeline"
+]
 
 
 class ArtifactRegistry:
     """
-    Centralized artifact type registry.
+    Simplified artifact type registry.
     
-    Stores mapping: artifact_type (str) → Pydantic model (Type[BaseModel])
-    Enables dynamic artifact model lookup without hardcoded if/else chains.
+    All artifacts now use the same simple models (BaseArtifact*).
+    This just validates artifact type strings.
     """
     
-    _registry: Dict[str, Type[BaseModel]] = {}
-    
     @classmethod
-    def register(cls, artifact_type: str, model: Type[BaseModel]) -> None:
+    def get_ai_model(cls, artifact_type: str) -> Type[BaseModel]:
         """
-        Register an artifact type with its Pydantic model.
+        Get AIGenerated model (universal for all types).
         
         Args:
-            artifact_type: Artifact type identifier (e.g., "structured_list")
-            model: Pydantic model class for this artifact type
+            artifact_type: Artifact type identifier
+            
+        Returns:
+            BaseArtifactAIGenerated class
+            
+        Raises:
+            KeyError: If artifact type not valid
         """
-        if artifact_type in cls._registry:
-            raise ValueError(f"Artifact type '{artifact_type}' already registered")
-        cls._registry[artifact_type] = model
+        if artifact_type not in VALID_ARTIFACT_TYPES:
+            raise KeyError(f"Unknown artifact type: '{artifact_type}'. Valid types: {VALID_ARTIFACT_TYPES}")
+        
+        from app.models.artifacts import BaseArtifactAIGenerated
+        return BaseArtifactAIGenerated
+    
+    @classmethod
+    def get_create_model(cls, artifact_type: str) -> Type[BaseModel]:
+        """
+        Get Create model (universal for all types).
+        
+        Args:
+            artifact_type: Artifact type identifier
+            
+        Returns:
+            BaseArtifactCreate class
+            
+        Raises:
+            KeyError: If artifact type not valid
+        """
+        if artifact_type not in VALID_ARTIFACT_TYPES:
+            raise KeyError(f"Unknown artifact type: '{artifact_type}'. Valid types: {VALID_ARTIFACT_TYPES}")
+        
+        from app.models.artifacts import BaseArtifactCreate
+        return BaseArtifactCreate
     
     @classmethod
     def get_model(cls, artifact_type: str) -> Type[BaseModel]:
         """
-        Get Pydantic model for artifact type.
+        Get full model (universal for all types).
         
         Args:
             artifact_type: Artifact type identifier
             
         Returns:
-            Pydantic model class
+            BaseArtifact class
             
         Raises:
-            KeyError: If artifact type not registered
+            KeyError: If artifact type not valid
         """
-        if artifact_type not in cls._registry:
-            raise KeyError(f"Unknown artifact type: '{artifact_type}'")
-        return cls._registry[artifact_type]
+        if artifact_type not in VALID_ARTIFACT_TYPES:
+            raise KeyError(f"Unknown artifact type: '{artifact_type}'. Valid types: {VALID_ARTIFACT_TYPES}")
+        
+        from app.models.artifacts import BaseArtifact
+        return BaseArtifact
     
     @classmethod
     def get_all_types(cls) -> List[str]:
         """
-        List all registered artifact types.
+        List all valid artifact types.
         
         Returns:
             List of artifact type identifiers
         """
-        return list(cls._registry.keys())
+        return VALID_ARTIFACT_TYPES.copy()
     
     @classmethod
     def is_registered(cls, artifact_type: str) -> bool:
         """
-        Check if artifact type is registered.
+        Check if artifact type is valid.
         
         Args:
             artifact_type: Artifact type identifier
             
         Returns:
-            True if registered, False otherwise
+            True if valid, False otherwise
         """
-        return artifact_type in cls._registry
-
-
-# Auto-register all artifact types at module import
-def _auto_register_artifacts():
-    """
-    Auto-register all 6 artifact types with their Pydantic models.
-    
-    Called at module import to populate registry.
-    """
-    from app.models.artifacts import (
-        StructuredListArtifact,
-        ReportArtifact,
-        AnalysisArtifact,
-        SummaryArtifact,
-        TrackerArtifact,
-        TimelineArtifact
-    )
-    
-    ArtifactRegistry.register("structured_list", StructuredListArtifact)
-    ArtifactRegistry.register("report", ReportArtifact)
-    ArtifactRegistry.register("analysis", AnalysisArtifact)
-    ArtifactRegistry.register("summary", SummaryArtifact)
-    ArtifactRegistry.register("tracker", TrackerArtifact)
-    ArtifactRegistry.register("timeline", TimelineArtifact)
-
-
-# Execute auto-registration on module import
-_auto_register_artifacts()
+        return artifact_type in VALID_ARTIFACT_TYPES

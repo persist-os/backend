@@ -104,6 +104,8 @@ def store_widget_question(
     """
     Store widget question in Convex (persistent storage).
     
+    NEW: Also posts question to project-scoped conversation for transparent communication.
+    
     Args:
         widget_id: Widget ID
         project_id: Project ID (assignment)
@@ -116,6 +118,12 @@ def store_widget_question(
     """
     try:
         from app.convex_toolkit.api.widget_questions_convex import create_widget_question
+        from app.convex_toolkit.api.chat_convex import (
+            get_or_create_project_conversation,
+            add_message_to_conversation
+        )
+        
+        user_id = context.get("user_id", "unknown")
         
         # Get event loop and run coroutine
         loop = asyncio.get_event_loop()
@@ -123,7 +131,7 @@ def store_widget_question(
             create_widget_question(
                 widget_id=widget_id,
                 project_id=project_id,
-                user_id=context.get("user_id", "unknown"),
+                user_id=user_id,
                 question=question,
                 context=context,
                 suggested_answers=suggested_answers
@@ -136,6 +144,67 @@ def store_widget_question(
                 f"[WIDGET_QUESTION] Stored question {question_id} "
                 f"for widget {widget_id} in Convex"
             )
+            
+            # NEW: Post question to project conversation using existing infrastructure
+            try:
+                # Get or create project-scoped conversation
+                conversation_response = loop.run_until_complete(
+                    get_or_create_project_conversation(
+                        project_id=project_id,
+                        user_id=user_id
+                    )
+                )
+                
+                if conversation_response.get("success"):
+                    conversation_id = conversation_response.get("data")
+                    
+                    # Get family name from context or use fallback
+                    family_name = context.get("family_name", context.get("widget_name", "Widget"))
+                    context_info = " ".join(context.get("missing_info", [])) if "missing_info" in context else None
+                    
+                    # Build message following messageInputValidator format
+                    family_question_message = {
+                        "content": f"Hey! {family_name} here. {question}",
+                        "role": "assistant",
+                        "timestamp": int(__import__('time').time() * 1000),
+                        "contentType": "family_question",
+                        "familyMetadata": {
+                            "familyId": widget_id,  # Convex ID
+                            "familyName": family_name,
+                            "questionId": question_id,  # Convex ID
+                            "context": context_info
+                        }
+                    }
+                    
+                    # Use existing add_message_to_conversation (dual-writes to messages table + conversation array)
+                    message_response = loop.run_until_complete(
+                        add_message_to_conversation(
+                            user_id=user_id,
+                            conversation_id=conversation_id,
+                            message=family_question_message
+                        )
+                    )
+                    
+                    if message_response.get("success"):
+                        logger.info(
+                            f"[WIDGET_QUESTION] Posted question to project conversation {conversation_id}"
+                        )
+                    else:
+                        logger.warning(
+                            f"[WIDGET_QUESTION] Failed to post to conversation: "
+                            f"{message_response.get('error')}"
+                        )
+                else:
+                    logger.warning(
+                        f"[WIDGET_QUESTION] Failed to get project conversation: "
+                        f"{conversation_response.get('error')}"
+                    )
+            except Exception as conv_error:
+                logger.warning(
+                    f"[WIDGET_QUESTION] Failed to post question to conversation: {conv_error}"
+                )
+                # Don't fail the entire operation if conversation posting fails
+            
             
             # ✅ Increment Redis counter for pending questions (backend state tracking)
             try:

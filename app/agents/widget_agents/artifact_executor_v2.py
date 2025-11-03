@@ -171,6 +171,10 @@ async def execute_widget(
                 if info_check.suggested_answers and len(info_check.suggested_answers) > 0:
                     suggested = info_check.suggested_answers[0]
                 
+                # Get family name for conversation posting
+                family_identity = widget_config.get("familyIdentity", {})
+                family_name = family_identity.get("familyName", widget_config.get("title", "Widget"))
+                
                 # This will raise NeedsUserInputException and pause execution
                 request_user_input(
                     question=first_question,
@@ -178,6 +182,7 @@ async def execute_widget(
                         "user_id": user_id,
                         "widget_id": widget_id,
                         "project_id": project_id,
+                        "family_name": family_name,  # For conversation posting
                         "missing_info": info_check.missing_info,
                         "all_questions": info_check.questions
                     },
