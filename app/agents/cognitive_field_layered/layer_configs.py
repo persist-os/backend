@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Optional, Dict, Any, Type
 from pydantic import BaseModel
 
-from app.agents.agent_factory import AgentConfig, AIModelConfig
+from app.agents.agent_config import AgentConfig, AIModelConfig
 from app.agents.cognitive_field_layered.layer_models import (
     Layer1ResponseAI,
     Layer2ResponseAI,

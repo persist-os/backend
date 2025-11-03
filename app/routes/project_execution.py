@@ -178,6 +178,60 @@ async def get_assignment_status(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.post("/{project_id}/wake")
+async def wake_project(
+    project_id: str,
+    http_request: Request
+):
+    """
+    Wake sleeping project.
+    
+    Resets llmCallsToday to 0 and sets status to "working".
+    Resumes all widgets.
+    """
+    try:
+        # Auth
+        auth_result = await auth_service.authenticate_request(http_request)
+        user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
+        
+        if not user_id:
+            raise HTTPException(status_code=401, detail="User not authenticated")
+        
+        from app.convex_toolkit.api.projects_convex import update_project
+        from app.models.project_models import ProjectStatus, ProjectUpdate
+        from datetime import datetime
+        
+        # Reset budget and change status to "working" (using Pydantic model for type safety)
+        update_model = ProjectUpdate(
+            status=ProjectStatus.WORKING,
+            llm_calls_today=0,
+            budget_last_reset=int(datetime.now().timestamp() * 1000)
+        )
+        update_response = await update_project(
+            project_id=project_id,
+            user_id=user_id,
+            updates=update_model
+        )
+        
+        if not update_response.success:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to wake project: {update_response.error}"
+            )
+        
+        # Resume assignment execution
+        orchestrator = get_assignment_orchestrator()
+        result = await orchestrator.resume_assignment(project_id, user_id)
+        
+        return {"success": True, "data": result}
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[PROJECT_EXECUTION] Wake failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/widgets/{widget_id}/answer")
 async def answer_widget_question(
     widget_id: str,

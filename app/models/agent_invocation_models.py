@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Optional
 
-from agno.run.agent import RunOutput
+from agno.agent import RunOutput
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.agno_run_event_model import AgnoRunEvent
@@ -27,6 +27,14 @@ class AgentInvocationConfig(BaseModel):
     context_profile: Optional[ContextProfile] = None
     telemetry_context: Optional[Dict[str, Any]] = None
     post_actions: List[str] = Field(default_factory=list)
+
+    # NEW: Universal Prompt System Integration
+    project_id: Optional[str] = None  # Enables project-level prompts
+    widget_id: Optional[str] = None  # Widget identity for prompt discovery
+    widget_config: Optional[Dict[str, Any]] = None  # Widget configuration (familyIdentity, etc.)
+    operation: Optional[str] = None  # Operation type (e.g., "information_check", "artifact_generation")
+    template_context: Optional[Dict[str, Any]] = None  # Variables for prompt substitution
+    use_prompt_blocks: bool = False  # Enable/disable prompt system (backward compatibility)
 
 
 class AgentInvocationResult(BaseModel):

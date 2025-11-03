@@ -30,10 +30,39 @@ from app.convex_toolkit.api.widget_artifacts_convex import (
     save_artifacts_batch
 )
 from app.agents.widget_agents.widget_question import request_user_input
+from app.services.artifact_lock_service import get_artifact_lock_service
 from pydantic import BaseModel, Field
 from typing import Literal
 
 logger = logging.getLogger(__name__)
+
+
+class ArtifactAction(BaseModel):
+    """Widget's plan for a single artifact action."""
+    action: Literal["create", "update", "skip"] = Field(
+        description="What action to take: create new artifact, update existing, or skip"
+    )
+    artifact_type: str = Field(
+        description="Type of artifact (e.g., 'structured_list', 'tracker', 'timeline')"
+    )
+    artifact_id: Optional[str] = Field(
+        None,
+        description="ID of existing artifact to update (required if action='update')"
+    )
+    reason: str = Field(
+        description="Why this action was chosen (brief explanation)"
+    )
+
+
+class ArtifactActionPlan(BaseModel):
+    """Widget's complete action plan for all artifacts."""
+    actions: List[ArtifactAction] = Field(
+        description="List of actions widget plans to take"
+    )
+    collaboration_notes: Optional[str] = Field(
+        None,
+        description="Notes about collaboration with sibling families"
+    )
 
 
 class ArtifactDecision(BaseModel):
@@ -235,73 +264,42 @@ async def _check_information_completeness(
     """
     Pre-check: Ask widget family if it has enough information to complete its task.
     
+    Uses Universal Prompt System for dynamic, learning-enabled prompts.
+    
     Returns:
         InformationCheck with assessment and potential questions
     """
     try:
-        # Load information check prompt
-        system_prompt = load_prompt("widget_artifact_executor/information_check_system")
-        instructions = load_prompt("widget_artifact_executor/information_check_instructions")
+        from app.services.prompt_formatters import PromptFormatters
         
-        # Build context with family awareness
-        widget_title = widget_config.get("title", "Unknown Widget")
-        widget_description = widget_config.get("description", "")
-        widget_type = widget_config.get("widget_type", "unknown")
-        family_identity = widget_config.get("familyIdentity", {})
-        agent_roster = widget_config.get("agentRoster", [])
-        
-        # Format family identity
-        family_context = _format_family_identity(family_identity, agent_roster)
-        
-        # Format discovered artifacts and siblings
-        artifacts_summary = _format_artifacts_summary(existing_artifacts)
-        siblings_summary = _format_siblings(sibling_families)
-        
-        context_text = f"""
-{family_context}
-
-DISCOVERED ARTIFACTS (analyzed at runtime):
-{artifacts_summary}
-
-DISCOVERED SIBLING FAMILIES (analyzed at runtime):
-{siblings_summary}
-
-EXECUTION CONTEXT:
-{execution_prompt or "No specific execution context provided"}
-
-YOUR TASK (ASYNC - Take your time):
-Assess whether your family has enough information to complete its mission.
-- Review what sibling families have created
-- Check if artifacts exist that your family should work on
-- Determine if you need more information from the user
-
-- If YES: Return has_enough_info=true
-- If NO: List specific missing information and questions to ask the user
-
-CRITICAL: NEVER guess or hallucinate. If you lack information, you MUST ask.
-This is background execution - quality over speed.
-"""
-        
-        # Create agent invocation
+        # Create agent invocation with Universal Prompt System
         agent_config = AgentConfig(
-            agent_type="information_checker",
+            agent_type="information_check",  # Will query for prompts with this tag
             provider="google",  # Structured output requires Google
-            model_id="gemini-2.0-flash-exp",
-            system_message=system_prompt,
-            instructions=instructions
+            model_id="gemini-2.0-flash-exp"
         )
         
         invocation_config = AgentInvocationConfig(
             agent_config=agent_config,
             user_id=user_id,
-            context_profile=ContextProfile.NONE,  # No context enrichment for check
+            project_id=project_id,
+            widget_config=widget_config,  # Contains familyIdentity, agentRoster
+            operation="information_check",  # Operation-specific prompts
+            # Template variables for {{variable}} substitution
+            template_context={
+                "artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts),
+                "siblings": PromptFormatters.format_siblings(sibling_families),
+                "execution_context": PromptFormatters.format_execution_context(execution_prompt)
+            },
+            use_prompt_blocks=True,  # ✅ ENABLE Universal Prompt System
+            context_profile=None,  # No context enrichment for check
             output_schema=InformationCheck  # Pydantic-native structured output
         )
         
-        # Execute check
+        # Execute check - prompts composed automatically from Convex blocks
         result = await create_agent_invocation(
             config=invocation_config,
-            input_prompt=context_text
+            input_prompt=""  # Prompt composed from blocks, not manual input
         )
         
         if not result.success:
@@ -332,6 +330,123 @@ This is background execution - quality over speed.
         )
 
 
+async def _plan_artifact_actions(
+    widget_config: Dict[str, Any],
+    existing_artifacts: List[Dict[str, Any]],
+    sibling_families: List[Dict[str, Any]],
+    project_id: str,
+    user_id: str
+) -> ArtifactActionPlan:
+    """
+    Widget decides what artifacts to create/update/skip.
+    
+    Uses LLM to analyze existing artifacts and sibling families to determine
+    the best course of action for collaboration.
+    
+    Returns:
+        ArtifactActionPlan with list of actions to take
+    """
+    try:
+        # Load planning prompts
+        system_prompt = load_prompt("widget_artifact_executor/planning_system")
+        instructions = load_prompt("widget_artifact_executor/planning_instructions")
+        
+        # Build context with family awareness
+        family_identity = widget_config.get("familyIdentity", {})
+        family_name = family_identity.get("familyName", "Unknown Family")
+        mission = family_identity.get("mission", "No mission defined")
+        
+        # Format discovered resources
+        artifacts_detail = _format_artifacts_detail(existing_artifacts)
+        siblings_detail = _format_siblings(sibling_families)
+        
+        context_text = f"""
+FAMILY IDENTITY:
+- Name: {family_name}
+- Mission: {mission}
+
+DISCOVERED ARTIFACTS:
+{artifacts_detail}
+
+DISCOVERED SIBLING FAMILIES:
+{siblings_detail}
+
+YOUR TASK:
+Analyze the existing artifacts and sibling families to decide what actions to take.
+
+For each artifact your family might work on, decide:
+- CREATE: If no suitable artifact exists and you need to create new one
+- UPDATE: If an existing artifact should be improved/edited by your family
+- SKIP: If no action needed (artifact is complete or not your responsibility)
+
+COLLABORATION RULES:
+- PREFER updating existing artifacts over creating duplicates
+- RESPECT sibling families' work (only update if you can add value)
+- If a sibling family is already handling something well, SKIP
+- If multiple siblings have partial work, choose which to UPDATE
+
+Return a plan with specific actions and reasoning.
+"""
+        
+        # Create agent with structured output
+        agent_config = AgentConfig(
+            agent_type="artifact_planner",
+            provider="google",
+            model_id="gemini-2.0-flash-exp",
+            system_message=system_prompt,
+            instructions=instructions
+        )
+        
+        invocation_config = AgentInvocationConfig(
+            agent_config=agent_config,
+            user_id=user_id,
+            context_profile=ContextProfile.NONE,  # No context enrichment for planning
+            output_schema=ArtifactActionPlan  # Pydantic-native output
+        )
+        
+        # Execute planning
+        result = await create_agent_invocation(
+            config=invocation_config,
+            input_prompt=context_text
+        )
+        
+        if not result.success:
+            logger.error(f"[ARTIFACT_PLAN] Failed: {result.error}")
+            # Default: create one artifact of widget's default type
+            default_type = _get_artifact_type_for_widget(widget_config.get("widget_type", "unknown"))
+            return ArtifactActionPlan(
+                actions=[
+                    ArtifactAction(
+                        action="create",
+                        artifact_type=default_type,
+                        reason="Planning failed, defaulting to create"
+                    )
+                ]
+            )
+        
+        # Parse structured output
+        action_plan = result.output_data
+        logger.info(
+            f"[ARTIFACT_PLAN] Widget {family_name} planned {len(action_plan.actions)} actions"
+        )
+        
+        return action_plan
+        
+    except Exception as e:
+        logger.error(f"[ARTIFACT_PLAN] Error: {e}", exc_info=True)
+        # Default: create one artifact
+        default_type = _get_artifact_type_for_widget(widget_config.get("widget_type", "unknown"))
+        return ArtifactActionPlan(
+            actions=[
+                ArtifactAction(
+                    action="create",
+                    artifact_type=default_type,
+                    reason="Error during planning, defaulting to create"
+                )
+            ]
+        )
+
+
 async def _generate_artifacts(
     widget_config: Dict[str, Any],
     existing_artifacts: List[Dict[str, Any]],
@@ -344,17 +459,129 @@ async def _generate_artifacts(
     """
     Generate artifacts using widget family AI with full family awareness and runtime discovery.
     
+    NOW INCLUDES DECISION-MAKING: Widget first decides what to do (create/update/skip),
+    then executes the plan with proper locking for updates.
+    
     Returns:
         List of artifact dicts ready for Convex storage
+    """
+    try:
+        # STEP 1: Widget decides what to do (NEW - Connection 1)
+        logger.info("[ARTIFACT_GEN] Step 1: Planning actions")
+        action_plan = await _plan_artifact_actions(
+            widget_config=widget_config,
+            existing_artifacts=existing_artifacts,
+            sibling_families=sibling_families,
+            project_id=project_id,
+            user_id=user_id
+        )
+        
+        if action_plan.collaboration_notes:
+            logger.info(f"[ARTIFACT_GEN] Collaboration notes: {action_plan.collaboration_notes}")
+        
+        # STEP 2: Execute each action in the plan
+        generated_artifacts = []
+        lock_service = get_artifact_lock_service()
+        
+        for action in action_plan.actions:
+            logger.info(
+                f"[ARTIFACT_GEN] Executing action: {action.action} "
+                f"for {action.artifact_type} - {action.reason}"
+            )
+            
+            if action.action == "skip":
+                # No work needed
+                logger.info(f"[ARTIFACT_GEN] Skipping {action.artifact_type}")
+                continue
+            
+            elif action.action == "update":
+                # UPDATE existing artifact with locking (NEW - Connection 1)
+                if not action.artifact_id:
+                    logger.error(f"[ARTIFACT_GEN] Update action missing artifact_id")
+                    continue
+                
+                logger.info(f"[ARTIFACT_GEN] Acquiring lock for {action.artifact_type}")
+                
+                # Acquire lock before updating
+                async with lock_service.locked(project_id, action.artifact_type):
+                    logger.info(f"[ARTIFACT_GEN] Lock acquired, updating artifact {action.artifact_id}")
+                    
+                    # Generate updated artifact data
+                    updated_artifact = await _generate_single_artifact(
+                        widget_config=widget_config,
+                        artifact_type=action.artifact_type,
+                        user_id=user_id,
+                        execution_prompt=execution_prompt,
+                        existing_artifact_id=action.artifact_id,
+                        existing_artifacts=existing_artifacts
+                    )
+                    
+                    if updated_artifact:
+                        generated_artifacts.append(updated_artifact)
+                        logger.info(f"[ARTIFACT_GEN] Successfully updated {action.artifact_id}")
+                    else:
+                        logger.error(f"[ARTIFACT_GEN] Failed to update {action.artifact_id}")
+                
+                # Lock automatically released here
+                logger.info(f"[ARTIFACT_GEN] Lock released for {action.artifact_type}")
+            
+            elif action.action == "create":
+                # CREATE new artifact (existing logic)
+                logger.info(f"[ARTIFACT_GEN] Creating new {action.artifact_type}")
+                
+                new_artifact = await _generate_single_artifact(
+                    widget_config=widget_config,
+                    artifact_type=action.artifact_type,
+                    user_id=user_id,
+                    execution_prompt=execution_prompt,
+                    existing_artifact_id=None,
+                    existing_artifacts=existing_artifacts
+                )
+                
+                if new_artifact:
+                    generated_artifacts.append(new_artifact)
+                    logger.info(f"[ARTIFACT_GEN] Successfully created {action.artifact_type}")
+                else:
+                    logger.error(f"[ARTIFACT_GEN] Failed to create {action.artifact_type}")
+        
+        logger.info(f"[ARTIFACT_GEN] Completed {len(generated_artifacts)} artifact operations")
+        return generated_artifacts
+        
+    except Exception as e:
+        logger.error(f"[ARTIFACT_GEN] Error: {e}", exc_info=True)
+        return []
+
+
+async def _generate_single_artifact(
+    widget_config: Dict[str, Any],
+    artifact_type: str,
+    user_id: str,
+    execution_prompt: Optional[str],
+    existing_artifact_id: Optional[str],
+    existing_artifacts: List[Dict[str, Any]]
+) -> Optional[Dict[str, Any]]:
+    """
+    Generate or update a single artifact using widget family AI.
+    
+    Args:
+        widget_config: Widget configuration
+        artifact_type: Type of artifact to generate
+        user_id: User ID
+        execution_prompt: Optional execution context
+        existing_artifact_id: If updating, ID of existing artifact
+        existing_artifacts: All existing artifacts (for context)
+    
+    Returns:
+        Artifact dict ready for Convex storage, or None on failure
     """
     try:
         # Load artifact generation prompts
         system_prompt = load_prompt("widget_artifact_executor/system")
         instructions = load_prompt("widget_artifact_executor/instructions")
         
-        # Build context with family awareness
+        # Extract widget info
+        widget_id = widget_config.get("_id", "")
         widget_title = widget_config.get("title", "Unknown Widget")
-        widget_description = widget_config.get("description", "")
         widget_type = widget_config.get("widget_type", "unknown")
         family_identity = widget_config.get("familyIdentity", {})
         agent_roster = widget_config.get("agentRoster", [])
@@ -362,46 +589,26 @@ async def _generate_artifacts(
         # Format family context
         family_context = _format_family_identity(family_identity, agent_roster)
         
-        # Format discovered resources
-        artifacts_detail = _format_artifacts_detail(existing_artifacts)
-        siblings_detail = _format_siblings(sibling_families)
-        
+        # Build context
         context_text = f"""
 {family_context}
-
-DISCOVERED ARTIFACTS (analyzed at runtime):
-{artifacts_detail}
-
-DISCOVERED SIBLING FAMILIES (analyzed at runtime):
-{siblings_detail}
 
 EXECUTION CONTEXT:
 {execution_prompt or "Execute your family's mission for this project"}
 
-YOUR TASK (ASYNC - Take your time):
-1. Analyze which artifacts your family should work on
-2. Review what sibling families have done (read their outputs)
-3. Decide which agents to spawn from your roster (if needed)
-4. Collaborate on shared artifacts
-5. Generate high-quality artifact data
+YOUR TASK:
+Generate high-quality data for artifact type: {artifact_type}
 
-ACTIONS:
-   - CREATE a new artifact if needed
-   - UPDATE an existing artifact if appropriate
-   - SKIP if no action needed
+{"You are UPDATING an existing artifact. Improve and refine it." if existing_artifact_id else "You are CREATING a new artifact from scratch."}
 
 This is background execution - prioritize quality over speed.
 """
         
-        # Determine which artifact types widget should consider
-        # This is based on widget_type → artifact_type mapping
-        artifact_type_hint = _get_artifact_type_for_widget(widget_type)
-        
         # Get Pydantic model for this artifact type
-        artifact_model = ArtifactRegistry.get_model(artifact_type_hint)
+        artifact_model = ArtifactRegistry.get_model(artifact_type)
         if not artifact_model:
-            logger.error(f"[ARTIFACT_GEN] No model found for type: {artifact_type_hint}")
-            return []
+            logger.error(f"[SINGLE_ARTIFACT] No model found for type: {artifact_type}")
+            return None
         
         # Create agent with structured output
         agent_config = AgentConfig(
@@ -415,8 +622,8 @@ This is background execution - prioritize quality over speed.
         invocation_config = AgentInvocationConfig(
             agent_config=agent_config,
             user_id=user_id,
-            context_profile=ContextProfile.MINIMAL,  # Light context for artifact generation
-            output_schema=artifact_model  # Pydantic-native output
+            context_profile=ContextProfile.MINIMAL,
+            output_schema=artifact_model
         )
         
         # Execute generation
@@ -426,57 +633,65 @@ This is background execution - prioritize quality over speed.
         )
         
         if not result.success:
-            logger.error(f"[ARTIFACT_GEN] Failed: {result.error}")
-            return []
+            logger.error(f"[SINGLE_ARTIFACT] Failed: {result.error}")
+            return None
         
         # Parse generated artifact
         artifact_data = result.output_data
         
-        # Check if we should update existing or create new
-        existing_artifact_id = _find_matching_artifact(
-            artifact_type=artifact_type_hint,
-            existing_artifacts=existing_artifacts
-        )
-        
         # Build artifact dict for Convex
         artifact_dict = {
-            "projectId": project_id,
+            "projectId": widget_config.get("projectId", ""),
             "widgetId": widget_id,
             "userId": user_id,
-            "artifactType": artifact_type_hint,
+            "artifactType": artifact_type,
             "artifactData": artifact_data.model_dump(by_alias=True),
             "metadata": {
                 "generatedAt": datetime.now().isoformat(),
                 "widgetTitle": widget_title,
-                "widgetType": widget_type
+                "widgetType": widget_type,
+                "action": "update" if existing_artifact_id else "create"
             }
         }
         
         if existing_artifact_id:
             artifact_dict["_id"] = existing_artifact_id
-            artifact_dict["metadata"]["action"] = "update"
-            logger.info(f"[ARTIFACT_GEN] Updating existing artifact: {existing_artifact_id}")
-        else:
-            artifact_dict["metadata"]["action"] = "create"
-            logger.info(f"[ARTIFACT_GEN] Creating new artifact of type: {artifact_type_hint}")
         
         # Save to Convex
-        save_response = await save_artifacts_batch(
-            artifacts=[artifact_dict],
-            user_id=user_id,
-            project_id=project_id
+        from app.convex_toolkit.api.widget_artifacts_convex import (
+            update_artifact_collaboration,
+            save_artifacts_batch
         )
         
-        if not save_response.success:
-            logger.error(f"[ARTIFACT_GEN] Save failed: {save_response.error}")
-            return []
+        if existing_artifact_id:
+            # Use collaboration update
+            success = await update_artifact_collaboration(
+                artifact_id=existing_artifact_id,
+                widget_id=widget_id,
+                artifact_data=artifact_data.model_dump(by_alias=True),
+                user_id=user_id
+            )
+            
+            if not success:
+                logger.error(f"[SINGLE_ARTIFACT] Update failed for {existing_artifact_id}")
+                return None
+        else:
+                # Create new artifact
+            save_response = await save_artifacts_batch(
+                artifacts=[artifact_dict],
+                user_id=user_id,
+                    project_id=widget_config.get("projectId", "")
+            )
         
-        logger.info(f"[ARTIFACT_GEN] Successfully saved artifact")
-        return [artifact_dict]
+        if not save_response.success:
+                logger.error(f"[SINGLE_ARTIFACT] Create failed: {save_response.error}")
+                return None
+        
+        return artifact_dict
         
     except Exception as e:
-        logger.error(f"[ARTIFACT_GEN] Error: {e}", exc_info=True)
-        return []
+        logger.error(f"[SINGLE_ARTIFACT] Error: {e}", exc_info=True)
+        return None
 
 
 def _format_family_identity(family_identity: Dict[str, Any], agent_roster: List[Dict[str, Any]]) -> str:

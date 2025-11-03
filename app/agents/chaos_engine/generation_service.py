@@ -6,7 +6,8 @@ Generates serendipitous insights using humanistic chaos arms.
 
 import logging
 from typing import List, Dict, Any
-from app.agents.agent_factory import create_agent, AgentConfig, AIModelConfig
+from app.agents.agent_factory import create_agent
+from app.agents.agent_config import AgentConfig, AIModelConfig
 from .models import ChaosInsight, ChaosGenerationRequest
 from .arms import get_random_arm, CHAOS_ARMS
 from .redis_storage import chaos_redis_storage

@@ -22,7 +22,8 @@ from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
 
 from agno.utils.string import parse_response_model_str
-from app.agents.agent_factory import create_agent_invocation, AgentConfig, AIModelConfig
+from app.agents.agent_factory import create_agent_invocation
+from app.agents.agent_config import AgentConfig, AIModelConfig
 from app.models.agent_invocation_models import AgentInvocationConfig, ContextProfile
 from app.agents.unified_intelligence.intelligence_configs import INTELLIGENCE_CONFIGS, get_intelligence_config
 

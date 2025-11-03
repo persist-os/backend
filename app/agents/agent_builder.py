@@ -1,0 +1,115 @@
+"""
+Agent Builder - Helper functions for constructing Agent instances.
+
+Handles the complex logic of building Agent kwargs from configuration.
+"""
+from typing import Dict, Any, Optional
+import logging
+
+from agno.agent import Agent
+from app.agents.agent_config import AgentConfig
+
+logger = logging.getLogger(__name__)
+
+
+def build_agent_kwargs(
+    agent_config: AgentConfig,
+    model: Any,
+    user_id: str,
+    session_id: Optional[str],
+    dependencies: Dict[str, Any],
+    prompts: Dict[str, str],
+    **extra_kwargs: Any
+) -> Dict[str, Any]:
+    """Build the kwargs dictionary for Agent instantiation.
+    
+    Args:
+        agent_config: Agent configuration
+        model: Model instance
+        user_id: User identifier
+        session_id: Session identifier
+        dependencies: Agent dependencies/context
+        prompts: Loaded prompt strings (system, description, instructions)
+        **extra_kwargs: Additional kwargs to pass through
+        
+    Returns:
+        Complete kwargs dict ready for Agent(**kwargs)
+    """
+    agent_kwargs = {
+        'model': model,
+        'user_id': user_id,
+        'session_id': session_id,
+        'dependencies': dependencies,
+        # Tool configuration
+        'tools': agent_config.tools,
+        'tool_choice': agent_config.tool_choice,
+        'tool_call_limit': agent_config.tool_call_limit,
+        'read_tool_call_history': agent_config.read_tool_call_history,
+        'store_tool_messages': agent_config.store_tool_messages,
+        'tool_hooks': agent_config.tool_hooks,
+        # Agent capabilities
+        'enable_agentic_memory': agent_config.enable_agentic_memory,
+        'enable_agentic_knowledge_filters': agent_config.enable_agentic_knowledge_filters,
+    }
+    
+    # Add prompts if they exist
+    if 'system' in prompts:
+        agent_kwargs['system_message'] = prompts['system']
+        logger.info(f"[AgentBuilder] Loaded system_message: {len(prompts['system'])} chars")
+    if 'description' in prompts:
+        agent_kwargs['description'] = prompts['description']
+        logger.info(f"[AgentBuilder] Loaded description: {len(prompts['description'])} chars")
+    if 'instructions' in prompts:
+        agent_kwargs['instructions'] = prompts['instructions']
+        logger.info(f"[AgentBuilder] Loaded instructions: {len(prompts['instructions'])} chars")
+        logger.info(f"[AgentBuilder] Instructions preview (first 300 chars):\n{prompts['instructions'][:300]}")
+    
+    # Output schema (for structured responses)
+    if agent_config.output_schema:
+        agent_kwargs['output_schema'] = agent_config.output_schema
+        logger.info(f"[AgentBuilder] Setting output_schema: {agent_config.output_schema.__name__}")
+    
+    # Telemetry defaults (stream + store events on by default unless explicitly overridden)
+    stream_default = agent_config.stream if agent_config.stream is not None else True
+    store_events_default = agent_config.store_events if agent_config.store_events is not None else True
+    agent_kwargs.setdefault('stream', stream_default)
+    agent_kwargs.setdefault('store_events', store_events_default)
+    
+    if agent_config.stream_intermediate_steps is not None:
+        agent_kwargs['stream_intermediate_steps'] = agent_config.stream_intermediate_steps
+    if agent_config.events_to_skip is not None:
+        agent_kwargs['events_to_skip'] = agent_config.events_to_skip
+    
+    # Filter extra_kwargs to only include valid Agent attributes
+    filtered_extras = {
+        k: v for k, v in extra_kwargs.items() 
+        if k in Agent.__annotations__ and k not in agent_kwargs
+    }
+    agent_kwargs.update(filtered_extras)
+    
+    return agent_kwargs
+
+
+def attach_telemetry_wrapper(agent: Agent, agent_config: AgentConfig, user_id: str, session_id: Optional[str]) -> None:
+    """Attach a run_with_events wrapper to the agent for convenient telemetry.
+    
+    Modifies the agent in-place by adding a run_with_events method.
+    """
+    from app.agents.shared.run_event_logger import run_agent_with_events
+    
+    base_telemetry = {
+        "agentType": agent_config.agent_type,
+        "userId": user_id,
+        "sessionId": session_id,
+        "agentId": getattr(agent, "id", None),
+        "agentName": getattr(agent, "name", None),
+    }
+
+    def _run_with_events(*, telemetry_context: Optional[Dict[str, Any]] = None, **run_kwargs: Any):
+        merged_context = {k: v for k, v in base_telemetry.items() if v is not None}
+        if telemetry_context:
+            merged_context.update({k: v for k, v in telemetry_context.items() if v is not None})
+        return run_agent_with_events(agent, telemetry_context=merged_context, **run_kwargs)
+
+    setattr(agent, "run_with_events", _run_with_events)
+

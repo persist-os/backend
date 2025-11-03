@@ -103,19 +103,50 @@ class ProjectWidgetsRunner:
             
             logger.info(f"[WidgetGen] SUCCESS - {len(widget_families)} families, {len(artifacts)} artifacts")
             
-            return ProjectWidgetsResponse(
-                success=True,
-                widgets_id=widgets_id,
-                metadata={
-                    "generated_at": datetime.now().isoformat(),
-                    "project_id": project_id,
-                    "fingerprint_id": fingerprint_id,
-                    "user_id": user_id,
-                    "widget_family_count": len(widget_families),
-                    "artifact_count": len(artifacts),
-                    "artifact_ids": artifact_ids
-                }
-            )
+            # Step 7: Trigger decision engine
+            try:
+                from app.execution.decision_engine import get_decision_engine
+                
+                logger.info(f"[WidgetGen] Starting decision loop for project {project_id}")
+                
+                engine = await get_decision_engine()
+                await engine.start_decision_loop(project_id, user_id)
+                
+                return ProjectWidgetsResponse(
+                    success=True,
+                    widgets_id=widgets_id,
+                    metadata={
+                        "generated_at": datetime.now().isoformat(),
+                        "project_id": project_id,
+                        "fingerprint_id": fingerprint_id,
+                        "user_id": user_id,
+                        "widget_family_count": len(widget_families),
+                        "artifact_count": len(artifacts),
+                        "artifact_ids": artifact_ids,
+                        "execution_status": "decision_loop_started",
+                        "auto_executed": True
+                    }
+                )
+                
+            except Exception as auto_exec_error:
+                logger.error(f"[WidgetGen] Decision loop failed: {auto_exec_error}", exc_info=True)
+                # Don't fail widget generation
+                return ProjectWidgetsResponse(
+                    success=True,
+                    widgets_id=widgets_id,
+                    metadata={
+                        "generated_at": datetime.now().isoformat(),
+                        "project_id": project_id,
+                        "fingerprint_id": fingerprint_id,
+                        "user_id": user_id,
+                        "widget_family_count": len(widget_families),
+                        "artifact_count": len(artifacts),
+                        "artifact_ids": artifact_ids,
+                        "execution_status": "error",
+                        "auto_executed": False,
+                        "auto_exec_error": str(auto_exec_error)
+                    }
+                )
             
         except Exception as e:
             logger.error(f"[WidgetGen] FAILED: {e}", exc_info=True)

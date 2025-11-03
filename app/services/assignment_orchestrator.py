@@ -120,6 +120,17 @@ class AssignmentOrchestrator:
                     "message": "No widgets to execute"
                 }
             
+            # NEW: Check budget before execution
+            budget_ok = await self.check_and_enforce_budget(project_id, user_id)
+            if not budget_ok:
+                logger.warning(f"[ORCHESTRATOR] Budget exceeded, project {project_id} sleeping")
+                return {
+                    "success": True,
+                    "status": "sleeping",
+                    "queued_count": 0,
+                    "message": "Daily budget exceeded. Project is sleeping."
+                }
+            
             # 2. Build dependency graph and queue widgets based on dependencies
             queued_jobs = []
             widget_dependencies = self._build_dependency_graph(widgets)
@@ -573,6 +584,89 @@ class AssignmentOrchestrator:
                 widgets=[],
                 artifacts=[]
             )
+    
+    async def check_and_enforce_budget(
+        self,
+        project_id: str,
+        user_id: str
+    ) -> bool:
+        """
+        Check if project has exceeded daily LLM budget.
+        If exceeded, sleep project and notify user.
+        
+        Returns:
+            True if budget OK (continue execution)
+            False if budget exceeded (stop execution)
+        
+        Complies with LAW II (API Integration Pattern).
+        """
+        from app.convex_toolkit.api.projects_convex import get_project, update_project
+        from app.models.project_models import ProjectStatus, ProjectUpdate
+        from app.convex_toolkit.api.chat_convex import add_message_to_conversation
+        from app.convex_toolkit.api.chat_convex import get_or_create_project_conversation
+        
+        logger.info(f"[BUDGET_CHECK] Checking budget for project {project_id}")
+        
+        try:
+            # 1. Get project from Convex
+            project_response = await get_project(project_id, user_id)
+            
+            if not project_response.success:
+                logger.error(f"[BUDGET_CHECK] Failed to fetch project: {project_response.error}")
+                return True  # Fail open - don't block on errors
+            
+            project = project_response.data
+            
+            # 2. Check budget fields (with defaults)
+            daily_budget = project.get("dailyLlmBudget", 50)  # Default 50 calls/day
+            calls_today = project.get("llmCallsToday", 0)
+            
+            logger.info(f"[BUDGET_CHECK] Budget: {calls_today}/{daily_budget}")
+            
+            # 3. If budget exceeded, sleep project
+            if calls_today >= daily_budget:
+                logger.warning(f"[BUDGET_CHECK] Budget exceeded! Sleeping project {project_id}")
+                
+                # Update project status to "sleeping" (using Pydantic model for type safety)
+                update_model = ProjectUpdate(status=ProjectStatus.SLEEPING)
+                update_response = await update_project(
+                    project_id=project_id,
+                    user_id=user_id,
+                    updates=update_model
+                )
+                
+                if not update_response.success:
+                    logger.error(f"[BUDGET_CHECK] Failed to update status: {update_response.error}")
+                    return True  # Fail open
+                
+                # Get or create project conversation
+                conversation_response = await get_or_create_project_conversation(
+                    project_id=project_id,
+                    user_id=user_id
+                )
+                
+                if conversation_response.get("success"):
+                    conversation_id = conversation_response.get("conversationId")
+                    
+                    # Post budget alert to project conversation
+                    await add_message_to_conversation(
+                        conversation_id=conversation_id,
+                        user_id=user_id,
+                        message_text=f"⚠️ Daily LLM budget exceeded ({calls_today}/{daily_budget} calls). Project is now sleeping. Add more budget in project settings to continue.",
+                        role="assistant",
+                        message_type="text",
+                        content_type="budget_alert"
+                    )
+                    
+                    logger.info(f"[BUDGET_CHECK] Posted budget alert to conversation {conversation_id}")
+                
+                return False  # STOP execution
+            
+            return True  # Budget OK, continue
+            
+        except Exception as e:
+            logger.error(f"[BUDGET_CHECK] Unexpected error: {e}", exc_info=True)
+            return True  # Fail open - don't block on errors
     
     async def pause_assignment(
         self,
