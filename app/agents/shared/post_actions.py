@@ -263,19 +263,23 @@ class SuggestionTriggerAction(PostAction):
             session_id = context.get("session_id")
             memory_key = context.get("memory_key")
             
+            logger.info(f"[SuggestionTriggerAction] Starting - user_id={bool(user_id)}, session_id={bool(session_id)}, memory_key={bool(memory_key)}")
+            
             if not all([user_id, session_id, memory_key]):
-                logger.debug("[SuggestionTriggerAction] Missing required context")
+                logger.warning(f"[SuggestionTriggerAction] ❌ Missing required context - user_id={bool(user_id)}, session_id={bool(session_id)}, memory_key={bool(memory_key)}")
                 return
             
             # Get the assistant message ID from the conversation
+            logger.debug(f"[SuggestionTriggerAction] Fetching conversation {session_id}")
             conversation_result = await get_conversation_by_id(user_id, session_id)
             
             if not conversation_result.get("success"):
-                logger.warning(f"[SuggestionTriggerAction] Could not fetch conversation: {conversation_result.get('error')}")
+                logger.warning(f"[SuggestionTriggerAction] ❌ Could not fetch conversation: {conversation_result.get('error')}")
                 return
             
             conversation = conversation_result.get("conversation", {})
             messages = conversation.get("messages", [])
+            logger.debug(f"[SuggestionTriggerAction] Found {len(messages)} messages in conversation")
             
             # Find the last assistant message
             assistant_message_id = None
@@ -285,8 +289,10 @@ class SuggestionTriggerAction(PostAction):
                     break
             
             if not assistant_message_id:
-                logger.warning("[SuggestionTriggerAction] No assistant message found to attach suggestions to")
+                logger.warning(f"[SuggestionTriggerAction] ❌ No assistant message found in {len(messages)} messages")
                 return
+            
+            logger.debug(f"[SuggestionTriggerAction] Target message: {assistant_message_id}")
             
             # Get memory from context (passed from chat_agent)
             memory = context.get("memory")
@@ -296,6 +302,7 @@ class SuggestionTriggerAction(PostAction):
                 memory = MemoryManager()
             
             # Create suggestion manager and generate/save suggestions
+            logger.info(f"[SuggestionTriggerAction] 🎯 Generating suggestions with Llama-4-Scout...")
             suggestion_manager = SuggestionManager(memory)
             suggestions = await suggestion_manager.generate_and_save_suggestions(
                 key=memory_key,
@@ -307,12 +314,12 @@ class SuggestionTriggerAction(PostAction):
             
             if suggestions:
                 context["suggestions"] = suggestions
-                logger.info(f"[SuggestionTriggerAction] Generated and saved {len(suggestions)} suggestions to message {assistant_message_id}")
+                logger.info(f"[SuggestionTriggerAction] ✅ Generated and saved {len(suggestions)} suggestions to message {assistant_message_id}")
             else:
-                logger.debug("[SuggestionTriggerAction] No suggestions generated")
+                logger.warning("[SuggestionTriggerAction] ⚠️  No suggestions generated (empty result)")
                 
         except Exception as e:
-            logger.error(f"[SuggestionTriggerAction] Error: {str(e)}", exc_info=True)
+            logger.error(f"[SuggestionTriggerAction] ❌ Error: {str(e)}", exc_info=True)
 
 
 class PersistConversationAction(PostAction):
@@ -636,6 +643,88 @@ class UpdateProjectFingerprintAction(PostAction):
             logger.error(f"[UpdateProjectFingerprintAction] Error: {str(e)}", exc_info=True)
 
 
+class EmbedMessagesAction(PostAction):
+    """
+    Generates embeddings for user + assistant messages.
+    Runs after EVERY assistant response (non-blocking).
+    """
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """
+        Embed the latest message exchange.
+        
+        Args:
+            run_output: Agent run output
+            events: List of run events
+            context: Shared context with conversation_id (session_id)
+        """
+        try:
+            from app.agents.shared_services.embedding_service import embedding_service, EmbeddingRequest
+            from app.convex_toolkit.api.chat_convex import get_recent_messages, patch_message
+            
+            conversation_id = context.get("session_id")
+            
+            if not conversation_id:
+                logger.warning("[EmbedMessagesAction] No conversation_id in context")
+                return
+            
+            # Get latest exchange (user + assistant messages)
+            messages_result = await get_recent_messages(conversation_id, limit=2)
+            
+            if not messages_result.get("success"):
+                logger.error(f"[EmbedMessagesAction] Failed to get messages: {messages_result.get('error')}")
+                return
+            
+            messages = messages_result.get("data", [])
+            
+            if not messages or len(messages) < 2:
+                logger.warning(f"[EmbedMessagesAction] No exchange found for conversation {conversation_id}")
+                return
+            
+            user_msg = messages[-2]  # Second to last
+            assistant_msg = messages[-1]  # Last
+            
+            # Generate embeddings (batch for efficiency)
+            requests = [
+                EmbeddingRequest(
+                    text=user_msg.get("content", ""),
+                    content_id=user_msg.get("_id"),
+                    content_type="message",
+                    user_id=user_msg.get("userId")
+                ),
+                EmbeddingRequest(
+                    text=assistant_msg.get("content", ""),
+                    content_id=assistant_msg.get("_id"),
+                    content_type="message",
+                    user_id=assistant_msg.get("userId")
+                )
+            ]
+            
+            results = await embedding_service.batch_generate_embeddings(requests, max_concurrent=2)
+            
+            # Store embeddings back in messages
+            for i, result in enumerate(results):
+                if result.success:
+                    msg = messages[-2 + i]
+                    patch_result = await patch_message(msg.get("_id"), result.embedding)
+                    
+                    if patch_result.get("success"):
+                        logger.info(f"[EmbedMessagesAction] ✅ Embedded message {msg.get('_id')} ({len(result.embedding)}d)")
+                    else:
+                        logger.error(f"[EmbedMessagesAction] ❌ Failed to store embedding: {patch_result.get('error')}")
+                else:
+                    logger.error(f"[EmbedMessagesAction] ❌ Failed to embed message: {result.error}")
+            
+        except Exception as e:
+            logger.error(f"[EmbedMessagesAction] Failed: {str(e)}", exc_info=True)
+            # Do NOT raise - post-actions should never block the main response
+
+
 # Registry of available actions
 ACTION_REGISTRY = {
     "SaveNote": SaveNoteAction,
@@ -651,6 +740,7 @@ ACTION_REGISTRY = {
     "EnqueueBackgroundTasks": EnqueueBackgroundTasksAction,
     "TriggerProjectDecisionEngine": TriggerProjectDecisionEngineAction,
     "UpdateProjectFingerprint": UpdateProjectFingerprintAction,
+    "EmbedMessages": EmbedMessagesAction,
 }
 
 

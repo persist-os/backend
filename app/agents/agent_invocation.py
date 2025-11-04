@@ -124,6 +124,9 @@ class AgentInvocation:
         
         Yields SSE-formatted chunks: data: {json}\n\n
         """
+        from agno.run.agent import RunOutput
+        from app.models.agno_run_event_model import AgnoRunEvent
+        
         try:
             # Track start time
             start_time = datetime.now()
@@ -165,6 +168,22 @@ class AgentInvocation:
                 logger.info(
                     f"[AgentInvocation:Stream] Used {len(self._prompt_blocks_used)} prompt blocks"
                 )
+            
+            # ✨ CRITICAL FIX: Execute post-actions after streaming completes
+            # Post-actions run in background (non-blocking for the response)
+            if self._invocation_config.post_actions:
+                # Build mock RunOutput from streamed response
+                class MockRunOutput:
+                    def __init__(self, content):
+                        self.content = content
+                
+                run_output = MockRunOutput(full_response)
+                events: List[AgnoRunEvent] = []  # No events in streaming mode (could add later)
+                
+                # Fire-and-forget post-actions (don't block response)
+                import asyncio
+                asyncio.create_task(self._execute_post_actions(run_output, events))
+                logger.debug(f"[AgentInvocation:Stream] Triggered {len(self._invocation_config.post_actions)} post-actions")
             
         except Exception as e:
             logger.error(f"[AgentInvocation:Stream] Error: {e}", exc_info=True)
@@ -229,10 +248,15 @@ class AgentInvocation:
             self._context_cache = {}
             
         # Merge all context sources including run_kwargs
+        # This now includes ALL fields that post-actions might need
         self._context_cache.update({
             "user_id": self._invocation_config.user_id,
             "session_id": self._invocation_config.session_id,
             "agent_type": self._agent_config.agent_type,
+            # Chat-specific fields from invocation_config
+            "project_id": self._invocation_config.project_id,
+            "widget_id": self._invocation_config.widget_id,
+            "conversation_type": getattr(self._invocation_config, 'conversation_type', None),
             **(self._invocation_config.telemetry_context or {}),
             **(self._agent_config.additional_context or {}),
             **(getattr(self, '_run_kwargs', {}))  # Include run_kwargs passed to execute()

@@ -1,10 +1,11 @@
 """
 Main Chat Agent Implementation
 
-Handles core chat processing using the agent factory and reusable post-actions.
+Handles core chat processing using the unified run_agent() API.
 Uses Agno's native streaming for real-time responses.
 
-Consolidated from 861 lines to ~300 lines through post-action reuse.
+ALL post-actions are now centralized in run_agent() call - no manual execution needed.
+Consolidated from 861 lines to ~270 lines through architectural consolidation.
 """
 import asyncio
 import json
@@ -18,7 +19,6 @@ from app.agents.chat_engine.core.context_preparation import enrich_chat_context
 from app.agents.chat_engine.core.message_processor import prepare_agent_input
 from app.agents.chat_engine.persistence.conversation_manager import persist_conversation
 from app.agents.shared.context_formatter import context_formatter
-from app.agents.shared.post_actions import execute_post_actions
 
 logger = logging.getLogger(__name__)
 
@@ -165,17 +165,46 @@ class ChatAgent:
             # ✨ USE NEW run_agent() API - Everything in one call
             logger.debug(f"[ChatAgent:Stream] Starting streaming with run_agent() - user: {safe_user_id}")
             
+            # Build context for post-actions via telemetry_context
+            # This passes ALL chat-specific fields needed by post-actions
+            telemetry_context = {
+                "is_first_message": is_first_message,
+                "user_message": input_text,
+                "enriched_context": context_result.enrichment_result if context_result else None,
+                "enrichment_metadata": context_result.enrichment_metadata if context_result else None,
+                "memory_key": memory_key,
+                "memory": self.memory,  # Pass memory instance for suggestion generation
+                "widget_output_id": self.widget_output_id,
+                "conversation_type": self.conversation_type,
+                "file_attachments": file_attachments,
+                "output_type": "chat"
+            }
+            
             # Get the stream generator (await the coroutine first)
             stream = await run_agent(
                 user_id=safe_user_id,
                 input=agent_input,
                 agent_type="chat",
-            session_id=safe_session_id,
-            stream=True,  # Enable streaming
-            user_info=user_info,
-            notepad_context=notepad_context,
+                session_id=safe_session_id,
+                stream=True,  # Enable streaming
+                user_info=user_info,
+                notepad_context=notepad_context,
                 temperature=0.7,
-                max_tokens=2048
+                max_tokens=2048,
+                project_id=self.project_id,
+                widget_id=self.widget_id,
+                # ✨ CONSOLIDATED POST-ACTIONS: All 7 actions in one place
+                post_actions=[
+                    "EmbedMessages",              # Auto-embed messages for semantic search
+                    "AddToCrystalDam",           # Add to crystal dam for processing
+                    "GenerateConversationTitle",  # Generate title after first exchange
+                    "SuggestionTrigger",         # Generate conversation suggestions
+                    "TrackContextUsage",         # Track context usage for analytics
+                    "UpdateProjectFingerprint",  # Update project fingerprint (every other message, project only)
+                    "TriggerProjectDecisionEngine"  # Trigger decision engine for living projects
+                ],
+                # Pass chat-specific context to post-actions
+                telemetry_context=telemetry_context
             )
             
             full_response = ""
@@ -232,109 +261,18 @@ class ChatAgent:
             })
             yield f"data: {complete_data}\n\n"
             
-            # Fire-and-forget background operations using post-actions
-            asyncio.create_task(self._execute_post_message_actions(
-                user_id=safe_user_id,
-                session_id=final_session_id,
-                is_first_message=is_first_message,
-                user_message=input_text,
-                ai_response=full_response,
-                user_info=user_info,
-                context_result=context_result,
-                memory_key=memory_key,
-                file_attachments=file_attachments
-            ))
+            # ✅ Post-actions are now handled automatically by run_agent()
+            # They execute in background after streaming completes (see agent_invocation.py)
+            logger.debug(f"[ChatAgent:Stream] Post-actions executing in background via run_agent()")
             
         except Exception as e:
             logger.error(f"[ChatAgent:Stream] Error: {str(e)}", exc_info=True)
             error_data = json.dumps({"type": "error", "data": str(e)})
             yield f"data: {error_data}\n\n"
     
-    async def _execute_post_message_actions(
-        self,
-        user_id: str,
-        session_id: str,
-        is_first_message: bool,
-        user_message: str,
-        ai_response: str,
-        user_info: Optional[str],
-        context_result: Any,
-        memory_key: str,
-        file_attachments: Optional[list] = None
-    ):
-        """
-        Execute all post-message actions using consolidated post-action system.
-        
-        Replaces 400+ lines of manual operations with declarative action execution.
-        
-        Actions executed:
-        - AddToCrystalDam: Adds conversation to crystal dam
-        - GenerateConversationTitle: Triggers title generation after first exchange
-        - SuggestionTrigger: Generates conversation suggestions
-        - TrackContextUsage: Tracks context usage for analytics
-        - EnqueueBackgroundTasks: Triggers unified intelligence processing
-        """
-        try:
-            from agno.run.agent import RunOutput
-            from app.models.agno_run_event_model import AgnoRunEvent
-            
-            logger.debug(f"[ChatAgent:PostActions] Starting - user: {user_id}")
-            
-            # Build a mock RunOutput for post-actions (they expect this format)
-            class MockRunOutput:
-                def __init__(self, content):
-                    self.content = content
-            
-            run_output = MockRunOutput(ai_response)
-            events = []  # No events for chat (could add later)
-            
-            # Build context for post-actions
-            context = {
-                "user_id": user_id,
-                "session_id": session_id,
-                "is_first_message": is_first_message,
-                "user_message": user_message,
-                "user_info": user_info,
-                "enriched_context": context_result.enrichment_result if context_result else None,
-                "enrichment_metadata": context_result.enrichment_metadata if context_result else None,
-                "memory_key": memory_key,
-                "memory": self.memory,  # Pass memory instance for suggestion generation
-                "project_id": self.project_id,
-                "widget_id": self.widget_id,
-                "widget_output_id": self.widget_output_id,
-                "conversation_type": self.conversation_type,
-                "file_attachments": file_attachments,
-                "output_type": "chat"
-            }
-            
-            # Execute post-actions in order
-            action_names = [
-                "AddToCrystalDam",           # Add to crystal dam for processing
-                "GenerateConversationTitle",  # Generate title after first exchange
-                "SuggestionTrigger",         # Generate conversation suggestions
-                "TrackContextUsage",         # Track context usage for analytics
-                "UpdateProjectFingerprint",  # Update project fingerprint (every other message, project only)
-                "TriggerProjectDecisionEngine"  # Trigger decision engine for living projects
-            ]
-            
-            await execute_post_actions(
-                action_names=action_names,
-                run_output=run_output,
-                events=events,
-                context=context
-            )
-            
-            logger.info(
-                f"[ChatAgent:PostActions] ✅ Complete | "
-                f"user: {user_id} | session: {session_id}"
-            )
-            
-        except Exception as e:
-            logger.error(
-                f"[ChatAgent:PostActions] ❌ Failed - user: {user_id} | "
-                f"Error: {str(e)}",
-                exc_info=True
-            )
+    # ✅ REMOVED: _execute_post_message_actions()
+    # Post-actions are now handled automatically by run_agent() via agent_invocation.py
+    # This eliminates 80+ lines of redundant code and centralizes all post-action execution
     
     def _is_legacy_frontend_id(self, session_id: Optional[str]) -> bool:
         """

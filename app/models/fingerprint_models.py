@@ -2,8 +2,11 @@
 Fingerprint Models
 
 Pydantic models for project fingerprint extraction and updates.
+
+✅ FOLLOWS CONVEX_SAVE_ABSOLUTE_LAW.md LAW #4:
+- Pydantic aliases MUST match TypeScript camelCase exactly
 """
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import Optional
 
 
@@ -16,19 +19,26 @@ class FingerprintUpdate(BaseModel):
     - Research, life planning, anything!
     
     Captures BOTH the project AND how the user wants AI to help.
+    
+    ✅ CONVEX ALIGNMENT: All fields use alias to map snake_case → camelCase
     """
     # Project understanding
-    goals: Optional[str] = Field(None, description="What they want to achieve or create")
-    constraints: Optional[str] = Field(None, description="Limitations (time, money, skills, resources)")
-    timeline: Optional[str] = Field(None, description="When things need to happen (deadlines, milestones)")
-    people: Optional[str] = Field(None, description="Who's involved or who this is for")
-    requirements: Optional[str] = Field(None, description="Must-haves, preferences, technical needs")
-    context: Optional[str] = Field(None, description="Why this matters, background, inspiration")
+    goals: Optional[str] = Field(None, alias="goals", description="What they want to achieve or create")
+    constraints: Optional[str] = Field(None, alias="constraints", description="Limitations (time, money, skills, resources)")
+    timeline: Optional[str] = Field(None, alias="timeline", description="When things need to happen (deadlines, milestones)")
+    people: Optional[str] = Field(None, alias="people", description="Who's involved or who this is for")
+    requirements: Optional[str] = Field(None, alias="requirements", description="Must-haves, preferences, technical needs")
+    context: Optional[str] = Field(None, alias="context", description="Why this matters, background, inspiration")
     
     # AI usage intent (A2A context for widgets)
-    artifacts_needed: Optional[str] = Field(None, description="What artifacts/documents to generate (reports, plans, trackers, lists, etc.)")
-    help_wanted: Optional[str] = Field(None, description="How AI should help (brainstorm, organize, track, research, write, etc.)")
-    working_style: Optional[str] = Field(None, description="User's preferred way of working (async updates, check-ins, autonomous, collaborative)")
+    artifacts_needed: Optional[str] = Field(None, alias="artifactsNeeded", description="What artifacts/documents to generate (reports, plans, trackers, lists, etc.)")
+    help_wanted: Optional[str] = Field(None, alias="helpWanted", description="How AI should help (brainstorm, organize, track, research, write, etc.)")
+    working_style: Optional[str] = Field(None, alias="workingStyle", description="User's preferred way of working (async updates, check-ins, autonomous, collaborative)")
+    
+    model_config = ConfigDict(
+        populate_by_name=True,  # ✅ CRITICAL - allows both snake_case and camelCase
+        use_enum_values=True
+    )
     
     def has_updates(self) -> bool:
         """Check if any field has content."""

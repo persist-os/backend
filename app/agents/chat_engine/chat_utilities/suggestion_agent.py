@@ -43,6 +43,7 @@ class SuggestionAgent:
             List of mixed suggestions (questions and responses)
         """
         try:
+            logger.info(f"[SuggestionAgent] Starting generation for {n} suggestions")
             transcript = await self._prepare_conversation_transcript(
                 memory_key, conversation_history
             )
@@ -51,19 +52,24 @@ class SuggestionAgent:
                 logger.warning(f"[SuggestionAgent] No transcript found for key={memory_key}")
                 return []
             
+            logger.info(f"[SuggestionAgent] Transcript length: {len(transcript)} chars")
+            
             # Use unified run_agent() pattern with Universal Prompt System
+            logger.info(f"[SuggestionAgent] Calling run_agent with provider=azure, model=llama-4-scout-17b-16e")
             result = await run_agent(
                 user_id=user_id,
                 session_id=session_id,
                 input=f"Generate {n} conversation suggestions",
                 agent_type="suggestion_generation",
-                provider="google",
-                model_id="gemini-2.0-flash-exp",
+                provider="azure",
+                model_id="llama-4-scout-17b-16e",
                 template_context={
                     "conversation_summary": transcript,
                     "n": n
                 }
             )
+            
+            logger.debug(f"[SuggestionAgent] run_agent returned: {type(result)}")
             
             if result and result.run_output:
                 suggestions = [

@@ -263,6 +263,7 @@ async def run_agent(
         output_schema: Pydantic model for structured output
         context_profile: Context enrichment profile
         post_actions: Post-processing actions
+        telemetry_context: Additional context for post-actions (passed via kwargs)
         **kwargs: Additional agent parameters
     
     Returns:
@@ -282,6 +283,9 @@ async def run_agent(
     )
     
     # Build invocation config (Universal Prompt System always enabled)
+    # Extract telemetry_context from kwargs if provided
+    telemetry_context = kwargs.pop('telemetry_context', None)
+    
     invocation_config = AgentInvocationConfig(
         user_id=user_id,
         session_id=session_id,
@@ -291,7 +295,8 @@ async def run_agent(
         operation=operation,
         template_context=template_context,
         context_profile=context_profile,
-        post_actions=post_actions if post_actions is not None else []
+        post_actions=post_actions if post_actions is not None else [],
+        telemetry_context=telemetry_context  # ✅ Pass telemetry_context for post-actions
     )
     
     # Create agent

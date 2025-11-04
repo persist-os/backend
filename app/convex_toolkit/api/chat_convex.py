@@ -635,3 +635,75 @@ async def get_or_create_project_conversation(
         import traceback
         traceback.print_exc()
         return {"success": False, "error": str(e)}
+
+
+async def patch_message(
+    message_id: str,
+    embedding: List[float]
+) -> Dict[str, Any]:
+    """
+    Patch message with embedding (for PostAction).
+    
+    Args:
+        message_id: Convex message _id
+        embedding: Embedding vector (768 dimensions)
+        
+    Returns:
+        Dict with success status
+    """
+    try:
+        response = await call_convex_api(
+            path="api/chat/patchMessageEmbedding",
+            method="POST",
+            args={
+                "messageId": message_id,
+                "embedding": embedding
+            }
+        )
+        unwrapped = unwrap_convex_response(response, context="patch_message")
+        
+        if unwrapped.success:
+            return {"success": True, "data": unwrapped.data}
+        else:
+            logger.error(f"[patch_message] Failed: {unwrapped.error}")
+            return {"success": False, "error": unwrapped.error}
+            
+    except Exception as e:
+        logger.error(f"[patch_message] Exception: {str(e)}", exc_info=True)
+        return {"success": False, "error": f"Failed: {str(e)}"}
+
+
+async def get_recent_messages(
+    conversation_id: str,
+    limit: int = 10
+) -> Dict[str, Any]:
+    """
+    Get recent messages from conversation (for PostAction).
+    
+    Args:
+        conversation_id: Convex conversation _id
+        limit: Max messages to return
+        
+    Returns:
+        Dict with message list
+    """
+    try:
+        response = await call_convex_api(
+            path="api/chat/getRecentMessages",
+            method="POST",
+            args={
+                "conversationId": conversation_id,
+                "limit": limit
+            }
+        )
+        unwrapped = unwrap_convex_response(response, context="get_recent_messages")
+        
+        if unwrapped.success:
+            return {"success": True, "data": unwrapped.data}
+        else:
+            logger.error(f"[get_recent_messages] Failed: {unwrapped.error}")
+            return {"success": False, "error": unwrapped.error}
+            
+    except Exception as e:
+        logger.error(f"[get_recent_messages] Exception: {str(e)}", exc_info=True)
+        return {"success": False, "error": f"Failed: {str(e)}"}

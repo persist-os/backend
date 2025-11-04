@@ -9,12 +9,12 @@ from datetime import datetime
 
 from app.agents.agent_factory import run_agent
 from app.models.fingerprint_models import FingerprintUpdate
-from app.convex_toolkit.api.project_fingerprint import (
-    get_fingerprint_by_project,
-    create_fingerprint
+from app.convex_toolkit.api.assignment_fingerprint import (
+    create_assignment_fingerprint,
+    update_assignment_fingerprint,
+    get_assignment_fingerprint
 )
 from app.convex_toolkit.api.projects import get_project_by_id
-from app.convex_toolkit.api.base import call_convex_api
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,8 @@ class FingerprintUpdaterAgent:
         """
         try:
             # Get existing fingerprint
-            current_fingerprint = await get_fingerprint_by_project(project_id)
+            # ✅ SECURITY: Pass user_id for ownership validation
+            current_fingerprint = await get_assignment_fingerprint(project_id, user_id)
             
             # If no fingerprint exists, create it first
             if not current_fingerprint:
@@ -56,7 +57,7 @@ class FingerprintUpdaterAgent:
                 if not success:
                     return False
                 # Get the newly created fingerprint
-                current_fingerprint = await get_fingerprint_by_project(project_id)
+                current_fingerprint = await get_assignment_fingerprint(project_id, user_id)
                 if not current_fingerprint:
                     logger.error(f"[FingerprintUpdater] ❌ Failed to retrieve newly created fingerprint")
                     return False
@@ -81,11 +82,13 @@ class FingerprintUpdaterAgent:
                 return True  # Not an error, just nothing to update
             
             # Merge updates with existing fingerprint
+            # ✅ LAW #4: Use model_dump(by_alias=True) to convert snake_case → camelCase
             final_updates = self._merge_updates(updates, current_fingerprint)
             
             # Save to Convex
+            # ✅ Pass project_id for new assignment fingerprint API
             success = await self._save_updates(
-                fingerprint_id=current_fingerprint.get("_id"),
+                project_id=project_id,
                 user_id=user_id,
                 updates=final_updates
             )
@@ -101,31 +104,29 @@ class FingerprintUpdaterAgent:
             return False
     
     async def _create_fingerprint(self, project_id: str, user_id: str) -> bool:
-        """Create initial fingerprint for project."""
+        """
+        Create initial assignment fingerprint for project.
+        
+        ✅ FOLLOWS CONVEX_SAVE_ABSOLUTE_LAW.md:
+        - Uses .success, .data, .error attributes (NEVER .get())
+        - Returns ConvexResponse from create_assignment_fingerprint()
+        """
         try:
-            # Get project details (returns data directly, not wrapped response)
-            project_data = await get_project_by_id(project_id, user_id)
-            if not project_data:
-                logger.error(f"[FingerprintUpdater] Could not fetch project {project_id}")
-                return False
-            
-            project_name = project_data.get("name", "Untitled Project")
-            project_description = project_data.get("description", "")
-            
-            # Create fingerprint
-            result = await create_fingerprint(
+            # Create fingerprint with minimal initial data
+            # Initial fingerprint starts empty - will be populated by first update
+            response = await create_assignment_fingerprint(
                 project_id=project_id,
                 user_id=user_id,
-                name=f"{project_name} Fingerprint",
-                description=project_description
+                data={"messageCount": 0}  # Track message count
             )
             
-            if result.get("success"):
-                fingerprint_id = result.get("data", {}).get("fingerprint_id")
+            # ✅ Use .success attribute (not .get())
+            if response.success:
+                fingerprint_id = response.data  # ✅ Use .data attribute
                 logger.info(f"[FingerprintUpdater] ✅ Created fingerprint: {fingerprint_id}")
                 return True
             else:
-                logger.error(f"[FingerprintUpdater] Failed to create: {result.get('error')}")
+                logger.error(f"[FingerprintUpdater] Failed to create: {response.error}")  # ✅ Use .error attribute
                 return False
                 
         except Exception as e:
@@ -198,10 +199,11 @@ class FingerprintUpdaterAgent:
                 user_id=user_id,
                 input=agent_input,
                 agent_type="fingerprint_updater",
+                provider="azure",
+                model_id="llama-4-scout-17b-16e",
                 project_id=project_id,
                 output_schema=FingerprintUpdate,
-                temperature=0.3,
-                max_tokens=500
+                temperature=0.3
             )
             
             if not result or not hasattr(result, 'run_output'):
@@ -219,38 +221,49 @@ class FingerprintUpdaterAgent:
         updates: FingerprintUpdate,
         current_fingerprint: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Merge new insights with existing fingerprint."""
+        """
+        Merge new insights with existing fingerprint.
+        
+        ✅ FOLLOWS CONVEX_SAVE_ABSOLUTE_LAW.md LAW #4:
+        - Uses model_dump(by_alias=True) to convert snake_case → camelCase
+        - Matches Convex validators exactly
+        """
         final_updates = {}
         
-        for field, new_value in updates.get_non_empty_fields().items():
+        # ✅ Use model_dump with by_alias=True to get camelCase keys
+        updates_dict = updates.model_dump(by_alias=True, exclude_none=True)
+        
+        for field, new_value in updates_dict.items():
             existing = current_fingerprint.get(field, "")
             # Append new value to existing (with newline separator)
             final_updates[field] = f"{existing}\n{new_value}" if existing else new_value
         
-        # Add timestamp
-        final_updates["last_evolution"] = datetime.utcnow().isoformat()
+        # Note: Removed last_evolution as it's not in the validator
         
         return final_updates
     
     async def _save_updates(
         self,
-        fingerprint_id: str,
+        project_id: str,
         user_id: str,
         updates: Dict[str, Any]
     ) -> bool:
-        """Save updates to Convex."""
+        """
+        Save updates to assignment fingerprint.
+        
+        ✅ FOLLOWS CONVEX_SAVE_ABSOLUTE_LAW.md:
+        - Uses .success attribute (NEVER .get())
+        - Returns ConvexResponse from update_assignment_fingerprint()
+        """
         try:
-            result = await call_convex_api(
-                path="api/project-fingerprint/update",
-                method="POST",
-                args={
-                    "fingerprintId": fingerprint_id,
-                    "userId": user_id,
-                    "updates": updates
-                }
+            response = await update_assignment_fingerprint(
+                project_id=project_id,
+                user_id=user_id,
+                updates=updates
             )
             
-            return result and result.get("success", False)
+            # ✅ Use .success attribute (not .get())
+            return response.success
             
         except Exception as e:
             logger.error(f"[FingerprintUpdater] Save error: {str(e)}", exc_info=True)
