@@ -312,7 +312,9 @@ class ChatAgent:
                 "AddToCrystalDam",           # Add to crystal dam for processing
                 "GenerateConversationTitle",  # Generate title after first exchange
                 "SuggestionTrigger",         # Generate conversation suggestions
-                "TrackContextUsage"          # Track context usage for analytics
+                "TrackContextUsage",         # Track context usage for analytics
+                "UpdateProjectFingerprint",  # Update project fingerprint (every other message, project only)
+                "TriggerProjectDecisionEngine"  # Trigger decision engine for living projects
             ]
             
             await execute_post_actions(

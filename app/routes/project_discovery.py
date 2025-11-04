@@ -168,6 +168,8 @@ async def _get_or_create_project(request: ProjectDiscoveryRequest) -> Dict[str, 
     This function ensures we always work with real Convex project IDs,
     never fake or generated IDs.
     
+    Extracts attached items from content_context and passes them to project creation.
+    
     Args:
         request: The discovery request
         
@@ -197,13 +199,42 @@ async def _get_or_create_project(request: ProjectDiscoveryRequest) -> Dict[str, 
             project_name = f"Discovery Project {timestamp}"
             logger.info(f"[_get_or_create_project] Generated project name: {project_name}")
         
-        # Step 3: Use the optimized get_or_create function
+        # Step 3: Extract attached items from content_context (if provided)
+        note_ids = None
+        conversation_ids = None
+        cognitive_field_ids = None
+        shard_ids = None
+        
+        if request.content_context and isinstance(request.content_context, dict):
+            # Support both camelCase (from frontend) and snake_case
+            note_ids = request.content_context.get("noteIds") or request.content_context.get("note_ids")
+            conversation_ids = request.content_context.get("conversationIds") or request.content_context.get("conversation_ids")
+            # Support cognitiveFieldIds, crystalIds (legacy), or snake_case variants
+            cognitive_field_ids = (request.content_context.get("cognitiveFieldIds") or 
+                                  request.content_context.get("crystalIds") or 
+                                  request.content_context.get("cognitive_field_ids") or 
+                                  request.content_context.get("crystal_ids"))
+            shard_ids = request.content_context.get("shardIds") or request.content_context.get("shard_ids")
+            
+            # Log what we found
+            if any([note_ids, conversation_ids, cognitive_field_ids, shard_ids]):
+                logger.info(f"[_get_or_create_project] Found attached items in content_context: "
+                           f"notes={len(note_ids) if note_ids else 0}, "
+                           f"convs={len(conversation_ids) if conversation_ids else 0}, "
+                           f"fields={len(cognitive_field_ids) if cognitive_field_ids else 0}, "
+                           f"shards={len(shard_ids) if shard_ids else 0}")
+        
+        # Step 4: Use the optimized get_or_create function with attached items
         logger.info(f"[_get_or_create_project] Getting/creating project '{project_name}' for user {request.user_id}")
         
         result = await get_or_create_project_for_discovery(
             user_id=request.user_id,
             project_name=project_name,
-            project_description=request.project_description
+            project_description=request.project_description,
+            note_ids=note_ids,
+            conversation_ids=conversation_ids,
+            cognitive_field_ids=cognitive_field_ids,
+            shard_ids=shard_ids
         )
         
         if result.get('success'):

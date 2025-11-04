@@ -54,6 +54,11 @@ class ChatRequestBuilder:
             # Detect context types
             self._detect_context_types(request)
             
+            # 🎯 CRITICAL: Fetch project_id from conversation for PostActions
+            # Every conversation now has a project (Phase 1 unified assignments)
+            if request.session_id and not request.project_id:
+                await self._fetch_project_from_conversation(request)
+            
             return request
             
         except Exception as e:
@@ -128,3 +133,32 @@ class ChatRequestBuilder:
         # Set the attributes directly now that they're defined in the model
         request.is_ai_insights_context = is_ai_insights_context
         request.is_mentions_context = is_mentions_context
+    
+    async def _fetch_project_from_conversation(self, request: ChatRequest):
+        """
+        Fetch project_id from conversation.
+        
+        CRITICAL: Every conversation now has a project (Phase 1 unified assignments).
+        This ensures PostActions can access project_id for fingerprint updates
+        and decision engine triggers.
+        """
+        try:
+            from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+            
+            result = await get_conversation_by_id(request.user_id, request.session_id)
+            
+            if result.get("success"):
+                conversation = result.get("conversation", {})
+                project_id = conversation.get("projectId")
+                
+                if project_id:
+                    request.project_id = project_id
+                    print(f"[ChatRequestBuilder] ✅ Fetched project_id from conversation: {project_id}")
+                else:
+                    print(f"[ChatRequestBuilder] ⚠️ Conversation {request.session_id} has no project_id")
+            else:
+                print(f"[ChatRequestBuilder] ⚠️ Could not fetch conversation: {result.get('error')}")
+                
+        except Exception as e:
+            print(f"[ChatRequestBuilder] ❌ Error fetching project_id from conversation: {str(e)}")
+            # Don't fail the request, just continue without project_id

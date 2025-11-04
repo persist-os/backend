@@ -46,7 +46,7 @@ async def execute_conversation_title_generation(user_id: str, payload: Dict[str,
 
         # Generate conversation title using title agent
         title_agent = ConversationTitleAgent()
-        title = title_agent.generate_title(
+        title = await title_agent.generate_title(
             user_message=user_message,
             ai_response=ai_response,
             user_info=user_info

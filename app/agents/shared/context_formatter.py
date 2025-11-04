@@ -507,6 +507,86 @@ class ContextFormatter:
         return "\n".join(context_parts)
     
     @staticmethod
+    def format_project_fingerprint_context(fingerprint: Dict[str, Any]) -> str:
+        """
+        Format project fingerprint into readable context for agents.
+        
+        Provides the agent with rich understanding of project characteristics,
+        user preferences, and evolution patterns.
+        
+        Args:
+            fingerprint: Project fingerprint dictionary
+            
+        Returns:
+            Formatted fingerprint context string
+        """
+        if not fingerprint:
+            return ""
+        
+        context_parts = ["=== 🎯 PROJECT FINGERPRINT (Understanding This Project) ===\n"]
+        
+        # Core Identity
+        domain = fingerprint.get("domain", "unknown")
+        complexity = fingerprint.get("complexity_level", "unknown")
+        core_intention = fingerprint.get("core_intention", "Not yet defined")
+        
+        context_parts.append(f"**Domain**: {domain}")
+        context_parts.append(f"**Complexity**: {complexity}/10")
+        context_parts.append(f"**Core Intention**: {core_intention}")
+        
+        # Success & Vision
+        if fingerprint.get("success_vision"):
+            context_parts.append(f"**Success Vision**: {fingerprint['success_vision']}")
+        
+        # Timeline & Rhythm
+        time_horizon = fingerprint.get("time_horizon", "unknown")
+        natural_rhythm = fingerprint.get("natural_rhythm", "unknown")
+        
+        context_parts.append(f"\n**Time Horizon**: {time_horizon}")
+        if natural_rhythm != "unknown":
+            context_parts.append(f"**Natural Rhythm**: {natural_rhythm}")
+        
+        # Work Patterns
+        if fingerprint.get("collaboration_style"):
+            context_parts.append(f"**Collaboration Style**: {fingerprint['collaboration_style']}")
+        
+        if fingerprint.get("working_style"):
+            working_styles = fingerprint["working_style"]
+            if isinstance(working_styles, list) and working_styles:
+                context_parts.append(f"**Working Style**: {', '.join(working_styles)}")
+        
+        # Deliverables
+        if fingerprint.get("tangible_deliverables"):
+            deliverables = fingerprint["tangible_deliverables"]
+            if isinstance(deliverables, list) and deliverables:
+                context_parts.append(f"\n**Deliverables**: {', '.join(deliverables)}")
+        
+        # Evolution Settings (IMPORTANT for agent behavior!)
+        learning_sensitivity = fingerprint.get("learning_sensitivity")
+        if learning_sensitivity is not None:
+            context_parts.append(f"\n**Learning Sensitivity**: {learning_sensitivity}/10")
+            if learning_sensitivity >= 7:
+                context_parts.append("  → User adapts quickly, eager to iterate")
+            elif learning_sensitivity >= 4:
+                context_parts.append("  → User prefers balanced, moderate adaptation")
+            else:
+                context_parts.append("  → User prefers stability, careful deliberation")
+        
+        if fingerprint.get("stability_zones"):
+            zones = fingerprint["stability_zones"]
+            if isinstance(zones, list) and zones:
+                context_parts.append(f"**Stability Zones**: {', '.join(zones)}")
+        
+        if fingerprint.get("growth_edges"):
+            edges = fingerprint["growth_edges"]
+            if isinstance(edges, list) and edges:
+                context_parts.append(f"**Growth Edges**: {', '.join(edges)}")
+        
+        context_parts.append("")  # Spacing
+        
+        return "\n".join(context_parts)
+    
+    @staticmethod
     def format_enriched_context(
         enrichment_result: Dict[str, Any],
         include_vector_context: bool = True,
@@ -520,7 +600,7 @@ class ContextFormatter:
         PRIORITY ORDER (high to low):
         1. User info + Crystals (established behavioral patterns) - ALWAYS INCLUDED
         1.5. Chaos insights (serendipitous content) - HIGH PRIORITY
-        2. Project Items (attached content) - HIGH PRIORITY
+        2. Project Fingerprint + Items (project understanding + attached content) - HIGH PRIORITY
         3. Shards (fresh insights with raw quotes) - HIGH PRIORITY
         4. Vector search: Shards and Stardust - HIGH PRIORITY (fresh insights)
         5. Vector search: Crystals from search - MEDIUM PRIORITY
@@ -551,8 +631,18 @@ class ContextFormatter:
         priority_1_text = "\n\n".join(priority_1_parts)
         priority_1_size = len(priority_1_text)
         
-        # PRIORITY 2: Project items (HIGH PRIORITY - attached content)
+        # PRIORITY 2: Project fingerprint + items (HIGH PRIORITY - project context)
         priority_2_parts = []
+        
+        # Add project fingerprint first (if available)
+        if enrichment_result.get("project_fingerprint"):
+            fingerprint_context = ContextFormatter.format_project_fingerprint_context(
+                enrichment_result["project_fingerprint"]
+            )
+            if fingerprint_context:
+                priority_2_parts.append(fingerprint_context)
+        
+        # Then add project items
         if include_project_items and enrichment_result.get("project_items"):
             project_items_context = ContextFormatter.format_project_items_context(
                 enrichment_result["project_items"]

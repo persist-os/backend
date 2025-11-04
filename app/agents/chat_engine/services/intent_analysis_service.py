@@ -72,7 +72,7 @@ class IntentAnalysisService:
                 # Need LLM analysis
                 print(f"[IntentAnalysisService] Heuristic inconclusive, using LLM analysis")
                 
-                intent_result = self.intent_analyzer.analyze_query_intent(request.query, request.user_id)
+                intent_result = await self.intent_analyzer.analyze_query_intent(request.query, request.user_id)
                 
                 processing_time_ms = int((time.time() - start_time) * 1000)
                 

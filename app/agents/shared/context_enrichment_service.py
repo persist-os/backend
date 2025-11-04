@@ -65,6 +65,7 @@ class ContextEnrichmentService:
             - user_info_formatted: Formatted user info + crystals (empty string if not available)
             - vector_search_results: List of relevant content items (empty list if not used)
             - project_items: List of project items (empty list if not used)
+            - project_fingerprint: Full project fingerprint dict (None if not available)
             - user_data_raw: Raw user data for custom formatting
             - enrichment_metadata: Metadata about what was fetched (includes strategy params)
         """
@@ -74,12 +75,14 @@ class ContextEnrichmentService:
             "shard_results": [],
             "cognitive_field_results": [],
             "project_items": [],
+            "project_fingerprint": None,
             "user_data_raw": None,
             "enrichment_metadata": {
                 "user_info_fetched": False,
                 "vector_search_performed": False,
                 "shard_search_performed": False,
                 "project_items_fetched": False,
+                "project_fingerprint_fetched": False,
                 "crystal_count": 0,
                 "shard_count": 0,
                 "relevant_content_count": 0,
@@ -230,18 +233,56 @@ class ContextEnrichmentService:
             )
             # Continue with empty results - don't fail the entire enrichment
         
-        # === PROJECT ITEMS FETCH (not parallelized - typically not used in chat) ===
+        # === PROJECT DATA FETCH (fingerprint + items) ===
         if project_id:
-            try:
-                logger.debug(f"[ContextEnrichment] Fetching project items - project: {project_id}")
-                project_items = await ContextEnrichmentService._fetch_project_items(user_id, project_id)
-                if project_items:
-                    result["project_items"] = project_items
-                    result["enrichment_metadata"]["project_items_fetched"] = True
-                    result["enrichment_metadata"]["project_items_count"] = len(project_items)
-                    logger.debug(f"[ContextEnrichment] Project items processed - Found {len(project_items)} items")
-            except Exception as e:
-                logger.error(f"[ContextEnrichment] Project items fetch failed: {str(e)}", exc_info=True)
+            # Fetch fingerprint and items in parallel
+            async def fetch_fingerprint():
+                """Fetch project fingerprint"""
+                try:
+                    logger.debug(f"[ContextEnrichment] Fetching project fingerprint - project: {project_id}")
+                    from app.convex_toolkit.api.project_fingerprint import get_fingerprint_by_project
+                    return await get_fingerprint_by_project(project_id)
+                except Exception as e:
+                    logger.error(f"[ContextEnrichment] Fingerprint fetch failed: {str(e)}", exc_info=True)
+                    return None
+            
+            async def fetch_items():
+                """Fetch project items"""
+                try:
+                    logger.debug(f"[ContextEnrichment] Fetching project items - project: {project_id}")
+                    return await ContextEnrichmentService._fetch_project_items(user_id, project_id)
+                except Exception as e:
+                    logger.error(f"[ContextEnrichment] Project items fetch failed: {str(e)}", exc_info=True)
+                    return None
+            
+            # Fetch in parallel for speed
+            logger.debug(f"[ContextEnrichment] Starting parallel project data fetch - project: {project_id}")
+            fingerprint, project_items = await asyncio.gather(
+                fetch_fingerprint(),
+                fetch_items(),
+                return_exceptions=True
+            )
+            
+            # Process fingerprint
+            if isinstance(fingerprint, Exception):
+                logger.error(f"[ContextEnrichment] Fingerprint task failed: {str(fingerprint)}", exc_info=fingerprint)
+                fingerprint = None
+            
+            if fingerprint:
+                result["project_fingerprint"] = fingerprint
+                result["enrichment_metadata"]["project_fingerprint_fetched"] = True
+                logger.debug(f"[ContextEnrichment] Project fingerprint fetched - project: {project_id}")
+            
+            # Process project items
+            if isinstance(project_items, Exception):
+                logger.error(f"[ContextEnrichment] Project items task failed: {str(project_items)}", exc_info=project_items)
+                project_items = None
+            
+            if project_items:
+                result["project_items"] = project_items
+                result["enrichment_metadata"]["project_items_fetched"] = True
+                result["enrichment_metadata"]["project_items_count"] = len(project_items)
+                logger.debug(f"[ContextEnrichment] Project items processed - Found {len(project_items)} items")
         
         # Add chaos injection to enriched context
         try:

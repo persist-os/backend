@@ -23,7 +23,7 @@ async def create_project(
     description: Optional[str] = None,
     note_ids: Optional[List[str]] = None,
     conversation_ids: Optional[List[str]] = None,
-    crystal_ids: Optional[List[str]] = None,
+    cognitive_field_ids: Optional[List[str]] = None,
     shard_ids: Optional[List[str]] = None
 ) -> Dict[str, Any]:
     """
@@ -35,7 +35,7 @@ async def create_project(
         description: Optional project description
         note_ids: Optional list of note IDs to attach
         conversation_ids: Optional list of conversation IDs to attach
-        crystal_ids: Optional list of crystal IDs to attach
+        cognitive_field_ids: Optional list of cognitive field IDs to attach
         shard_ids: Optional list of shard IDs to attach
         
     Returns:
@@ -57,8 +57,9 @@ async def create_project(
             args["noteIds"] = note_ids
         if conversation_ids is not None and len(conversation_ids) > 0:
             args["conversationIds"] = conversation_ids
-        if crystal_ids is not None and len(crystal_ids) > 0:
-            args["crystalIds"] = crystal_ids
+        # Map cognitive_field_ids to crystalIds for Convex compatibility
+        if cognitive_field_ids is not None and len(cognitive_field_ids) > 0:
+            args["crystalIds"] = cognitive_field_ids
         if shard_ids is not None and len(shard_ids) > 0:
             args["shardIds"] = shard_ids
 
@@ -253,7 +254,7 @@ async def add_content_to_project(
     Args:
         project_id: The project ID
         user_id: The user's ID
-        content_type: Type of content (note, conversation, crystal, shard, analysis)
+        content_type: Type of content (note, conversation, cognitive_field, shard, analysis)
         content_id: The content ID
         
     Returns:
@@ -413,7 +414,11 @@ async def delete_project(project_id: str, user_id: str) -> Dict[str, Any]:
 async def get_or_create_project_for_discovery(
     user_id: str,
     project_name: str,
-    project_description: Optional[str] = None
+    project_description: Optional[str] = None,
+    note_ids: Optional[List[str]] = None,
+    conversation_ids: Optional[List[str]] = None,
+    cognitive_field_ids: Optional[List[str]] = None,
+    shard_ids: Optional[List[str]] = None
 ) -> Dict[str, Any]:
     """
     Get existing project or create new one for discovery.
@@ -423,12 +428,20 @@ async def get_or_create_project_for_discovery(
         user_id: The user's ID
         project_name: Name of the project
         project_description: Optional description
+        note_ids: Optional list of note IDs to attach
+        conversation_ids: Optional list of conversation IDs to attach
+        cognitive_field_ids: Optional list of cognitive field IDs to attach
+        shard_ids: Optional list of shard IDs to attach
         
     Returns:
         Dict with success status and project data
     """
     try:
         logger.info(f"[get_or_create_project_for_discovery] Getting/creating project '{project_name}' for user {user_id}")
+        
+        # Log attached items if provided
+        if note_ids or conversation_ids or cognitive_field_ids or shard_ids:
+            logger.info(f"[get_or_create_project_for_discovery] Attaching items: notes={len(note_ids or [])}, convs={len(conversation_ids or [])}, fields={len(cognitive_field_ids or [])}, shards={len(shard_ids or [])}")
         
         # First, try to find existing project by name
         user_projects = await get_projects_by_user(user_id, limit=100)
@@ -455,9 +468,17 @@ async def get_or_create_project_for_discovery(
                 }
             )
         
-        # Create new project
-        logger.info(f"[get_or_create_project_for_discovery] Creating new project")
-        create_result = await create_project(user_id, project_name, project_description)
+        # Create new project with attached items
+        logger.info(f"[get_or_create_project_for_discovery] Creating new project with attached items")
+        create_result = await create_project(
+            user_id=user_id,
+            name=project_name,
+            description=project_description,
+            note_ids=note_ids,
+            conversation_ids=conversation_ids,
+            cognitive_field_ids=cognitive_field_ids,
+            shard_ids=shard_ids
+        )
         
         if create_result.get('success'):
             project_id = create_result['data']['project_id']

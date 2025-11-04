@@ -173,7 +173,6 @@ class ProjectDiscoveryRequest(BaseModel):
     - is_first_message: boolean (optional)
     - session_id: string (optional)
     - project_description: string (optional)
-    - skip_discovery: boolean (optional) - NEW: Skip conversation, create immediately
     """
     user_id: str = Field(..., min_length=1, description="User ID from auth")
     query: str = Field(..., min_length=1, max_length=10000, description="User's message/question")
@@ -186,9 +185,6 @@ class ProjectDiscoveryRequest(BaseModel):
     # Optional session management  
     is_first_message: Optional[bool] = Field(False, description="Whether this is the first message")
     session_id: Optional[str] = Field(None, description="Session ID for conversation continuity")
-    
-    # NEW: Quick creation mode (Task 3, Phase 3)
-    skip_discovery: Optional[bool] = Field(False, description="Skip discovery conversation, create project immediately from description")
 
 
 class ProjectDiscoveryResponse(BaseModel):

@@ -521,6 +521,121 @@ class EnqueueBackgroundTasksAction(PostAction):
             logger.error(f"[EnqueueBackgroundTasksAction] Error: {str(e)}", exc_info=True)
 
 
+class TriggerProjectDecisionEngineAction(PostAction):
+    """
+    Trigger project decision engine after conversation messages.
+    
+    CRITICAL: This makes projects "living" by re-evaluating after new info.
+    ONLY runs for project conversations (project_id present).
+    Triggers EVERY message (no throttling).
+    """
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Trigger decision engine for project."""
+        try:
+            project_id = context.get("project_id")
+            user_id = context.get("user_id")
+            
+            # Only run for project conversations
+            if not project_id:
+                logger.debug("[TriggerProjectDecisionEngineAction] ⏭️ Skipping - no project_id in context")
+                return
+            
+            if not user_id:
+                logger.debug("[TriggerProjectDecisionEngineAction] ⏭️ Skipping - no user_id in context")
+                return
+            
+            logger.info(f"[TriggerProjectDecisionEngineAction] 🔄 Triggering decision engine for project {project_id}")
+            
+            # Import here to avoid circular dependency
+            from app.services.project_decision_engine import get_decision_engine
+            
+            # Trigger decision engine (non-blocking)
+            import asyncio
+            engine = await get_decision_engine()
+            asyncio.create_task(engine.start_decision_loop(project_id, user_id))
+            
+            logger.info(f"[TriggerProjectDecisionEngineAction] Decision engine triggered for project {project_id}")
+            
+        except Exception as e:
+            logger.error(f"[TriggerProjectDecisionEngineAction] Error: {str(e)}", exc_info=True)
+
+
+class UpdateProjectFingerprintAction(PostAction):
+    """
+    Smart fingerprint management - CREATE or UPDATE automatically.
+    
+    ONLY runs for project conversations (project_id present).
+    - After message 5: Try UPDATE, if fails → CREATE
+    - Every 2 messages after 5: UPDATE (messages 7, 9, 11...)
+    - No complex counters - just check conversation message count
+    """
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Smart fingerprint create/update."""
+        try:
+            project_id = context.get("project_id")
+            
+            # Only run for project conversations
+            if not project_id:
+                logger.debug("[UpdateProjectFingerprintAction] ⏭️ No project_id in context")
+                return
+            
+            user_id = context.get("user_id")
+            user_message = context.get("user_message", "")
+            session_id = context.get("session_id")
+            
+            if not user_id:
+                logger.debug(f"[UpdateProjectFingerprintAction] ⏭️ No user_id (project: {project_id})")
+                return
+            
+            if not user_message:
+                logger.debug(f"[UpdateProjectFingerprintAction] ⏭️ No user_message (project: {project_id})")
+                return
+            
+            if not session_id:
+                logger.debug(f"[UpdateProjectFingerprintAction] ⏭️ No session_id (project: {project_id})")
+                return
+            
+            # Get actual message count from conversation
+            from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+            
+            conv_result = await get_conversation_by_id(user_id, session_id)
+            if not conv_result.get("success"):
+                logger.warning(f"[UpdateProjectFingerprintAction] ⚠️ Could not fetch conversation {session_id}: {conv_result.get('error')}")
+                return
+            
+            message_count = conv_result.get("conversation", {}).get("messageCount", 0)
+            
+            logger.debug(f"[UpdateProjectFingerprintAction] Conversation has {message_count} messages (project: {project_id})")
+
+            # Use dedicated agent for all fingerprint logic
+            from app.agents.project_fingerprint.fingerprint_updater_agent import fingerprint_updater_agent
+            
+            success = await fingerprint_updater_agent.update_or_create_fingerprint(
+                project_id=project_id,
+                user_id=user_id,
+                user_message=user_message,
+                session_id=session_id
+            )
+            
+            if not success:
+                logger.warning(f"[UpdateProjectFingerprintAction] ⚠️ Fingerprint update failed")
+                
+        except Exception as e:
+            logger.error(f"[UpdateProjectFingerprintAction] Error: {str(e)}", exc_info=True)
+
+
 # Registry of available actions
 ACTION_REGISTRY = {
     "SaveNote": SaveNoteAction,
@@ -534,6 +649,8 @@ ACTION_REGISTRY = {
     "GenerateConversationTitle": GenerateConversationTitleAction,
     "TrackContextUsage": TrackContextUsageAction,
     "EnqueueBackgroundTasks": EnqueueBackgroundTasksAction,
+    "TriggerProjectDecisionEngine": TriggerProjectDecisionEngineAction,
+    "UpdateProjectFingerprint": UpdateProjectFingerprintAction,
 }
 
 

@@ -1,0 +1,1 @@
+Extract project insights from user messages to update the project fingerprint.

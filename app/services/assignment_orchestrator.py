@@ -93,7 +93,7 @@ class AssignmentOrchestrator:
             
             for widget in widgets:
                 status = widget.get("status", "pending")
-                
+            
                 # Only queue if ready or pending
                 if status not in ["ready", "pending"]:
                     continue
@@ -173,7 +173,21 @@ class AssignmentOrchestrator:
             from app.services.project_decision_engine import get_decision_engine
             
             engine = await get_decision_engine()
-            await engine.start_decision_loop(project_id, user_id)
+            engine.start_decision_loop(project_id, user_id)
             
         except Exception as e:
             logger.error(f"[ORCHESTRATOR] Error triggering decision engine: {e}", exc_info=True)
+
+
+# Legacy function for backward compatibility
+def get_assignment_orchestrator() -> AssignmentOrchestrator:
+    """
+    Get singleton orchestrator instance (synchronous).
+    
+    DEPRECATED: Use get_orchestrator() instead for async access.
+    Kept for backward compatibility with existing routes.
+    """
+    global _orchestrator_instance
+    if _orchestrator_instance is None:
+        _orchestrator_instance = AssignmentOrchestrator()
+    return _orchestrator_instance
