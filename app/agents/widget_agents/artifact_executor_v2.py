@@ -21,10 +21,9 @@ import logging
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 
-from app.agents.agent_factory import create_agent_invocation, AgentConfig
-from app.models.agent_invocation_models import AgentInvocationConfig, ContextProfile
+from app.agents.agent_factory import run_agent
+from app.models.agent_invocation_models import ContextProfile
 from app.models.artifact_registry import ArtifactRegistry
-from app.utility import load_prompt
 from app.convex_toolkit.api.widget_artifacts_convex import (
     get_project_artifacts,
     save_artifacts_batch
@@ -272,38 +271,29 @@ async def _check_information_completeness(
     try:
         from app.services.prompt_formatters import PromptFormatters
         
-        # Create agent invocation with Universal Prompt System
-        agent_config = AgentConfig(
-            agent_type="information_check",  # Will query for prompts with this tag
-            provider="google",  # Structured output requires Google
-            model_id="gemini-2.0-flash-exp"
-        )
-        
-        invocation_config = AgentInvocationConfig(
-            agent_config=agent_config,
+        # Execute check using unified run_agent() API with Universal Prompt System
+        result = await run_agent(
             user_id=user_id,
+            input="",  # Prompt composed from blocks
+            agent_type="information_check",
+            provider="google",  # Structured output requires Google
+            model_id="gemini-2.0-flash-exp",
             project_id=project_id,
             widget_config=widget_config,  # Contains familyIdentity, agentRoster
             operation="information_check",  # Operation-specific prompts
-            # Template variables for {{variable}} substitution
-            template_context={
+            template_context={  # Template variables for {{variable}} substitution
                 "artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts),
                 "siblings": PromptFormatters.format_siblings(sibling_families),
                 "execution_context": PromptFormatters.format_execution_context(execution_prompt)
             },
-            use_prompt_blocks=True,  # ✅ ENABLE Universal Prompt System
-            context_profile=None,  # No context enrichment for check
             output_schema=InformationCheck  # Pydantic-native structured output
         )
         
-        # Execute check - prompts composed automatically from Convex blocks
-        result = await create_agent_invocation(
-            config=invocation_config,
-            input_prompt=""  # Prompt composed from blocks, not manual input
-        )
+        # Extract structured output from result
+        info_check = result.output_data
         
-        if not result.success:
-            logger.error(f"[INFO_CHECK] Failed: {result.error}")
+        if not info_check:
+            logger.error("[INFO_CHECK] No output_data in result")
             # Default to safe: assume we need more info
             return InformationCheck(
                 has_enough_info=False,
@@ -311,8 +301,6 @@ async def _check_information_completeness(
                 questions=["Please provide more context about what you want this widget to do."]
             )
         
-        # Parse structured output
-        info_check = result.output_data
         logger.info(
             f"[INFO_CHECK] Result: has_enough_info={info_check.has_enough_info}, "
             f"questions={len(info_check.questions)}"
@@ -340,78 +328,36 @@ async def _plan_artifact_actions(
     """
     Widget decides what artifacts to create/update/skip.
     
-    Uses LLM to analyze existing artifacts and sibling families to determine
-    the best course of action for collaboration.
+    Uses Universal Prompt System with dynamic block composition.
     
     Returns:
         ArtifactActionPlan with list of actions to take
     """
     try:
-        # Load planning prompts
-        system_prompt = load_prompt("widget_artifact_executor/planning_system")
-        instructions = load_prompt("widget_artifact_executor/planning_instructions")
+        from app.services.prompt_formatters import PromptFormatters
         
-        # Build context with family awareness
-        family_identity = widget_config.get("familyIdentity", {})
-        family_name = family_identity.get("familyName", "Unknown Family")
-        mission = family_identity.get("mission", "No mission defined")
-        
-        # Format discovered resources
-        artifacts_detail = _format_artifacts_detail(existing_artifacts)
-        siblings_detail = _format_siblings(sibling_families)
-        
-        context_text = f"""
-FAMILY IDENTITY:
-- Name: {family_name}
-- Mission: {mission}
-
-DISCOVERED ARTIFACTS:
-{artifacts_detail}
-
-DISCOVERED SIBLING FAMILIES:
-{siblings_detail}
-
-YOUR TASK:
-Analyze the existing artifacts and sibling families to decide what actions to take.
-
-For each artifact your family might work on, decide:
-- CREATE: If no suitable artifact exists and you need to create new one
-- UPDATE: If an existing artifact should be improved/edited by your family
-- SKIP: If no action needed (artifact is complete or not your responsibility)
-
-COLLABORATION RULES:
-- PREFER updating existing artifacts over creating duplicates
-- RESPECT sibling families' work (only update if you can add value)
-- If a sibling family is already handling something well, SKIP
-- If multiple siblings have partial work, choose which to UPDATE
-
-Return a plan with specific actions and reasoning.
-"""
-        
-        # Create agent with structured output
-        agent_config = AgentConfig(
+        # Execute planning using Universal Prompt System
+        result = await run_agent(
+            user_id=user_id,
+            input="",  # Prompt composed from blocks
             agent_type="artifact_planner",
             provider="google",
             model_id="gemini-2.0-flash-exp",
-            system_message=system_prompt,
-            instructions=instructions
+            project_id=project_id,
+            widget_config=widget_config,
+            operation="artifact_planning",
+            template_context={
+                "artifacts": PromptFormatters.format_artifacts_detail(existing_artifacts),
+                "siblings": PromptFormatters.format_siblings(sibling_families)
+            },
+            output_schema=ArtifactActionPlan
         )
         
-        invocation_config = AgentInvocationConfig(
-            agent_config=agent_config,
-            user_id=user_id,
-            context_profile=ContextProfile.NONE,  # No context enrichment for planning
-            output_schema=ArtifactActionPlan  # Pydantic-native output
-        )
+        # Extract structured output
+        action_plan = result.output_data
         
-        # Execute planning
-        result = await create_agent_invocation(
-            config=invocation_config,
-            input_prompt=context_text
-        )
-        
-        if not result.success:
-            logger.error(f"[ARTIFACT_PLAN] Failed: {result.error}")
+        if not action_plan:
+            logger.error("[ARTIFACT_PLAN] No output_data in result")
             # Default: create one artifact of widget's default type
             default_type = _get_artifact_type_for_widget(widget_config.get("widget_type", "unknown"))
             return ArtifactActionPlan(
@@ -424,10 +370,8 @@ Return a plan with specific actions and reasoning.
                 ]
             )
         
-        # Parse structured output
-        action_plan = result.output_data
         logger.info(
-            f"[ARTIFACT_PLAN] Widget {family_name} planned {len(action_plan.actions)} actions"
+            f"[ARTIFACT_PLAN] Planned {len(action_plan.actions)} actions"
         )
         
         return action_plan
@@ -561,7 +505,7 @@ async def _generate_single_artifact(
     existing_artifacts: List[Dict[str, Any]]
 ) -> Optional[Dict[str, Any]]:
     """
-    Generate or update a single artifact using widget family AI.
+    Generate or update a single artifact using Universal Prompt System.
     
     Args:
         widget_config: Widget configuration
@@ -575,34 +519,13 @@ async def _generate_single_artifact(
         Artifact dict ready for Convex storage, or None on failure
     """
     try:
-        # Load artifact generation prompts
-        system_prompt = load_prompt("widget_artifact_executor/system")
-        instructions = load_prompt("widget_artifact_executor/instructions")
+        from app.services.prompt_formatters import PromptFormatters
         
         # Extract widget info
         widget_id = widget_config.get("_id", "")
         widget_title = widget_config.get("title", "Unknown Widget")
         widget_type = widget_config.get("widget_type", "unknown")
-        family_identity = widget_config.get("familyIdentity", {})
-        agent_roster = widget_config.get("agentRoster", [])
-        
-        # Format family context
-        family_context = _format_family_identity(family_identity, agent_roster)
-        
-        # Build context
-        context_text = f"""
-{family_context}
-
-EXECUTION CONTEXT:
-{execution_prompt or "Execute your family's mission for this project"}
-
-YOUR TASK:
-Generate high-quality data for artifact type: {artifact_type}
-
-{"You are UPDATING an existing artifact. Improve and refine it." if existing_artifact_id else "You are CREATING a new artifact from scratch."}
-
-This is background execution - prioritize quality over speed.
-"""
+        project_id = widget_config.get("projectId", "")
         
         # Get Pydantic model for this artifact type
         artifact_model = ArtifactRegistry.get_model(artifact_type)
@@ -610,34 +533,33 @@ This is background execution - prioritize quality over speed.
             logger.error(f"[SINGLE_ARTIFACT] No model found for type: {artifact_type}")
             return None
         
-        # Create agent with structured output
-        agent_config = AgentConfig(
+        # Execute generation using Universal Prompt System
+        result = await run_agent(
+            user_id=user_id,
+            input="",  # Prompt composed from blocks
             agent_type=f"artifact_generator_{widget_type}",
             provider="google",
             model_id="gemini-2.0-flash-exp",
-            system_message=system_prompt,
-            instructions=instructions
-        )
-        
-        invocation_config = AgentInvocationConfig(
-            agent_config=agent_config,
-            user_id=user_id,
+            project_id=project_id,
+            widget_config=widget_config,
+            widget_id=widget_id,
+            operation="artifact_generation",
+            template_context={
+                "artifact_type": artifact_type,
+                "execution_context": PromptFormatters.format_execution_context(execution_prompt),
+                "action": "update" if existing_artifact_id else "create",
+                "existing_artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts)
+            },
             context_profile=ContextProfile.MINIMAL,
             output_schema=artifact_model
         )
         
-        # Execute generation
-        result = await create_agent_invocation(
-            config=invocation_config,
-            input_prompt=context_text
-        )
-        
-        if not result.success:
-            logger.error(f"[SINGLE_ARTIFACT] Failed: {result.error}")
-            return None
-        
-        # Parse generated artifact
+        # Extract generated artifact
         artifact_data = result.output_data
+        
+        if not artifact_data:
+            logger.error("[SINGLE_ARTIFACT] No output_data in result")
+            return None
         
         # Build artifact dict for Convex
         artifact_dict = {
@@ -676,14 +598,14 @@ This is background execution - prioritize quality over speed.
                 logger.error(f"[SINGLE_ARTIFACT] Update failed for {existing_artifact_id}")
                 return None
         else:
-                # Create new artifact
+            # Create new artifact
             save_response = await save_artifacts_batch(
                 artifacts=[artifact_dict],
                 user_id=user_id,
-                    project_id=widget_config.get("projectId", "")
+                project_id=widget_config.get("projectId", "")
             )
-        
-        if not save_response.success:
+            
+            if not save_response.success:
                 logger.error(f"[SINGLE_ARTIFACT] Create failed: {save_response.error}")
                 return None
         

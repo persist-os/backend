@@ -2,40 +2,22 @@
 Agent Factory Utilities - Helper functions for agent creation.
 
 Extracted utilities for:
-- Prompt loading and composition
 - Context building and enrichment
 - Provider configuration management
+
+NOTE: All prompts now loaded from Convex via Universal Prompt System.
+No more .txt file loading.
 """
 import json
-from typing import Optional, Union, Dict, Any
+from typing import Optional, Union, Dict, Any, TYPE_CHECKING
 import logging
 
-from app.utility import load_prompt
 from app.agents.model_providers import get_provider, get_default_model, ProviderConfig
 
+if TYPE_CHECKING:
+    from app.agents.agent_config import AIModelConfig
+
 logger = logging.getLogger(__name__)
-
-
-def load_agent_prompts(agent_type: str, required_prompts: list[str], custom_prompts: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    """Load prompts for the agent based on configuration.
-    
-    Args:
-        agent_type: Type of agent (e.g., "chat", "widget_generator")
-        required_prompts: List of prompt names to load (e.g., ["description", "instructions"])
-        custom_prompts: Optional custom prompts to override/extend loaded prompts
-        
-    Returns:
-        Dictionary mapping prompt names to their content
-    """
-    prompts = {}
-    
-    for prompt_name in required_prompts:
-        prompts[prompt_name] = load_prompt(f"{agent_type}/{prompt_name}")
-    
-    if custom_prompts:
-        prompts.update(custom_prompts)
-    
-    return prompts
 
 
 def build_agent_context(

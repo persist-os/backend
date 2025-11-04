@@ -18,7 +18,10 @@ class ContextProfile(BaseModel):
 
 
 class AgentInvocationConfig(BaseModel):
-    """Configuration for a single agent execution pipeline."""
+    """Configuration for a single agent execution pipeline.
+    
+    ALL PROMPTS LOADED FROM CONVEX - Universal Prompt System is always enabled.
+    """
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -28,13 +31,12 @@ class AgentInvocationConfig(BaseModel):
     telemetry_context: Optional[Dict[str, Any]] = None
     post_actions: List[str] = Field(default_factory=list)
 
-    # NEW: Universal Prompt System Integration
+    # Universal Prompt System Integration (ALWAYS ENABLED)
     project_id: Optional[str] = None  # Enables project-level prompts
     widget_id: Optional[str] = None  # Widget identity for prompt discovery
     widget_config: Optional[Dict[str, Any]] = None  # Widget configuration (familyIdentity, etc.)
     operation: Optional[str] = None  # Operation type (e.g., "information_check", "artifact_generation")
     template_context: Optional[Dict[str, Any]] = None  # Variables for prompt substitution
-    use_prompt_blocks: bool = False  # Enable/disable prompt system (backward compatibility)
 
 
 class AgentInvocationResult(BaseModel):
@@ -44,3 +46,8 @@ class AgentInvocationResult(BaseModel):
 
     run_output: RunOutput
     events: List[AgnoRunEvent]
+    
+    @property
+    def output_data(self):
+        """Convenience property to access the actual output content/data."""
+        return self.run_output.content if self.run_output else None

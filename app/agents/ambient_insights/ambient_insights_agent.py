@@ -2,14 +2,15 @@
 Ambient Insights Agent
 
 Generates strategic insights by analyzing user data from multiple sources including notes, conversations, and persona information.
+
+ALL PROMPTS LOADED FROM CONVEX - Universal Prompt System always enabled.
 """
 
 import logging
 from typing import Dict, Any
 import json
 
-from app.agents.agent_factory import create_agent_invocation, AgentConfig
-from app.models.agent_invocation_models import AgentInvocationConfig
+from app.agents.agent_factory import run_agent
 from app.models.ambient_insights_models import AmbientInsightRequest, AmbientInsightsResponse
 from app.convex_toolkit.api.users import save_insights, get_ambient_data_bundle
 from pydantic import BaseModel
@@ -161,31 +162,6 @@ async def generate_insights(request: AmbientInsightRequest) -> AmbientInsightsRe
 
         user_data_json = json.dumps(user_data, default=str)
 
-        # Create invocation with Pydantic output schema (Gold Standard pattern)
-        try:
-            invocation = create_agent_invocation(
-                user_id=request.user_id,
-                invocation_config=AgentInvocationConfig(
-                    user_id=request.user_id,
-                    post_actions=[]  # No post actions for insights generation
-                ),
-                agent_config=AgentConfig(
-                    agent_type="ambient_insights",
-                    provider="google",  # MANDATE: Always Google for structured output
-                    model_id="gemini-2.0-flash-exp",
-                    output_schema=AmbientInsightsResponse,  # Pydantic model as schema
-                    additional_context={"user_data": user_data}
-                )
-            )
-        except Exception as agent_error:
-            logger.error(f"Failed to create agent invocation: {str(agent_error)}", exc_info=True)
-            return AmbientInsightsResponse(
-                status="error",
-                insights=None,
-                greetings=None,
-                error="Failed to create AI agent"
-            )
-
         user_message = (
             f"=== BEGIN USER DATA JSON ===\n{user_data_json}\n=== END USER DATA JSON ===\n\n"
             "Based on the user data above, generate EXACTLY 10 personalized AI prompts that the user might ask themselves, "
@@ -198,9 +174,17 @@ async def generate_insights(request: AmbientInsightRequest) -> AmbientInsightsRe
             "Focus only on meaningful content, thoughts, and personal insights."
         )
 
+        # Execute with unified run_agent() - ALL prompts from Convex
         try:
-            # Execute - Google returns Pydantic model directly (Gold Standard pattern)
-            result = await invocation.execute(input=user_message)
+            result = await run_agent(
+                user_id=request.user_id,
+                input=user_message,
+                agent_type="ambient_insights",
+                provider="google",  # MANDATE: Always Google for structured output
+                model_id="gemini-2.0-flash-exp",
+                output_schema=AmbientInsightsResponse,  # Pydantic model as schema
+                post_actions=[]
+            )
         except Exception as run_error:
             logger.error(f"Failed to execute agent: {str(run_error)}", exc_info=True)
             return AmbientInsightsResponse(

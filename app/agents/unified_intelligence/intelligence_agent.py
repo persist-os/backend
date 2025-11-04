@@ -9,8 +9,10 @@ Handles all LLM interactions for intelligence entity creation:
 - Cognitive field formation (dynamic cognitive state containers)
 - Dual-species extraction (shards + stardust in one efficient LLM call)
 
+ALL PROMPTS LOADED FROM CONVEX - Universal Prompt System always enabled.
+
 PARSING ARCHITECTURE:
-- Gets raw text responses from LLM (NO output_schema auto-parsing)
+- Uses run_agent() with output_schema for structured output
 - Manually parses JSON using parse_response_model_str (with fallback)
 - Resilient to Azure response format variations
 - Same pattern as working metadata_agent.py
@@ -22,9 +24,8 @@ from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
 
 from agno.utils.string import parse_response_model_str
-from app.agents.agent_factory import create_agent_invocation
-from app.agents.agent_config import AgentConfig, AIModelConfig
-from app.models.agent_invocation_models import AgentInvocationConfig, ContextProfile
+from app.agents.agent_factory import run_agent
+from app.models.agent_invocation_models import ContextProfile
 from app.agents.unified_intelligence.intelligence_configs import INTELLIGENCE_CONFIGS, get_intelligence_config
 
 logger = logging.getLogger(__name__)
@@ -42,10 +43,11 @@ class IntelligenceResult:
 
 class IntelligenceAgent:
     """
-    Simplified intelligence agent using unified pipeline.
+    Simplified intelligence agent using unified run_agent() pipeline.
     
     Replaces 475+ lines with ~150 lines by leveraging:
-    - Unified agent invocation pipeline
+    - Unified run_agent() API (no manual config creation)
+    - Universal Prompt System (all prompts from Convex)
     - Reusable post actions
     - Declarative configuration
     - Built-in telemetry and error handling
@@ -65,7 +67,9 @@ class IntelligenceAgent:
         **kwargs
     ) -> IntelligenceResult:
         """
-        Process content to create intelligence entities using unified pipeline.
+        Process content to create intelligence entities using run_agent().
+        
+        ALL PROMPTS LOADED FROM CONVEX - No .txt files.
         
         Args:
             user_id: User identifier
@@ -117,59 +121,35 @@ class IntelligenceAgent:
             response_model = config["response_model"]
             post_actions = config.get("post_actions", [])
             
-            # Ensure model_settings has proper defaults
-            final_model_settings = model_settings or AIModelConfig(
-                temperature=0.7,
-                max_tokens=20000,
-                frequency_penalty=0.3,
-                presence_penalty=0.2
-            )
+            # Get model settings with defaults
+            temperature = model_settings.get("temperature", 0.7) if model_settings else 0.7
+            max_tokens = model_settings.get("max_tokens", 20000) if model_settings else 20000
             
             logger.info(
                 f"[IntelligenceV2] Processing {entity_type} - "
                 f"model={provider}/{model_id or 'default'}, "
-                f"temp={final_model_settings.temperature}, "
-                f"max_tokens={final_model_settings.max_tokens}, "
+                f"temp={temperature}, "
+                f"max_tokens={max_tokens}, "
                 f"content_length={len(content)}"
             )
             
-            # Create invocation with unified pipeline
-            invocation = create_agent_invocation(
+            # Execute with unified run_agent() - ALL prompts from Convex
+            result = await run_agent(
                 user_id=user_id,
-                invocation_config=AgentInvocationConfig(
-                    user_id=user_id,
-                    context_profile=ContextProfile(
-                        include_user_info=entity_type == "cognitive_field",
-                        include_shards=entity_type == "cognitive_field",
-                        include_project_items=False
-                    ) if entity_type == "cognitive_field" else None,
-                    telemetry_context={
-                        "entityType": entity_type,
-                        "contentLength": len(content),
-                        "provider": provider,
-                        "modelId": model_id
-                    },
-                    post_actions=post_actions
-                ),
-                agent_config=AgentConfig(
-                    agent_type=entity_type,
-                    provider=provider,
-                    model_id=model_id,
-                    model_settings=final_model_settings,
-                    debug_mode=kwargs.get("debug_mode", False),
-                    output_schema=response_model,  # CRITICAL: Tell Azure the JSON structure
-                    additional_context={
-                        "entity_type": entity_type,
-                        "source_type": kwargs.get("source_type", "chat"),
-                        "content": content,
-                        **kwargs
-                    }
-                )
-                # NOTE: output_schema tells Azure the structure, but we still parse manually
+                input=content,
+                agent_type=entity_type,
+                provider=provider,
+                model_id=model_id,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                output_schema=response_model,
+                context_profile=ContextProfile(
+                    include_user_info=entity_type == "cognitive_field",
+                    include_shards=entity_type == "cognitive_field",
+                    include_project_items=False
+                ) if entity_type == "cognitive_field" else None,
+                post_actions=post_actions
             )
-            
-            # Execute with unified pipeline
-            result = await invocation.execute(input=content)
             
             # Parse response manually with response_model (same as metadata_agent.py line 116)
             parsed_response = self._parse_raw_response(
@@ -333,6 +313,8 @@ class IntelligenceAgent:
         """
         REVOLUTIONARY MINIMAL APPROACH for cognitive field formation.
         
+        ALL PROMPTS LOADED FROM CONVEX - No .txt files.
+        
         Key innovations:
         1. Fetch sources BEFORE LLM call (with real Convex IDs)
         2. Pass content to LLM (not IDs - LLM doesn't know them)
@@ -407,26 +389,19 @@ class IntelligenceAgent:
             
             logger.debug(f"[IntelligenceV2:Minimal] Prompt length: {len(shard_content)} chars")
             
-            # STEP 3: Call LLM with minimal prompt
+            # STEP 3: Call LLM with minimal prompt - ALL prompts from Convex
             from app.models.cognitive_field_models import CognitiveFieldResponseAI
             
-            agent_config = AgentConfig(
+            result = await run_agent(
+                user_id=user_id,
+                input=shard_content,
                 agent_type="cognitive_field_minimal",
                 provider="google",
                 model_id="gemini-2.0-flash-exp",
-                output_schema=CognitiveFieldResponseAI,
-                model_settings=AIModelConfig(
-                    temperature=0.7,
-                    max_tokens=2000
-                )
+                temperature=0.7,
+                max_tokens=2000,
+                output_schema=CognitiveFieldResponseAI
             )
-            
-            invocation = create_agent_invocation(
-                user_id=user_id,
-                agent_config=agent_config
-            )
-            
-            result = await invocation.execute(input=shard_content)
             
             # STEP 4: Parse response
             from app.utility.util_functions import extract_agent_output

@@ -456,6 +456,17 @@ class AssignmentOrchestrator:
                         f"as job {job_id}"
                     )
                 
+            # Trigger decision engine to check for next actions
+            try:
+                from app.services.project_decision_engine import get_decision_engine
+                engine = await get_decision_engine()
+                await engine.start_decision_loop(project_id, user_id)
+            except Exception as decision_error:
+                logger.error(
+                    f"[ORCHESTRATOR] Failed to trigger decision engine: {decision_error}",
+                    exc_info=True
+                )
+                
         except Exception as e:
             logger.error(
                 f"[ORCHESTRATOR] Error in on_widget_completed: {e}",

@@ -170,11 +170,10 @@ class ChatAgent:
                 user_id=safe_user_id,
                 input=agent_input,
                 agent_type="chat",
-                session_id=safe_session_id,
-                stream=True,  # Enable streaming
-                use_prompt_blocks=True,  # Enable Universal Prompt System
-                user_info=user_info,
-                notepad_context=notepad_context,
+            session_id=safe_session_id,
+            stream=True,  # Enable streaming
+            user_info=user_info,
+            notepad_context=notepad_context,
                 temperature=0.7,
                 max_tokens=2048
             )

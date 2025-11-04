@@ -35,7 +35,6 @@ from agno.agent import Agent
 from app.agents.agent_config import ModelProvider, AgentConfig
 from app.agents.agent_invocation import AgentInvocation
 from app.agents.agent_utils import (
-    load_agent_prompts,
     build_agent_context,
     build_provider_config,
     create_model_from_provider_config,
@@ -115,13 +114,11 @@ def create_agent(
             additional_context=additional_context
         )
     
-    # Load prompts and merge contexts
-    prompts = load_agent_prompts(
-        agent_type=agent_config.agent_type,
-        required_prompts=agent_config.required_prompts,
-        custom_prompts=agent_config.custom_prompts
-    )
+    # ALL PROMPTS NOW COME FROM CONVEX - NO .TXT FILE LOADING
+    # Prompts are composed dynamically in AgentInvocation via Universal Prompt System
     merged_context = {**(agent_config.additional_context or {}), **(additional_context or {})}
+    
+    logger.info(f"[AgentFactory] Creating agent '{agent_config.agent_type}' - prompts loaded from Convex")
     
     # Build agent dependencies
     dependencies = build_agent_context(
@@ -149,14 +146,13 @@ def create_agent(
     )
     model = create_model_from_provider_config(agent_config.provider, provider_config)
     
-    # Build agent kwargs
+    # Build agent kwargs (NO prompts - all from Convex)
     agent_kwargs = build_agent_kwargs(
         agent_config=agent_config,
         model=model,
         user_id=user_id,
         session_id=session_id,
         dependencies=dependencies,
-        prompts=prompts,
         **kwargs
     )
     
@@ -165,8 +161,7 @@ def create_agent(
     logger.info(f"  - Provider: {agent_config.provider}")
     logger.info(f"  - Model ID: {agent_config.model_id}")
     logger.info(f"  - Output Schema: {agent_config.output_schema.__name__ if agent_config.output_schema else 'None'}")
-    logger.info(f"  - Has Instructions: {'instructions' in prompts}")
-    logger.info(f"  - Has Description: {'description' in prompts}")
+    logger.info(f"  - Prompts: Loaded from Convex via Universal Prompt System")
     
     # Create agent
     agent = Agent(**agent_kwargs)
@@ -184,7 +179,6 @@ async def run_agent(
     agent_type: str = "chat",
     session_id: Optional[str] = None,
     stream: bool = False,
-    use_prompt_blocks: bool = False,
     project_id: Optional[str] = None,
     widget_id: Optional[str] = None,
     widget_config: Optional[Dict[str, Any]] = None,
@@ -218,7 +212,7 @@ async def run_agent(
             user_id="user123",
             input="Tell me a joke"
         )
-        print(result.output_data)
+        print(result.run_output.content)
         
         # Streaming chat
         async for chunk in run_agent(
@@ -233,7 +227,6 @@ async def run_agent(
             user_id="user123",
             input="",  # Prompt composed from blocks
             agent_type="information_check",
-            use_prompt_blocks=True,
             project_id="proj_123",
             widget_config={"familyIdentity": {...}},
             operation="information_check",
@@ -256,11 +249,10 @@ async def run_agent(
         agent_type: Agent type (default: "chat")
         session_id: Optional session/conversation ID
         stream: Enable streaming (returns AsyncGenerator)
-        use_prompt_blocks: Enable Universal Prompt System
-        project_id: Project context for prompt blocks
-        widget_id: Widget context for prompt blocks
-        widget_config: Widget configuration for prompt blocks
-        operation: Operation type for prompt blocks
+        project_id: Project context for Universal Prompt System
+        widget_id: Widget context for Universal Prompt System
+        widget_config: Widget configuration for Universal Prompt System
+        operation: Operation type for Universal Prompt System
         template_context: Variables for {{substitution}} in prompts
         user_info: User context for enrichment
         notepad_context: Notepad context
@@ -277,7 +269,7 @@ async def run_agent(
         AgentInvocationResult (non-streaming) or AsyncGenerator[str, None] (streaming)
     """
     from app.agents.agent_config import AgentConfig, AIModelConfig
-    # Build agent config
+    # Build agent config (NO .txt prompts - all from Convex)
     agent_config = AgentConfig(
         agent_type=agent_type,
         provider=provider or "google",
@@ -289,7 +281,7 @@ async def run_agent(
         ) if (temperature is not None or max_tokens is not None) else None
     )
     
-    # Build invocation config
+    # Build invocation config (Universal Prompt System always enabled)
     invocation_config = AgentInvocationConfig(
         user_id=user_id,
         session_id=session_id,
@@ -298,7 +290,6 @@ async def run_agent(
         widget_config=widget_config,
         operation=operation,
         template_context=template_context,
-        use_prompt_blocks=use_prompt_blocks,
         context_profile=context_profile,
         post_actions=post_actions if post_actions is not None else []
     )

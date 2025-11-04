@@ -2,12 +2,12 @@
 Agent Invocation - Unified orchestration wrapper for agent execution.
 
 Handles the full execution pipeline:
-- Prompt block composition (Universal Prompt System)
+- Prompt block composition (Universal Prompt System - ALWAYS ENABLED)
 - Context enrichment (vector search, user info, etc.)
 - Agent execution with telemetry (streaming and non-streaming)
 - Post-processing actions
 """
-from typing import Optional, Dict, Any, List, Union, AsyncGenerator
+from typing import Optional, Dict, Any, List, Union, AsyncGenerator, TYPE_CHECKING
 import logging
 import json
 from datetime import datetime
@@ -15,6 +15,9 @@ from datetime import datetime
 from agno.agent import Agent
 from app.models.agent_invocation_models import AgentInvocationConfig, AgentInvocationResult
 from app.agents.shared.run_event_logger import run_agent_with_events
+
+if TYPE_CHECKING:
+    from app.agents.agent_config import AgentConfig
 
 logger = logging.getLogger(__name__)
 
@@ -56,22 +59,23 @@ class AgentInvocation:
         # Store run_kwargs for post actions
         self._run_kwargs = run_kwargs
         
-        # Step 0: Prompt Block Composition (Universal Prompt System)
+        # Step 0: Prompt Block Composition (Universal Prompt System - ALWAYS ENABLED)
+        from app.agents.prompt_composition_helper import compose_prompt_from_blocks
+        
+        result = await compose_prompt_from_blocks(
+            invocation_config=self._invocation_config,
+            agent_type=self._agent_config.agent_type,
+            user_input=input
+        )
+        
         enriched_input = input
-        if self._invocation_config.use_prompt_blocks:
-            from app.agents.prompt_composition_helper import compose_prompt_from_blocks
-            
-            result = await compose_prompt_from_blocks(
-                invocation_config=self._invocation_config,
-                agent_type=self._agent_config.agent_type,
-                user_input=input
-            )
-            
-            if result:
-                composed_prompt, blocks_used = result
-                enriched_input = composed_prompt
-                self._prompt_blocks_used = blocks_used
-                logger.info(f"[AgentInvocation] Using composed prompt ({len(composed_prompt)} chars from {len(blocks_used)} blocks)")
+        if result:
+            composed_prompt, blocks_used = result
+            enriched_input = composed_prompt
+            self._prompt_blocks_used = blocks_used
+            logger.info(f"[AgentInvocation] Composed prompt: {len(composed_prompt)} chars from {len(blocks_used)} blocks")
+        else:
+            logger.warning(f"[AgentInvocation] No prompt blocks found for agent '{self._agent_config.agent_type}'")
         
         # Step 1: Context Enrichment (if profile specified)
         if self._invocation_config.context_profile:

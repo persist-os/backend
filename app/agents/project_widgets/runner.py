@@ -12,11 +12,7 @@ import logging
 from typing import Dict, Any, Optional, Tuple, List
 from datetime import datetime
 
-from app.agents.agent_factory import create_agent_invocation, AgentConfig
-from app.models.agent_invocation_models import AgentInvocationConfig
-from app.agents.shared.context_enrichment_service import context_enrichment_service
-from app.agents.shared.context_formatter import ContextFormatter
-from app.services.context_usage_tracker import context_usage_tracker
+from app.agents.agent_factory import run_agent
 from app.models.project_widgets import ProjectWidgetsResponse, WidgetFamilyConfig
 from app.models.artifacts import (
     ArtifactAIGenerated, 
@@ -53,33 +49,24 @@ class ProjectWidgetsRunner:
         try:
             logger.info(f"[WidgetGen] START - project: {project_id}, user: {user_id}")
             
-            # Step 1: Enrich context (vector search, shards, user info)
-            enrichment_result = await self._enrich_context(
-                user_id=user_id,
-                project_id=project_id,
-                project_fingerprint=project_fingerprint
-            )
-            
-            # Step 2: Generate widget families
+            # Step 1: Generate widget families from project fingerprint only
             widget_families = await self._generate_widget_families(
                 project_fingerprint=project_fingerprint,
                 project_id=project_id,
                 fingerprint_id=fingerprint_id,
                 user_id=user_id,
-                enrichment_result=enrichment_result,
                 user_preferences=user_preferences
             )
             
-            # Step 3: Generate artifact shells (parallel to widgets)
+            # Step 2: Generate artifact shells from project fingerprint and widgets
             artifacts = await self._generate_artifact_shells(
                 project_fingerprint=project_fingerprint,
                 widget_families=widget_families,
                 project_id=project_id,
-                user_id=user_id,
-                enrichment_result=enrichment_result
+                user_id=user_id
             )
             
-            # Step 4: Save widget families to Convex
+            # Step 3: Save widget families to Convex
             widgets_id = await self._save_widgets(
                 widget_families=widget_families,
                 project_id=project_id,
@@ -87,25 +74,18 @@ class ProjectWidgetsRunner:
                 user_id=user_id
             )
             
-            # Step 5: Save artifacts to Convex (new artifact table)
+            # Step 4: Save artifacts to Convex (new artifact table)
             artifact_ids = await self._save_artifacts(
                 artifacts=artifacts,
                 project_id=project_id,
                 user_id=user_id
             )
             
-            # Step 6: Track context usage
-            await self._track_usage(
-                user_id=user_id,
-                widgets_id=widgets_id,
-                enrichment_result=enrichment_result
-            )
-            
             logger.info(f"[WidgetGen] SUCCESS - {len(widget_families)} families, {len(artifacts)} artifacts")
             
             # Step 7: Trigger decision engine
             try:
-                from app.execution.decision_engine import get_decision_engine
+                from app.services.project_decision_engine import get_decision_engine
                 
                 logger.info(f"[WidgetGen] Starting decision loop for project {project_id}")
                 
@@ -159,53 +139,17 @@ class ProjectWidgetsRunner:
                 }
             )
     
-    async def _enrich_context(
-        self,
-        user_id: str,
-        project_id: str,
-        project_fingerprint: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Enrich context with vector search, shards, and user info."""
-        try:
-            logger.info(f"[WidgetGen] Enriching context for user {user_id}")
-            
-            enrichment_result = await context_enrichment_service.enrich_context(
-                user_id=user_id,
-                user_message=f"Project: {project_fingerprint.get('name', 'Unknown')} - {project_fingerprint.get('description', '')}",
-                use_vector_search=True,
-                vector_search_limit=5,
-                vector_search_threshold=0.3,
-                content_types=["note", "cognitive_field", "conversation", "shard", "stardust"],
-                include_user_info=True,
-                project_id=project_id
-            )
-            
-            enriched_context = ContextFormatter.format_enriched_context(
-                enrichment_result,
-                include_vector_context=True,
-                include_shard_context=True,
-                include_project_items=True
-            )
-            
-            logger.info(f"[WidgetGen] Context enriched: {len(enriched_context)} chars")
-            return enrichment_result
-            
-        except Exception as e:
-            logger.error(f"[WidgetGen] Context enrichment failed: {e}", exc_info=True)
-            return {}
-    
     async def _generate_widget_families(
         self,
         project_fingerprint: Dict[str, Any],
         project_id: str,
         fingerprint_id: str,
         user_id: str,
-        enrichment_result: Dict[str, Any],
         user_preferences: Optional[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
-        """Generate widget families using project_widgets agent."""
+        """Generate widget families using project_widgets agent - project fingerprint only."""
         try:
-            # Build context
+            # Build context from project fingerprint only
             fingerprint_context = prepare_fingerprint_context(
                 project_fingerprint,
                 project_id,
@@ -213,40 +157,20 @@ class ProjectWidgetsRunner:
                 user_preferences
             )
             
-            enriched_context = ContextFormatter.format_enriched_context(
-                enrichment_result,
-                include_vector_context=True,
-                include_shard_context=True,
-                include_project_items=True
-            ) if enrichment_result else ""
+            logger.info(f"[WidgetGen] Generating families - context: {len(fingerprint_context)} chars")
             
-            full_context = f"{enriched_context}\n\n=== PROJECT FINGERPRINT ===\n\n{fingerprint_context}"
-            
-            logger.info(f"[WidgetGen] Generating families - context: {len(full_context)} chars")
-            
-            # Create agent invocation
-            invocation = create_agent_invocation(
+            # Execute using unified run_agent() API with project context only
+            result = await run_agent(
                 user_id=user_id,
-                agent_config=AgentConfig(
-                    agent_type="project_widgets",
-                    provider="google",
-                    model_id="gemini-2.0-flash-exp",
-                    output_schema=WidgetFamilyConfig
-                ),
-                invocation_config=AgentInvocationConfig(
-                    user_id=user_id,
-                    telemetry_context={
-                        "agentType": "project_widgets",
-                        "projectId": project_id
-                    }
-                )
+                input=f"Generate widget families for this project:\n\n{fingerprint_context}",
+                agent_type="project_widgets",
+                provider="google",
+                model_id="gemini-2.0-flash-exp",
+                output_schema=WidgetFamilyConfig
             )
             
-            # Execute
-            result = await invocation.execute(input=f"Generate widget families for this project:\n\n{full_context}")
-            
             # Parse result
-            widget_families = self._parse_widget_families(result.run_output)
+            widget_families = self._parse_widget_families(result.output_data)
             
             logger.info(f"[WidgetGen] Generated {len(widget_families)} widget families")
             return widget_families
@@ -260,12 +184,11 @@ class ProjectWidgetsRunner:
         project_fingerprint: Dict[str, Any],
         widget_families: List[Dict[str, Any]],
         project_id: str,
-        user_id: str,
-        enrichment_result: Dict[str, Any]
+        user_id: str
     ) -> List[ArtifactAIGenerated]:
-        """Generate artifact shells using project_artifacts agent with AIGenerated models."""
+        """Generate artifact shells using project_artifacts agent - project info only."""
         try:
-            # Build context
+            # Build context from project fingerprint and widget families only
             project_summary = f"Project: {project_fingerprint.get('name', 'Unknown')}\n"
             project_summary += f"Domain: {project_fingerprint.get('domain', 'Unknown')}\n"
             project_summary += f"Description: {project_fingerprint.get('description', '')}\n\n"
@@ -274,40 +197,23 @@ class ProjectWidgetsRunner:
             for family in widget_families[:5]:  # Limit to first 5 for context
                 families_summary += f"- {family.get('title', 'Unknown')}: {family.get('description', '')}\n"
             
-            enriched_context = ContextFormatter.format_enriched_context(
-                enrichment_result,
-                include_vector_context=True,
-                include_shard_context=True,
-                include_project_items=True
-            ) if enrichment_result else ""
-            
-            full_context = f"{enriched_context}\n\n{project_summary}\n{families_summary}"
+            full_context = f"{project_summary}\n{families_summary}"
             
             logger.info(f"[ArtifactGen] Generating artifacts - context: {len(full_context)} chars")
             
-            # Create agent with ArtifactGenerationConfig as output_schema (wrapper model)
-            invocation = create_agent_invocation(
+            # Execute using unified run_agent() API with project context only
+            # Note: Using Gemini for artifact generation to avoid Azure content filter issues
+            result = await run_agent(
                 user_id=user_id,
-                agent_config=AgentConfig(
-                    agent_type="project_artifacts",
-                    provider="google",
-                    model_id="gemini-2.0-flash-exp",
-                    output_schema=ArtifactGenerationConfig  # Wrapper model (like WidgetFamilyConfig)
-                ),
-                invocation_config=AgentInvocationConfig(
-                    user_id=user_id,
-                    telemetry_context={
-                        "agentType": "project_artifacts",
-                        "projectId": project_id
-                    }
-                )
+                input=full_context,
+                agent_type="project_artifacts",
+                provider="google",
+                model_id="gemini-2.0-flash-exp",
+                output_schema=ArtifactGenerationConfig  # Wrapper model (like WidgetFamilyConfig)
             )
             
-            # Execute
-            result = await invocation.execute(input=full_context)
-            
             # Parse result using helper method (follows widget generation pattern)
-            artifacts_ai = self._parse_artifact_shells(result.run_output)
+            artifacts_ai = self._parse_artifact_shells(result.output_data)
             
             logger.info(f"[ArtifactGen] Generated {len(artifacts_ai)} artifact shells")
             return artifacts_ai
@@ -465,28 +371,6 @@ class ProjectWidgetsRunner:
         
         logger.info(f"[ArtifactGen] Saved {len(artifact_ids)}/{len(artifacts)} artifacts")
         return artifact_ids
-    
-    async def _track_usage(
-        self,
-        user_id: str,
-        widgets_id: str,
-        enrichment_result: Dict[str, Any]
-    ) -> None:
-        """Track context usage for analytics."""
-        if not enrichment_result or not widgets_id:
-            return
-        
-        try:
-            await context_usage_tracker.track_context_usage(
-                user_id=user_id,
-                output_type="widget_generation",
-                output_id=widgets_id,
-                enrichment_result=enrichment_result,
-                engagement_score=None
-            )
-            logger.debug(f"[WidgetGen] Context usage tracked")
-        except Exception as e:
-            logger.error(f"[WidgetGen] Context tracking failed (non-fatal): {e}", exc_info=True)
 
 
 # Global instance

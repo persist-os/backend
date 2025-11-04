@@ -1,6 +1,8 @@
 """
 Layer Executor - Clean, resilient four-layer cognitive field formation.
 
+ALL PROMPTS LOADED FROM CONVEX - Universal Prompt System always enabled.
+
 Each layer is independent and optional (except Layer 1).
 Failed layers don't cascade - subsequent layers work with what's available.
 """
@@ -11,8 +13,7 @@ from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
 
 from agno.utils.string import parse_response_model_str
-from app.agents.agent_factory import create_agent_invocation
-from app.models.agent_invocation_models import AgentInvocationConfig
+from app.agents.agent_factory import run_agent
 
 from app.agents.cognitive_field_layered.layer_configs import ALL_LAYERS
 from app.agents.cognitive_field_layered.layer_models import (
@@ -125,21 +126,20 @@ class LayerExecutor:
             
             logger.debug(f"[LAYER{num}] Context: {len(context)} chars")
             
-            # Create agent with layer's optimized config
-            invocation = create_agent_invocation(
-                user_id=user_id,
-                agent_config=layer_config.agent_config,
-                invocation_config=AgentInvocationConfig(
-                    user_id=user_id,
-                    telemetry_context={
-                        "layer": num,
-                        "stage": f"layer_{num}"
-                    }
-                )
-            )
+            # Execute with unified run_agent() - ALL prompts from Convex
+            agent_config = layer_config.agent_config
+            model_settings = agent_config.model_settings
             
-            # Execute
-            result = await invocation.execute(input=context)
+            result = await run_agent(
+                user_id=user_id,
+                input=context,
+                agent_type=agent_config.agent_type,
+                provider=agent_config.provider,
+                model_id=agent_config.model_id,
+                temperature=model_settings.temperature if model_settings else None,
+                max_tokens=model_settings.max_tokens if model_settings else None,
+                output_schema=agent_config.output_schema
+            )
             
             # Validate result
             if not result or not result.run_output:

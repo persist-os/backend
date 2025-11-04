@@ -2,6 +2,10 @@
 Agent Builder - Helper functions for constructing Agent instances.
 
 Handles the complex logic of building Agent kwargs from configuration.
+
+NOTE: Prompts now come from Convex via Universal Prompt System.
+The prompts dict passed to build_agent_kwargs is typically empty - 
+prompts are composed dynamically in AgentInvocation.
 """
 from typing import Dict, Any, Optional
 import logging
@@ -18,10 +22,11 @@ def build_agent_kwargs(
     user_id: str,
     session_id: Optional[str],
     dependencies: Dict[str, Any],
-    prompts: Dict[str, str],
     **extra_kwargs: Any
 ) -> Dict[str, Any]:
     """Build the kwargs dictionary for Agent instantiation.
+    
+    ALL PROMPTS COME FROM CONVEX - composed dynamically in AgentInvocation.
     
     Args:
         agent_config: Agent configuration
@@ -29,7 +34,6 @@ def build_agent_kwargs(
         user_id: User identifier
         session_id: Session identifier
         dependencies: Agent dependencies/context
-        prompts: Loaded prompt strings (system, description, instructions)
         **extra_kwargs: Additional kwargs to pass through
         
     Returns:
@@ -51,18 +55,6 @@ def build_agent_kwargs(
         'enable_agentic_memory': agent_config.enable_agentic_memory,
         'enable_agentic_knowledge_filters': agent_config.enable_agentic_knowledge_filters,
     }
-    
-    # Add prompts if they exist
-    if 'system' in prompts:
-        agent_kwargs['system_message'] = prompts['system']
-        logger.info(f"[AgentBuilder] Loaded system_message: {len(prompts['system'])} chars")
-    if 'description' in prompts:
-        agent_kwargs['description'] = prompts['description']
-        logger.info(f"[AgentBuilder] Loaded description: {len(prompts['description'])} chars")
-    if 'instructions' in prompts:
-        agent_kwargs['instructions'] = prompts['instructions']
-        logger.info(f"[AgentBuilder] Loaded instructions: {len(prompts['instructions'])} chars")
-        logger.info(f"[AgentBuilder] Instructions preview (first 300 chars):\n{prompts['instructions'][:300]}")
     
     # Output schema (for structured responses)
     if agent_config.output_schema:

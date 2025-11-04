@@ -219,11 +219,19 @@ async def wake_project(
                 detail=f"Failed to wake project: {update_response.error}"
             )
         
-        # Resume assignment execution
-        orchestrator = get_assignment_orchestrator()
-        result = await orchestrator.resume_assignment(project_id, user_id)
+        # Trigger decision engine to resume autonomous execution
+        from app.services.project_decision_engine import get_decision_engine
+        engine = await get_decision_engine()
+        await engine.start_decision_loop(project_id, user_id)
         
-        return {"success": True, "data": result}
+        return {
+            "success": True, 
+            "data": {
+                "project_id": project_id,
+                "status": "working",
+                "decision_loop_started": True
+            }
+        }
         
     except HTTPException:
         raise

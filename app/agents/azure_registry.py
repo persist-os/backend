@@ -115,6 +115,19 @@ class AzureModelRegistry:
                 is_default=True
             )
         )
+        
+        # Llama Family
+        self.register_model(
+            "llama-4-scout-17b-16e",
+            AzureModelConfig(
+                display_name="Llama-4-Scout 17B 16E",
+                deployment_name="Llama-4-Scout-17B-16E-Instruct",
+                model_family="llama",
+                context_window=131072,
+                max_tokens=4096,
+                is_default=True
+            )
+        )
     
     def register_model(self, model_id: str, config: AzureModelConfig) -> None:
         """Register a new model configuration.

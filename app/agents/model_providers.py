@@ -285,6 +285,20 @@ def create_phi4_model(config: ProviderConfig) -> AzureAIFoundry:
     )
 
 
+@register_provider("llama4scout", default_model="llama-4-scout-17b-16e")
+def create_llama4scout_model(config: ProviderConfig) -> AzureAIFoundry:
+    """Create a Llama-4-Scout 17B 16E model instance via Azure AI Foundry."""
+    from app.config import AZURE_API_KEY, AZURE_ENDPOINT
+    
+    return _create_azure_foundry_model(
+        config=config,
+        provider_name="Llama-4-Scout",
+        env_api_key=AZURE_API_KEY,
+        env_endpoint=AZURE_ENDPOINT,
+        model_id="llama-4-scout-17b-16e"
+    )
+
+
 @register_provider("aws", default_model="anthropic.claude-3-5-sonnet-20240620-v1:0")
 def create_aws_claude_model(config: ProviderConfig) -> AWSClaude:
     """Create an AWS Bedrock Claude model instance."""

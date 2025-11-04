@@ -38,8 +38,8 @@ class SmartNoteProcessor:
             HTTPException: If there's an error during processing
         """
         try:
-            # Generate metadata using the AI agent
-            metadata = await self.metadata_agent.generate_metadata(request_data.note_content)
+            # Generate metadata using the AI agent (with user context)
+            metadata = await self.metadata_agent.generate_metadata(request_data.note_content, user_id)
             
             # Validate the response format
             if not isinstance(metadata, NoteMetadata):
