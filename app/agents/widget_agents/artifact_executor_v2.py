@@ -725,3 +725,102 @@ def _find_matching_artifact(
     
     return None
 
+
+# ============================================================================
+# NEW: ARTIFACT EDITING (Task 2)
+# ============================================================================
+
+async def update_artifact_from_widget(
+    widget_id: str,
+    project_id: str,
+    user_id: str,
+    artifact_id: str,
+    updates: Dict[str, Any],
+    reason: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Update an existing artifact from a widget.
+    
+    Widgets call this when they want to EDIT existing artifacts
+    instead of creating new ones.
+    
+    Args:
+        widget_id: Widget making the update
+        project_id: Project ID
+        user_id: User ID
+        artifact_id: Artifact to update
+        updates: Fields to update (partial update)
+        reason: Why the update is needed (for logging)
+    
+    Returns:
+        Dict with success status and updated artifact
+    """
+    from app.convex_toolkit.api.artifacts_convex import update_artifact as convex_update_artifact
+    from app.convex_toolkit.api.chat_convex import add_message_to_conversation, get_or_create_project_conversation
+    from app.convex_toolkit.api.project_widgets_convex import get_widget
+    
+    try:
+        logger.info(f"[UPDATE_ARTIFACT] Widget {widget_id} updating artifact {artifact_id}")
+        if reason:
+            logger.info(f"[UPDATE_ARTIFACT] Reason: {reason}")
+        
+        # 1. Update artifact in Convex
+        # Extract data from updates if present
+        artifact_data = updates.get("data") or updates.get("artifactData")
+        artifact_tags = updates.get("tags")
+        
+        result = await convex_update_artifact(
+            artifact_id=artifact_id,
+            data=artifact_data,
+            tags=artifact_tags,
+            updated_by=widget_id
+        )
+        
+        if not result.success:
+            logger.error(f"[UPDATE_ARTIFACT] Failed: {result.error}")
+            return {"success": False, "error": result.error}
+        
+        # 2. Get widget info for message
+        widget_response = await get_widget(widget_id, user_id)
+        widget = widget_response.data if widget_response.success else {}
+        widget_title = widget.get("title", "Widget")
+        
+        # 3. Post update message to project thread
+        conversation_response = await get_or_create_project_conversation(
+            project_id=project_id,
+            user_id=user_id
+        )
+        
+        if conversation_response.get("success"):
+            conversation_id = conversation_response.get("conversationId")
+            
+            # Format update message
+            update_keys = list(updates.keys())
+            update_summary = f"Updated {len(update_keys)} field(s): {', '.join(update_keys)}"
+            
+            message = f"🔄 **{widget_title}** updated artifact\n\n{update_summary}"
+            if reason:
+                message += f"\n\n*Reason: {reason}*"
+            
+            await add_message_to_conversation(
+                conversation_id=conversation_id,
+                user_id=user_id,
+                message={
+                    "text": message,
+                    "role": "assistant",
+                    "type": "text",
+                    "contentType": "artifact_update",
+                    "metadata": {
+                        "artifactId": artifact_id,
+                        "widgetId": widget_id
+                    }
+                }
+            )
+        
+        logger.info(f"[UPDATE_ARTIFACT] Successfully updated artifact {artifact_id}")
+        return {"success": True, "artifact_id": artifact_id}
+        
+    except Exception as e:
+        logger.error(f"[UPDATE_ARTIFACT] Exception: {e}", exc_info=True)
+        return {"success": False, "error": str(e)}
+

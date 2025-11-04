@@ -202,6 +202,22 @@ Assistant: {result.get('response')}"""
                 logger.warning(f"⚠️  [CHAT SERVICE] Failed to trigger embedding: {embed_error}")
                 # Don't fail the request if embedding fails
             
+            # Update project fingerprint if this is a project conversation (non-blocking)
+            if request.project_id:
+                try:
+                    from app.services.fingerprint_updater import update_fingerprint_from_message
+                    
+                    logger.info(f"🔄 [CHAT SERVICE] Triggering fingerprint update for project {request.project_id}")
+                    asyncio.create_task(update_fingerprint_from_message(
+                        project_id=request.project_id,
+                        message_text=request.query,
+                        user_id=request.user_id
+                    ))
+                    logger.info(f"✅ [CHAT SERVICE] Successfully triggered fingerprint update")
+                except Exception as fingerprint_error:
+                    logger.warning(f"⚠️  [CHAT SERVICE] Failed to trigger fingerprint update: {fingerprint_error}")
+                    # Don't fail the request if fingerprint update fails
+            
             # Reduced logging noise; one success marker
             log_entry = log_request_metadata(
                 component="ChatAPIService",

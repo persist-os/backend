@@ -1,30 +1,21 @@
 """
 Assignment Orchestrator Service
 
-Coordinates assignment (project) execution with dynamic artifact assignment,
-graceful degradation, and proactive widget behavior.
+SIMPLIFIED: Just a job queue wrapper for widget execution.
+The decision engine is the brain, orchestrator is the dumb executor.
 
 Key Features:
-- Dynamic artifact assignment via AI
-- Parallel widget execution (no dependencies)
-- Graceful degradation (one failure doesn't block others)
-- Widget question handling
-- Status aggregation
+- Queue widget executions (trigger background jobs)
+- Callback to decision engine when widgets complete
 """
 import logging
 import asyncio
-import json
-from typing import Dict, Any, List, Optional
-from datetime import datetime
+from typing import Dict, Any, Optional
 
 from app.background_jobs.job_trigger import trigger_background_job
 from app.background_jobs.types.job_types import JobType, JobPriority, WidgetExecutionPayload
 from app.convex_toolkit.api.project_widgets_convex import get_all_project_widgets
-from app.agents.agent_factory import create_agent_invocation, AgentConfig
-from app.rate_limiter.redis_client import get_redis_client, execute_with_retry
-from app.agents.shared_services.distributed_lock_manager import DistributedLockManager
-from pydantic import BaseModel
-from app.utils.widget_helpers import extract_widget_id, decode_redis_value
+from app.utils.widget_helpers import extract_widget_id
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +26,7 @@ _orchestrator_lock = asyncio.Lock()
 
 
 async def get_orchestrator() -> 'AssignmentOrchestrator':
-    """Get singleton orchestrator instance."""
+    """Get singleton orchestrator instance (LAW IV - Atomicity)."""
     global _orchestrator_instance
     
     if _orchestrator_instance is None:
@@ -46,146 +37,76 @@ async def get_orchestrator() -> 'AssignmentOrchestrator':
     return _orchestrator_instance
 
 
-class AssignmentStatus(BaseModel):
-    """Status of an assignment execution."""
-    assignment_id: str  # Backend uses project_id
-    overall_status: str  # "active", "completed", "needs_attention", "paused"
-    widgets: List[Dict[str, Any]]  # Widget statuses
-    artifacts: List[Dict[str, Any]]  # Artifact statuses
-    needs_user_input: Optional[Dict[str, Any]] = None  # Waiting widget question
-
-
 class AssignmentOrchestrator:
     """
-    Orchestrates assignment execution without complex dependency management.
-    Uses existing background job system for reliability.
+    SIMPLIFIED: Dumb job queue wrapper.
+    Decision engine handles all logic (budget, decisions, transitions).
+    Orchestrator just queues jobs.
     """
     
     def __init__(self):
-        """Initialize orchestrator with Redis client for distributed state."""
-        # Redis client is async, will be retrieved per-operation via get_redis_client()
-        logger.info("[ORCHESTRATOR] Orchestrator created")
+        """Initialize orchestrator."""
+        logger.info("[ORCHESTRATOR] Simplified orchestrator created")
     
     async def start_assignment(
         self,
         project_id: str,
-        user_id: str,
-        assignment_goal: Optional[str] = None
+        user_id: str
     ) -> Dict[str, Any]:
         """
-        Start assignment execution with dynamic artifact assignment.
+        Queue all ready widgets for execution.
         
-        All widgets execute in parallel with no dependencies.
-        Uses existing JobType.WIDGET_EXECUTION background jobs.
+        SIMPLE: Just queue jobs. Decision engine handles everything else.
         
         Args:
-            project_id: Assignment ID (backend uses project_id)
+            project_id: Project ID
             user_id: User ID
-            assignment_goal: Optional assignment goal for artifact assignment
         
         Returns:
-            Dict with status and queued widget count
+            Dict with queued count
         """
-        logger.info(f"[ORCHESTRATOR] ========== START ASSIGNMENT ==========")
-        logger.info(f"[ORCHESTRATOR] project_id: {project_id}")
-        logger.info(f"[ORCHESTRATOR] user_id: {user_id}")
-        logger.info(f"[ORCHESTRATOR] assignment_goal: {assignment_goal}")
+        logger.info(f"[ORCHESTRATOR] Queueing widgets for project {project_id}")
         
         try:
-            # 1. Get all widgets for assignment
-            logger.info(f"[ORCHESTRATOR] Fetching widgets from Convex for project {project_id}...")
+            # 1. Get all widgets
             widgets_response = await get_all_project_widgets(project_id, user_id)
             
-            logger.info(f"[ORCHESTRATOR] Widgets response type: {type(widgets_response)}")
-            logger.info(f"[ORCHESTRATOR] Widgets response success: {widgets_response.success if widgets_response else 'None'}")
-            logger.info(f"[ORCHESTRATOR] Widgets response error: {widgets_response.error if widgets_response else 'None'}")
-            
             if not widgets_response or not widgets_response.success:
-                logger.error(f"[ORCHESTRATOR] ❌ Failed to get widgets for {project_id}: {widgets_response.error if widgets_response else 'No response'}")
+                logger.error(f"[ORCHESTRATOR] Failed to get widgets: {widgets_response.error if widgets_response else 'No response'}")
                 return {
                     "success": False,
                     "error": "Failed to retrieve widgets"
                 }
             
             widgets = widgets_response.data or []
-            logger.info(f"[ORCHESTRATOR] Retrieved {len(widgets) if widgets else 0} widgets")
-            if widgets:
-                logger.info(f"[ORCHESTRATOR] First widget sample: {widgets[0] if len(widgets) > 0 else 'N/A'}")
             
             if not widgets:
-                logger.warning(f"[ORCHESTRATOR] ⚠️ No widgets found for assignment {project_id}")
+                logger.info(f"[ORCHESTRATOR] No widgets found for project {project_id}")
                 return {
                     "success": True,
-                    "queued_count": 0,
-                    "message": "No widgets to execute"
+                    "queued_count": 0
                 }
             
-            # NEW: Check budget before execution
-            budget_ok = await self.check_and_enforce_budget(project_id, user_id)
-            if not budget_ok:
-                logger.warning(f"[ORCHESTRATOR] Budget exceeded, project {project_id} sleeping")
-                return {
-                    "success": True,
-                    "status": "sleeping",
-                    "queued_count": 0,
-                    "message": "Daily budget exceeded. Project is sleeping."
-                }
+            # 2. Queue all widgets with status "ready" or "pending"
+            queued_count = 0
+            failed_count = 0
             
-            # 2. Build dependency graph and queue widgets based on dependencies
-            queued_jobs = []
-            widget_dependencies = self._build_dependency_graph(widgets)
-            
-            # Store dependency graph in Redis for completion callbacks
-            dependency_key = f"assignment:dependencies:{project_id}"
-            await execute_with_retry(
-                lambda redis_client: redis_client.setex(
-                    dependency_key,
-                    86400,  # 24 hours TTL
-                    json.dumps(widget_dependencies)
-                )
-            )
-            
-            # Store widgets list in Redis for completion callbacks
-            widgets_key = f"assignment:widgets:{project_id}"
-            await execute_with_retry(
-                lambda redis_client: redis_client.setex(
-                    widgets_key,
-                    86400,  # 24 hours TTL
-                    json.dumps([w for w in widgets])  # Serialize widgets
-                )
-            )
-            
-            # Initialize completed set (empty at start)
-            completed_key = f"assignment:completed:{project_id}"
-            await execute_with_retry(
-                lambda redis_client: redis_client.delete(completed_key)
-            )
-            
-            # Initialize queued set (track what's been queued)
-            queued_key = f"assignment:queued:{project_id}"
-            await execute_with_retry(
-                lambda redis_client: redis_client.delete(queued_key)
-            )
-            
-            # Queue widgets with no dependencies first
-            widgets_to_queue = self._get_widgets_ready_to_execute(
-                widgets=widgets,
-                dependency_graph=widget_dependencies,
-                completed_widgets=set()
-            )
-            
-            for widget in widgets_to_queue:
-                # Extract widget ID using utility
+            for widget in widgets:
+                status = widget.get("status", "pending")
+                
+                # Only queue if ready or pending
+                if status not in ["ready", "pending"]:
+                    continue
+                
+                # Extract widget ID
                 try:
                     widget_id = extract_widget_id(widget)
                 except ValueError as e:
-                    logger.warning(f"[ASSIGNMENT_ORCHESTRATOR] Skipping widget: {e}")
+                    logger.warning(f"[ORCHESTRATOR] Skipping widget: {e}")
+                    failed_count += 1
                     continue
-                widget_slug = widget.get("widget_id", "unknown")  # For logging only
                 
-                logger.info(f"[ORCHESTRATOR] Using Convex ID '{widget_id}' for widget slug '{widget_slug}'")
-                
-                # Create payload for background job
+                # Create payload
                 payload = WidgetExecutionPayload(
                     widget_id=widget_id,
                     user_id=user_id,
@@ -194,7 +115,7 @@ class AssignmentOrchestrator:
                     execution_prompt=None
                 )
                 
-                # Queue widget execution (respects dependencies)
+                # Queue widget
                 try:
                     job_id = await trigger_background_job(
                         job_type=JobType.WIDGET_EXECUTION,
@@ -204,134 +125,30 @@ class AssignmentOrchestrator:
                     )
                     
                     if job_id:
-                        # Mark as queued in Redis
-                        queued_key = f"assignment:queued:{project_id}"
-                        await execute_with_retry(
-                            lambda redis_client: redis_client.sadd(queued_key, widget_id)
-                        )
-                        
-                        queued_jobs.append({
-                            "widget_id": widget_id,
-                            "job_id": job_id,
-                            "status": "queued",
-                            "dependencies": widget_dependencies.get(widget_id, [])
-                        })
-                        logger.info(
-                            f"[ASSIGNMENT_ORCHESTRATOR] Queued widget {widget_id} "
-                            f"as job {job_id} (dependencies: {widget_dependencies.get(widget_id, [])})"
-                        )
+                        queued_count += 1
+                        logger.info(f"[ORCHESTRATOR] Queued widget {widget_id} as job {job_id}")
                     else:
-                        logger.error(
-                            f"[ASSIGNMENT_ORCHESTRATOR] Failed to queue widget {widget_id}"
-                        )
-                        queued_jobs.append({
-                            "widget_id": widget_id,
-                            "status": "failed",
-                            "error": "Failed to queue"
-                        })
+                        failed_count += 1
+                        logger.error(f"[ORCHESTRATOR] Failed to queue widget {widget_id}")
                         
                 except Exception as e:
-                    logger.error(
-                        f"[ASSIGNMENT_ORCHESTRATOR] Error queuing widget {widget_id}: {e}",
-                        exc_info=True
-                    )
-                    queued_jobs.append({
-                        "widget_id": widget_id,
-                        "status": "failed",
-                        "error": str(e)
-                    })
-                    # Continue with other widgets (graceful degradation)
+                    failed_count += 1
+                    logger.error(f"[ORCHESTRATOR] Error queuing widget {widget_id}: {e}", exc_info=True)
+            
+            logger.info(f"[ORCHESTRATOR] Queued {queued_count} widgets, {failed_count} failed")
             
             return {
                 "success": True,
-                "queued_count": len([j for j in queued_jobs if j["status"] == "queued"]),
-                "failed_count": len([j for j in queued_jobs if j["status"] == "failed"]),
-                "jobs": queued_jobs,
-                "message": f"Started {len(queued_jobs)} widgets in parallel"
+                "queued_count": queued_count,
+                "failed_count": failed_count
             }
             
         except Exception as e:
-            logger.error(f"[ASSIGNMENT_ORCHESTRATOR] Failed to start assignment: {e}", exc_info=True)
+            logger.error(f"[ORCHESTRATOR] Failed to start assignment: {e}", exc_info=True)
             return {
                 "success": False,
                 "error": str(e)
             }
-    
-    def _build_dependency_graph(self, widgets: List[Dict[str, Any]]) -> Dict[str, List[str]]:
-        """
-        Build dependency graph from widget input/output artifacts.
-        
-        A widget depends on another if it requires artifacts that the other produces.
-        
-        Args:
-            widgets: List of widget configurations
-        
-        Returns:
-            Dict mapping widget_id to list of widget_ids it depends on
-        """
-        dependencies = {}
-        
-        # Build artifact producer map
-        artifact_producers = {}  # artifact_type -> widget_id
-        for widget in widgets:
-            # Extract widget ID using utility
-            widget_id = extract_widget_id(widget)
-            output_artifacts = widget.get("outputArtifacts") or widget.get("output_artifacts", [])
-            
-            for artifact_spec in output_artifacts:
-                artifact_type = artifact_spec.get("type")
-                if artifact_type:
-                    if artifact_type not in artifact_producers:
-                        artifact_producers[artifact_type] = []
-                    artifact_producers[artifact_type].append(widget_id)
-        
-        # Build dependencies based on input requirements
-        for widget in widgets:
-            # Extract widget ID using utility
-            widget_id = extract_widget_id(widget)
-            input_requirements = widget.get("inputRequirements") or widget.get("input_requirements", [])
-            
-            widget_deps = []
-            for required_artifact in input_requirements:
-                # Find widgets that produce this artifact
-                producers = artifact_producers.get(required_artifact, [])
-                for producer in producers:
-                    if producer != widget_id and producer not in widget_deps:
-                        widget_deps.append(producer)
-            
-            dependencies[widget_id] = widget_deps
-        
-        return dependencies
-    
-    def _get_widgets_ready_to_execute(
-        self,
-        widgets: List[Dict[str, Any]],
-        dependency_graph: Dict[str, List[str]],
-        completed_widgets: set
-    ) -> List[Dict[str, Any]]:
-        """
-        Get widgets that are ready to execute (all dependencies completed).
-        
-        Args:
-            widgets: List of all widgets
-            dependency_graph: Dependency graph
-            completed_widgets: Set of widget_ids that have completed
-        
-        Returns:
-            List of widgets ready to execute
-        """
-        ready = []
-        
-        for widget in widgets:
-            # Extract widget ID using utility
-            widget_id = extract_widget_id(widget)
-            deps = dependency_graph.get(widget_id, [])
-            
-            # Widget is ready if all its dependencies are completed
-            if all(dep in completed_widgets for dep in deps):
-                ready.append(widget)
-        
-        return ready
     
     async def on_widget_completed(
         self,
@@ -340,457 +157,23 @@ class AssignmentOrchestrator:
         user_id: str
     ):
         """
-        Called when a widget completes execution.
-        Triggers execution of dependent widgets.
+        Called when a widget completes. Trigger decision engine to decide next action.
+        
+        This is the callback that keeps the "living project" alive.
         
         Args:
-            project_id: Assignment ID (backend uses project)
+            project_id: Project ID
             widget_id: Completed widget ID
             user_id: User ID
         """
-        logger.info(
-            f"[ORCHESTRATOR] Widget {widget_id} completed, "
-            f"checking for dependent widgets in assignment {project_id}"
-        )
+        logger.info(f"[ORCHESTRATOR] Widget {widget_id} completed in project {project_id}")
         
         try:
-            # Get assignment's widget dependency graph from Redis
-            dependency_key = f"assignment:dependencies:{project_id}"
-            dependencies_json = await execute_with_retry(
-                lambda redis_client: redis_client.get(dependency_key)
-            )
+            # Trigger decision engine to decide what to do next
+            from app.services.project_decision_engine import get_decision_engine
             
-            if not dependencies_json:
-                logger.warning(
-                    f"[ORCHESTRATOR] No dependency graph found for assignment {project_id}"
-                )
-                return
-            
-            # Decode Redis value
-            dependencies = json.loads(decode_redis_value(dependencies_json))
-            
-            # Mark this widget as completed
-            completed_key = f"assignment:completed:{project_id}"
-            await execute_with_retry(
-                lambda redis_client: redis_client.sadd(completed_key, widget_id)
-            )
-            
-            # Get all widgets for this assignment
-            widgets_key = f"assignment:widgets:{project_id}"
-            widgets_json = await execute_with_retry(
-                lambda redis_client: redis_client.get(widgets_key)
-            )
-            
-            if not widgets_json:
-                logger.warning(
-                    f"[ORCHESTRATOR] No widgets found for assignment {project_id}"
-                )
-                return
-            
-            # Decode Redis value
-            widgets = json.loads(decode_redis_value(widgets_json))
-            
-            # Get completed widgets set
-            completed_widgets_bytes = await execute_with_retry(
-                lambda redis_client: redis_client.smembers(completed_key)
-            )
-            
-            # Convert bytes to strings
-            completed_widgets = set()
-            if completed_widgets_bytes:
-                completed_widgets = {decode_redis_value(w) for w in completed_widgets_bytes}
-            
-            # Find widgets that are now ready to execute
-            ready_widgets = self._get_widgets_ready_to_execute(
-                widgets=widgets,
-                dependency_graph=dependencies,
-                completed_widgets=completed_widgets
-            )
-            
-            # Queue ready widgets
-            queued_key = f"assignment:queued:{project_id}"
-            
-            for widget in ready_widgets:
-                # Extract widget ID using utility
-                widget_id_to_queue = extract_widget_id(widget)
-                
-                # Skip if already queued or completed
-                if widget_id_to_queue in completed_widgets:
-                    continue
-                
-                # Check if already queued
-                is_queued = await execute_with_retry(
-                    lambda redis_client: redis_client.sismember(queued_key, widget_id_to_queue)
-                )
-                if is_queued:
-                    continue
-                
-                logger.info(
-                    f"[ORCHESTRATOR] Queueing dependent widget {widget_id_to_queue} "
-                    f"(dependency {widget_id} completed)"
-                )
-                
-                # Queue the widget
-                payload = WidgetExecutionPayload(
-                    widget_id=widget_id_to_queue,
-                    user_id=user_id,
-                    project_id=project_id,
-                    scheduled=False,
-                    execution_prompt=None
-                )
-                
-                job_id = await trigger_background_job(
-                    job_type=JobType.WIDGET_EXECUTION,
-                    user_id=user_id,
-                    payload=payload.__dict__,
-                    priority=JobPriority.NORMAL
-                )
-                
-                if job_id:
-                    # Mark as queued in Redis
-                    await execute_with_retry(
-                        lambda redis_client: redis_client.sadd(queued_key, widget_id_to_queue)
-                    )
-                    logger.info(
-                        f"[ORCHESTRATOR] Queued dependent widget {widget_id_to_queue} "
-                        f"as job {job_id}"
-                    )
-                
-            # Trigger decision engine to check for next actions
-            try:
-                from app.services.project_decision_engine import get_decision_engine
-                engine = await get_decision_engine()
-                await engine.start_decision_loop(project_id, user_id)
-            except Exception as decision_error:
-                logger.error(
-                    f"[ORCHESTRATOR] Failed to trigger decision engine: {decision_error}",
-                    exc_info=True
-                )
-                
-        except Exception as e:
-            logger.error(
-                f"[ORCHESTRATOR] Error in on_widget_completed: {e}",
-                exc_info=True
-            )
-            # Graceful degradation - don't crash
-    
-    async def get_assignment_status(
-        self,
-        project_id: str,
-        user_id: str
-    ) -> AssignmentStatus:
-        """
-        Get current status of assignment execution.
-        
-        Aggregates widget statuses, artifact statuses, and user input needs.
-        
-        Args:
-            project_id: Assignment ID (backend uses project_id)
-            user_id: User ID
-        
-        Returns:
-            AssignmentStatus with aggregated status
-        """
-        try:
-            # Get widgets list from Redis
-            widgets_key = f"assignment:widgets:{project_id}"
-            widgets_json = await execute_with_retry(
-                lambda redis_client: redis_client.get(widgets_key)
-            )
-            
-            if not widgets_json:
-                logger.warning(f"[ORCHESTRATOR] No widgets found for assignment {project_id}")
-                return AssignmentStatus(
-                    assignment_id=project_id,
-                    overall_status="not_started",
-                    widgets=[],
-                    artifacts=[]
-                )
-            
-            # Decode and parse widgets
-            widgets = json.loads(decode_redis_value(widgets_json))
-            
-            # Get completed widgets set
-            completed_key = f"assignment:completed:{project_id}"
-            completed_bytes = await execute_with_retry(
-                lambda redis_client: redis_client.smembers(completed_key)
-            )
-            completed_widgets = {decode_redis_value(w) for w in (completed_bytes or set())}
-            
-            # Get queued widgets set
-            queued_key = f"assignment:queued:{project_id}"
-            queued_bytes = await execute_with_retry(
-                lambda redis_client: redis_client.smembers(queued_key)
-            )
-            queued_widgets = {decode_redis_value(w) for w in (queued_bytes or set())}
-            
-            # Build widget statuses
-            widget_statuses = []
-            for widget in widgets:
-                # Extract widget ID using utility
-                widget_id = extract_widget_id(widget)
-                
-                if widget_id in completed_widgets:
-                    status = "completed"
-                elif widget_id in queued_widgets:
-                    status = "in_progress"
-                else:
-                    status = "pending"
-                
-                widget_statuses.append({
-                    "widget_id": widget_id,
-                    "title": widget.get("title", "Unnamed Widget"),
-                    "status": status
-                })
-            
-            # ✅ Check Redis for pending questions count (NO Convex query!)
-            # Frontend queries Convex directly for question details
-            pending_questions_key = f"assignment:pending_questions:{project_id}"
-            pending_count_bytes = await execute_with_retry(
-                lambda redis_client: redis_client.get(pending_questions_key)
-            )
-            
-            needs_user_input = None
-            pending_count = 0
-            
-            if pending_count_bytes:
-                pending_count = int(decode_redis_value(pending_count_bytes))
-            
-            if pending_count > 0:
-                # Assignment needs attention - user input required
-                overall_status = "needs_attention"
-                needs_user_input = {
-                    "count": pending_count,
-                    "message": "User input required - query Convex directly for question details"
-                }
-            elif len(completed_widgets) == len(widgets):
-                # All widgets completed
-                overall_status = "completed"
-            elif len(queued_widgets) > 0 or len(completed_widgets) > 0:
-                # Some widgets in progress
-                overall_status = "active"
-            else:
-                # No widgets queued yet
-                overall_status = "not_started"
-            
-            # TODO: Get artifact statuses from Convex (not critical for MVP)
-            artifact_statuses = []
-            
-            return AssignmentStatus(
-                assignment_id=project_id,
-                overall_status=overall_status,
-                widgets=widget_statuses,
-                artifacts=artifact_statuses,
-                needs_user_input=needs_user_input
-            )
+            engine = await get_decision_engine()
+            await engine.start_decision_loop(project_id, user_id)
             
         except Exception as e:
-            logger.error(
-                f"[ORCHESTRATOR] Failed to get assignment status: {e}",
-                exc_info=True
-            )
-            return AssignmentStatus(
-                assignment_id=project_id,
-                overall_status="error",
-                widgets=[],
-                artifacts=[]
-            )
-    
-    async def check_and_enforce_budget(
-        self,
-        project_id: str,
-        user_id: str
-    ) -> bool:
-        """
-        Check if project has exceeded daily LLM budget.
-        If exceeded, sleep project and notify user.
-        
-        Returns:
-            True if budget OK (continue execution)
-            False if budget exceeded (stop execution)
-        
-        Complies with LAW II (API Integration Pattern).
-        """
-        from app.convex_toolkit.api.projects_convex import get_project, update_project
-        from app.models.project_models import ProjectStatus, ProjectUpdate
-        from app.convex_toolkit.api.chat_convex import add_message_to_conversation
-        from app.convex_toolkit.api.chat_convex import get_or_create_project_conversation
-        
-        logger.info(f"[BUDGET_CHECK] Checking budget for project {project_id}")
-        
-        try:
-            # 1. Get project from Convex
-            project_response = await get_project(project_id, user_id)
-            
-            if not project_response.success:
-                logger.error(f"[BUDGET_CHECK] Failed to fetch project: {project_response.error}")
-                return True  # Fail open - don't block on errors
-            
-            project = project_response.data
-            
-            # 2. Check budget fields (with defaults)
-            daily_budget = project.get("dailyLlmBudget", 50)  # Default 50 calls/day
-            calls_today = project.get("llmCallsToday", 0)
-            
-            logger.info(f"[BUDGET_CHECK] Budget: {calls_today}/{daily_budget}")
-            
-            # 3. If budget exceeded, sleep project
-            if calls_today >= daily_budget:
-                logger.warning(f"[BUDGET_CHECK] Budget exceeded! Sleeping project {project_id}")
-                
-                # Update project status to "sleeping" (using Pydantic model for type safety)
-                update_model = ProjectUpdate(status=ProjectStatus.SLEEPING)
-                update_response = await update_project(
-                    project_id=project_id,
-                    user_id=user_id,
-                    updates=update_model
-                )
-                
-                if not update_response.success:
-                    logger.error(f"[BUDGET_CHECK] Failed to update status: {update_response.error}")
-                    return True  # Fail open
-                
-                # Get or create project conversation
-                conversation_response = await get_or_create_project_conversation(
-                    project_id=project_id,
-                    user_id=user_id
-                )
-                
-                if conversation_response.get("success"):
-                    conversation_id = conversation_response.get("conversationId")
-                    
-                    # Post budget alert to project conversation
-                    await add_message_to_conversation(
-                        conversation_id=conversation_id,
-                        user_id=user_id,
-                        message_text=f"⚠️ Daily LLM budget exceeded ({calls_today}/{daily_budget} calls). Project is now sleeping. Add more budget in project settings to continue.",
-                        role="assistant",
-                        message_type="text",
-                        content_type="budget_alert"
-                    )
-                    
-                    logger.info(f"[BUDGET_CHECK] Posted budget alert to conversation {conversation_id}")
-                
-                return False  # STOP execution
-            
-            return True  # Budget OK, continue
-            
-        except Exception as e:
-            logger.error(f"[BUDGET_CHECK] Unexpected error: {e}", exc_info=True)
-            return True  # Fail open - don't block on errors
-    
-    async def pause_assignment(
-        self,
-        project_id: str,
-        user_id: str
-    ) -> Dict[str, Any]:
-        """
-        Pause all widgets in assignment.
-        
-        Args:
-            project_id: Assignment ID
-            user_id: User ID
-        
-        Returns:
-            Dict with success status
-        """
-        # TODO: Implement pause logic using Redis job queue
-        logger.info(f"[ASSIGNMENT_ORCHESTRATOR] Pausing assignment {project_id}")
-        return {"success": True, "message": "Assignment paused"}
-    
-    async def resume_assignment(
-        self,
-        project_id: str,
-        user_id: str
-    ) -> Dict[str, Any]:
-        """
-        Resume paused assignment.
-        
-        Args:
-            project_id: Assignment ID
-            user_id: User ID
-        
-        Returns:
-            Dict with success status
-        """
-        # TODO: Implement resume logic
-        logger.info(f"[ASSIGNMENT_ORCHESTRATOR] Resuming assignment {project_id}")
-        return {"success": True, "message": "Assignment resumed"}
-    
-    async def handle_widget_question(
-        self,
-        widget_id: str,
-        answer: str,
-        user_id: str,
-        project_id: str
-    ) -> Dict[str, Any]:
-        """
-        Store user answer to widget question and resume widget.
-        
-        Args:
-            widget_id: Widget ID that asked question
-            answer: User's answer
-            user_id: User ID
-            project_id: Project ID (assignment)
-        
-        Returns:
-            Dict with success status
-        """
-        from app.agents.widget_agents.widget_question import answer_widget_question
-        
-        logger.info(f"[ASSIGNMENT_ORCHESTRATOR] Handling answer for widget {widget_id}")
-        
-        # Store answer
-        success = answer_widget_question(
-            project_id=project_id,
-            widget_id=widget_id,
-            answer=answer
-        )
-        
-        if not success:
-            logger.warning(f"[ASSIGNMENT_ORCHESTRATOR] No pending question for widget {widget_id}")
-            return {
-                "success": False,
-                "error": "No pending question found for this widget"
-            }
-        
-        # Re-queue widget execution with answer in context
-        payload = WidgetExecutionPayload(
-            widget_id=widget_id,
-            user_id=user_id,
-            project_id=project_id,
-            scheduled=False,
-            execution_prompt=f"User provided answer: {answer}"  # Pass answer as prompt
-        )
-        
-        job_id = await trigger_background_job(
-            job_type=JobType.WIDGET_EXECUTION,
-            user_id=user_id,
-            payload=payload.__dict__,
-            priority=JobPriority.NORMAL
-        )
-        
-        if job_id:
-            logger.info(f"[ASSIGNMENT_ORCHESTRATOR] Widget {widget_id} resumed as job {job_id}")
-            return {
-                "success": True,
-                "message": "Answer recorded, widget resuming",
-                "job_id": job_id
-            }
-        else:
-            return {
-                "success": False,
-                "error": "Failed to resume widget execution"
-            }
-
-
-# Singleton instance
-_orchestrator = None
-
-def get_assignment_orchestrator() -> AssignmentOrchestrator:
-    """Get singleton orchestrator instance."""
-    global _orchestrator
-    if _orchestrator is None:
-        _orchestrator = AssignmentOrchestrator()
-    return _orchestrator
-
+            logger.error(f"[ORCHESTRATOR] Error triggering decision engine: {e}", exc_info=True)
