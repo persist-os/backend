@@ -4,87 +4,13 @@ Project Extraction Agent - Fingerprint Field Analysis & Extraction
 Analyzes conversation exchanges and systematically identifies, extracts, 
 and structures insights about users' working styles and project characteristics.
 
-Uses the unified agent execution pipeline for consistent agent creation.
+Migrated to use run_agent() API directly - no manual invocation creation needed.
 """
 
-from app.agents.agent_factory import create_agent_invocation, AgentConfig, AgentInvocation
-from app.models.agent_invocation_models import AgentInvocationConfig
 from app.models.project_discovery_models import FingerprintFieldUpdate, ProjectFingerprint, validate_field_name
 from typing import Dict, Any, List, Optional
 from agno.utils.log import logger
 import json
-
-
-def create_extraction_invocation(
-    user_id: str,
-    project_id: str,
-    project_name: Optional[str],
-    current_fingerprint: Optional[ProjectFingerprint],
-    conversation_history: List[Dict[str, str]],
-    latest_exchange: Dict[str, str]
-) -> AgentInvocation:
-    """
-    Create extraction agent invocation with unified pipeline.
-    
-    Uses the unified agent execution pipeline for consistent agent creation
-    and telemetry tracking.
-    
-    Args:
-        user_id: The user's ID
-        project_id: The project ID for context
-        project_name: Optional project name for context
-        current_fingerprint: Current fingerprint state for analysis
-        conversation_history: Full conversation history
-        latest_exchange: Latest user/assistant exchange to analyze
-        
-    Returns:
-        Configured AgentInvocation instance ready for execution
-    """
-    try:
-        logger.info(f"[create_extraction_invocation] Creating invocation for user {user_id}, project {project_id}")
-        
-        # Format fingerprint for extraction context
-        fingerprint_str = _format_fingerprint_for_extraction(current_fingerprint)
-        
-        # Format conversation history for context
-        conversation_str = "\n".join([
-            f"**{msg['role'].title()}:** {msg['content']}" 
-            for msg in (conversation_history or [])
-        ]) if conversation_history else "No previous conversation"
-        
-        # Create invocation with unified pipeline
-        invocation = create_agent_invocation(
-            user_id=user_id,
-            invocation_config=AgentInvocationConfig(
-                user_id=user_id,
-                context_profile=None,  # No enrichment needed for extraction
-                telemetry_context={
-                    "projectId": project_id,
-                    "projectName": project_name,
-                    "agentPurpose": "fingerprint_extraction"
-                },
-                post_actions=[]  # Extraction results handled by runner
-            ),
-            agent_config=AgentConfig(
-                agent_type="project_extraction",
-                provider="google",
-                additional_context={
-                    "project_id": project_id,
-                    "project_name": project_name or "Unnamed Project",
-                    "current_fingerprint": fingerprint_str,
-                    "conversation_history": conversation_str,
-                    "user_message": latest_exchange.get("user", ""),
-                    "assistant_response": latest_exchange.get("assistant", "")
-                }
-            )
-        )
-        
-        logger.info(f"[create_extraction_invocation] Invocation created successfully")
-        return invocation
-        
-    except Exception as e:
-        logger.error(f"[create_extraction_invocation] Failed to create invocation: {str(e)}")
-        raise
 
 
 def _format_fingerprint_for_extraction(fingerprint: Optional[ProjectFingerprint]) -> str:

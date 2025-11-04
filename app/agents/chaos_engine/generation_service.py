@@ -6,8 +6,7 @@ Generates serendipitous insights using humanistic chaos arms.
 
 import logging
 from typing import List, Dict, Any
-from app.agents.agent_factory import create_agent
-from app.agents.agent_config import AgentConfig, AIModelConfig
+from app.agents.agent_factory import run_agent
 from .models import ChaosInsight, ChaosGenerationRequest
 from .arms import get_random_arm, CHAOS_ARMS
 from .redis_storage import chaos_redis_storage
@@ -41,28 +40,24 @@ Based on this user's context:
 Generate a serendipitous insight that expands their perspective and challenges conventional thinking using the {arm.arm_name} approach.
 """
                 
-                # Create agent for chaos generation using existing patterns
-                agent = create_agent(
+                # Generate chaos insight using run_agent
+                result = await run_agent(
                     user_id=request.user_id,
-                    agent_type="chat",
-                    additional_context={
+                    input=contextual_prompt,
+                    agent_type="chaos_generation",
+                    provider="google",
+                    model_id="gemini-2.0-flash-exp",
+                    temperature=0.8,  # Higher temperature for creative chaos
+                    max_tokens=500,
+                    template_context={
                         "chaos_arm": arm.arm_name,
                         "user_message": request.user_message,
-                        "trigger_context": request.trigger_context
+                        "trigger_context": str(request.trigger_context)
                     }
                 )
                 
-                # Generate insight using the contextual prompt
-                response = agent.run(contextual_prompt)
-                
-                # Extract content from RunOutput if needed
-                content = response
-                if hasattr(response, 'content'):
-                    content = response.content
-                elif hasattr(response, 'output'):
-                    content = response.output
-                elif not isinstance(response, str):
-                    content = str(response)
+                # Extract content from result
+                content = result.run_output.content if result.run_output else ""
                 
                 # Create chaos insight
                 insight = ChaosInsight(

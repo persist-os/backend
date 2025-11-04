@@ -5,12 +5,28 @@ Handles the grading of vector search results for relevance to user queries.
 Uses LLM to evaluate and filter content for more targeted chat responses.
 """
 
-import json
 import asyncio
 from typing import List, Dict, Any, Optional
-from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
-from app.utility import load_prompts
+from pydantic import BaseModel
 
+from app.agents.agent_factory import run_agent
+
+
+# ✨ Pydantic Models for Structured Output
+class ContentEvaluation(BaseModel):
+    """Single content item evaluation result"""
+    item_id: str
+    relevance_score: float
+    is_relevant: bool
+    reason: str
+
+
+class BulkEvaluationResponse(BaseModel):
+    """Response containing multiple content evaluations"""
+    evaluations: List[ContentEvaluation]
+
+
+# DEPRECATED: Legacy helper - will be removed after migration
 def create_context_grader_agent(user_id: str, session_id: Optional[str] = None, notepad_context: Optional[Dict[str, Any]] = None):
     """
     Create a context grader agent that evaluates search result relevance.
@@ -47,18 +63,13 @@ class ContextGrader:
     
     def __init__(self):
         self.relevance_threshold = 0.6
-        # Load prompts for context grading
-        self.prompts = load_prompts(type="context_grader")
         
-    def grade_bulk_items(self, query: str, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Grade multiple content items for relevance in a single LLM request"""
+    async def grade_bulk_items(self, query: str, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        Grade multiple content items for relevance in a single LLM request.
+        Now using structured output - NO MORE MANUAL JSON PARSING! 🎉
+        """
         try:
-            # Create agent for grading using the factory
-            agent = create_context_grader_agent(
-                user_id="context_grader",
-                session_id=f"bulk_grading_{hash(query)}_{len(items)}"
-            )
-            
             # Format content items for the prompt
             content_items_formatted = []
             for i, item in enumerate(items):
@@ -74,121 +85,38 @@ Content:
             
             content_items_text = "\n".join(content_items_formatted)
             
-            # Create the full prompt with query and content items
-            full_prompt = f"""
-=== USER QUERY ===
-{query}
-
-=== CONTENT ITEMS TO EVALUATE ===
-{content_items_text}
-
-{self.prompts['instructions']}
-"""
-            
             print(f"[ContextGrader] Processing {len(items)} items in bulk (total content length: {len(content_items_text)} chars)")
             
-            # Generate grading response using the agent
-            response = agent.run(
-                input=full_prompt,
-                stream=False,
-                add_to_memory=False
+            # ✨ Use run_agent with structured output (Google for reliability)
+            result = await run_agent(
+                user_id="context_grader",
+                input=query,
+                agent_type="context_grader",
+                provider="google",  # Google for reliable structured output
+                model_id="gemini-2.0-flash-exp",
+                temperature=0.3,  # Lower temp for consistent grading
+                max_tokens=2048,
+                template_context={
+                    "content_items": content_items_text,
+                    "query": query
+                },
+                output_schema=BulkEvaluationResponse
             )
             
-            # Get the response content
-            response_content = response.get_content_as_string() if response else ""
+            # ✅ Get parsed Pydantic model - NO manual parsing!
+            evaluations_response = result.run_output.content
             
-            print(f"[ContextGrader] Raw LLM response: {response_content[:200]}...")
+            # Convert Pydantic models to dicts
+            processed_results = []
+            for evaluation in evaluations_response.evaluations:
+                processed_results.append({
+                    "relevance_score": evaluation.relevance_score,
+                    "is_relevant": evaluation.is_relevant,
+                    "reason": evaluation.reason
+                })
             
-            # Parse the bulk response
-            try:
-                # Clean the response - remove any markdown formatting and whitespace
-                cleaned_response = response_content.strip()
-                
-                # Remove markdown code blocks if present
-                if cleaned_response.startswith('```json'):
-                    cleaned_response = cleaned_response[7:]
-                elif cleaned_response.startswith('```'):
-                    cleaned_response = cleaned_response[3:]
-                    
-                if cleaned_response.endswith('```'):
-                    cleaned_response = cleaned_response[:-3]
-                
-                cleaned_response = cleaned_response.strip()
-                
-                # Try to find and extract JSON object
-                start_idx = cleaned_response.find('{')
-                end_idx = cleaned_response.rfind('}')
-                
-                if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
-                    json_str = cleaned_response[start_idx:end_idx + 1]
-                    json_str = json_str.strip()
-                    print(f"[ContextGrader] Attempting to parse bulk JSON: {json_str[:100]}...")
-                else:
-                    print(f"[ContextGrader] No valid JSON braces found in bulk response")
-                    raise ValueError("No JSON object found in bulk response")
-                
-                # Parse the JSON
-                result = json.loads(json_str)
-                
-                # Validate required fields
-                if 'evaluations' not in result:
-                    print(f"[ContextGrader] Bulk JSON missing 'evaluations' field: {list(result.keys())}")
-                    raise ValueError("Missing 'evaluations' field in bulk JSON response")
-                
-                evaluations = result['evaluations']
-                if not isinstance(evaluations, list):
-                    raise ValueError("'evaluations' field must be a list")
-                
-                # Validate each evaluation
-                processed_results = []
-                for i, evaluation in enumerate(evaluations):
-                    if not all(key in evaluation for key in ['item_id', 'relevance_score', 'is_relevant', 'reason']):
-                        print(f"[ContextGrader] Evaluation {i} missing required fields: {list(evaluation.keys())}")
-                        # Create fallback evaluation
-                        processed_results.append({
-                            "relevance_score": 0.0,
-                            "is_relevant": False,
-                            "reason": f"Missing required fields in evaluation {i}"
-                        })
-                    else:
-                        # Ensure correct data types
-                        processed_results.append({
-                            "relevance_score": float(evaluation['relevance_score']),
-                            "is_relevant": bool(evaluation['is_relevant']),
-                            "reason": str(evaluation['reason'])
-                        })
-                
-                print(f"[ContextGrader] Successfully parsed bulk JSON: {len(processed_results)} evaluations")
-                return processed_results
-                    
-            except (json.JSONDecodeError, ValueError, KeyError) as e:
-                print(f"[ContextGrader] Bulk JSON parsing failed: {str(e)}")
-                print(f"[ContextGrader] Cleaned response for debugging: '{cleaned_response}'")
-                print(f"[ContextGrader] Full raw response: '{response_content}'")
-                
-                # Fallback: create default evaluations for all items
-                fallback_results = []
-                for i in range(len(items)):
-                    fallback_results.append({
-                        "relevance_score": 0.3,
-                        "is_relevant": False,
-                        "reason": f"Bulk parsing failed: {str(e)}"
-                    })
-                
-                print(f"[ContextGrader] Using fallback results for all {len(items)} items")
-                return fallback_results
-            
-            except Exception as parsing_error:
-                print(f"[ContextGrader] Unexpected bulk parsing error: {str(parsing_error)}")
-                # Fallback: create default evaluations for all items
-                fallback_results = []
-                for i in range(len(items)):
-                    fallback_results.append({
-                        "relevance_score": 0.0,
-                        "is_relevant": False,
-                        "reason": f"Unexpected bulk parsing error: {str(parsing_error)}"
-                    })
-                return fallback_results
+            print(f"[ContextGrader] Successfully graded {len(processed_results)} items using structured output")
+            return processed_results
                     
         except Exception as e:
             print(f"[ContextGrader] Error in bulk grading: {str(e)}")
@@ -216,8 +144,8 @@ Content:
         
         print(f"[ContextGrader] Starting bulk grading for {len(vector_results)} items")
         
-        # Use bulk grading instead of individual grading
-        grading_results = await asyncio.to_thread(self.grade_bulk_items, query, vector_results)
+        # Use bulk grading - now properly async!
+        grading_results = await self.grade_bulk_items(query, vector_results)
         
         # Filter relevant items
         relevant_items = []

@@ -9,7 +9,7 @@ Provides endpoints for the inline AI assistant functionality:
 from fastapi import APIRouter, HTTPException, Request, status
 from typing import Dict, Any, Optional, List
 from pydantic import BaseModel, Field
-from app.agents.smart_notes_inline.generic_writing_agent import create_generic_writing_agent
+from app.agents.smart_notes_inline.generic_writing_agent import generate_writing_content
 import logging
 from app.models.smart_note_models import GenericWritingRequest, GenericWritingResponse, SmartNoteAnalysisRequest, NoteIdeaSuggestionsRequest
 
@@ -90,13 +90,6 @@ async def ask_ai_anything(
             "tags": body.tags
         }
         
-        # Create agent instance with properly formatted context
-        agent = create_generic_writing_agent(
-            user_id=user_id,
-            user_info=user_info,  # Now using properly formatted context string
-            notepad_context=notepad_context
-        )
-        
         # Prepare the user message for the agent
         context_parts = []
         
@@ -127,24 +120,13 @@ async def ask_ai_anything(
             f"Message length: {len(user_message)} chars"
         )
         
-        # Run the generic writing agent with user message
-        result = await agent.arun(
-            user_message,
-            user_id=user_id
+        # Generate writing content using the new async function
+        continuation = await generate_writing_content(
+            user_id=user_id,
+            prompt=user_message,
+            user_info=user_info,  # Properly formatted context string
+            notepad_context=notepad_context
         )
-        
-        # Extract continuation from result - now expects raw string content
-        continuation = ""
-        if isinstance(result, str):
-            continuation = result
-        elif hasattr(result, 'content'):
-            # Handle RunOutput object from agno
-            if isinstance(result.content, str):
-                continuation = result.content
-            else:
-                continuation = str(result.content)
-        else:
-            continuation = str(result)
         
         if not continuation or not continuation.strip():
             raise HTTPException(

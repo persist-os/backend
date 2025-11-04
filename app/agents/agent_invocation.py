@@ -65,7 +65,8 @@ class AgentInvocation:
         result = await compose_prompt_from_blocks(
             invocation_config=self._invocation_config,
             agent_type=self._agent_config.agent_type,
-            user_input=input
+            user_input=input,
+            provider=self._agent_config.provider  # For Azure jailbreak filter protection
         )
         
         enriched_input = input

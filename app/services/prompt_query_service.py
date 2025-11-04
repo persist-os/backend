@@ -1,14 +1,33 @@
 """
 Prompt Query Service
+HYBRID SYSTEM: Two-tier prompt loading strategy.
 
-Intelligent querying and composition of prompt blocks from Convex.
+TIER 1 (Platform Prompts - STATIC):
+- Location: backend/app/prompts/platform/*.txt
+- Loading: Direct file read (no Convex query)
+- Why: Stable, vetted, rarely change
+- Edit: Code editor + Git commit
+- Caching: In-memory (loaded once per service instance)
+
+TIER 2 (Widget/Operation Prompts - DYNAMIC):
+- Location: Convex prompts table
+- Loading: Convex API query
+- Why: Dynamic, learning-enabled, need fast iteration
+- Edit: Convex dashboard (instant, no deploy)
+- Caching: Redis (5 min TTL)
+
+Waterfall Pattern:
+1. Try load platform prompts from files → Found? Use them.
+2. No files? Query Convex for platform prompts (fallback).
+3. Query Convex for widget/operation prompts (always).
+4. Compose all blocks together.
 
 Features:
 - Tag-based prompt discovery
 - Scope hierarchy (platform → project → widget → operation)
 - Effectiveness-based ranking (learned prompts float to top)
-- Redis caching for platform blocks (5 min TTL)
 - Context variable substitution
+- Azure content filter sanitization
 
 Pattern:
 - Follows CONVEX_SAVE_ABSOLUTE_LAW (uses ConvexResponse)
@@ -63,6 +82,7 @@ class PromptQueryContext(BaseModel):
     """
     # Identity
     user_id: str
+    agent_type: Optional[str] = None  # e.g., "chat", "widget_artifact_executor"
     project_id: Optional[str] = None
     widget_id: Optional[str] = None
     operation: Optional[str] = None
@@ -100,6 +120,142 @@ class PromptQueryService:
     def __init__(self):
         self._last_query_blocks: List[PromptBlock] = []
     
+    def _load_prompts_from_files(
+        self,
+        agent_type: Optional[str] = None,
+        widget_id: Optional[str] = None,
+        operation: Optional[str] = None
+    ) -> List[PromptBlock]:
+        """
+        Load prompts from files (TIER 0 + TIER 1).
+        
+        CRITICAL: Loads platform blocks FIRST (for all agents), then agent-specific blocks.
+        This ensures every agent gets HeyContext identity, mission, and async-first philosophy.
+        
+        TIER 0 (Platform - ALWAYS loaded):
+        - backend/app/prompts/platform/identity.txt
+        - backend/app/prompts/platform/mission.txt
+        - backend/app/prompts/platform/async_philosophy.txt
+        - backend/app/prompts/platform/architecture.txt
+        - backend/app/prompts/platform/behavior.txt
+        
+        TIER 1 (Agent-specific - conditional):
+        - backend/app/prompts/{agent_type}/system.txt (if exists)
+        - backend/app/prompts/{agent_type}/instructions.txt (if exists)
+        - backend/app/prompts/{agent_type}/description.txt (if exists)
+        
+        Args:
+            agent_type: Agent type folder name (e.g., "chat", "widget_artifact_executor")
+            widget_id: Widget ID (for widget-specific prompts)
+            operation: Operation type (for operation-specific prompts)
+        
+        Returns:
+            List of PromptBlock objects (platform blocks + agent-specific blocks)
+        """
+        from app.utility import load_prompt  # Existing utility
+        
+        blocks = []
+        
+        # ============================================================================
+        # TIER 0: Platform blocks (ALWAYS loaded for EVERY agent)
+        # ============================================================================
+        platform_files = [
+            "identity",           # HeyContext identity and role
+            "mission",            # Core mission and async-first principles
+            "async_philosophy",   # Async execution model
+            "architecture",       # System architecture knowledge
+            "behavior"            # Core behavioral principles
+        ]
+        
+        platform_blocks_loaded = 0
+        for platform_file in platform_files:
+            try:
+                content = load_prompt(f"platform/{platform_file}")
+                if content and content.strip():
+                    block = PromptBlock(
+                        id=f"platform_{platform_file}",
+                        content=content,
+                        type="platform",  # Special type for platform blocks
+                        tags=["platform", "core", platform_file],
+                        scope="platform",
+                        scope_id=None,
+                        effectiveness=1.0,  # Platform blocks always 1.0 (foundational)
+                        usage_count=0,
+                        success_rate=1.0,
+                        created_by="system",
+                        description=f"Platform: {platform_file}"
+                    )
+                    blocks.append(block)
+                    platform_blocks_loaded += 1
+                    logger.debug(f"[PromptQuery] ✅ Loaded platform/{platform_file}.txt")
+            except FileNotFoundError:
+                logger.warning(f"[PromptQuery] ⚠️ Missing platform block: {platform_file}.txt (should exist!)")
+            except Exception as e:
+                logger.error(f"[PromptQuery] ❌ Failed to load platform/{platform_file}.txt: {e}")
+        
+        if platform_blocks_loaded > 0:
+            logger.info(f"[PromptQuery] ✅ Loaded {platform_blocks_loaded}/5 platform blocks (TIER 0)")
+        else:
+            logger.error("[PromptQuery] ❌ NO PLATFORM BLOCKS LOADED - agents missing HeyContext identity!")
+        
+        # ============================================================================
+        # TIER 1: Agent-specific blocks (existing logic)
+        # ============================================================================
+        # Determine folder to load from
+        # Priority: agent_type > widget_id > operation
+        folder_name = agent_type or widget_id or operation
+        
+        if not folder_name:
+            logger.debug("[PromptQuery] No agent_type/widget_id/operation provided, returning platform blocks only")
+            return blocks
+        
+        # Standard prompt files to try loading
+        # Format: filename -> (tags, type)
+        standard_files = {
+            "system": (["system"], "system"),
+            "instructions": (["instructions", "guidelines"], "instructions"),
+            "description": (["description"], "description")
+        }
+        
+        agent_blocks_loaded = 0
+        for file_name, (tags, file_type) in standard_files.items():
+            try:
+                content = load_prompt(f"{folder_name}/{file_name}")
+                if content and content.strip():
+                    block = PromptBlock(
+                        id=f"{folder_name}_{file_name}",
+                        content=content,
+                        type="block",
+                        tags=[folder_name] + tags,
+                        scope="widget" if widget_id else "operation" if operation else "agent",
+                        scope_id=widget_id or operation or agent_type,
+                        effectiveness=1.0,  # Static files always 1.0 (vetted)
+                        usage_count=0,
+                        success_rate=1.0,
+                        created_by="system",
+                        description=f"{folder_name} {file_type}"
+                    )
+                    blocks.append(block)
+                    agent_blocks_loaded += 1
+                    logger.debug(f"[PromptQuery] Loaded {folder_name}/{file_name}.txt from file")
+            except FileNotFoundError:
+                logger.debug(f"[PromptQuery] File not found: {folder_name}/{file_name}.txt (OK - not all agents have all files)")
+                continue
+            except Exception as e:
+                logger.warning(f"[PromptQuery] Failed to load {folder_name}/{file_name}.txt: {e}")
+                continue
+        
+        if agent_blocks_loaded > 0:
+            logger.info(f"[PromptQuery] ✅ Loaded {agent_blocks_loaded} agent-specific blocks from FILES for {folder_name} (TIER 1)")
+        else:
+            logger.debug(f"[PromptQuery] No agent-specific prompt files found for {folder_name} (OK if intentional)")
+        
+        # Final summary
+        total_blocks = len(blocks)
+        logger.info(f"[PromptQuery] ✅ TOTAL: {total_blocks} blocks loaded ({platform_blocks_loaded} platform + {agent_blocks_loaded} agent-specific)")
+        
+        return blocks
+    
     async def query_blocks(
         self,
         context: PromptQueryContext
@@ -124,40 +280,50 @@ class PromptQueryService:
         try:
             all_blocks: List[PromptBlock] = []
             
-            # 1. Query platform blocks (cached)
-            platform_blocks = await self._query_platform_blocks_cached(context.tags)
-            if platform_blocks.success and platform_blocks.data:
-                all_blocks.extend(platform_blocks.data)
+            # 1. TIER 1: Try loading agent-specific prompts from FILES FIRST (waterfall pattern)
+            blocks_from_files = self._load_prompts_from_files(
+                agent_type=context.agent_type,
+                widget_id=context.widget_id,
+                operation=context.operation
+            )
             
-            # 2. Query project blocks if applicable
-            if context.project_id:
-                project_blocks = await self._query_scope_blocks(
-                    scope="project",
-                    scope_id=context.project_id,
-                    tags=context.tags
-                )
-                if project_blocks.success and project_blocks.data:
-                    all_blocks.extend(project_blocks.data)
-            
-            # 3. Query widget blocks if applicable
-            if context.widget_id:
-                widget_blocks = await self._query_scope_blocks(
-                    scope="widget",
-                    scope_id=context.widget_id,
-                    tags=context.tags
-                )
-                if widget_blocks.success and widget_blocks.data:
-                    all_blocks.extend(widget_blocks.data)
-            
-            # 4. Query operation blocks if applicable
-            if context.operation:
-                operation_blocks = await self._query_scope_blocks(
-                    scope="operation",
-                    scope_id=context.operation,
-                    tags=context.tags
-                )
-                if operation_blocks.success and operation_blocks.data:
-                    all_blocks.extend(operation_blocks.data)
+            if blocks_from_files:
+                # Files found - use ONLY them (no Convex query needed)
+                all_blocks.extend(blocks_from_files)
+                logger.info(f"[PromptQuery] ✅ Using {len(blocks_from_files)} blocks from FILES - skipping Convex query")
+            else:
+                # No files found - query Convex as fallback
+                logger.info("[PromptQuery] No prompt files found, querying Convex as fallback")
+                
+                # Query project blocks from CONVEX if applicable
+                if context.project_id:
+                    project_blocks = await self._query_scope_blocks(
+                        scope="project",
+                        scope_id=context.project_id,
+                        tags=context.tags
+                    )
+                    if project_blocks.success and project_blocks.data:
+                        all_blocks.extend(project_blocks.data)
+                
+                # Query widget blocks from CONVEX if applicable
+                if context.widget_id:
+                    widget_blocks = await self._query_scope_blocks(
+                        scope="widget",
+                        scope_id=context.widget_id,
+                        tags=context.tags
+                    )
+                    if widget_blocks.success and widget_blocks.data:
+                        all_blocks.extend(widget_blocks.data)
+                
+                # Query operation blocks from CONVEX if applicable
+                if context.operation:
+                    operation_blocks = await self._query_scope_blocks(
+                        scope="operation",
+                        scope_id=context.operation,
+                        tags=context.tags
+                    )
+                    if operation_blocks.success and operation_blocks.data:
+                        all_blocks.extend(operation_blocks.data)
             
             # 5. Rank and filter
             ranked_blocks = self._rank_blocks(
@@ -172,11 +338,10 @@ class PromptQueryService:
             # Store for tracking
             self._last_query_blocks = top_blocks
             
+            # Log final composition
+            source = "FILES" if blocks_from_files else "CONVEX"
             logger.info(
-                f"[PromptQuery] Found {len(top_blocks)} blocks "
-                f"(platform={len(platform_blocks.data or [])}, "
-                f"project={len(project_blocks.data or []) if context.project_id else 0}, "
-                f"widget={len(widget_blocks.data or []) if context.widget_id else 0})"
+                f"[PromptQuery] ✅ Final composition: {len(top_blocks)} blocks from {source}"
             )
             
             return ConvexResponse(success=True, data=top_blocks)
@@ -326,20 +491,29 @@ class PromptQueryService:
     def compose_prompt(
         self,
         blocks: List[PromptBlock],
-        context_vars: Dict[str, Any]
+        context_vars: Dict[str, Any],
+        provider: Optional[str] = None
     ) -> str:
         """
         Compose a complete prompt from blocks with context substitution.
         
+        CRITICAL: Azure's jailbreak filter is sensitive to:
+        - "---" separators (looks like context switching)
+        - "USER INPUT:" labels (looks like instruction injection)
+        - Multiple competing instruction sections
+        - Meta-prompting language
+        
         Algorithm:
         1. Group blocks by type (system, instructions, fragments)
-        2. Concatenate in logical order
+        2. Concatenate in logical order with SAFE separators
         3. Substitute context variables
-        4. Return complete prompt
+        4. Sanitize for provider-specific filters
+        5. Return complete prompt
         
         Args:
             blocks: List of prompt blocks to compose
             context_vars: Variables to substitute (e.g., {"artifacts": [...], "siblings": [...]})
+            provider: Optional provider hint for provider-specific sanitization
             
         Returns:
             Complete prompt string
@@ -369,11 +543,17 @@ class PromptQueryService:
         if operation_blocks:
             sections.append("\n\n".join(b.content for b in operation_blocks))
         
-        # Join all sections
-        complete_prompt = "\n\n---\n\n".join(sections)
+        # Join all sections with a neutral separator
+        # NOTE: Avoid "---" as it triggers Azure's jailbreak filter
+        # Use simple double newlines for clean section separation
+        complete_prompt = "\n\n".join(sections)
         
         # Substitute context variables
         complete_prompt = self._substitute_variables(complete_prompt, context_vars)
+        
+        # Sanitize for provider-specific content filters (if provider specified)
+        if provider:
+            complete_prompt = self._sanitize_for_provider(complete_prompt, provider)
         
         logger.info(
             f"[PromptQuery] Composed prompt: {len(complete_prompt)} chars from {len(blocks)} blocks "
@@ -387,37 +567,96 @@ class PromptQueryService:
         """
         Substitute context variables in prompt.
         
-        Supports:
-        - {{variable_name}} - simple substitution
-        - {{variable_name|default_value}} - with default
+        Supports BOTH formats:
+        - {variable_name} - simple substitution (legacy format)
+        - {{variable_name}} - double brace format
+        - {variable_name|default_value} - with default
+        - {{variable_name|default_value}} - double brace with default
         
         Args:
-            prompt: Prompt text with {{variables}}
+            prompt: Prompt text with {variables} or {{variables}}
             context_vars: Dictionary of variable values
             
         Returns:
             Prompt with variables substituted
         """
-        # Find all {{variable}} patterns
-        pattern = r'\{\{([^}|]+)(?:\|([^}]*))?\}\}'
+        # First, handle double braces {{variable}}
+        double_pattern = r'\{\{([^}|]+)(?:\|([^}]*))?\}\}'
         
-        def replacer(match):
+        def double_replacer(match):
             var_name = match.group(1).strip()
             default_value = match.group(2).strip() if match.group(2) else ""
-            
-            # Get value from context_vars
             value = context_vars.get(var_name, default_value)
             
-            # Convert to string if needed
             if isinstance(value, (list, dict)):
-                # Use JSON for complex types
                 return json.dumps(value, indent=2)
             else:
                 return str(value)
         
-        substituted = re.sub(pattern, replacer, prompt)
+        substituted = re.sub(double_pattern, double_replacer, prompt)
+        
+        # Then, handle single braces {variable} (but not {{variable}} which we already handled)
+        # Use negative lookbehind and lookahead to avoid matching double braces
+        single_pattern = r'(?<!\{)\{([^{}|]+)(?:\|([^{}]*))?\}(?!\})'
+        
+        def single_replacer(match):
+            var_name = match.group(1).strip()
+            default_value = match.group(2).strip() if match.group(2) else ""
+            value = context_vars.get(var_name, default_value)
+            
+            if isinstance(value, (list, dict)):
+                return json.dumps(value, indent=2)
+            else:
+                return str(value)
+        
+        substituted = re.sub(single_pattern, single_replacer, substituted)
         
         return substituted
+    
+    def _sanitize_for_provider(self, prompt: str, provider: str) -> str:
+        """
+        Sanitize prompt for provider-specific content filters.
+        
+        Azure's jailbreak filter is particularly sensitive to:
+        - Explicit instruction separators (---, ===, ***)
+        - Meta-prompting phrases (bypass, override, simulate, ignore previous)
+        - Role-switching language (now you are, switch to, pretend to be)
+        - Multiple system contexts
+        
+        This method detects and neutralizes patterns that trigger false positives.
+        
+        Args:
+            prompt: Raw composed prompt
+            provider: Provider name (azure, google, grok, aws)
+            
+        Returns:
+            Sanitized prompt safe for provider
+        """
+        if provider.lower() not in ["azure", "openai"]:
+            # Other providers are more lenient
+            return prompt
+        
+        # Azure-specific sanitization
+        sanitized = prompt
+        
+        # Remove any remaining dangerous separators
+        dangerous_separators = [
+            "\n---\n", "\n===\n", "\n***\n",
+            "\n---", "---\n",
+            "\n===", "===\n",
+            "\n***", "***\n"
+        ]
+        for sep in dangerous_separators:
+            sanitized = sanitized.replace(sep, "\n\n")
+        
+        # Log if we sanitized anything
+        if sanitized != prompt:
+            logger.warning(
+                f"[PromptQuery] Sanitized prompt for {provider} - "
+                f"removed {len(prompt) - len(sanitized)} chars of dangerous patterns"
+            )
+        
+        return sanitized
     
     def get_last_query_blocks(self) -> List[PromptBlock]:
         """
@@ -429,17 +668,20 @@ class PromptQueryService:
     
     async def invalidate_cache(self, scope: str = "all"):
         """
-        Invalidate cached prompts.
+        Invalidate cached prompts from Redis (for Convex-sourced prompts).
+        
+        Note: File-based prompts are loaded fresh on each query, no cache to clear.
         
         Args:
             scope: Which cache to invalidate ("platform" or "all")
         """
         try:
-            redis_client = get_redis_client()
-            if not redis_client:
-                return
-            
-            if scope == "platform" or scope == "all":
+            # Clear Redis cache for Convex-sourced prompts
+            if scope in ["platform", "all"]:
+                redis_client = get_redis_client()
+                if not redis_client:
+                    return
+                
                 # Delete all platform cache keys
                 pattern = f"{self.KEY_PLATFORM_BLOCKS}:*"
                 keys = await execute_with_retry(
@@ -449,7 +691,7 @@ class PromptQueryService:
                     await execute_with_retry(
                         redis_client.delete, *keys, max_retries=1
                     )
-                    logger.info(f"[PromptQuery] Invalidated {len(keys)} platform cache keys")
+                    logger.info(f"[PromptQuery] Invalidated {len(keys)} Redis cache keys")
         except Exception as e:
             logger.warning(f"[PromptQuery] Cache invalidation failed: {e}")
 

@@ -7,11 +7,13 @@ Handles the complete flow: conversation → extraction → fingerprint update �
 Uses unified agent execution pipeline for both discovery and extraction agents.
 """
 
-from app.agents.project_discovery.discovery_agent import create_discovery_invocation, _format_fingerprint_for_context
+from app.agents.agent_factory import run_agent
+from app.agents.project_discovery.discovery_agent import _format_fingerprint_for_context
+from app.models.agent_invocation_models import ContextProfile
 from app.agents.project_discovery.extraction_agent import (
-    create_extraction_invocation,
     filter_high_quality_updates,
-    _parse_extraction_response
+    _parse_extraction_response,
+    _format_fingerprint_for_extraction
 )
 from app.agents.project_discovery.suggestion_manager import DiscoverySuggestionManager
 from app.agents.project_discovery.data_sanitizer import sanitize_fingerprint_data
@@ -74,30 +76,35 @@ async def run_project_discovery(
         # Step 2: Extract conversation history
         conversation_history = _extract_conversation_history(request)
         
-        # Step 3: Run discovery conversation using unified pipeline
-        discovery_invocation = create_discovery_invocation(
+        # Step 3: Run discovery conversation using unified run_agent() API
+        # Format fingerprint and conversation for context
+        fingerprint_context = _format_fingerprint_for_context(fingerprint_data)
+        conversation_str = "\n".join([
+            f"**{msg['role'].title()}:** {msg['content']}" 
+            for msg in (conversation_history or [])
+        ]) if conversation_history else "No previous conversation"
+        
+        # Execute discovery with unified run_agent() API
+        discovery_result = await run_agent(
             user_id=request.user_id,
             session_id=session_id,
+            input=request.query,
+            agent_type="project_discovery",
+            provider="azure",
+            model_id="gpt-4o",
             project_id=project_id,
-            project_name=request.project_name,
-            current_fingerprint=fingerprint_data,
-            conversation_history=conversation_history
-        )
-        
-        # Build discovery prompt
-        discovery_prompt = _build_discovery_prompt(
-            user_message=request.query,
-            fingerprint=fingerprint_data,
-            project_name=request.project_name,
-            is_first_message=request.is_first_message or False
-        )
-        
-        # Execute discovery with unified pipeline
-        # Pass user_message in context for crystal dam post action
-        discovery_result = await discovery_invocation.execute(
-            input=discovery_prompt,
-            user_message=request.query,  # Pass user message for AddToCrystalDam post action
-            is_first_message=request.is_first_message or False
+            context_profile=ContextProfile(
+                include_user_info=True,
+                include_shards=True,
+                include_project_items=True
+            ),
+            template_context={
+                "project_name": request.project_name,
+                "fingerprint_state": fingerprint_context,
+                "conversation_history": conversation_str,
+                "is_first_message": request.is_first_message or False
+            },
+            post_actions=["AddToCrystalDam"]
         )
         
         # Extract AI response
@@ -111,24 +118,29 @@ async def run_project_discovery(
             {"role": "assistant", "content": ai_response}
         ])
         
-        # Create extraction invocation
-        extraction_invocation = create_extraction_invocation(
+        # Format fingerprint and conversation for extraction context
+        fingerprint_str = _format_fingerprint_for_extraction(fingerprint_data)
+        conversation_str = "\n".join([
+            f"**{msg['role'].title()}:** {msg['content']}" 
+            for msg in updated_conversation_history
+        ])
+        
+        # Execute extraction with unified run_agent() API
+        extraction_result = await run_agent(
             user_id=request.user_id,
+            input=f"Extract fingerprint fields from:\n{conversation_str}",
+            agent_type="project_extraction",
+            provider="google",
+            model_id="gemini-2.0-flash-exp",
             project_id=project_id,
-            project_name=request.project_name,
-            current_fingerprint=fingerprint_data,
-            conversation_history=updated_conversation_history,
-            latest_exchange={
-                "user": request.query,
-                "assistant": ai_response
+            template_context={
+                "project_name": request.project_name or "Unnamed Project",
+                "current_fingerprint": fingerprint_str,
+                "conversation_history": conversation_str,
+                "user_message": updated_conversation_history[-2].get("content", "") if len(updated_conversation_history) >= 2 else "",
+                "assistant_response": ai_response
             }
         )
-        
-        # Build extraction prompt
-        extraction_prompt = _build_extraction_prompt()
-        
-        # Execute extraction with unified pipeline
-        extraction_result = await extraction_invocation.execute(input=extraction_prompt)
         
         # Parse extracted fields from response
         extraction_content = extraction_result.run_output.content if hasattr(extraction_result.run_output, 'content') else str(extraction_result.run_output)

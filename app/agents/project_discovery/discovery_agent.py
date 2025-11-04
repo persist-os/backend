@@ -4,92 +4,12 @@ Project Discovery Agent - Live Conversation Facilitator
 Conducts natural, engaging conversations that gradually uncover deep insights 
 about users' working styles, goals, and project characteristics.
 
-This agent uses the unified agent execution pipeline for context enrichment,
-telemetry, and consistent error handling.
+Migrated to use run_agent() API directly - no manual invocation creation needed.
 """
 
-from app.agents.agent_factory import create_agent_invocation, AgentConfig, AgentInvocation
-from app.models.agent_invocation_models import AgentInvocationConfig, ContextProfile
 from app.models.project_discovery_models import ProjectFingerprint
-from typing import Dict, Any, Optional, List
+from typing import Dict, Optional
 from agno.utils.log import logger
-
-
-def create_discovery_invocation(
-    user_id: str,
-    session_id: str,
-    project_id: str,
-    project_name: Optional[str] = None,
-    current_fingerprint: Optional[ProjectFingerprint] = None,
-    conversation_history: List[Dict[str, str]] = None
-) -> AgentInvocation:
-    """
-    Create discovery agent invocation with unified pipeline.
-    
-    Uses the unified agent execution pipeline for automatic context enrichment,
-    telemetry tracking, and consistent error handling.
-    
-    Args:
-        user_id: The user's ID
-        session_id: The session ID for conversation continuity
-        project_id: The project ID for context enrichment
-        project_name: Optional project name for context
-        current_fingerprint: Current fingerprint state for context
-        conversation_history: Previous conversation messages
-        
-    Returns:
-        Configured AgentInvocation instance ready for execution
-    """
-    try:
-        logger.info(f"[create_discovery_invocation] Creating invocation for user {user_id}, project {project_id}")
-        
-        # Format fingerprint for context
-        fingerprint_context = _format_fingerprint_for_context(current_fingerprint)
-        
-        # Format conversation history for context
-        conversation_str = "\n".join([
-            f"**{msg['role'].title()}:** {msg['content']}" 
-            for msg in (conversation_history or [])
-        ]) if conversation_history else "No previous conversation"
-        
-        # Create invocation with unified pipeline
-        invocation = create_agent_invocation(
-            user_id=user_id,
-            session_id=session_id,
-            invocation_config=AgentInvocationConfig(
-                user_id=user_id,
-                session_id=session_id,
-                context_profile=ContextProfile(
-                    include_user_info=True,
-                    include_shards=True,
-                    include_project_items=True,
-                    manual_overrides={"project_id": project_id}
-                ),
-                telemetry_context={
-                    "projectId": project_id,
-                    "projectName": project_name,
-                    "agentPurpose": "project_discovery"
-                },
-                post_actions=["AddToCrystalDam"]  # Add discovery conversations to crystal dam
-            ),
-            agent_config=AgentConfig(
-                agent_type="project_discovery",
-                provider="azure",
-                additional_context={
-                    "project_id": project_id,
-                    "project_name": project_name,
-                    "fingerprint_state": fingerprint_context,
-                    "conversation_history": conversation_str
-                }
-            )
-        )
-        
-        logger.info(f"[create_discovery_invocation] Invocation created successfully")
-        return invocation
-        
-    except Exception as e:
-        logger.error(f"[create_discovery_invocation] Failed to create invocation: {str(e)}")
-        raise
 
 
 def _format_fingerprint_for_context(fingerprint: Optional[ProjectFingerprint]) -> str:

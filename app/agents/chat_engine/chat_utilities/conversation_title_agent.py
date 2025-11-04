@@ -5,7 +5,7 @@ This agent analyzes the first exchange in a conversation to generate
 a concise, descriptive title that captures the essence of the topic.
 """
 import logging
-from app.agents.agent_factory import create_agent
+from app.agents.agent_factory import run_agent
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ class ConversationTitleAgent:
         self.user_info = None
         logger.info("ConversationTitleAgent initialized")
 
-    def generate_title(self, user_message: str, ai_response: str, user_id: str = None, user_info: str = None) -> str:
+    async def generate_title(self, user_message: str, ai_response: str, user_id: str = None, user_info: str = None) -> str:
         """
         Generate a conversation title based on the first exchange.
         
@@ -38,24 +38,27 @@ class ConversationTitleAgent:
             str: A concise, descriptive title for the conversation
         """
         try:
-            # Create agent using the factory with user context and conversation_title type
-            agent = create_agent(user_id or "system", None, user_info, "conversation_title", None)
-            
-            # Prepare the conversation context for the agent
-            conversation_context = f"User: {user_message}\n\nAI: {ai_response}"
-            
-            # Run the agent to generate the title
-            result = agent.run(
-                input=conversation_context,
-                stream=False,
-                add_to_memory=False
+            # Use unified run_agent() pattern with Universal Prompt System
+            result = await run_agent(
+                user_id=user_id or "system",
+                input="",  # Context provided via template
+                agent_type="conversation_title",
+                provider="google",
+                model_id="gemini-2.0-flash-exp",
+                temperature=0.5,
+                max_tokens=100,
+                user_info=user_info,
+                template_context={
+                    "user_message": user_message,
+                    "ai_response": ai_response
+                }
             )
             
             # Extract the title from the result
-            title = result.get_content_as_string() if result else ""
+            title = result.run_output.content.strip() if result and result.run_output else ""
             
             # Clean up the title (remove quotes, extra whitespace, etc.)
-            title = title.strip().strip('"').strip("'")
+            title = title.strip('"').strip("'")
             
             # Fallback if agent fails or returns empty
             if not title:

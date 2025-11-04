@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 async def compose_prompt_from_blocks(
     invocation_config: Any,  # AgentInvocationConfig
     agent_type: str,
-    user_input: Any
+    user_input: Any,
+    provider: Optional[str] = None
 ) -> Optional[str]:
     """
     Compose prompt from Convex prompt blocks using Universal Prompt System.
@@ -31,11 +32,13 @@ async def compose_prompt_from_blocks(
     - Widget-level prompts (specific to widget family)
     - Operation-level prompts (specific operations)
     - Automatic prompt learning and improvement
+    - Provider-specific sanitization (Azure jailbreak filter protection)
     
     Args:
         invocation_config: AgentInvocationConfig with project_id, widget_config, etc.
         agent_type: Agent type for fallback tag
         user_input: User's input to append to prompt
+        provider: Optional provider for sanitization (azure, google, grok, aws)
         
     Returns:
         Composed prompt string or None if composition fails
@@ -63,15 +66,18 @@ async def compose_prompt_from_blocks(
             logger.warning(f"[PromptComposer] Query failed or no blocks found: {blocks_response.error}")
             return None
         
-        # Compose complete prompt from blocks
+        # Compose complete prompt from blocks with provider-specific sanitization
         composed_prompt = query_service.compose_prompt(
             blocks=blocks_response.data,
-            context_vars=context.template_vars
+            context_vars=context.template_vars,
+            provider=provider  # Pass provider for Azure jailbreak filter protection
         )
         
         # Add user input at the end (if it's a string)
+        # NOTE: Avoid "---" separator and "USER INPUT:" label as they trigger
+        # Azure's jailbreak filter (looks like instruction injection)
         if isinstance(user_input, str) and user_input:
-            composed_prompt += f"\n\n---\n\nUSER INPUT:\n{user_input}"
+            composed_prompt += f"\n\n{user_input}"
         
         # Return blocks used for tracking
         return composed_prompt, blocks_response.data
