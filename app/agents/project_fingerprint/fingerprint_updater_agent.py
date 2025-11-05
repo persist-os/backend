@@ -45,29 +45,25 @@ class FingerprintUpdaterAgent:
         Returns:
             True if update succeeded, False otherwise
         """
+        # Store conversation context for use in _merge_updates
+        self._current_conversation_id = session_id
+        
         try:
-            # Get existing fingerprint
+            # Get existing fingerprint (for checking if this is first update)
             # ✅ SECURITY: Pass user_id for ownership validation
+            # NOTE: Mutation now auto-creates if not exists (UPSERT pattern)
             current_fingerprint = await get_assignment_fingerprint(project_id, user_id)
-            
-            # If no fingerprint exists, create it first
-            if not current_fingerprint:
-                logger.info(f"[FingerprintUpdater] 📝 Creating new fingerprint for {project_id}")
-                success = await self._create_fingerprint(project_id, user_id)
-                if not success:
-                    return False
-                # Get the newly created fingerprint
-                current_fingerprint = await get_assignment_fingerprint(project_id, user_id)
-                if not current_fingerprint:
-                    logger.error(f"[FingerprintUpdater] ❌ Failed to retrieve newly created fingerprint")
-                    return False
+            is_first_update = (current_fingerprint is None)
             
             # Get conversation history for context
             conversation_context = await self._get_conversation_window(
                 user_id=user_id,
                 session_id=session_id,
-                is_first_update=(current_fingerprint is None)
+                is_first_update=is_first_update
             )
+            
+            # Store message count for use in _merge_updates
+            self._message_count = len(conversation_context.split("\n\n")) if conversation_context else 0
             
             # Extract insights from message with conversation context
             updates = await self._extract_insights(
@@ -83,7 +79,8 @@ class FingerprintUpdaterAgent:
             
             # Merge updates with existing fingerprint
             # ✅ LAW #4: Use model_dump(by_alias=True) to convert snake_case → camelCase
-            final_updates = self._merge_updates(updates, current_fingerprint)
+            # NOTE: current_fingerprint may be None on first update (mutation auto-creates)
+            final_updates = self._merge_updates(updates, current_fingerprint or {})
             
             # Save to Convex
             # ✅ Pass project_id for new assignment fingerprint API
@@ -101,36 +98,6 @@ class FingerprintUpdaterAgent:
             
         except Exception as e:
             logger.error(f"[FingerprintUpdater] Error: {str(e)}", exc_info=True)
-            return False
-    
-    async def _create_fingerprint(self, project_id: str, user_id: str) -> bool:
-        """
-        Create initial assignment fingerprint for project.
-        
-        ✅ FOLLOWS CONVEX_SAVE_ABSOLUTE_LAW.md:
-        - Uses .success, .data, .error attributes (NEVER .get())
-        - Returns ConvexResponse from create_assignment_fingerprint()
-        """
-        try:
-            # Create fingerprint with minimal initial data
-            # Initial fingerprint starts empty - will be populated by first update
-            response = await create_assignment_fingerprint(
-                project_id=project_id,
-                user_id=user_id,
-                data={"messageCount": 0}  # Track message count
-            )
-            
-            # ✅ Use .success attribute (not .get())
-            if response.success:
-                fingerprint_id = response.data  # ✅ Use .data attribute
-                logger.info(f"[FingerprintUpdater] ✅ Created fingerprint: {fingerprint_id}")
-                return True
-            else:
-                logger.error(f"[FingerprintUpdater] Failed to create: {response.error}")  # ✅ Use .error attribute
-                return False
-                
-        except Exception as e:
-            logger.error(f"[FingerprintUpdater] Create error: {str(e)}", exc_info=True)
             return False
     
     async def _get_conversation_window(
@@ -222,25 +189,51 @@ class FingerprintUpdaterAgent:
         current_fingerprint: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
-        Merge new insights with existing fingerprint.
+        Create structured insights instead of concatenating strings.
+        
+        NEW BEHAVIOR:
+        - Each update field becomes an insight entry
+        - Includes timestamp, category, conversation ID
+        - Appends to insights array (preserves history)
         
         ✅ FOLLOWS CONVEX_SAVE_ABSOLUTE_LAW.md LAW #4:
         - Uses model_dump(by_alias=True) to convert snake_case → camelCase
         - Matches Convex validators exactly
         """
-        final_updates = {}
+        import uuid
+        from datetime import datetime
         
-        # ✅ Use model_dump with by_alias=True to get camelCase keys
+        insights = []
         updates_dict = updates.model_dump(by_alias=True, exclude_none=True)
         
-        for field, new_value in updates_dict.items():
-            existing = current_fingerprint.get(field, "")
-            # Append new value to existing (with newline separator)
-            final_updates[field] = f"{existing}\n{new_value}" if existing else new_value
+        # Map fields to categories
+        category_map = {
+            "goals": "goals",
+            "constraints": "constraints",
+            "timeline": "timeline",
+            "people": "people",
+            "requirements": "requirements",
+            "context": "context",
+            "artifactsNeeded": "artifacts_needed",
+            "helpWanted": "help_wanted",
+            "workingStyle": "working_style",
+        }
         
-        # Note: Removed last_evolution as it's not in the validator
+        for field, value in updates_dict.items():
+            if field in category_map and value:
+                insights.append({
+                    "id": str(uuid.uuid4()),
+                    "insight": value,
+                    "timestamp": int(datetime.now().timestamp() * 1000),
+                    "conversationId": self._current_conversation_id,  # Store in instance
+                    "messageCount": self._message_count,              # Store in instance
+                    "category": category_map[field],
+                    "confidence": 0.7,  # Initial confidence (can enhance later)
+                })
         
-        return final_updates
+        return {
+            "insights": insights,  # Will be appended by mutation
+        }
     
     async def _save_updates(
         self,

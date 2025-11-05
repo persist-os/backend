@@ -28,6 +28,10 @@ from app.convex_toolkit.api.chat_convex import (
     add_message_to_conversation,
     get_or_create_project_conversation
 )
+from app.convex_toolkit.api.fingerprint_intelligence import (
+    get_current_preferences,
+    query_insights
+)
 from app.models.project_models import ProjectStatus, ProjectUpdate
 from app.services.assignment_orchestrator import get_orchestrator
 
@@ -57,7 +61,7 @@ async def get_decision_engine() -> 'ProjectDecisionEngine':
 @dataclass
 class ProjectDecision:
     """Decision about what action to take next for a project."""
-    action: str  # "execute_widgets", "coordinate_widgets", "go_stable", "go_sleeping", "stay_sleeping"
+    action: str  # "generate_widgets", "execute_widgets", "coordinate_widgets", "go_stable", "go_sleeping", "stay_sleeping"
     reason: str  # Human-readable reason for decision
     context: Dict[str, Any]  # Additional context for action execution
     priority: str = "normal"  # "high", "normal", "low"
@@ -179,6 +183,14 @@ class ProjectDecisionEngine:
             project = project_response.data
             current_status = project.get("status", "working")
             
+            # ✅ NEW: Get project intelligence from fingerprint
+            preferences = await get_current_preferences(project_id, user_id)
+            
+            logger.info(
+                f"[DECISION_ENGINE] Project intelligence: "
+                f"preferences={'loaded' if preferences else 'none'}"
+            )
+            
             # 1. Check if already sleeping
             if current_status == ProjectStatus.SLEEPING.value:
                 return ProjectDecision(
@@ -199,17 +211,33 @@ class ProjectDecisionEngine:
                     }
                 )
             
-            # 3. Check for pending widgets
+            # 3. Check if fingerprint is mature enough to generate widgets
+            should_generate = await self._check_fingerprint_maturity(project_id, user_id)
+            
+            if should_generate:
+                return ProjectDecision(
+                    action="generate_widgets",
+                    reason="Fingerprint has sufficient high-confidence insights to generate widgets",
+                    context={
+                        "project_id": project_id,
+                        "preferences": preferences
+                    }
+                )
+            
+            # 4. Check for pending widgets to execute
             has_pending = await self._check_pending_widgets(project_id, user_id)
             
             if has_pending:
                 return ProjectDecision(
                     action="execute_widgets",
                     reason="Found widgets pending execution",
-                    context={"project_id": project_id}
+                    context={
+                        "project_id": project_id,
+                        "preferences": preferences  # ✅ NEW: Include preferences for A2A
+                    }
                 )
             
-            # 4. No work to do - go stable
+            # 5. No work to do - go stable
             return ProjectDecision(
                 action="go_stable",
                 reason="All widgets completed, no pending work",
@@ -285,6 +313,9 @@ class ProjectDecisionEngine:
                 # No action needed - project already sleeping
                 logger.info(f"[DECISION_ENGINE] Project {project_id} staying asleep")
             
+            elif action == "generate_widgets":
+                await self._generate_widgets_action(project_id, user_id, decision.context)
+            
             else:
                 logger.warning(
                     f"[DECISION_ENGINE] Unknown action: {action}"
@@ -321,6 +352,71 @@ class ProjectDecisionEngine:
         )
         
         return budget_ok
+    
+    async def _check_fingerprint_maturity(
+        self,
+        project_id: str,
+        user_id: str
+    ) -> bool:
+        """
+        Check if fingerprint has enough high-confidence insights to generate widgets.
+        
+        Maturity criteria:
+        - At least 5 high-confidence insights (confidence >= 0.7)
+        - Project doesn't already have widgets
+        
+        Args:
+            project_id: Project ID (Convex ID)
+            user_id: User ID
+        
+        Returns:
+            True if should generate widgets, False otherwise
+        """
+        try:
+            # Check if project already has widgets
+            widgets_response = await get_all_project_widgets(project_id, user_id)
+            if widgets_response.success:
+                widgets = widgets_response.data or []
+                if len(widgets) > 0:
+                    logger.info(
+                        f"[DECISION_ENGINE] Project {project_id} already has {len(widgets)} widgets - "
+                        f"skipping generation check"
+                    )
+                    return False
+            
+            # Query high-confidence insights from fingerprint
+            insights_response = await query_insights(
+                project_id=project_id,
+                user_id=user_id,
+                min_confidence=0.7,  # High-confidence insights only
+                limit=20  # Check up to 20 insights
+            )
+            
+            if not insights_response.success:
+                logger.warning(
+                    f"[DECISION_ENGINE] Failed to query insights: {insights_response.error}"
+                )
+                return False
+            
+            insights = insights_response.data or []
+            insight_count = len(insights)
+            
+            # Maturity threshold: 5+ high-confidence insights
+            is_mature = insight_count >= 5
+            
+            logger.info(
+                f"[DECISION_ENGINE] Fingerprint maturity check: {insight_count} high-confidence insights "
+                f"({'MATURE - ready for widget generation' if is_mature else 'NOT MATURE'})"
+            )
+            
+            return is_mature
+            
+        except Exception as e:
+            logger.error(
+                f"[DECISION_ENGINE] Error checking fingerprint maturity: {e}",
+                exc_info=True
+            )
+            return False
     
     async def _check_pending_widgets(
         self,
@@ -372,6 +468,112 @@ class ProjectDecisionEngine:
                 exc_info=True
             )
             return False
+    
+    async def _generate_widgets_action(
+        self,
+        project_id: str,
+        user_id: str,
+        context: Dict[str, Any]
+    ) -> None:
+        """
+        Generate widgets based on mature fingerprint.
+        
+        Fetches assignment fingerprint and triggers widget generation.
+        
+        Args:
+            project_id: Project ID (Convex ID)
+            user_id: User ID
+            context: Context with preferences
+        """
+        logger.info(
+            f"[DECISION_ENGINE] 🎯 Triggering widget generation for project {project_id} "
+            f"(fingerprint is mature)"
+        )
+        
+        try:
+            # Import here to avoid circular dependency
+            from app.agents.project_widgets.runner import generate_and_save_project_widgets
+            from app.convex_toolkit.api.assignment_fingerprint import get_assignment_fingerprint
+            
+            # 1. Fetch assignment fingerprint
+            fingerprint_response = await get_assignment_fingerprint(project_id, user_id)
+            
+            if not fingerprint_response.success:
+                logger.error(
+                    f"[DECISION_ENGINE] Failed to fetch fingerprint: {fingerprint_response.error}"
+                )
+                return
+            
+            fingerprint_data = fingerprint_response.data
+            if not fingerprint_data:
+                logger.error(
+                    f"[DECISION_ENGINE] No fingerprint data available for project {project_id}"
+                )
+                return
+            
+            # 2. Convert new fingerprint format to legacy format for widget generator
+            # TODO: Update widget generator to use new structured insights
+            legacy_fingerprint = self._convert_to_legacy_fingerprint(fingerprint_data)
+            
+            # 3. Trigger widget generation
+            result = await generate_and_save_project_widgets(
+                project_fingerprint=legacy_fingerprint,
+                project_id=project_id,
+                fingerprint_id=fingerprint_data.get("_id"),
+                user_id=user_id,
+                user_preferences=context.get("preferences")
+            )
+            
+            if result.success:
+                widget_count = len(result.widgets or [])
+                logger.info(
+                    f"[DECISION_ENGINE] ✅ Generated {widget_count} widgets for project {project_id}"
+                )
+            else:
+                logger.error(
+                    f"[DECISION_ENGINE] ❌ Widget generation failed: {result.error}"
+                )
+            
+        except Exception as e:
+            logger.error(
+                f"[DECISION_ENGINE] Error generating widgets: {e}",
+                exc_info=True
+            )
+    
+    def _convert_to_legacy_fingerprint(self, new_fingerprint: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Convert new structured fingerprint to legacy format.
+        
+        Temporary bridge until widget generator is updated.
+        
+        Args:
+            new_fingerprint: New fingerprint with structured insights
+        
+        Returns:
+            Legacy fingerprint format
+        """
+        insights = new_fingerprint.get("insights", [])
+        
+        # Group insights by category
+        goals = [i["insight"] for i in insights if i.get("category") == "goals"]
+        constraints = [i["insight"] for i in insights if i.get("category") == "constraints"]
+        requirements = [i["insight"] for i in insights if i.get("category") == "requirements"]
+        context_insights = [i["insight"] for i in insights if i.get("category") == "context"]
+        
+        return {
+            "projectId": new_fingerprint.get("projectId"),
+            "userId": new_fingerprint.get("userId"),
+            "goals": "\n".join(goals) if goals else None,
+            "constraints": "\n".join(constraints) if constraints else None,
+            "requirements": "\n".join(requirements) if requirements else None,
+            "context": "\n".join(context_insights) if context_insights else None,
+            "timeline": new_fingerprint.get("currentTimeline"),
+            "currentGoals": new_fingerprint.get("currentGoals", []),
+            "currentConstraints": new_fingerprint.get("currentConstraints", []),
+            "widgetPreferences": new_fingerprint.get("widgetPreferences", {}),
+            "_id": new_fingerprint.get("_id"),
+            "version": new_fingerprint.get("version", 1),
+        }
     
     async def _execute_widgets_action(
         self,
@@ -674,6 +876,9 @@ class ProjectDecisionEngine:
             
             conversation_id = conversation_response.get("conversationId")
             
+            # ✅ NEW: Get project intelligence for context
+            preferences = await get_current_preferences(project_id, user_id)
+            
             # Post coordination messages
             for pair in pairs:
                 from_widget = pair.get("from_widget", "Unknown Widget")
@@ -681,13 +886,30 @@ class ProjectDecisionEngine:
                 artifact = pair.get("artifact", "artifact")
                 message_text = pair.get("message", "Coordination required")
                 
-                # Format as clear A2A message
+                # ✅ ENHANCED: Include project context from fingerprint
+                context_lines = []
+                if preferences:
+                    if preferences.get("currentTimeline"):
+                        context_lines.append(f"Timeline: {preferences['currentTimeline']}")
+                    if preferences.get("widgetPreferences", {}).get("draftVsFinal"):
+                        draft_pref = preferences["widgetPreferences"]["draftVsFinal"]
+                        context_lines.append(f"Output Style: {draft_pref}")
+                    if preferences.get("widgetPreferences", {}).get("iterationStyle"):
+                        iter_style = preferences["widgetPreferences"]["iterationStyle"]
+                        context_lines.append(f"Iteration: {iter_style}")
+                
+                context_block = "\n".join(f"- {line}" for line in context_lines) if context_lines else ""
+                
+                # Format as rich A2A message
                 full_message = (
                     f"🤝 Widget Coordination\n\n"
                     f"**{from_widget}** → **{to_widget}**\n\n"
-                    f"Artifact: `{artifact}`\n"
-                    f"Message: {message_text}"
+                    f"**Artifact:** `{artifact}`\n"
+                    f"**Message:** {message_text}\n"
                 )
+                
+                if context_block:
+                    full_message += f"\n**Project Context:**\n{context_block}"
                 
                 # Post message with special contentType for frontend styling
                 await add_message_to_conversation(
@@ -702,11 +924,11 @@ class ProjectDecisionEngine:
                 )
                 
                 logger.info(
-                    f"[DECISION_ENGINE] Posted coordination: {from_widget} → {to_widget}"
+                    f"[DECISION_ENGINE] Posted coordination with context: {from_widget} → {to_widget}"
                 )
             
             logger.info(
-                f"[DECISION_ENGINE] Posted {len(pairs)} coordination messages to "
+                f"[DECISION_ENGINE] Posted {len(pairs)} context-aware coordination messages to "
                 f"conversation {conversation_id}"
             )
             
