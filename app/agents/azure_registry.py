@@ -77,6 +77,17 @@ class AzureModelRegistry:
                 max_tokens=4096
             )
         )
+
+        self.register_model(
+            "gpt-4.1",
+            AzureModelConfig(
+                display_name="GPT-4.1",
+                deployment_name="gpt-4.1",
+                model_family="gpt-4.1",
+                context_window=128000,
+                max_tokens=4096
+            )
+        )
         
         # GPT-4 Family
         self.register_model(
