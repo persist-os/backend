@@ -9,11 +9,12 @@ from typing import Dict, Any, Optional
 
 from app.background_jobs.types import JobType, WidgetExecutionPayload, JobResult
 from app.background_jobs.executors import register_executor
-from app.agents.widget_agents.artifact_executor_v2 import execute_widget
+from app.agents.widget_agents.widget_executor import execute_widget  # Updated import
 from app.agents.widget_agents.widget_question import (
     NeedsUserInputException,
     store_widget_question
 )
+from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.convex_toolkit.api.widget_outputs_convex import get_widget_output_by_id, mutate_widget_output_data
 from app.convex_toolkit.api.project_widgets_convex import get_widget_by_id
 from app.utility.quality_checker import QualityChecker
@@ -112,6 +113,25 @@ async def execute_widget_background(
                 data={"widget_id": typed_payload.widget_id},
                 error=error_msg
             ).__dict__
+        
+        # 1.5. Post "working" status to chat (new - conversational entities)
+        factory = get_conversational_factory()
+        family_identity = widget.get("familyIdentity", {})
+        family_name = family_identity.get("familyName", widget.get("title", "Widget"))
+        
+        working_result = await factory.post_widget_status(
+            project_id=typed_payload.project_id,
+            user_id=typed_payload.user_id,
+            widget_id=typed_payload.widget_id,
+            family_name=family_name,
+            status="working",
+            status_message="I'm working on this..."
+        )
+        
+        if working_result.success:
+            logger.info(f"[WIDGET_EXEC] Posted 'working' status for {family_name}")
+        else:
+            logger.warning(f"[WIDGET_EXEC] Failed to post working status: {working_result.error}")
         
         # 2. Execute the widget (with proactive question support)
         try:
@@ -240,6 +260,24 @@ async def execute_widget_background(
             f"job_id: {job_id}, widget: {typed_payload.widget_id}, "
             f"mode: {result.data.get('execution_mode', 'unknown')}"
         )
+        
+        # 7.5. Post "completed" status to chat (new - conversational entities)
+        artifacts_count = result.data.get("artifacts_count", len(artifacts))
+        completion_message = f"Done! Created {artifacts_count} artifact{'s' if artifacts_count != 1 else ''}" if artifacts_count > 0 else "Done!"
+        
+        completion_result = await factory.post_widget_status(
+            project_id=typed_payload.project_id,
+            user_id=typed_payload.user_id,
+            widget_id=typed_payload.widget_id,
+            family_name=family_name,
+            status="completed",
+            status_message=completion_message
+        )
+        
+        if completion_result.success:
+            logger.info(f"[WIDGET_EXEC] Posted 'completed' status for {family_name}")
+        else:
+            logger.warning(f"[WIDGET_EXEC] Failed to post completion status: {completion_result.error}")
         
         # 8. Notify orchestrator of completion (triggers dependent widgets)
         await _notify_widget_completion(

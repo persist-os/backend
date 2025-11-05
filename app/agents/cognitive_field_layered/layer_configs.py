@@ -17,7 +17,8 @@ from app.agents.cognitive_field_layered.layer_models import (
     Layer1ResponseAI,
     Layer2ResponseAI,
     Layer3ResponseAI,
-    Layer4ResponseAI
+    Layer4ResponseAI,
+    Layer5ResponseAI
 )
 
 
@@ -52,8 +53,8 @@ LAYER_1_CORE_FIELD = LayerConfig(
     
     agent_config=AgentConfig(
         agent_type="cognitive_field_minimal",
-        provider="google",
-        model_id="gemini-2.0-flash-exp",  # Fast, cost-effective for structured output
+        provider="azure",
+        model_id="llama-4-scout-17b-16e",  # Fast, powerful for structured output
         output_schema=Layer1ResponseAI,  # CRITICAL: Tell LLM what structure to generate
         model_settings=AIModelConfig(
             temperature=0.2,            # LOW: Consistency over creativity
@@ -89,8 +90,8 @@ LAYER_2_SEMANTIC = LayerConfig(
     
     agent_config=AgentConfig(
         agent_type="cognitive_field_semantic",
-        provider="google",
-        model_id="gemini-2.5-pro",  # Upgrade to Pro for deeper reasoning
+        provider="azure",
+        model_id="llama-4-scout-17b-16e",  # Powerful for deeper reasoning
         output_schema=Layer2ResponseAI,  # CRITICAL: Tell LLM what structure to generate
         model_settings=AIModelConfig(
             temperature=0.5,            # BALANCED: Reasoning + creativity
@@ -125,8 +126,8 @@ LAYER_3_TRANSPARENCY = LayerConfig(
     
     agent_config=AgentConfig(
         agent_type="cognitive_field_transparency",
-        provider="google",
-        model_id="gemini-2.0-flash-exp",  # Fast, factual task
+        provider="azure",
+        model_id="llama-4-scout-17b-16e",  # Fast, factual task
         output_schema=Layer3ResponseAI,  # CRITICAL: Tell LLM what structure to generate
         model_settings=AIModelConfig(
             temperature=0.1,            # VERY LOW: Factual accuracy critical
@@ -163,8 +164,8 @@ LAYER_4_CROSS_DOMAIN = LayerConfig(
     
     agent_config=AgentConfig(
         agent_type="cognitive_field_cross_domain",
-        provider="google",
-        model_id="gemini-2.5-pro",  # Pro for creative reasoning
+        provider="azure",
+        model_id="llama-4-scout-17b-16e",  # Powerful for creative reasoning
         output_schema=Layer4ResponseAI,  # CRITICAL: Tell LLM what structure to generate
         model_settings=AIModelConfig(
             temperature=0.8,            # HIGH: Creativity for novel insights
@@ -190,6 +191,44 @@ LAYER_4_CROSS_DOMAIN = LayerConfig(
 
 
 # ==============================================================================
+# LAYER 5: USER PREFERENCES (LLM-Generated Synthesis)
+# ==============================================================================
+
+LAYER_5_PREFERENCES = LayerConfig(
+    layer_name="user_preferences",
+    layer_number=5,
+    description="Synthesize user preferences from interactions",
+    
+    agent_config=AgentConfig(
+        agent_type="cognitive_field_preferences",
+        provider="azure",
+        model_id="llama-4-scout-17b-16e",  # Consistent for preference synthesis
+        output_schema=Layer5ResponseAI,  # CRITICAL: Tell LLM what structure to generate
+        model_settings=AIModelConfig(
+            temperature=0.3,            # LOW: Consistency over creativity
+            top_p=0.8,                  # Focused sampling
+            max_tokens=2000,            # Space for preference synthesis
+            frequency_penalty=0.0,      # Allow consistent patterns
+            presence_penalty=0.0,       # Focus on established preferences
+            seed=42                     # Deterministic results
+        )
+    ),
+    
+    min_input_requirements={
+        "requires_layer_1": True,
+        "requires_layer_2": True,
+        "min_widget_executions": 5,     # Need interaction data
+        "min_user_feedback": 2          # Need explicit feedback
+    },
+    
+    expected_output_size="medium",
+    timeout_seconds=20,
+    retry_on_failure=True,
+    max_retries=2
+)
+
+
+# ==============================================================================
 # LAYER REGISTRY
 # ==============================================================================
 
@@ -197,7 +236,8 @@ ALL_LAYERS = [
     LAYER_1_CORE_FIELD,
     LAYER_2_SEMANTIC,
     LAYER_3_TRANSPARENCY,
-    LAYER_4_CROSS_DOMAIN
+    LAYER_4_CROSS_DOMAIN,
+    LAYER_5_PREFERENCES
 ]
 
 LAYER_BY_NAME = {

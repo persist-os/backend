@@ -236,6 +236,20 @@ async def execute_widget(
             f"[ARTIFACT_EXECUTOR_V2] Successfully generated {len(generated_artifacts)} artifacts"
         )
         
+        # Track prompt effectiveness (async, non-blocking)
+        # Track multiple operations that were used
+        import asyncio
+        asyncio.create_task(_track_prompt_effectiveness(
+            widget_id=widget_id,
+            operation="information_check",
+            success=True
+        ))
+        asyncio.create_task(_track_prompt_effectiveness(
+            widget_id=widget_id,
+            operation="artifact_generation",
+            success=len(generated_artifacts) > 0
+        ))
+        
         return {
             "output_id": f"{widget_id}_{int(datetime.now().timestamp())}",
             "artifacts": generated_artifacts,
@@ -249,6 +263,15 @@ async def execute_widget(
             f"[ARTIFACT_EXECUTOR_V2] Execution failed for widget {widget_id}: {e}",
             exc_info=True
         )
+        
+        # Track failure for learning (async, non-blocking)
+        import asyncio
+        asyncio.create_task(_track_prompt_effectiveness(
+            widget_id=widget_id,
+            operation="artifact_generation",
+            success=False
+        ))
+        
         raise
 
 
@@ -272,15 +295,17 @@ async def _check_information_completeness(
         from app.services.prompt_formatters import PromptFormatters
         
         # Execute check using unified run_agent() API with Universal Prompt System
+        # Now uses Convex-stored widget prompts with lazy generation
         result = await run_agent(
             user_id=user_id,
-            input="",  # Prompt composed from blocks
+            input="",  # Prompt composed from Convex blocks
             agent_type="information_check",
-            provider="google",  # Structured output requires Google
-            model_id="gemini-2.0-flash-exp",
+            provider="azure",  # Azure Llama 4 Scout for fast structured output
+            model_id="llama-4-scout-17b-16e",
             project_id=project_id,
+            widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
             widget_config=widget_config,  # Contains familyIdentity, agentRoster
-            operation="information_check",  # Operation-specific prompts
+            operation="information_check",  # Operation-specific prompts from Convex
             template_context={  # Template variables for {{variable}} substitution
                 "artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts),
                 "siblings": PromptFormatters.format_siblings(sibling_families),
@@ -336,14 +361,15 @@ async def _plan_artifact_actions(
     try:
         from app.services.prompt_formatters import PromptFormatters
         
-        # Execute planning using Universal Prompt System
+        # Execute planning using Universal Prompt System with Convex prompts
         result = await run_agent(
             user_id=user_id,
-            input="",  # Prompt composed from blocks
+            input="",  # Prompt composed from Convex blocks
             agent_type="artifact_planner",
-            provider="google",
-            model_id="gemini-2.0-flash-exp",
+            provider="azure",  # Azure Llama 4 Scout
+            model_id="llama-4-scout-17b-16e",
             project_id=project_id,
+            widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
             widget_config=widget_config,
             operation="artifact_planning",
             template_context={
@@ -533,13 +559,13 @@ async def _generate_single_artifact(
             logger.error(f"[SINGLE_ARTIFACT] No model found for type: {artifact_type}")
             return None
         
-        # Execute generation using Universal Prompt System
+        # Execute generation using Universal Prompt System with Convex prompts
         result = await run_agent(
             user_id=user_id,
-            input="",  # Prompt composed from blocks
+            input="",  # Prompt composed from Convex blocks
             agent_type=f"artifact_generator_{widget_type}",
-            provider="google",
-            model_id="gemini-2.0-flash-exp",
+            provider="azure",  # Azure Llama 4 Scout
+            model_id="llama-4-scout-17b-16e",
             project_id=project_id,
             widget_config=widget_config,
             widget_id=widget_id,
@@ -823,4 +849,90 @@ async def update_artifact_from_widget(
     except Exception as e:
         logger.error(f"[UPDATE_ARTIFACT] Exception: {e}", exc_info=True)
         return {"success": False, "error": str(e)}
+
+
+async def _track_prompt_effectiveness(
+    widget_id: str,
+    operation: str,
+    success: bool,
+    execution_time_ms: Optional[int] = None
+) -> None:
+    """
+    Track prompt effectiveness after widget execution.
+    
+    Updates Convex prompt metrics:
+    - Effectiveness score (0.0 to 1.0)
+    - Success rate
+    - Usage count
+    
+    Args:
+        widget_id: Widget ID
+        operation: Operation type (e.g., "information_check", "artifact_generation")
+        success: Whether execution was successful
+        execution_time_ms: Optional execution time in milliseconds
+    """
+    try:
+        from app.convex_toolkit.api.prompts_convex import (
+            query_widget_prompts,
+            update_prompt_effectiveness,
+            increment_prompt_usage
+        )
+        
+        # Query prompts used for this widget + operation
+        prompts_response = await query_widget_prompts(
+            widget_id=widget_id,
+            operation=operation
+        )
+        
+        if not prompts_response.success or not prompts_response.data:
+            logger.debug(f"[EFFECTIVENESS] No prompts found for {widget_id} - {operation}")
+            return
+        
+        prompts = prompts_response.data
+        
+        # Calculate effectiveness score
+        # Success: 1.0, Failure: 0.3 (some value in trying)
+        effectiveness = 1.0 if success else 0.3
+        
+        # Adjust for execution time (faster is better)
+        if execution_time_ms and success:
+            # Optimal range: 1000-5000ms
+            if execution_time_ms < 1000:
+                effectiveness = min(1.0, effectiveness + 0.1)  # Bonus for speed
+            elif execution_time_ms > 10000:
+                effectiveness = max(0.5, effectiveness - 0.2)  # Penalty for slowness
+        
+        # Update each prompt used
+        for prompt in prompts:
+            prompt_id = prompt.get("_id")
+            if not prompt_id:
+                continue
+            
+            # Get current metrics
+            current_effectiveness = prompt.get("effectiveness", 1.0)
+            current_success_rate = prompt.get("successRate", 1.0)
+            current_usage = prompt.get("usageCount", 0)
+            
+            # Calculate new metrics (exponential moving average)
+            alpha = 0.2  # Weight for new data
+            new_effectiveness = (alpha * effectiveness) + ((1 - alpha) * current_effectiveness)
+            new_success_rate = (alpha * (1.0 if success else 0.0)) + ((1 - alpha) * current_success_rate)
+            
+            # Update in Convex
+            await update_prompt_effectiveness(
+                prompt_id=prompt_id,
+                effectiveness=new_effectiveness,
+                success_rate=new_success_rate,
+                usage_increment=1
+            )
+            
+            logger.info(
+                f"[EFFECTIVENESS] Updated prompt {prompt_id}: "
+                f"effectiveness={new_effectiveness:.2f}, success_rate={new_success_rate:.2f}, "
+                f"usage={current_usage + 1}"
+            )
+        
+    except Exception as e:
+        # Don't fail execution if tracking fails
+        logger.warning(f"[EFFECTIVENESS] Tracking failed: {e}", exc_info=True)
 

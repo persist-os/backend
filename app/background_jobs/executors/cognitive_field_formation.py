@@ -6,7 +6,7 @@ Replaces crystal formation with dynamic cognitive field processing.
 """
 
 import logging
-from typing import Dict, Any
+from typing import Dict, Any, List
 
 from app.background_jobs.executors import register_executor, register_hook
 from app.background_jobs.types.job_types import JobType
@@ -24,6 +24,78 @@ def _convex_configured() -> bool:
         "[EXECUTOR:COGNITIVE_FIELD] CONVEX_HTTP_URL is not configured; skipping formation job"
     )
     return False
+
+
+def select_layers_to_update(
+    cognitive_field: Dict[str, Any],
+    shards: List[Dict[str, Any]],
+    stardust: List[Dict[str, Any]],
+    force_all: bool = False
+) -> List[int]:
+    """
+    Intelligently select which layers need updating.
+    
+    PHILOSOPHY: Quality over speed. Update 0-1 layers per run.
+    
+    Args:
+        cognitive_field: Current cognitive field state (or None for new field)
+        shards: Available shards for this conversation
+        stardust: Available stardust for this conversation
+        force_all: Force all layers to update (admin override)
+    
+    Returns:
+        List of layer numbers to update (usually 0-1)
+    """
+    if force_all:
+        return [1, 2, 3, 4, 5]
+    
+    layers_to_update = []
+    
+    # New cognitive field - start with Layer 1 only
+    if not cognitive_field or not cognitive_field.get("coreField"):
+        if len(shards) >= 10:  # Minimum threshold
+            logger.info(f"[LAYER_SELECTION] New field → Layer 1 (have {len(shards)} shards)")
+            return [1]
+        else:
+            logger.info(f"[LAYER_SELECTION] Insufficient data for Layer 1 (need 10 shards, have {len(shards)})")
+            return []
+    
+    # Check Layer 1: New shards since last update?
+    core_field = cognitive_field.get("coreField", {})
+    last_processed = core_field.get("lastProcessed", 0)
+    new_shards = [s for s in shards if s.get("extraction_timestamp", 0) > last_processed]
+    
+    if len(new_shards) >= 5:  # Threshold for Layer 1 update
+        logger.info(f"[LAYER_SELECTION] {len(new_shards)} new shards → Layer 1 update")
+        return [1]
+    
+    # Check Layer 2: Layer 1 stable + sufficient shards?
+    if not cognitive_field.get("semanticMetadata"):
+        if len(shards) >= 10:
+            logger.info(f"[LAYER_SELECTION] Layer 1 exists, no Layer 2 → Layer 2 update")
+            return [2]
+    
+    # Check Layer 3: Layer 2 complete?
+    if cognitive_field.get("semanticMetadata") and not cognitive_field.get("transparencyLayer"):
+        logger.info(f"[LAYER_SELECTION] Layer 2 exists, no Layer 3 → Layer 3 update")
+        return [3]
+    
+    # Check Layer 4: Layer 3 complete + significant evolution?
+    if cognitive_field.get("transparencyLayer") and not cognitive_field.get("crossDomainLayer"):
+        logger.info(f"[LAYER_SELECTION] Layer 3 exists, no Layer 4 → Layer 4 update")
+        return [4]
+    
+    # Check Layer 5: Sufficient widget/feedback data?
+    # TODO: Check widget_executions and user_feedback counts when available
+    if cognitive_field.get("crossDomainLayer") and not cognitive_field.get("userPreferences"):
+        # For now, create default Layer 5 after Layer 4
+        logger.info(f"[LAYER_SELECTION] Layer 4 exists, no Layer 5 → Layer 5 update")
+        return [5]
+    
+    # All layers exist - check for significant changes
+    # For now, conservative: don't update unless explicitly triggered
+    logger.info(f"[LAYER_SELECTION] All layers exist, no significant changes → No updates")
+    return []
 
 
 @register_executor(JobType.COGNITIVE_FIELD_FORMATION)
@@ -119,7 +191,9 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
             shards = shards_data if isinstance(shards_data, list) else []
             stardust = stardust_data if isinstance(stardust_data, list) else []
             
-            # Execute four-layer formation
+            # TODO: Use select_layers_to_update() for intelligent layer selection
+            # For now, execute all 5 layers (full formation)
+            # Future: Query existing cognitive field, determine which layers need updates
             formation_result = await layer_executor.execute_full_formation(
                 user_id=user_id,
                 shards=shards,

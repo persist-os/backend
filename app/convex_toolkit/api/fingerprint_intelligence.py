@@ -4,10 +4,11 @@ Fast queries for A2A coordination and decision-making
 
 ✅ FOLLOWS CONVEX_SAVE_ABSOLUTE_LAW.md:
 - Uses .success, .data, .error attributes (NEVER .get())
-- Uses call_convex_api from base module
+- Uses call_convex_api + unwrap_convex_response pattern
 """
 from typing import Dict, Any, List, Optional
 from app.convex_toolkit.api.base import call_convex_api
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response
 from app.convex_toolkit.models.base import ConvexResponse
 
 import logging
@@ -38,19 +39,28 @@ async def query_insights(
         ConvexResponse with list of insight objects with full history
     """
     try:
+        # Build args, excluding None values to avoid Convex validation errors
+        args = {
+            "projectId": project_id,
+            "userId": user_id,
+        }
+        
+        # Only include optional params if they're not None
+        if category is not None:
+            args["category"] = category
+        if since is not None:
+            args["since"] = since
+        if min_confidence is not None:
+            args["minConfidence"] = min_confidence
+        if limit is not None:
+            args["limit"] = limit
+        
         response = await call_convex_api(
             path="api/assignment-fingerprints/queryInsights",
             method="POST",
-            args={
-                "projectId": project_id,
-                "userId": user_id,
-                "category": category,
-                "since": since,
-                "minConfidence": min_confidence,
-                "limit": limit,
-            }
+            args=args
         )
-        return response
+        return unwrap_convex_response(response, context="query_insights")
     except Exception as e:
         logger.error(f"query_insights failed: {e}", exc_info=True)
         return ConvexResponse(success=False, error=str(e))
@@ -80,13 +90,16 @@ async def get_current_preferences(
         or None if not found
     """
     try:
-        response = await call_convex_api(
+        raw_response = await call_convex_api(
             path="api/assignment-fingerprints/getCurrentPreferences",
             method="POST",
             args={"projectId": project_id, "userId": user_id}
         )
         
-        # ✅ Use .success attribute (not .get())
+        # ✅ Unwrap response to ConvexResponse object
+        response = unwrap_convex_response(raw_response, context="get_current_preferences")
+        
+        # ✅ Now use .success attribute (not .get())
         if response.success:
             return response.data
         

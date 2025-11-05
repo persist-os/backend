@@ -164,8 +164,8 @@ class ProjectWidgetsRunner:
                 user_id=user_id,
                 input=f"Generate widget families for this project:\n\n{fingerprint_context}",
                 agent_type="project_widgets",
-                provider="google",
-                model_id="gemini-2.0-flash-exp",
+                provider="azure",
+                model_id="llama-4-scout-17b-16e",
                 output_schema=WidgetFamilyConfig
             )
             
@@ -207,8 +207,8 @@ class ProjectWidgetsRunner:
                 user_id=user_id,
                 input=full_context,
                 agent_type="project_artifacts",
-                provider="google",
-                model_id="gemini-2.0-flash-exp",
+                provider="azure",
+                model_id="llama-4-scout-17b-16e",
                 output_schema=ArtifactGenerationConfig  # Wrapper model (like WidgetFamilyConfig)
             )
             

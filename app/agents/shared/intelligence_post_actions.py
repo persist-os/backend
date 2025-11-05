@@ -104,7 +104,12 @@ class PersistStardustAction(PostAction):
 
 
 class PersistCognitiveFieldAction(PostAction):
-    """Persist cognitive field to storage."""
+    """
+    Persist cognitive field to storage.
+    
+    REQUIREMENTS: Context must include conversationId and projectId.
+    Cognitive fields are now per-conversation (1:1 relationship).
+    """
     
     async def execute(
         self,
@@ -112,7 +117,14 @@ class PersistCognitiveFieldAction(PostAction):
         events: List[AgnoRunEvent],
         context: Dict[str, Any]
     ) -> None:
-        """Persist cognitive field."""
+        """
+        Persist cognitive field (per-conversation).
+        
+        Required context:
+        - user_id: str
+        - conversation_id: str (REQUIRED for per-conversation cognitive fields)
+        - project_id: str (REQUIRED for project context)
+        """
         try:
             from app.agents.unified_intelligence.entity_factories import CognitiveFieldFactory
             
@@ -127,19 +139,33 @@ class PersistCognitiveFieldAction(PostAction):
                 return
             
             user_id = context.get("user_id")
+            conversation_id = context.get("conversation_id")
+            project_id = context.get("project_id")
+            
             if not user_id:
+                logger.error("[PersistCognitiveFieldAction] Missing user_id")
+                return
+            
+            if not conversation_id:
+                logger.error("[PersistCognitiveFieldAction] Missing conversation_id (REQUIRED for per-conversation cognitive fields)")
+                return
+            
+            if not project_id:
+                logger.error("[PersistCognitiveFieldAction] Missing project_id (REQUIRED for project context)")
                 return
             
             # Use the bulletproof factory to create cognitive field
             # The factory handles all the snake_case to camelCase conversion
             result = await CognitiveFieldFactory.create_from_ai_field(
                 user_id=user_id,
+                conversation_id=conversation_id,
+                project_id=project_id,
                 ai_field=response.cognitive_field  # Pass the AI model directly
             )
             
             if result.success and result.created_ids:
                 context["cognitive_field_id"] = result.created_ids[0]
-                logger.info(f"[PersistCognitiveFieldAction] Stored cognitive field: {result.created_ids[0]}")
+                logger.info(f"[PersistCognitiveFieldAction] Stored cognitive field: {result.created_ids[0]} for conversation {conversation_id}")
             else:
                 logger.error(f"[PersistCognitiveFieldAction] Failed: {result.error}")
                 

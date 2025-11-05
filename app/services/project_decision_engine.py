@@ -529,6 +529,32 @@ class ProjectDecisionEngine:
                 logger.info(
                     f"[DECISION_ENGINE] ✅ Generated {widget_count} widgets for project {project_id}"
                 )
+                
+                # Post widget introduction messages to chat (new - conversational entities)
+                from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
+                
+                factory = get_conversational_factory()
+                widgets = result.widgets or []
+                
+                for widget in widgets:
+                    family_identity = widget.get("familyIdentity", {})
+                    family_name = family_identity.get("familyName", widget.get("title", "New Widget"))
+                    mission = family_identity.get("mission", "")
+                    widget_id = widget.get("_id") or widget.get("widget_id", "")
+                    
+                    if widget_id:
+                        introduction_result = await factory.post_widget_introduction(
+                            project_id=project_id,
+                            user_id=user_id,
+                            widget_id=widget_id,
+                            family_name=family_name,
+                            mission=mission
+                        )
+                        
+                        if introduction_result.success:
+                            logger.info(f"[DECISION_ENGINE] Posted introduction for {family_name}")
+                        else:
+                            logger.warning(f"[DECISION_ENGINE] Failed to post introduction: {introduction_result.error}")
             else:
                 logger.error(
                     f"[DECISION_ENGINE] ❌ Widget generation failed: {result.error}"

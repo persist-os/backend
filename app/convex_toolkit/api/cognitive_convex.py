@@ -394,3 +394,103 @@ async def get_cognitive_fields_needing_optimization(
         return unwrap_convex_response(response, context="get_cognitive_fields_needing_optimization")
     except Exception as e:
         return {"success": False, "error": f"Failed to get cognitive fields needing optimization: {str(e)}"}
+
+
+# ====================
+# PER-CONVERSATION FUNCTIONS
+# ====================
+
+async def get_cognitive_field_by_conversation(
+    conversation_id: str,
+    user_id: str
+) -> StandardConvexResponse[Optional[Dict[str, Any]]]:
+    """
+    Get cognitive field by conversation ID (1:1 relationship).
+    
+    Args:
+        conversation_id: Conversation ID to query
+        user_id: User ID for ownership validation
+        
+    Returns:
+        StandardConvexResponse with cognitive field or None
+    """
+    try:
+        response = await call_convex_api(
+            path="api/cognative/getByConversation",
+            method="POST",
+            args={"conversationId": conversation_id, "userId": user_id},
+        )
+        return unwrap_convex_response(response, context="get_cognitive_field_by_conversation")
+    except Exception as e:
+        logger.error(f"get_cognitive_field_by_conversation failed: {e}", exc_info=True)
+        return StandardConvexResponse(
+            success=False,
+            error=f"Failed to get cognitive field for conversation {conversation_id}: {str(e)}"
+        )
+
+
+async def update_cognitive_field_layer(
+    conversation_id: str,
+    user_id: str,
+    layer_number: int,
+    layer_data: Dict[str, Any]
+) -> StandardConvexResponse[bool]:
+    """
+    Update a specific layer of a cognitive field.
+    
+    PHILOSOPHY: Update one layer at a time, not all layers.
+    
+    Args:
+        conversation_id: Conversation ID to identify cognitive field
+        user_id: User ID for ownership validation
+        layer_number: Layer to update (1-5)
+        layer_data: Layer-specific data
+        
+    Returns:
+        StandardConvexResponse with success status
+    """
+    try:
+        # Map layer number to field name
+        layer_field_map = {
+            1: "coreField",
+            2: "semanticMetadata",
+            3: "transparencyLayer",
+            4: "crossDomainLayer",
+            5: "userPreferences"
+        }
+        
+        if layer_number not in layer_field_map:
+            raise ValueError(f"Invalid layer_number: {layer_number}. Must be 1-5.")
+        
+        field_name = layer_field_map[layer_number]
+        
+        # Create update model with single layer
+        update_model = create_cognitive_field_update_model(
+            **{field_name: layer_data}
+        )
+        
+        # Get cognitive field by conversation
+        field_response = await get_cognitive_field_by_conversation(conversation_id, user_id)
+        if not field_response.success or not field_response.data:
+            return StandardConvexResponse(
+                success=False,
+                error=f"Cognitive field not found for conversation {conversation_id}"
+            )
+        
+        field_id = field_response.data.get("_id")
+        if not field_id:
+            return StandardConvexResponse(
+                success=False,
+                error="Cognitive field missing _id"
+            )
+        
+        # Update the specific layer
+        response = await mutate_cognitive_field(field_id, update_model)
+        return unwrap_convex_response(response, context="update_cognitive_field_layer")
+        
+    except Exception as e:
+        logger.error(f"update_cognitive_field_layer failed: {e}", exc_info=True)
+        return StandardConvexResponse(
+            success=False,
+            error=f"Failed to update layer {layer_number}: {str(e)}"
+        )

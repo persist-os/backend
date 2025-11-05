@@ -52,8 +52,9 @@ class FingerprintUpdaterAgent:
             # Get existing fingerprint (for checking if this is first update)
             # ✅ SECURITY: Pass user_id for ownership validation
             # NOTE: Mutation now auto-creates if not exists (UPSERT pattern)
-            current_fingerprint = await get_assignment_fingerprint(project_id, user_id)
-            is_first_update = (current_fingerprint is None)
+            fingerprint_response = await get_assignment_fingerprint(project_id, user_id)
+            is_first_update = (not fingerprint_response.success or not fingerprint_response.data)
+            current_fingerprint = fingerprint_response.data if fingerprint_response.success else None
             
             # Get conversation history for context
             conversation_context = await self._get_conversation_window(

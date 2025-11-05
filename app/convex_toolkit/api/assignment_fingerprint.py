@@ -99,18 +99,19 @@ async def update_assignment_fingerprint(
 async def get_assignment_fingerprint(
     project_id: str,
     user_id: str
-) -> Optional[Dict[str, Any]]:
+) -> ConvexResponse[Dict[str, Any]]:
     """
     Get assignment fingerprint by project ID.
     
     ✅ SECURITY: Requires userId for ownership validation
+    ✅ FOLLOWS CONVEX_SAVE_ABSOLUTE_LAW: Returns ConvexResponse with .success, .data, .error
     
     Args:
         project_id: Project ID
         user_id: User ID (required for ownership validation)
     
     Returns:
-        Fingerprint dict or None if not found
+        ConvexResponse with fingerprint dict in .data on success
     """
     try:
         response = await call_convex_api(
@@ -122,15 +123,10 @@ async def get_assignment_fingerprint(
             }
         )
         
-        # Check if response is successful and has data
-        if response and response.get("success"):
-            fingerprint = response.get("data")
-            if fingerprint:
-                return fingerprint
-        
-        return None
+        # ✅ Unwrap response to ConvexResponse object
+        return unwrap_convex_response(response, context="get_assignment_fingerprint")
         
     except Exception as e:
         logger.error(f"get_assignment_fingerprint failed: {e}", exc_info=True)
-        return None
+        return ConvexResponse(success=False, error=f"Failed to get: {str(e)}")
 

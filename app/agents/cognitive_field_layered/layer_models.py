@@ -196,15 +196,58 @@ class Layer4ResponseAI(BaseModel):
 
 
 # ==============================================================================
+# LAYER 5: USER PREFERENCES (LLM-Generated)
+# ==============================================================================
+
+class CommunicationPreferenceAI(BaseModel):
+    """User's communication style preferences."""
+    tone_preference: str = Field(..., alias="tonePreference", description="Preferred communication tone")
+    detail_level: str = Field(..., alias="detailLevel", description="Preferred level of detail")
+    response_style: str = Field(..., alias="responseStyle", description="Preferred response format")
+    feedback_frequency: str = Field(..., alias="feedbackFrequency", description="How often user wants feedback")
+    
+    model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
+
+
+class InteractionPreferenceAI(BaseModel):
+    """User's interaction preferences."""
+    preferred_triggers: List[str] = Field(default_factory=list, alias="preferredTriggers", description="When user wants AI to engage")
+    avoided_topics: List[str] = Field(default_factory=list, alias="avoidedTopics", description="Topics to avoid")
+    collaboration_style: str = Field(..., alias="collaborationStyle", description="How user prefers to collaborate")
+    decision_making_style: str = Field(..., alias="decisionMakingStyle", description="User's decision-making approach")
+    
+    model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
+
+
+class Layer5UserPreferencesOutput(BaseModel):
+    """Layer 5 output: User preferences learned from interactions."""
+    communication_preferences: CommunicationPreferenceAI = Field(..., alias="communicationPreferences")
+    interaction_preferences: InteractionPreferenceAI = Field(..., alias="interactionPreferences")
+    learning_preferences: Dict[str, Any] = Field(default_factory=dict, alias="learningPreferences", description="Domain-specific learning preferences")
+    adaptation_rate: float = Field(..., alias="adaptationRate", description="How quickly to adapt (0.0-1.0)", ge=0.0, le=1.0)
+    confidence: float = Field(..., description="Confidence in preferences (0.0-1.0)", ge=0.0, le=1.0)
+    
+    model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
+
+
+class Layer5ResponseAI(BaseModel):
+    """Response wrapper for Layer 5."""
+    user_preferences: Layer5UserPreferencesOutput = Field(..., alias="userPreferences")
+    
+    model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
+
+
+# ==============================================================================
 # COMBINED RESULT
 # ==============================================================================
 
 class LayeredFormationResult(BaseModel):
-    """Complete result from all four layers."""
+    """Complete result from all five layers."""
     layer_1_core: Optional[Layer1CoreFieldOutput] = Field(None, alias="layer1Core")
     layer_2_semantic: Optional[Layer2SemanticOutput] = Field(None, alias="layer2Semantic")
     layer_3_transparency: Optional[Layer3TransparencyOutput] = Field(None, alias="layer3Transparency")
     layer_4_cross_domain: Optional[Layer4CrossDomainOutput] = Field(None, alias="layer4CrossDomain")
+    layer_5_user_preferences: Optional[Layer5UserPreferencesOutput] = Field(None, alias="layer5UserPreferences")
     
     success: bool = Field(default=False, description="Overall success")
     errors_by_layer: Dict[int, Optional[str]] = Field(default_factory=dict, alias="errorsByLayer", description="Errors encountered")

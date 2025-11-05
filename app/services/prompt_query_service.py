@@ -87,6 +87,9 @@ class PromptQueryContext(BaseModel):
     widget_id: Optional[str] = None
     operation: Optional[str] = None
     
+    # Widget-specific context (NEW - for lazy generation)
+    widget_config: Optional[Dict[str, Any]] = None  # Widget familyIdentity and agentRoster
+    
     # Query parameters
     tags: List[str] = []
     scope_filter: Optional[str] = None  # If provided, only return this scope
@@ -305,15 +308,28 @@ class PromptQueryService:
                     if project_blocks.success and project_blocks.data:
                         all_blocks.extend(project_blocks.data)
                 
-                # Query widget blocks from CONVEX if applicable
-                if context.widget_id:
-                    widget_blocks = await self._query_scope_blocks(
-                        scope="widget",
-                        scope_id=context.widget_id,
-                        tags=context.tags
+                # Query widget blocks from CONVEX if applicable (NEW - with lazy generation)
+                if context.widget_id and context.operation:
+                    widget_blocks = await self._query_widget_prompts_from_convex(
+                        widget_id=context.widget_id,
+                        operation=context.operation,
+                        widget_config=context.widget_config
                     )
+                    
+                    if not widget_blocks.success or not widget_blocks.data:
+                        # No prompts found → Trigger lazy generation
+                        logger.info(f"[PromptQuery] No widget prompts found, generating lazily")
+                        await self._lazy_generate_widget_prompts(context)
+                        # Retry query after generation
+                        widget_blocks = await self._query_widget_prompts_from_convex(
+                            widget_id=context.widget_id,
+                            operation=context.operation,
+                            widget_config=context.widget_config
+                        )
+                    
                     if widget_blocks.success and widget_blocks.data:
                         all_blocks.extend(widget_blocks.data)
+                        logger.info(f"[PromptQuery] Added {len(widget_blocks.data)} widget prompts from Convex")
                 
                 # Query operation blocks from CONVEX if applicable
                 if context.operation:
@@ -437,6 +453,284 @@ class PromptQueryService:
         except Exception as e:
             logger.error(f"[PromptQuery] Query {scope} blocks exception: {e}", exc_info=True)
             return ConvexResponse(success=False, error=f"Query failed: {str(e)}")
+    
+    async def _query_widget_prompts_from_convex(
+        self,
+        widget_id: str,
+        operation: str,
+        widget_config: Optional[Dict[str, Any]] = None
+    ) -> ConvexResponse[List[PromptBlock]]:
+        """
+        Query widget-specific prompts from Convex.
+        
+        Specialized method for widget prompts with operation filtering.
+        
+        Args:
+            widget_id: Widget ID (scopeId)
+            operation: Operation type (e.g., "information_check")
+            widget_config: Widget config (for fallback context)
+        
+        Returns:
+            ConvexResponse containing list of PromptBlock objects
+        """
+        try:
+            from app.convex_toolkit.api.prompts_convex import query_widget_prompts
+            
+            logger.info(f"[PromptQuery] Querying widget prompts for widget_id={widget_id}, operation={operation}")
+            
+            response = await query_widget_prompts(
+                widget_id=widget_id,
+                operation=operation
+            )
+            
+            if not response.success:
+                logger.warning(f"[PromptQuery] Widget prompt query failed: {response.error}")
+                return ConvexResponse(success=False, error=response.error)
+            
+            if not response.data:
+                logger.info(f"[PromptQuery] No widget prompts found for {widget_id} - {operation}")
+                return ConvexResponse(success=True, data=[])
+            
+            # Parse into PromptBlock objects
+            blocks = []
+            for prompt_data in response.data:
+                try:
+                    # Ensure _id field is present
+                    if "_id" not in prompt_data:
+                        prompt_data["_id"] = prompt_data.get("id", "unknown")
+                    if "createdBy" not in prompt_data:
+                        prompt_data["createdBy"] = "system"
+                    
+                    block = PromptBlock(**prompt_data)
+                    blocks.append(block)
+                except Exception as e:
+                    logger.warning(f"[PromptQuery] Failed to parse prompt block: {e}")
+            
+            logger.info(f"[PromptQuery] ✅ Found {len(blocks)} widget prompts from Convex")
+            return ConvexResponse(success=True, data=blocks)
+            
+        except Exception as e:
+            logger.error(f"[PromptQuery] Widget prompt query exception: {e}", exc_info=True)
+            return ConvexResponse(success=False, error=f"Query failed: {str(e)}")
+    
+    async def _lazy_generate_widget_prompts(
+        self,
+        context: PromptQueryContext
+    ) -> bool:
+        """
+        Lazily generate widget prompts on first use.
+        
+        Called when:
+        - Widget execution happens for first time
+        - Operation has no cached prompts
+        
+        Steps:
+        1. Check if widget_config is provided
+        2. Call widget_prompt_generator to generate prompts
+        3. Save to Convex
+        4. Return success status
+        
+        Args:
+            context: Query context with widget_id, operation, widget_config
+        
+        Returns:
+            True if generation successful, False otherwise
+        """
+        try:
+            if not context.widget_config:
+                logger.warning(
+                    f"[PromptQuery] Cannot lazy generate prompts - no widget_config provided"
+                )
+                return False
+            
+            if not context.widget_id or not context.operation:
+                logger.warning(
+                    f"[PromptQuery] Cannot lazy generate prompts - missing widget_id or operation"
+                )
+                return False
+            
+            logger.info(
+                f"[PromptQuery] 🎯 Lazy generating widget prompts for "
+                f"widget_id={context.widget_id}, operation={context.operation}"
+            )
+            
+            # Import here to avoid circular dependency
+            from app.services.widget_prompt_generator import get_widget_prompt_generator
+            
+            generator = get_widget_prompt_generator()
+            
+            prompt_id = await generator.generate_widget_prompt(
+                widget_config=context.widget_config,
+                operation=context.operation,
+                user_id=context.user_id
+            )
+            
+            if prompt_id:
+                logger.info(f"[PromptQuery] ✅ Lazy generation successful - prompt_id={prompt_id}")
+                return True
+            else:
+                logger.error(f"[PromptQuery] Lazy generation failed - no prompt_id returned")
+                return False
+                
+        except Exception as e:
+            logger.error(f"[PromptQuery] Lazy generation exception: {e}", exc_info=True)
+            return False
+    
+    async def fetch_cognitive_field_context(
+        self,
+        project_id: str,
+        user_id: str,
+        layers: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
+        """
+        Fetch cognitive field layers for prompt composition.
+        
+        Used for enriching widget prompts with project intelligence:
+        - Layer 0: Project brief (mission, goals)
+        - Layer 1: Technical context (stack, constraints)
+        - Layer 2: Strategic vision (timeline, milestones)
+        - Layer 3: User insights (personas, feedback)
+        - Layer 4: Market context (competitors, trends)
+        
+        Args:
+            project_id: Project ID
+            user_id: User ID for ownership validation
+            layers: Specific layers to fetch (default: all layers)
+        
+        Returns:
+            Dict mapping layer names to content
+        """
+        try:
+            from app.convex_toolkit.api.cognitive_convex import query_cognitive_field
+            
+            logger.info(f"[PromptQuery] Fetching cognitive field for project_id={project_id}")
+            
+            # Query cognitive fields for user (filtered by project if needed)
+            response = await query_cognitive_field(
+                user_id=user_id,
+                filters={"projectId": project_id},
+                limit=1
+            )
+            
+            if not response.success or not response.data:
+                logger.debug(f"[PromptQuery] No cognitive field found for project {project_id}")
+                return {}
+            
+            # Get first result
+            cognitive_fields = response.data if isinstance(response.data, list) else [response.data]
+            if not cognitive_fields:
+                return {}
+            
+            cognitive_field = cognitive_fields[0]
+            context = {}
+            
+            # Extract layers from cognitive field
+            layers_data = cognitive_field.get("layers", {})
+            
+            # If specific layers requested, filter to those
+            if layers:
+                for layer in layers:
+                    if layer in layers_data:
+                        context[layer] = layers_data[layer]
+            else:
+                # Return all layers
+                context = layers_data
+            
+            logger.info(f"[PromptQuery] ✅ Fetched {len(context)} cognitive field layers")
+            return context
+            
+        except Exception as e:
+            logger.error(f"[PromptQuery] Cognitive field fetch exception: {e}", exc_info=True)
+            return {}
+    
+    async def fetch_project_fingerprint(
+        self,
+        project_id: str
+    ) -> Dict[str, Any]:
+        """
+        Fetch project fingerprint for prompt composition.
+        
+        Fingerprint contains 30+ dimensions of project characteristics:
+        - Technical preferences (languages, frameworks)
+        - User preferences (tone, style)
+        - Quality standards (code quality, documentation)
+        - Collaboration patterns (communication style)
+        
+        Args:
+            project_id: Project ID
+        
+        Returns:
+            Fingerprint data dict
+        """
+        try:
+            from app.convex_toolkit.api.project_fingerprint import get_fingerprint_by_project
+            
+            logger.info(f"[PromptQuery] Fetching fingerprint for project_id={project_id}")
+            
+            fingerprint = await get_fingerprint_by_project(project_id=project_id)
+            
+            if not fingerprint:
+                logger.debug(f"[PromptQuery] No fingerprint found for project {project_id}")
+                return {}
+            
+            logger.info(f"[PromptQuery] ✅ Fetched project fingerprint")
+            return fingerprint
+            
+        except Exception as e:
+            logger.error(f"[PromptQuery] Fingerprint fetch exception: {e}", exc_info=True)
+            return {}
+    
+    async def enrich_context_with_project_data(
+        self,
+        context: PromptQueryContext
+    ) -> Dict[str, Any]:
+        """
+        Enrich prompt context with project data.
+        
+        Fetches and formats:
+        - Cognitive field layers
+        - Project fingerprint
+        - Recent artifacts
+        - Sibling widgets
+        
+        Returns:
+            Enriched template_vars dict ready for prompt composition
+        """
+        enriched_vars = context.template_vars.copy()
+        
+        if not context.project_id:
+            logger.debug("[PromptQuery] No project_id - skipping enrichment")
+            return enriched_vars
+        
+        try:
+            # Fetch cognitive field in parallel with fingerprint
+            cog_field_task = self.fetch_cognitive_field_context(
+                project_id=context.project_id,
+                user_id=context.user_id
+            )
+            fingerprint_task = self.fetch_project_fingerprint(context.project_id)
+            
+            cog_field, fingerprint = await asyncio.gather(
+                cog_field_task,
+                fingerprint_task,
+                return_exceptions=True
+            )
+            
+            # Add cognitive field layers
+            if isinstance(cog_field, dict):
+                for layer_name, layer_content in cog_field.items():
+                    enriched_vars[f"cognitive_field_layer_{layer_name}"] = layer_content
+            
+            # Add fingerprint
+            if isinstance(fingerprint, dict):
+                enriched_vars["fingerprint"] = fingerprint
+            
+            logger.info(f"[PromptQuery] ✅ Enriched context with {len(enriched_vars)} variables")
+            return enriched_vars
+            
+        except Exception as e:
+            logger.error(f"[PromptQuery] Context enrichment exception: {e}", exc_info=True)
+            return enriched_vars
     
     def _rank_blocks(
         self,

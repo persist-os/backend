@@ -21,6 +21,7 @@ from app.agents.cognitive_field_layered.layer_models import (
     Layer2ResponseAI,
     Layer3ResponseAI,
     Layer4ResponseAI,
+    Layer5ResponseAI,
     LayeredFormationResult
 )
 from app.agents.cognitive_field_layered.formation_utils import build_layer_context
@@ -33,7 +34,8 @@ LAYER_RESPONSE_MODELS = {
     1: Layer1ResponseAI,
     2: Layer2ResponseAI,
     3: Layer3ResponseAI,
-    4: Layer4ResponseAI
+    4: Layer4ResponseAI,
+    5: Layer5ResponseAI
 }
 
 # Safe extractors that handle missing attributes
@@ -41,7 +43,8 @@ LAYER_EXTRACTORS = {
     1: lambda r: getattr(r, 'core_field', None),
     2: lambda r: getattr(r, 'semantic_enrichment', None),
     3: lambda r: getattr(r, 'transparency', None),
-    4: lambda r: getattr(r, 'cross_domain', None)
+    4: lambda r: getattr(r, 'cross_domain', None),
+    5: lambda r: getattr(r, 'user_preferences', None)
 }
 
 
@@ -104,7 +107,7 @@ class LayerExecutor:
                     break
         
         total_time = time.time() - start
-        logger.info(f"[FORMATION] Complete in {total_time:.1f}s - {len(layer_outputs)}/4 layers succeeded")
+        logger.info(f"[FORMATION] Complete in {total_time:.1f}s - {len(layer_outputs)}/5 layers succeeded")
         
         return self._build_result(layer_outputs, errors, total_time)
     
@@ -250,6 +253,7 @@ class LayerExecutor:
             layer_2_semantic=layer_outputs.get(2),
             layer_3_transparency=layer_outputs.get(3),
             layer_4_cross_domain=layer_outputs.get(4),
+            layer_5_user_preferences=layer_outputs.get(5),
             success=1 in layer_outputs,  # Success if Layer 1 worked
             errors_by_layer=errors,
             processing_time_seconds=total_time

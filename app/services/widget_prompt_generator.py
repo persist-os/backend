@@ -1,0 +1,216 @@
+"""
+Widget Prompt Generator - LLM-powered prompt generation from agent roster.
+
+Generates specialized prompts for widget operations based on:
+- Widget family identity
+- Agent roster (multiple agents with different roles)
+- Operation type (information_check, planning, generation, validation)
+
+Uses Azure Llama 4 Scout for fast, powerful structured output generation.
+"""
+
+import logging
+from typing import Dict, Any, List, Optional
+
+from app.agents.agent_factory import run_agent
+
+logger = logging.getLogger(__name__)
+
+
+class WidgetPromptGenerator:
+    """Generates widget-specific prompts using LLM and agent roster."""
+    
+    def select_agent_for_operation(
+        self,
+        agent_roster: List[Dict[str, Any]],
+        operation: str
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Select agent from roster based on operation.
+        
+        Mapping:
+        - information_check → First agent in roster
+        - planning → Agent with "plan" in responsibilities
+        - generation → Agent with "generate" in responsibilities
+        - validation → Agent with "review" in responsibilities
+        
+        Args:
+            agent_roster: List of agent definitions from widget config
+            operation: Operation type
+        
+        Returns:
+            Selected agent dict or None if roster empty
+        """
+        if not agent_roster:
+            logger.warning(f"[PromptGen] No agent roster provided for operation {operation}")
+            return None
+        
+        # Try to find agent matching operation
+        for agent in agent_roster:
+            responsibilities = agent.get("responsibilities", [])
+            role_name = agent.get("roleName", "").lower()
+            
+            # Check if agent's responsibilities match operation
+            if operation in role_name or any(operation in r.lower() for r in responsibilities):
+                logger.info(f"[PromptGen] Selected agent '{agent.get('roleName')}' for operation {operation}")
+                return agent
+        
+        # Fallback: first agent
+        logger.info(f"[PromptGen] No matching agent found, using first agent for operation {operation}")
+        return agent_roster[0]
+    
+    async def generate_widget_prompt(
+        self,
+        widget_config: Dict[str, Any],
+        operation: str,
+        user_id: str
+    ) -> Optional[str]:
+        """
+        Generate prompt for widget operation using LLM.
+        
+        Steps:
+        1. Extract family identity and agent roster
+        2. Select appropriate agent for operation
+        3. Build generation prompt
+        4. Use LLM to generate widget-specific prompt
+        5. Save to Convex with proper tags
+        6. Return prompt ID
+        
+        Args:
+            widget_config: Full widget configuration (including familyIdentity, agentRoster)
+            operation: Operation type (e.g., "information_check", "planning")
+            user_id: User ID
+        
+        Returns:
+            Prompt ID if successful, None if failed
+        """
+        try:
+            # Extract family identity and agent roster
+            family_identity = widget_config.get("familyIdentity", {})
+            agent_roster = widget_config.get("agentRoster", [])
+            
+            family_name = family_identity.get("familyName", "Widget")
+            mission = family_identity.get("mission", "Execute tasks")
+            collaboration_style = family_identity.get("collaborationStyle", "Independent")
+            quality_standard = family_identity.get("qualityStandard", "High quality")
+            
+            # Select agent for operation
+            selected_agent = self.select_agent_for_operation(agent_roster, operation)
+            
+            if not selected_agent:
+                logger.warning(f"[PromptGen] No agent selected, using generic prompt for {operation}")
+                selected_agent = {
+                    "roleName": "Generic Agent",
+                    "personality": "Professional",
+                    "responsibilities": ["Execute tasks"]
+                }
+            
+            agent_role = selected_agent.get("roleName", "Agent")
+            agent_personality = selected_agent.get("personality", "Professional")
+            agent_responsibilities = selected_agent.get("responsibilities", [])
+            
+            logger.info(
+                f"[PromptGen] Generating prompt for {family_name} - "
+                f"Operation: {operation}, Agent: {agent_role}"
+            )
+            
+            # Build generation prompt
+            generation_prompt = f"""Generate a specialized prompt for this widget family agent:
+
+FAMILY IDENTITY:
+- Family Name: {family_name}
+- Mission: {mission}
+- Collaboration Style: {collaboration_style}
+- Quality Standard: {quality_standard}
+
+SELECTED AGENT:
+- Role: {agent_role}
+- Personality: {agent_personality}
+- Responsibilities: {', '.join(agent_responsibilities)}
+
+OPERATION: {operation}
+
+Generate a complete prompt that:
+1. Identifies the agent's role and personality
+2. References the family mission
+3. Provides operation-specific instructions
+4. Includes quality standards
+5. Uses existing artifacts and sibling context
+
+Context variables available (use these in your prompt):
+- {{{{family_identity}}}} - Family identity and agent roster
+- {{{{artifacts}}}} - Existing project artifacts
+- {{{{siblings}}}} - Other widget families in project
+- {{{{execution_context}}}} - User's execution prompt
+
+Return ONLY the prompt text, no explanation."""
+            
+            # Generate using LLM (Llama 4 Scout - fast, powerful for structured output)
+            result = await run_agent(
+                user_id=user_id,
+                input=generation_prompt,
+                agent_type="prompt_generator",
+                provider="azure",
+                model_id="llama-4-scout-17b-16e"
+            )
+            
+            generated_prompt = result.run_output.content
+            
+            if not generated_prompt or len(generated_prompt) < 50:
+                logger.error(f"[PromptGen] Generated prompt too short or empty")
+                return None
+            
+            logger.info(f"[PromptGen] Generated prompt: {len(generated_prompt)} chars")
+            
+            # Save to Convex
+            from app.convex_toolkit.api.prompts_convex import create_widget_prompt
+            
+            widget_id = widget_config.get("_id") or widget_config.get("widget_id")
+            
+            if not widget_id:
+                logger.error(f"[PromptGen] No widget_id found in config")
+                return None
+            
+            # Build tags for discovery
+            tags = [
+                "widget",
+                family_name.lower().replace(" ", "_"),
+                operation,
+                agent_role.lower().replace(" ", "_")
+            ]
+            
+            prompt_id_response = await create_widget_prompt(
+                widget_id=widget_id,
+                operation=operation,
+                content=generated_prompt,
+                tags=tags,
+                user_id=user_id
+            )
+            
+            if prompt_id_response.success:
+                prompt_id = prompt_id_response.data
+                logger.info(
+                    f"[PromptGen] ✅ Generated and saved prompt for {family_name} - "
+                    f"{operation} (ID: {prompt_id})"
+                )
+                return prompt_id
+            else:
+                logger.error(f"[PromptGen] Failed to save prompt: {prompt_id_response.error}")
+                return None
+                
+        except Exception as e:
+            logger.error(f"[PromptGen] Exception generating widget prompt: {e}", exc_info=True)
+            return None
+
+
+# Singleton instance
+_widget_prompt_generator: Optional[WidgetPromptGenerator] = None
+
+
+def get_widget_prompt_generator() -> WidgetPromptGenerator:
+    """Get singleton widget prompt generator instance."""
+    global _widget_prompt_generator
+    if _widget_prompt_generator is None:
+        _widget_prompt_generator = WidgetPromptGenerator()
+    return _widget_prompt_generator
+

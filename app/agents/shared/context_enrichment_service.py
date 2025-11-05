@@ -278,11 +278,11 @@ class ContextEnrichmentService:
                 logger.error(f"[ContextEnrichment] Project items task failed: {str(project_items)}", exc_info=project_items)
                 project_items = None
             
-            if project_items:
-                result["project_items"] = project_items
-                result["enrichment_metadata"]["project_items_fetched"] = True
-                result["enrichment_metadata"]["project_items_count"] = len(project_items)
-                logger.debug(f"[ContextEnrichment] Project items processed - Found {len(project_items)} items")
+                if project_items:
+                    result["project_items"] = project_items
+                    result["enrichment_metadata"]["project_items_fetched"] = True
+                    result["enrichment_metadata"]["project_items_count"] = len(project_items)
+                    logger.debug(f"[ContextEnrichment] Project items processed - Found {len(project_items)} items")
         
         # Add chaos injection to enriched context
         try:

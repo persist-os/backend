@@ -133,51 +133,6 @@ class ProcessingStatusHelper:
         }
 
 
-class FormationCheckUtility:
-    """Utility for formation eligibility checking with consistent patterns."""
-    
-    @staticmethod
-    async def check_formation_eligibility(user_id: str) -> Dict[str, Any]:
-        """
-        Consistent formation eligibility check with standard delay and import pattern.
-        
-        Args:
-            user_id: User ID to check formation eligibility for
-            
-        Returns:
-            Dict containing formation check result
-        """
-        try:
-            logger.info(f"🔍 [FORMATION CHECK] Checking formation eligibility for user {user_id}")
-            
-            # Standard delay to ensure shards are fully saved before checking
-            await asyncio.sleep(2.0)
-            
-            from app.background_jobs.job_trigger import trigger_background_job
-            from app.background_jobs.types.job_types import JobType, JobPriority
-            
-            # Trigger cognitive field formation job
-            job_id = await trigger_background_job(
-                job_type=JobType.COGNITIVE_FIELD_FORMATION,
-                user_id=user_id,
-                payload={"trigger_source": "processing_utils"},
-                priority=JobPriority.NORMAL
-            )
-            
-            if job_id:
-                logger.info(f"✅ [FORMATION CHECK] Formation triggered for user {user_id}, job_id: {job_id}")
-                result = {"triggered": True, "job_id": job_id}
-            else:
-                logger.debug(f"ℹ️ [FORMATION CHECK] Formation not triggered for user {user_id} (queue unavailable)")
-                result = {"triggered": False, "reason": "queue_unavailable"}
-            
-            return result
-            
-        except Exception as e:
-            logger.error(f"❌ [FORMATION CHECK] Error checking formation eligibility for user {user_id}: {str(e)}")
-            return {"triggered": False, "error": str(e)}
-
-
 class ShardDictConverter:
     """Utility for converting shard objects to dictionary format."""
     
