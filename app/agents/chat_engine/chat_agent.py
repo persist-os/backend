@@ -6,6 +6,8 @@ Uses Agno's native streaming for real-time responses.
 
 ALL post-actions are now centralized in run_agent() call - no manual execution needed.
 Consolidated from 861 lines to ~270 lines through architectural consolidation.
+
+Uses Azure GPT 4.1 from azure_registry for enhanced chat capabilities.
 """
 import asyncio
 import json
@@ -15,10 +17,9 @@ from typing import Dict, Any, Optional
 from app.agents.agent_factory import run_agent
 from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.agents.chat_engine.validation.input_validator import validate_chat_inputs
-from app.agents.chat_engine.core.context_preparation import enrich_chat_context
 from app.agents.chat_engine.core.message_processor import prepare_agent_input
 from app.agents.chat_engine.persistence.conversation_manager import persist_conversation
-from app.agents.shared.context_formatter import context_formatter
+from app.models.agent_invocation_models import ContextProfile
 
 logger = logging.getLogger(__name__)
 
@@ -104,61 +105,13 @@ class ChatAgent:
                 else:
                     await self.memory.load_conversation_history(safe_user_id, safe_session_id)
             
-            # Get or enhance user info with MAB-controlled context enrichment
-            context_result = None
-            if not user_info:
-                try:
-                    logger.debug(f"[ChatAgent:Stream] Enriching context - user: {safe_user_id}")
-                    
-                    context_result = await enrich_chat_context(
-                        user_id=safe_user_id,
-                        user_message=input_text,
-                        user_info=user_info,
-                        conversation_id=safe_session_id  # Enable semantic message search
-                    )
-                    
-                    user_info = context_result.user_info
-                    enrichment_result = context_result.enrichment_result
-                    enrichment_metadata = context_result.enrichment_metadata
-                    strategy = context_result.strategy
-                    
-                    # Format enriched context
-                    if enrichment_result:
-                        user_info = context_formatter.format_enriched_context(
-                            enrichment_result,
-                            include_vector_context=True,
-                            include_shard_context=True
-                        )
-                        
-                        # Add MAB decision info
-                        if context_result.enrichment_metadata and isinstance(context_result.enrichment_metadata, dict):
-                            context_result.enrichment_metadata["decision_id"] = strategy.get("decision_id") if strategy else None
-                            context_result.enrichment_metadata["arm_id"] = strategy.get("arm_id") if strategy else None
-                        
-                        metadata = enrichment_result.get("enrichment_metadata", {})
-                        logger.debug(
-                            f"[ChatAgent:Stream] Context: {len(user_info)} chars | "
-                            f"Crystals: {metadata.get('crystal_count', 0)} | "
-                            f"Vector: {metadata.get('relevant_content_count', 0)} | "
-                            f"Shards: {metadata.get('relevant_shard_count', 0)}"
-                        )
-                    else:
-                        user_info = ""
-                        logger.warning(f"[ChatAgent:Stream] No context available - user: {safe_user_id}")
-                except Exception as e:
-                    logger.error(
-                        f"[ChatAgent:Stream] CONTEXT FAILED - user: {safe_user_id} | Error: {str(e)}",
-                        exc_info=True
-                    )
-                    user_info = ""
-            
             # Add user message to memory
             await self.memory.append(memory_key, "User", input_text, safe_user_id)
             
             # Get conversation history
             conversation_history = self.memory.get_transcript(memory_key)
             
-            # Prepare agent input
+            # Prepare agent input (basic, no manual enrichment)
             agent_input = prepare_agent_input(
                 input_text, conversation_history, user_info, notepad_context, file_attachments
             )
@@ -166,13 +119,28 @@ class ChatAgent:
             # ✨ USE NEW run_agent() API - Everything in one call
             logger.debug(f"[ChatAgent:Stream] Starting streaming with run_agent() - user: {safe_user_id}")
             
+            # ✅ CONTEXT ENRICHMENT NOW HANDLED BY run_agent() via context_profile
+            # Define what context to include (agent_invocation.py handles the enrichment)
+            context_profile = ContextProfile(
+                include_user_info=True,
+                include_shards=True,
+                include_project_items=bool(self.project_id),
+                include_notepad=bool(notepad_context),
+                include_files=bool(file_attachments),
+                manual_overrides={
+                    "project_id": self.project_id,
+                    "conversation_id": safe_session_id,
+                    "vector_search_limit": 5,
+                    "vector_search_threshold": 0.35,
+                    "content_types": ["cognitive_field", "note", "conversation", "shard", "stardust", "message"]
+                }
+            )
+            
             # Build context for post-actions via telemetry_context
             # This passes ALL chat-specific fields needed by post-actions
             telemetry_context = {
                 "is_first_message": is_first_message,
                 "user_message": input_text,
-                "enriched_context": context_result.enrichment_result if context_result else None,
-                "enrichment_metadata": context_result.enrichment_metadata if context_result else None,
                 "memory_key": memory_key,
                 "memory": self.memory,  # Pass memory instance for suggestion generation
                 "widget_output_id": self.widget_output_id,
@@ -188,6 +156,9 @@ class ChatAgent:
                 agent_type="chat",
                 session_id=safe_session_id,
                 stream=True,  # Enable streaming
+                provider="azure",  # ✅ Use Azure AI Foundry
+                model_id="gpt-4.1",  # ✅ Use GPT 4.1 from azure_registry
+                context_profile=context_profile,  # ✅ Context enrichment handled by agent_factory
                 user_info=user_info,
                 notepad_context=notepad_context,
                 temperature=0.7,
@@ -232,6 +203,7 @@ class ChatAgent:
             await self.memory.append(memory_key, "Assistant", full_response, safe_user_id)
             
             # Persist conversation to Convex (fast - returns immediately)
+            # Note: enrichment_metadata now tracked internally by AgentInvocation
             final_session_id = await persist_conversation(
                 user_id=safe_user_id,
                 session_id=safe_session_id,
@@ -240,7 +212,7 @@ class ChatAgent:
                 ai_response=full_response,
                 conversation_title="New Conversation",
                 file_attachments=file_attachments,
-                enrichment_metadata=context_result.enrichment_metadata if context_result else None,
+                enrichment_metadata=None,  # AgentInvocation handles context tracking internally
                 user_info=user_info,
                 project_id=self.project_id,
                 widget_id=self.widget_id,

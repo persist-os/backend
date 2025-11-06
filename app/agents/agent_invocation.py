@@ -234,14 +234,22 @@ class AgentInvocation:
         from app.agents.shared.context_enrichment_service import context_enrichment_service
         
         profile = self._invocation_config.context_profile
+        overrides = profile.manual_overrides or {}
         
-        # Call enrichment service with profile settings
+        # Call enrichment service with profile settings + manual overrides
         enrichment_result = await context_enrichment_service.enrich_context(
             user_id=self._invocation_config.user_id,
             user_message=user_message,
             use_vector_search=profile.include_shards or profile.include_project_items,
+            vector_search_limit=overrides.get("vector_search_limit", 5),
+            vector_search_threshold=overrides.get("vector_search_threshold", 0.35),
+            content_types=overrides.get("content_types"),
             include_user_info=profile.include_user_info,
-            project_id=profile.manual_overrides.get("project_id") if profile.manual_overrides else None
+            project_id=overrides.get("project_id"),
+            conversation_id=overrides.get("conversation_id"),
+            include_widgets=overrides.get("include_widgets", False),
+            include_artifacts=overrides.get("include_artifacts", False),
+            include_cognitive_field=overrides.get("include_cognitive_field", False)
         )
         
         return enrichment_result

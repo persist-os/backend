@@ -696,11 +696,17 @@ class EmbedMessagesAction(PostAction):
 
 class OrchestratorAnalysisAction(PostAction):
     """
-    Thin wrapper for orchestrator service.
+    Thin wrapper for orchestrator service with intelligent rate limiting.
     
     Lyra Track 1: Dual-agent chat architecture.
     - Chat streams response + calls report_to_agents tool (A2A network announcement)
     - Orchestrator reads A2A notes + analyzes + creates/triggers widgets
+    
+    Rate Limiting:
+    - Uses IntelligentTrigger service to prevent spam
+    - Min 10 messages between orchestrations
+    - Min 5 minutes between orchestrations
+    - Only triggers on meaningful project changes
     
     All logic is in orchestrator_service.py (clean separation).
     """
@@ -711,23 +717,47 @@ class OrchestratorAnalysisAction(PostAction):
         events: List[AgnoRunEvent],
         context: Dict[str, Any]
     ) -> None:
-        """Run orchestrator service (thin wrapper)."""
+        """Run orchestrator service with intelligent rate limiting."""
         try:
-            from app.agents.chat_engine.orchestrator_service import get_orchestrator_service
-            
             # Extract context
             user_id = context.get("user_id")
             project_id = context.get("project_id")
+            conversation_id = context.get("conversation_id")
             
             # Only run for project conversations
-            if not project_id:
-                logger.debug("[OrchestratorAction] No project_id - skipping")
+            if not project_id or not user_id:
+                logger.debug("[OrchestratorAction] No project_id/user_id - skipping")
                 return
+            
+            # INTELLIGENT TRIGGER CHECK - prevent orchestrator spam
+            from app.services.intelligent_triggers import get_intelligent_trigger
+            trigger = await get_intelligent_trigger()
+            
+            should_run = await trigger.should_orchestrate(
+                project_id=project_id,
+                user_id=user_id,
+                conversation_id=conversation_id
+            )
+            
+            if not should_run:
+                logger.debug(
+                    f"[OrchestratorAction] ⏭️ Skipping orchestration - "
+                    f"rate limit active (project: {project_id})"
+                )
+                return
+            
+            # Record that orchestration is running
+            await trigger.record_orchestration(project_id)
+            
+            logger.info(
+                f"[OrchestratorAction] 🔄 Running orchestration (project: {project_id})"
+            )
             
             # Get chat output
             chat_output = run_output.content if hasattr(run_output, 'content') else str(run_output)
             
-            # Delegate to service
+            # Delegate to orchestrator service
+            from app.agents.chat_engine.orchestrator_service import get_orchestrator_service
             orchestrator = get_orchestrator_service()
             a2a_note = await orchestrator.analyze_and_orchestrate(
                 user_id=user_id,

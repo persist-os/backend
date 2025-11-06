@@ -124,6 +124,9 @@ def run_agent_with_events(
     # 🔮 ORACLE PHASE 2: Log LLM usage for Stripe billing
     _log_usage_async(final_output, telemetry_context)
 
+    # 🔮 ORACLE PHASE 5: Log tool calls for analytics
+    _log_tool_calls_async(final_output, telemetry_context)
+
     # 🔮 ORACLE PHASE 4: Persist events to Convex agnoRunEvents table
     if events:
         _persist_events_async(events)
@@ -260,6 +263,55 @@ def _log_usage_async(run_output: RunOutput, telemetry_context: Optional[Dict[str
     except Exception as e:
         # Non-blocking: Don't fail if logging can't be scheduled
         logger.warning(f"[ORACLE] Failed to schedule usage logging: {e}")
+
+
+def _log_tool_calls_async(run_output: RunOutput, telemetry_context: Optional[Dict[str, Any]]) -> None:
+    """
+    Log tool calls from agent run to Convex for analytics.
+    
+    🔮 ORACLE PHASE 5: Non-blocking tool call tracking called after every agent run.
+    
+    This function extracts tool calls and schedules tracking without blocking the agent response.
+    """
+    import asyncio
+    from app.services.tool_call_tracker import tool_call_tracker
+    
+    # Extract tool calls from RunOutput
+    if not hasattr(run_output, 'tool_calls') or not run_output.tool_calls:
+        logger.debug("[ORACLE] No tools called in this run")
+        return
+    
+    # Extract required context
+    if not telemetry_context:
+        logger.debug("[ORACLE] No telemetry context for tool call tracking")
+        return
+    
+    user_id = telemetry_context.get("userId")
+    agent_type = telemetry_context.get("agentType")
+    
+    if not user_id or not agent_type:
+        logger.debug(f"[ORACLE] Missing user_id or agent_type for tool tracking: {user_id}/{agent_type}")
+        return
+    
+    # Extract run and session info
+    run_id = getattr(run_output, "run_id", "unknown")
+    session_id = telemetry_context.get("sessionId") or telemetry_context.get("projectId") or "unknown"
+    
+    # Schedule tracking task (fire-and-forget, non-blocking)
+    try:
+        asyncio.create_task(
+            tool_call_tracker.track_tool_calls(
+                user_id=user_id,
+                agent_type=agent_type,
+                run_id=run_id,
+                session_id=session_id,
+                tool_calls=run_output.tool_calls,
+            )
+        )
+        logger.debug(f"[ORACLE] Scheduled tool call tracking: {len(run_output.tool_calls)} tools | {agent_type}")
+    except Exception as e:
+        # Non-blocking: Don't fail if tracking can't be scheduled
+        logger.warning(f"[ORACLE] Failed to schedule tool call tracking: {e}")
 
 
 def _persist_events_async(events: List[AgnoRunEvent]) -> None:
