@@ -115,9 +115,25 @@ class AgentInvocation:
                 **run_kwargs
             )
             
-            # For async execution, we don't capture detailed events yet
-            # (would need to implement async version of run_agent_with_events)
+            # 🔥 USAGE TRACKING: Log usage for tool-based agents
+            from app.agents.shared.run_event_logger import _log_usage_async
+            _log_usage_async(run_output, telemetry_context)
+            
+            # Extract tool call information from run_output for tracking
             events = []
+            if hasattr(run_output, 'tool_calls') and run_output.tool_calls:
+                # Convert tool calls to event format for consistent tracking
+                for tool_call in run_output.tool_calls:
+                    event_dict = {
+                        "type": "tool_call",
+                        "name": getattr(tool_call, 'name', 'unknown'),
+                        "args": getattr(tool_call, 'args', {}),
+                        "result": getattr(tool_call, 'result', None)
+                    }
+                    events.append(event_dict)
+                logger.info(f"[AgentInvocation] Tracked {len(events)} tool calls from async execution")
+            else:
+                logger.debug(f"[AgentInvocation] No tool calls found in async run_output")
         else:
             # Use sync execution for agents without tools (original behavior)
             run_output, events = run_agent_with_events(
@@ -147,17 +163,24 @@ class AgentInvocation:
         from app.models.agno_run_event_model import AgnoRunEvent
         
         try:
-            # Track start time
+            # Track start time and build telemetry context
             start_time = datetime.now()
+            telemetry_context = self._build_telemetry_context()
             
             # Use Agno's native streaming: agent.arun(stream=True)
             full_response = ""
+            final_run_output = None
             
             async for chunk in self._agent.arun(
                 enriched_input,
                 stream=True,  # Enable Agno streaming
                 **run_kwargs
             ):
+                # Check if this is the final RunOutput
+                if isinstance(chunk, RunOutput):
+                    final_run_output = chunk
+                    continue  # Don't yield RunOutput as SSE
+                
                 # Format as SSE
                 chunk_data = json.dumps({"type": "content", "data": chunk.content})
                 yield f"data: {chunk_data}\n\n"
@@ -182,6 +205,13 @@ class AgentInvocation:
             # Final DONE marker
             yield "data: [DONE]\n\n"
             
+            # 🔥 USAGE TRACKING: Log usage for streaming agents
+            if final_run_output:
+                from app.agents.shared.run_event_logger import _log_usage_async
+                _log_usage_async(final_run_output, telemetry_context)
+            else:
+                logger.warning("[AgentInvocation:Stream] No final RunOutput captured for usage tracking")
+            
             # Track prompt blocks for learning (if used)
             if self._prompt_blocks_used:
                 logger.info(
@@ -191,12 +221,15 @@ class AgentInvocation:
             # ✨ CRITICAL FIX: Execute post-actions after streaming completes
             # Post-actions run in background (non-blocking for the response)
             if self._invocation_config.post_actions:
-                # Build mock RunOutput from streamed response
-                class MockRunOutput:
-                    def __init__(self, content):
-                        self.content = content
+                # Use final_run_output if available, otherwise build mock
+                if final_run_output:
+                    run_output = final_run_output
+                else:
+                    class MockRunOutput:
+                        def __init__(self, content):
+                            self.content = content
+                    run_output = MockRunOutput(full_response)
                 
-                run_output = MockRunOutput(full_response)
                 events: List[AgnoRunEvent] = []  # No events in streaming mode (could add later)
                 
                 # Fire-and-forget post-actions (don't block response)
@@ -249,7 +282,9 @@ class AgentInvocation:
             conversation_id=overrides.get("conversation_id"),
             include_widgets=overrides.get("include_widgets", False),
             include_artifacts=overrides.get("include_artifacts", False),
-            include_cognitive_field=overrides.get("include_cognitive_field", False)
+            include_cognitive_field=overrides.get("include_cognitive_field", True),
+            include_a2a_notes=overrides.get("include_a2a_notes", True),  # A2A notes enabled by default
+            a2a_notes_limit=overrides.get("a2a_notes_limit", 5)
         )
         
         return enrichment_result
@@ -279,6 +314,7 @@ class AgentInvocation:
         self._context_cache.update({
             "user_id": self._invocation_config.user_id,
             "session_id": self._invocation_config.session_id,
+            "conversation_id": self._invocation_config.session_id,  # Alias for consistency (post-actions expect this)
             "agent_type": self._agent_config.agent_type,
             # Chat-specific fields from invocation_config
             "project_id": self._invocation_config.project_id,

@@ -17,6 +17,7 @@ from app.user_persona_toolkit.cognitive_field_service import CognitiveFieldServi
 from app.convex_toolkit.api.vector_search_convex import search_similar_content
 from app.convex_toolkit.api.projects import get_project_by_id
 from app.convex_toolkit.api.base import call_convex_api
+from app.convex_toolkit.api.a2a_notes_convex import get_latest_a2a_notes
 from app.services.context_cache_service import context_cache_service
 from app.agents.shared.context_formatter import context_formatter
 from app.agents.shared_services import record_cognitive_field_episode
@@ -46,7 +47,9 @@ class ContextEnrichmentService:
         conversation_id: Optional[str] = None,
         include_widgets: bool = False,
         include_artifacts: bool = False,
-        include_cognitive_field: bool = False
+        include_cognitive_field: bool = False,
+        include_a2a_notes: bool = True,
+        a2a_notes_limit: int = 5
     ) -> Dict[str, Any]:
         """
         Enrich conversation context with user information and relevant content.
@@ -67,11 +70,14 @@ class ContextEnrichmentService:
             include_widgets: Whether to fetch existing widgets for project (requires project_id)
             include_artifacts: Whether to fetch existing artifacts for project (requires project_id)
             include_cognitive_field: Whether to fetch cognitive field for project (requires project_id)
+            include_a2a_notes: Whether to fetch agent-to-agent notes (enabled by default)
+            a2a_notes_limit: Maximum number of A2A notes to fetch (default: 5)
             
         Returns:
             Dictionary containing:
             - user_info_formatted: Formatted user info + crystals (empty string if not available)
             - vector_search_results: List of relevant content items including messages (empty list if not used)
+            - a2a_notes: List of agent-to-agent communication notes (empty list if not requested)
             - project_items: List of project items (empty list if not used)
             - project_fingerprint: Full project fingerprint dict (None if not available)
             - project_cognitive_field: Project-specific cognitive field (None if not requested)
@@ -83,6 +89,7 @@ class ContextEnrichmentService:
         result = {
             "user_info_formatted": "",
             "vector_search_results": [],
+            "a2a_notes": [],
             "shard_results": [],
             "cognitive_field_results": [],
             "project_items": [],
@@ -94,6 +101,7 @@ class ContextEnrichmentService:
             "enrichment_metadata": {
                 "user_info_fetched": False,
                 "vector_search_performed": False,
+                "a2a_notes_fetched": False,
                 "shard_search_performed": False,
                 "project_items_fetched": False,
                 "project_fingerprint_fetched": False,
@@ -103,6 +111,7 @@ class ContextEnrichmentService:
                 "crystal_count": 0,
                 "shard_count": 0,
                 "relevant_content_count": 0,
+                "a2a_notes_count": 0,
                 "project_items_count": 0,
                 "widget_count": 0,
                 "artifact_count": 0,
@@ -199,11 +208,29 @@ class ContextEnrichmentService:
                 logger.error(f"[ContextEnrichment] Vector search failed: {str(e)}", exc_info=True)
                 return None
         
+        async def fetch_a2a_notes():
+            """Fetch agent-to-agent notes for context"""
+            if not include_a2a_notes:
+                return None
+            try:
+                logger.debug(f"[ContextEnrichment] Fetching A2A notes - user: {user_id}")
+                
+                # Fetch latest A2A notes filtered by conversation and/or project
+                return await get_latest_a2a_notes(
+                    conversation_id=conversation_id,
+                    project_id=project_id,
+                    limit=a2a_notes_limit
+                )
+            except Exception as e:
+                logger.error(f"[ContextEnrichment] A2A notes fetch failed: {str(e)}", exc_info=True)
+                return None
+        
         # Launch all fetches in parallel
         logger.debug(f"[ContextEnrichment] Starting parallel fetches - user: {user_id}")
-        user_data, vector_response = await asyncio.gather(
+        user_data, vector_response, a2a_notes_response = await asyncio.gather(
             fetch_user_info(),
             fetch_vector_search(),
+            fetch_a2a_notes(),
             return_exceptions=True
         )
         logger.debug(f"[ContextEnrichment] Parallel fetches complete - user: {user_id}")
@@ -260,6 +287,29 @@ class ContextEnrichmentService:
             logger.warning(
                 f"[ContextEnrichment] Vector search failed gracefully - user: {user_id} | "
                 f"Error: {getattr(vector_response, 'error', 'Unknown error')}"
+            )
+            # Continue with empty results - don't fail the entire enrichment
+        
+        # Process A2A notes results
+        if isinstance(a2a_notes_response, Exception):
+            logger.error(f"[ContextEnrichment] A2A notes task failed: {str(a2a_notes_response)}", exc_info=a2a_notes_response)
+            a2a_notes_response = None
+        
+        if a2a_notes_response and hasattr(a2a_notes_response, 'success') and a2a_notes_response.success:
+            if hasattr(a2a_notes_response, 'data') and isinstance(a2a_notes_response.data, list):
+                result["a2a_notes"] = a2a_notes_response.data
+                result["enrichment_metadata"]["a2a_notes_fetched"] = True
+                result["enrichment_metadata"]["a2a_notes_count"] = len(a2a_notes_response.data)
+                
+                logger.debug(
+                    f"[ContextEnrichment] A2A notes processed - user: {user_id} | "
+                    f"Found {len(a2a_notes_response.data)} notes"
+                )
+        elif a2a_notes_response and hasattr(a2a_notes_response, 'success') and not a2a_notes_response.success:
+            # A2A notes fetch failed but returned a proper error response
+            logger.warning(
+                f"[ContextEnrichment] A2A notes fetch failed gracefully - user: {user_id} | "
+                f"Error: {getattr(a2a_notes_response, 'error', 'Unknown error')}"
             )
             # Continue with empty results - don't fail the entire enrichment
         
@@ -432,6 +482,7 @@ class ContextEnrichmentService:
             f"[ContextEnrichment] Complete - user: {user_id} | "
             f"user_info: {metadata['user_info_fetched']}, "
             f"vector: {metadata['vector_search_performed']}, "
+            f"a2a_notes: {metadata['a2a_notes_fetched']} ({metadata['a2a_notes_count']}), "
             f"chaos: {metadata.get('chaos_injected', False)}"
         )
 

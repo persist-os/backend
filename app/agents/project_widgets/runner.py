@@ -13,6 +13,7 @@ from datetime import datetime
 
 from app.agents.agent_factory import run_agent
 from app.models.project_widgets import ProjectWidgetsResponse
+from app.models.widget_family import WidgetFamily
 from app.convex_toolkit.api.project_widgets_convex import create_project_widgets
 from app.agents.project_widgets.context_builder import prepare_fingerprint_context
 from app.utility.json_repair import repair_and_parse_json
@@ -49,15 +50,18 @@ async def generate_single_widget_family(
         # Build agent input with ONLY what's needed for this widget
         agent_input = _format_single_widget_input(
             widget_need=widget_need,
-            project_fingerprint=project_fingerprint
+            project_fingerprint=project_fingerprint,
+            project_id=project_id,
+            fingerprint_id=fingerprint_id
         )
         
-        # Generate single widget family
+        # Generate single widget family with STRUCTURED OUTPUT SCHEMA
         result = await run_agent(
             user_id=user_id,
             input=agent_input,
             agent_type="project_widgets",
             project_id=project_id,
+            output_schema=WidgetFamily,  # ✅ ENFORCE CORRECT JSON FORMAT
             stream=False
         )
         
@@ -75,8 +79,9 @@ async def generate_single_widget_family(
             user_id=user_id
         )
         
+        widget_type = widget_family.get('widget_type') or widget_family.get('family_type')
         logger.info(
-            f"[SingleWidget] ✅ Created {widget_family.get('family_type')} "
+            f"[SingleWidget] ✅ Created {widget_type} "
             f"(widgets_id: {widgets_id})"
         )
         
@@ -108,11 +113,17 @@ async def generate_single_widget_family(
 
 def _format_single_widget_input(
     widget_need: Dict[str, Any],
-    project_fingerprint: Dict[str, Any]
+    project_fingerprint: Dict[str, Any],
+    project_id: str,
+    fingerprint_id: Optional[str]
 ) -> str:
     """Format agent input for single widget generation."""
     
-    context = prepare_fingerprint_context(project_fingerprint)
+    context = prepare_fingerprint_context(
+        project_fingerprint=project_fingerprint,
+        project_id=project_id,
+        fingerprint_id=fingerprint_id or "unknown"
+    )
     
     return f"""Generate ONE widget family to address this specific need:
 
@@ -134,49 +145,53 @@ Return a single widget family configuration."""
 
 
 def _parse_single_widget(run_output: Any) -> Optional[Dict[str, Any]]:
-    """Parse agent output to extract single widget family."""
+    """
+    Parse agent output to extract single widget family.
     
+    With output_schema=WidgetFamily, agent returns a Pydantic model directly.
+    This eliminates JSON parsing errors.
+    """
     try:
-        # Get text from run output
-        if hasattr(run_output, 'content'):
-            text = run_output.content
-        elif hasattr(run_output, 'text'):
-            text = run_output.text
-        elif isinstance(run_output, str):
-            text = run_output
+        # Extract content from run_output (AgentInvocationResult)
+        if hasattr(run_output, 'run_output') and hasattr(run_output.run_output, 'content'):
+            content = run_output.run_output.content
+        elif hasattr(run_output, 'content'):
+            content = run_output.content
         else:
-            text = str(run_output)
-        
-        # Repair and parse JSON
-        parsed = repair_and_parse_json(text)
-        
-        if not parsed:
-            logger.error(f"[SingleWidget] Failed to parse widget JSON")
+            logger.error(f"[SingleWidget] Unexpected run_output structure: {type(run_output)}")
             return None
         
-        # Extract widget family (handle various response formats)
-        widget_family = None
+        # If output_schema was used, content is a Pydantic WidgetFamily instance
+        if isinstance(content, WidgetFamily):
+            logger.info(f"[SingleWidget] ✅ Received structured WidgetFamily from agent")
+            # Convert Pydantic model to dict (use by_alias=True for camelCase)
+            widget_family = content.model_dump(by_alias=True)
+            widget_type = widget_family.get('widgetType') or widget_family.get('widget_type')
+            logger.info(f"[SingleWidget] Parsed: {widget_type}")
+            return widget_family
         
-        if isinstance(parsed, dict):
-            if "widget_family" in parsed:
-                widget_family = parsed["widget_family"]
-            elif "family_type" in parsed:
-                widget_family = parsed
-            elif "widget_families" in parsed and parsed["widget_families"]:
-                # Agent returned list, take first one
-                widget_family = parsed["widget_families"][0]
-        
-        if not widget_family:
+        # Fallback: String content (shouldn't happen with output_schema)
+        if isinstance(content, str):
+            logger.warning(f"[SingleWidget] Received string instead of structured output - attempting JSON repair")
+            parsed = repair_and_parse_json(content)
+            
+            if not parsed:
+                logger.error(f"[SingleWidget] Failed to parse widget JSON")
+                return None
+            
+            # Handle various formats
+            if isinstance(parsed, dict):
+                if "widget_id" in parsed or "widgetId" in parsed:
+                    return parsed
+                elif "widget_families" in parsed and parsed["widget_families"]:
+                    logger.warning("[SingleWidget] OLD batch format - using first family")
+                    return parsed["widget_families"][0]
+            
             logger.error(f"[SingleWidget] No valid widget family in parsed output")
             return None
         
-        # Validate required fields
-        if not widget_family.get("family_type"):
-            logger.error(f"[SingleWidget] Missing family_type in widget")
-            return None
-        
-        logger.info(f"[SingleWidget] Parsed: {widget_family.get('family_type')}")
-        return widget_family
+        logger.error(f"[SingleWidget] Unexpected content type: {type(content)}")
+        return None
         
     except Exception as e:
         logger.error(f"[SingleWidget] Parse error: {e}", exc_info=True)
@@ -191,7 +206,8 @@ async def _save_single_widget(
 ) -> str:
     """Save single widget family to Convex."""
     
-    logger.info(f"[SingleWidget] Saving {widget_family.get('family_type')} to Convex...")
+    widget_type = widget_family.get('widget_type') or widget_family.get('family_type')
+    logger.info(f"[SingleWidget] Saving {widget_type} to Convex...")
     
     response = await create_project_widgets(
         project_id=project_id,

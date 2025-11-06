@@ -718,60 +718,106 @@ class OrchestratorAnalysisAction(PostAction):
         context: Dict[str, Any]
     ) -> None:
         """Run orchestrator service with intelligent rate limiting."""
+        # 🔍 ENTRY LOG - Confirm action is being called
+        logger.info("[OrchestratorAction] 🎬 STARTED - PostAction invoked")
+        
         try:
             # Extract context
             user_id = context.get("user_id")
             project_id = context.get("project_id")
             conversation_id = context.get("conversation_id")
             
-            # Only run for project conversations
-            if not project_id or not user_id:
-                logger.debug("[OrchestratorAction] No project_id/user_id - skipping")
-                return
-            
-            # INTELLIGENT TRIGGER CHECK - prevent orchestrator spam
-            from app.services.intelligent_triggers import get_intelligent_trigger
-            trigger = await get_intelligent_trigger()
-            
-            should_run = await trigger.should_orchestrate(
-                project_id=project_id,
-                user_id=user_id,
-                conversation_id=conversation_id
+            logger.info(
+                f"[OrchestratorAction] 📋 Context extracted - "
+                f"user_id: {bool(user_id)}, "
+                f"project_id: {project_id if project_id else 'None'}, "
+                f"conversation_id: {bool(conversation_id)}"
             )
             
-            if not should_run:
-                logger.debug(
-                    f"[OrchestratorAction] ⏭️ Skipping orchestration - "
-                    f"rate limit active (project: {project_id})"
+            # Only run for project conversations
+            if not project_id or not user_id:
+                logger.info(
+                    f"[OrchestratorAction] ⏭️ SKIPPING - Missing required IDs | "
+                    f"user_id: {bool(user_id)}, project_id: {bool(project_id)}"
                 )
                 return
             
+            # INTELLIGENT TRIGGER CHECK - prevent orchestrator spam
+            logger.info(f"[OrchestratorAction] 🔍 Checking intelligent trigger...")
+            
+            from app.services.intelligent_triggers import get_intelligent_trigger
+            trigger = await get_intelligent_trigger()
+            
+            logger.info(f"[OrchestratorAction] ✅ Trigger service obtained, evaluating...")
+            
+            
+            
+            # should_run = await trigger.should_orchestrate(
+            #     project_id=project_id,
+            #     user_id=user_id,
+            #     conversation_id=conversation_id
+            # )
+            
+            # logger.info(
+            #     f"[OrchestratorAction] 📊 Trigger decision: should_run={should_run} | "
+            #     f"project: {project_id}"
+            # )
+            
+            # if not should_run:
+            #     logger.info(
+            #         f"[OrchestratorAction] ⏭️ SKIPPING orchestration - "
+            #         f"rate limit active or insufficient messages (project: {project_id})"
+            #     )
+            #     return
+            
             # Record that orchestration is running
+            logger.info(f"[OrchestratorAction] 📝 Recording orchestration...")
             await trigger.record_orchestration(project_id)
             
             logger.info(
-                f"[OrchestratorAction] 🔄 Running orchestration (project: {project_id})"
+                f"[OrchestratorAction] 🚀 RUNNING ORCHESTRATION (project: {project_id})"
             )
             
             # Get chat output
             chat_output = run_output.content if hasattr(run_output, 'content') else str(run_output)
+            chat_output_preview = chat_output[:100] + "..." if len(chat_output) > 100 else chat_output
+            logger.info(
+                f"[OrchestratorAction] 💬 Chat output extracted - "
+                f"length: {len(chat_output)} chars | preview: {chat_output_preview}"
+            )
             
             # Delegate to orchestrator service
+            logger.info(f"[OrchestratorAction] 🎯 Delegating to orchestrator service...")
             from app.agents.chat_engine.orchestrator_service import get_orchestrator_service
             orchestrator = get_orchestrator_service()
+            
+            logger.info(f"[OrchestratorAction] 🤖 Calling analyze_and_orchestrate...")
             a2a_note = await orchestrator.analyze_and_orchestrate(
                 user_id=user_id,
                 project_id=project_id,
                 chat_output=chat_output
             )
             
+            logger.info(
+                f"[OrchestratorAction] 📬 Orchestrator returned A2A note - "
+                f"type: {type(a2a_note).__name__}"
+            )
+            
             # Store A2A note in context for next agents
             context["orchestrator_a2a"] = a2a_note.model_dump() if hasattr(a2a_note, 'model_dump') else {}
             
-            logger.info(f"[OrchestratorAction] ✅ Complete for project {project_id}")
+            logger.info(
+                f"[OrchestratorAction] ✅ COMPLETE for project {project_id} | "
+                f"Total execution successful"
+            )
             
         except Exception as e:
-            logger.error(f"[OrchestratorAction] Failed: {e}", exc_info=True)
+            logger.error(
+                f"[OrchestratorAction] ❌ FAILED with exception | "
+                f"Error type: {type(e).__name__} | "
+                f"Message: {str(e)}",
+                exc_info=True
+            )
             # Silent failure - orchestrator errors don't impact chat
 
 

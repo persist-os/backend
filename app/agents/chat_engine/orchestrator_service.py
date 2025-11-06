@@ -29,6 +29,7 @@ class A2ANote(BaseModel):
     promised_actions: List[str] = []  # What this agent committed to
     completed_actions: List[str] = []  # What this agent did
     widget_families_suggested: List[str] = []  # Widget types to use
+    suggested_title: Optional[str] = None  # Suggested conversation/project title
     metadata: Dict[str, Any] = {}  # Additional structured data
 
 
@@ -96,35 +97,113 @@ class OrchestratorService:
             logger.info(f"[OrchestratorService] 🤖 Running orchestrator agent with tools...")
             logger.debug(f"[OrchestratorService] Available tools: create_widget, trigger_widget_update, report_to_agents")
             
+            # Get conversation_id from project
+            from app.convex_toolkit.api.projects import get_project_by_id
+            project_data = await get_project_by_id(project_id, user_id)
+            conversation_id = project_data.get("conversationId") if project_data else None
+            
+            if not conversation_id:
+                logger.error(f"[OrchestratorService] No conversation_id found for project {project_id}")
+                return A2ANote(
+                    agent_id="orchestrator",
+                    announcement="Failed - project has no conversation",
+                    metadata={"error": "no_conversation", "project_id": project_id}
+                )
+            
+            # Use agent_factory with proper invocation (not raw run_agent)
             result = await run_agent(
                 user_id=user_id,
                 input=orchestrator_input,
                 agent_type="orchestrator",
                 tools=[create_widget, trigger_widget_update, report_to_agents],
                 project_id=project_id,
+                session_id=conversation_id,  # Provides conversation_id to tools
                 stream=False
             )
             
             logger.info(f"[OrchestratorService] ✅ Orchestrator agent completed")
             
+            # Parse tool results and track widget creation
+            successful_widgets = []
+            failed_widgets = []
+            tools_called = 0
+            suggested_title = None
+            
             # Log tool usage if available
             if hasattr(result, 'tool_calls') and result.tool_calls:
-                logger.info(f"[OrchestratorService] 🔧 Tools called: {len(result.tool_calls)}")
+                tools_called = len(result.tool_calls)
+                logger.info(f"[OrchestratorService] 🔧 Tools called: {tools_called}")
+                
                 for i, tool_call in enumerate(result.tool_calls, 1):
                     tool_name = getattr(tool_call, 'name', 'unknown')
-                    logger.debug(f"[OrchestratorService] Tool {i}: {tool_name}")
+                    tool_result = getattr(tool_call, 'result', None)
+                    tool_args = getattr(tool_call, 'arguments', {})
+                    
+                    logger.info(f"[OrchestratorService] Tool {i}: {tool_name}")
+                    
+                    # Track widget creation results
+                    if tool_name == "create_widget" and isinstance(tool_result, dict):
+                        if tool_result.get("success"):
+                            widget_id = tool_result.get("widget_id")
+                            successful_widgets.append(widget_id)
+                            logger.info(f"[OrchestratorService] ✅ Widget created: {widget_id}")
+                        else:
+                            error = tool_result.get("error", "Unknown error")
+                            failed_widgets.append(error)
+                            logger.error(f"[OrchestratorService] ❌ Widget creation failed: {error}")
+                    elif tool_name == "create_widget":
+                        # Old format (string) - still support for backward compatibility
+                        if tool_result and isinstance(tool_result, str) and tool_result.strip():
+                            successful_widgets.append(tool_result)
+                            logger.info(f"[OrchestratorService] ✅ Widget created (legacy format): {tool_result}")
+                        else:
+                            failed_widgets.append("Unknown error (empty result)")
+                            logger.error(f"[OrchestratorService] ❌ Widget creation failed (empty result)")
+                    
+                    # Extract suggested title from report_to_agents tool call
+                    elif tool_name == "report_to_agents" and isinstance(tool_args, dict):
+                        title = tool_args.get("suggested_title")
+                        if title:
+                            suggested_title = title
+                            logger.info(f"[OrchestratorService] 📝 Suggested title: {suggested_title}")
             else:
                 logger.info(f"[OrchestratorService] ℹ️ No tools called by orchestrator")
             
             # Orchestrator called report_to_agents tool to announce what it did
             logger.info(f"[OrchestratorService] ✅ Analysis complete for project {project_id}")
             
+            # Create summary of actions
+            actions_summary = []
+            if successful_widgets:
+                actions_summary.append(f"Created {len(successful_widgets)} widget(s)")
+            if failed_widgets:
+                actions_summary.append(f"{len(failed_widgets)} widget(s) failed")
+            
+            announcement = " | ".join(actions_summary) if actions_summary else "Analysis complete (see A2A notes for details)"
+            
+            # Apply suggested title if provided
+            if suggested_title and conversation_id:
+                try:
+                    from app.convex_toolkit.api.chat_convex import update_conversation_title
+                    await update_conversation_title(
+                        user_id=user_id,
+                        conversation_id=conversation_id,
+                        title=suggested_title
+                    )
+                    logger.info(f"[OrchestratorService] ✅ Updated conversation title: '{suggested_title}'")
+                except Exception as e:
+                    logger.error(f"[OrchestratorService] Failed to update title: {e}")
+            
             return A2ANote(
                 agent_id="orchestrator",
-                announcement="Analysis complete (see A2A notes for details)",
-                completed_actions=[],
+                announcement=announcement,
+                completed_actions=successful_widgets,
+                suggested_title=suggested_title,
                 metadata={
                     "tool_based_a2a": True,
+                    "tools_called": tools_called,
+                    "widgets_created": successful_widgets,
+                    "widgets_failed": failed_widgets,
                     "existing_widgets": existing_widget_count,
                     "project_id": project_id
                 }
@@ -275,19 +354,17 @@ class OrchestratorService:
         if len(artifacts) > 5:
             artifact_info.append(f"  ... and {len(artifacts) - 5} more")
         
-        # Extract IDs from context (CRITICAL for tools)
-        project_id = enriched_context.get('project_id', '')
-        user_id = enriched_context.get('user_id', '')
+        # Extract goals and constraints for context
+        project_goals = enriched_context.get('project_goals', [])
+        user_constraints = enriched_context.get('user_constraints', [])
         
         return f"""
 **CHAT SAID TO USER:**
 {chat_output}
 
 **PROJECT CONTEXT:**
-Project ID: {project_id}
-User ID: {user_id}
-Goals: {', '.join(enriched_context.get('project_goals', []))}
-Constraints: {', '.join(enriched_context.get('user_constraints', []))}
+Goals: {', '.join(project_goals) if project_goals else 'None yet'}
+Constraints: {', '.join(user_constraints) if user_constraints else 'None'}
 
 **EXISTING WIDGETS ({len(widgets)}):**
 {chr(10).join(widget_info) if widget_info else "  None"}
@@ -315,11 +392,10 @@ Analyze this conversation. Decide:
 - structured_list: Organized categorized lists
 
 **TOOLS AVAILABLE:**
-1. create_widget(mission, capabilities, project_id="{project_id}", user_id="{user_id}")
-2. trigger_widget_update(widget_id, project_id="{project_id}", user_id="{user_id}", reason)
+1. create_widget(mission, capabilities) - Create a new widget family
+2. trigger_widget_update(widget_id, reason) - Update existing widget
 3. report_to_agents(...) - Announce your decision
 
-CRITICAL: Use the exact project_id and user_id values shown above in all tool calls.
 Be selective. Only create widgets that will work autonomously with available context.
 Prefer updates to existing widgets over creating new ones.
 """

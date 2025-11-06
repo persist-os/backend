@@ -1,5 +1,5 @@
-Generates widget families (groups of collaborative agents) and artifact shells (empty templates) for a project.
+Generates ONE widget family (group of collaborative agents) per request.
 
 Widget = Family of Agents (not single tool)
-Families work on shared artifacts in background.
+Families create and update their own artifacts.
 Quality over speed. Collaboration over isolation.

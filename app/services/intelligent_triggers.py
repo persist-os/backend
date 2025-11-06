@@ -52,6 +52,11 @@ class IntelligentTrigger:
         Returns:
             True if orchestration should run, False otherwise
         """
+        logger.info(
+            f"[IntelligentTrigger] 🎯 EVALUATING orchestration need | "
+            f"project: {project_id} | user: {user_id}"
+        )
+        
         async with self._lock:
             try:
                 # Check 1: Time-based rate limit (Redis)
@@ -64,11 +69,18 @@ class IntelligentTrigger:
                         last_time = float(last_orchestration)
                         elapsed = time.time() - last_time
                         if elapsed < 300:  # 5 minutes = 300 seconds
-                            logger.debug(
-                                f"[IntelligentTrigger] ⏭️ Rate limit active - project: {project_id} | "
-                                f"elapsed: {elapsed:.0f}s / 300s"
+                            remaining = 300 - elapsed
+                            logger.info(
+                                f"[IntelligentTrigger] ⏭️ TIME LIMIT BLOCKING | "
+                                f"project: {project_id} | "
+                                f"elapsed: {elapsed:.0f}s / 300s | "
+                                f"remaining: {remaining:.0f}s (~{remaining/60:.1f} min)"
                             )
                             return False
+                    else:
+                        logger.info(
+                            f"[IntelligentTrigger] ✅ No time limit (first orchestration) - project: {project_id}"
+                        )
                     return True
                 
                 redis_client = await get_redis_client()
@@ -81,16 +93,23 @@ class IntelligentTrigger:
                 
                 # Check 2: Message count (min 10 new messages)
                 # Get message count since last orchestration
+                logger.info(f"[IntelligentTrigger] 📨 Checking message count...")
                 message_count = await self._get_message_count_since_last(
                     project_id, 
                     user_id, 
                     conversation_id
                 )
                 
+                logger.info(
+                    f"[IntelligentTrigger] 📊 Message count: {message_count} / 10 required"
+                )
+                
                 if message_count < 10:
-                    logger.debug(
-                        f"[IntelligentTrigger] ⏭️ Insufficient messages - project: {project_id} | "
-                        f"messages: {message_count} / 10 required"
+                    logger.info(
+                        f"[IntelligentTrigger] ⏭️ MESSAGE COUNT BLOCKING | "
+                        f"project: {project_id} | "
+                        f"messages: {message_count} / 10 required | "
+                        f"need {10 - message_count} more messages"
                     )
                     return False
                 
@@ -189,8 +208,10 @@ class IntelligentTrigger:
             
             # If no last orchestration, return high number to allow first run
             if not last_orchestration_time:
-                logger.debug(
-                    f"[IntelligentTrigger] No previous orchestration - project: {project_id}"
+                logger.info(
+                    f"[IntelligentTrigger] 📭 No previous orchestration found | "
+                    f"project: {project_id} | "
+                    f"returning 15 messages (triggers first orchestration)"
                 )
                 return 15  # Sufficient to trigger first orchestration
             

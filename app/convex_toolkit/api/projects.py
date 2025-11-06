@@ -27,7 +27,18 @@ async def create_project(
     shard_ids: Optional[List[str]] = None
 ) -> Dict[str, Any]:
     """
-    Create a new project.
+    ⚠️ DEPRECATED: Create a standalone project.
+    
+    WARNING: Projects should NEVER be created standalone!
+    Use create_conversation() instead which atomically creates:
+    - Project
+    - Assignment Fingerprint
+    - Conversation
+    - ONE Cognitive Field
+    
+    This function is kept for backward compatibility only.
+    Creating a project this way will result in an INCOMPLETE, BROKEN project
+    without its required conversation, fingerprint, and cognitive field.
     
     Args:
         user_id: The user's ID
@@ -42,7 +53,8 @@ async def create_project(
         Dict containing success status and project_id
     """
     try:
-        logger.info(f"[create_project] Creating project '{name}' for user {user_id}")
+        logger.warning(f"[create_project] ⚠️ DEPRECATED: Creating standalone project '{name}' - this will create an INCOMPLETE project!")
+        logger.warning(f"[create_project] Use create_conversation() instead for atomic creation of all 4 entities")
         
         # Build args, excluding None values to match Convex optional fields
         args = {

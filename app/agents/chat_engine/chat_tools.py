@@ -60,6 +60,7 @@ async def report_to_agents(
     widget_families_mentioned: List[str],
     conversation_stage: str = "ongoing",
     needs_immediate_action: bool = False,
+    suggested_title: Optional[str] = None,
     metadata: Optional[Dict[str, Any]] = None
 ) -> str:
     """
@@ -89,6 +90,9 @@ async def report_to_agents(
         
         needs_immediate_action: True if user needs widgets created NOW
             Default: False
+        
+        suggested_title: Optional 3-5 word title for conversation/project
+            Example: "Travel Memoir: Europe 2023"
         
         metadata: Additional context
             Example: {"topic": "memoir", "urgency": "high"}
@@ -130,6 +134,10 @@ async def report_to_agents(
             needs_immediate_action=needs_immediate_action,
             metadata=metadata or {}
         )
+        
+        # Add suggested_title to metadata if provided
+        if suggested_title:
+            report.metadata["suggested_title"] = suggested_title
         
         # Store for agent network (Convex stores it)
         result = await store_a2a_note(

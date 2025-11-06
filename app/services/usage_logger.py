@@ -23,9 +23,13 @@ async def log_agent_usage(
     project_id: Optional[str] = None,
 ) -> bool:
     """
-    Log LLM usage from an agent run to Convex for Stripe billing.
+    Log LLM usage from an agent run to Convex AND sync with Stripe.
     
     🔮 ORACLE: This is called automatically by agent_factory after every agent run.
+    
+    This function does TWO things:
+    1. Logs usage to Convex usageEvents table (with token counts)
+    2. Reports usage to Stripe for billing (overage only)
     
     Args:
         user_id: User ID (for billing)
@@ -47,6 +51,7 @@ async def log_agent_usage(
     try:
         # Import here to avoid circular dependency
         from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
+        from app.subscription.usage.stripe_usage import report_usage
         
         # Calculate total tokens for qty
         total_tokens = metrics.get("total_tokens", 0)
@@ -54,7 +59,7 @@ async def log_agent_usage(
         # Format model string for tracking (includes provider + model_id + agent_type)
         model_string = f"{provider}/{model_id}/{agent_type}"
         
-        # Prepare usage event data matching log_usage_event signature
+        # STEP 1: Log usage event to Convex (for tracking and analytics)
         response = await log_usage_event(
             user_id=user_id,
             timestamp=int(datetime.utcnow().timestamp()),
@@ -66,6 +71,24 @@ async def log_agent_usage(
             method="RUN",
             path=session_id or project_id or "unknown",
         )
+        
+        # STEP 2: Report usage to Stripe (for billing - overage only)
+        # This checks if user has exceeded their included quota and reports the delta
+        try:
+            stripe_result = await report_usage(
+                user_id=user_id,
+                meter_name="api_requests",  # Standard meter for AI requests
+                quantity=1,  # Each agent run counts as 1 request
+                timestamp=int(datetime.utcnow().timestamp())
+            )
+            if not stripe_result.get("success", False):
+                logger.warning(
+                    f"[ORACLE] Stripe reporting returned non-success: {stripe_result.get('error')} "
+                    f"(user may have no subscription or no overage)"
+                )
+        except Exception as stripe_error:
+            # Non-blocking: Log but don't fail if Stripe reporting fails
+            logger.warning(f"[ORACLE] Stripe reporting failed (non-fatal): {stripe_error}")
         
         # Log success
         logger.info(

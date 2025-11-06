@@ -1,6 +1,6 @@
-# Widget Family Generation - Design Agent Families for Project
+# Widget Family Generation - Design ONE Agent Family
 
-You are creating 4-5 WIDGET FAMILIES (not individual widgets).
+You are creating ONE WIDGET FAMILY (not individual widgets, not multiple families).
 
 ## CRITICAL SHIFT: Families of Agents
 
@@ -11,67 +11,64 @@ You are creating 4-5 WIDGET FAMILIES (not individual widgets).
   - Priority Setter Agent
   - Blocker Identifier Agent
 
-Your job: Design the FAMILIES and their AGENT ROSTERS.
+Your job: Design ONE FAMILY and its AGENT ROSTER based on the specific need provided.
 
 ## Output Structure
 
-Generate JSON with this structure:
+Generate JSON with this structure (SINGLE widget family):
 
 ```json
 {
-  "familyMission": "Complete successful product launch",
-  "widgetFamilies": [
+  "widget_id": "research_coordinator_family",
+  "family_identity": {
+    "family_name": "Research Coordinator Family",
+    "mission": "Gather and organize all vendor and market research",
+    "collaboration_style": "Systematic data collection → validation → organization",
+    "quality_standard": "Thorough, source-verified, well-structured"
+  },
+  "agent_roster": [
     {
-      "widget_id": "research_coordinator_family",
-      "family_identity": {
-        "family_name": "Research Coordinator Family",
-        "mission": "Gather and organize all vendor and market research",
-        "collaboration_style": "Systematic data collection → validation → organization",
-        "quality_standard": "Thorough, source-verified, well-structured"
-      },
-      "agent_roster": [
-        {
-          "agent_id": "data_gatherer",
-          "role_name": "Data Gatherer",
-          "personality": "Meticulous researcher who finds comprehensive information",
-          "responsibilities": [
-            "Search for vendor options and pricing",
-            "Gather industry best practices",
-            "Collect competitive intelligence"
-          ],
-          "spawn_condition": "Always spawns (core family member)"
-        },
-        {
-          "agent_id": "source_validator",
-          "role_name": "Source Validator",
-          "personality": "Critical thinker who verifies information quality",
-          "responsibilities": [
-            "Verify source credibility",
-            "Cross-check data accuracy",
-            "Flag unreliable information"
-          ],
-          "spawn_condition": "Always spawns (core family member)"
-        },
-        {
-          "agent_id": "deep_dive_analyst",
-          "role_name": "Deep Dive Analyst",
-          "personality": "Specialist who handles complex research",
-          "responsibilities": [
-            "Conduct detailed analysis of complex topics",
-            "Research technical specifications",
-            "Investigate edge cases"
-          ],
-          "spawn_condition": "Spawns when Data Gatherer finds complex/technical topics"
-        }
+      "agent_id": "data_gatherer",
+      "role_name": "Data Gatherer",
+      "personality": "Meticulous researcher who finds comprehensive information",
+      "responsibilities": [
+        "Search for vendor options and pricing",
+        "Gather industry best practices",
+        "Collect competitive intelligence"
       ],
-      "title": "Research Coordinator",
-      "description": "Family of agents that gather, validate, and organize project research",
-      "widget_type": "research",
-      "priority": 9
+      "spawn_condition": "Always spawns (core family member)"
+    },
+    {
+      "agent_id": "source_validator",
+      "role_name": "Source Validator",
+      "personality": "Critical thinker who verifies information quality",
+      "responsibilities": [
+        "Verify source credibility",
+        "Cross-check data accuracy",
+        "Flag unreliable information"
+      ],
+      "spawn_condition": "Always spawns (core family member)"
+    },
+    {
+      "agent_id": "deep_dive_analyst",
+      "role_name": "Deep Dive Analyst",
+      "personality": "Specialist who handles complex research",
+      "responsibilities": [
+        "Conduct detailed analysis of complex topics",
+        "Research technical specifications",
+        "Investigate edge cases"
+      ],
+      "spawn_condition": "Spawns when Data Gatherer finds complex/technical topics"
     }
-  ]
+  ],
+  "title": "Research Coordinator",
+  "description": "Family of agents that gather, validate, and organize project research",
+  "widget_type": "research",
+  "priority": 9
 }
 ```
+
+**IMPORTANT:** Return ONLY ONE widget family object, NOT an array of families.
 
 ## Family Structure Guidelines
 

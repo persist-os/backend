@@ -12,47 +12,50 @@ async def create_conversation(
     user_id: str, 
     title: str, 
     messages: list,
-    project_id: Optional[str] = None,
     widget_id: Optional[str] = None,
     widget_output_id: Optional[str] = None,
+    # DEPRECATED: project_id and conversation_type are ignored
+    project_id: Optional[str] = None,
     conversation_type: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Create a new conversation in Convex.
     
+    🎯 ATOMIC INITIALIZATION: This ALWAYS creates all 4 entities:
+    - Project
+    - Assignment Fingerprint
+    - Conversation
+    - ONE Cognitive Field (shared by project & conversation)
+    
     Args:
         user_id (str): The ID of the user creating the conversation
         title (str): The title of the conversation
         messages (list): List of messages to initialize the conversation with
-        project_id (Optional[str]): Project this conversation belongs to
         widget_id (Optional[str]): Widget this conversation originated from
         widget_output_id (Optional[str]): Widget output that prompted this conversation
-        conversation_type (Optional[str]): Type of conversation (general, widget_prompt, project_scoped, discovery)
+        project_id (Optional[str]): DEPRECATED - ignored, always creates new project
+        conversation_type (Optional[str]): DEPRECATED - ignored, all conversations are assignments
         
     Returns:
         Dict[str, Any]: The created conversation data
     """
     try:
-        # Build args with optional context fields
+        # Build args - only include supported fields
         args = {
             "userId": user_id,
             "title": title,
             "messages": messages
         }
         
-        # Add optional context fields if provided
-        if project_id:
-            args["projectId"] = project_id
+        # Add optional widget context
         if widget_id:
             args["widgetId"] = widget_id
         if widget_output_id:
             args["widgetOutputId"] = widget_output_id
-        if conversation_type:
-            args["conversationType"] = conversation_type
         
-        # Call the Convex API asynchronously
+        # Call the NEW atomic initialization endpoint
         result = await call_convex_api(
-            path=f"api/users/{user_id}/create_conversation",
+            path=f"api/users/{user_id}/initialize_conversation",
             method="POST",
             args=args
         )
@@ -564,13 +567,11 @@ async def get_or_create_project_conversation(
     user_id: str
 ) -> Dict[str, Any]:
     """
-    Get existing project-scoped conversation or create if doesn't exist.
+    Get existing conversation for a project.
     
-    Project conversations are created automatically when project goes live.
-    This function is used to retrieve the conversation for widget communication.
-    
-    ONE conversation per project with conversationType="project_scoped".
-    This is the SOURCE OF TRUTH for all widget activity, questions, and communication.
+    ⚠️ NOTE: Projects and conversations are ALWAYS created together atomically.
+    This function only retrieves existing project conversations.
+    If project doesn't have a conversation, it means the project was created incorrectly.
     
     Args:
         project_id: Project ID
@@ -580,29 +581,7 @@ async def get_or_create_project_conversation(
         Dict with conversation_id on success
     """
     try:
-        # Try to find existing project-scoped conversation
-        result = await call_convex_api(
-            path="api/conversations/getProjectScoped",
-            method="POST",
-            args={
-                "projectId": project_id,
-                "userId": user_id
-            }
-        )
-        
-        unwrapped = unwrap_convex_response(result, context="get_project_scoped_conversation")
-        
-        if unwrapped.success and unwrapped.data:
-            # Conversation exists - return its ID
-            conversation = unwrapped.data
-            conversation_id = conversation.get("_id")
-            logger.info(f"[get_or_create_project_conversation] Found existing conversation {conversation_id} for project {project_id}")
-            return {"success": True, "data": conversation_id}
-        
-        # No conversation exists - create new project-scoped conversation
-        logger.info(f"[get_or_create_project_conversation] Creating new project-scoped conversation for project {project_id}")
-        
-        # Get project name for conversation title
+        # Get the project to find its conversation
         from .projects import get_project
         project_response = await get_project(project_id, user_id)
         
@@ -611,24 +590,14 @@ async def get_or_create_project_conversation(
             return {"success": False, "error": "Project not found"}
         
         project = project_response.get("data", {})
-        project_name = project.get("name", "Untitled Project")
+        conversation_id = project.get("conversationId")
         
-        # Create conversation with empty messages array
-        create_result = await create_conversation(
-            user_id=user_id,
-            title=f"{project_name} - Families",
-            messages=[],  # Empty - families will add messages as they work
-            project_id=project_id,
-            conversation_type="project_scoped"
-        )
+        if not conversation_id:
+            logger.error(f"[get_or_create_project_conversation] Project {project_id} has no conversation - invalid state!")
+            return {"success": False, "error": "Project has no conversation - project created incorrectly"}
         
-        if create_result.get("success"):
-            conversation_id = create_result.get("data")
-            logger.info(f"[get_or_create_project_conversation] Created conversation {conversation_id} for project {project_id}")
-            return {"success": True, "data": conversation_id}
-        else:
-            logger.error(f"[get_or_create_project_conversation] Failed to create conversation: {create_result.get('error')}")
-            return create_result
+        logger.info(f"[get_or_create_project_conversation] Found conversation {conversation_id} for project {project_id}")
+        return {"success": True, "data": conversation_id}
         
     except Exception as e:
         logger.error(f"[get_or_create_project_conversation] Exception: {str(e)}")

@@ -169,11 +169,8 @@ class ChatAgent:
                 post_actions=[
                     "EmbedMessages",              # Auto-embed messages for semantic search
                     "AddToCrystalDam",           # Add to crystal dam for processing
-                    "GenerateConversationTitle",  # Generate title after first exchange
-                    "SuggestionTrigger",         # Generate conversation suggestions
                     "TrackContextUsage",         # Track context usage for analytics
                     "OrchestratorAnalysis",      # Lyra Track 1: Analyze chat + create/trigger widgets
-                    "UpdateProjectFingerprint"   # Update project fingerprint (every other message, project only)
                 ],
                 # Pass chat-specific context to post-actions
                 telemetry_context=telemetry_context

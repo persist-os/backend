@@ -457,72 +457,21 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def track_usage_after_response(self, rate_limiter, user_id, rate_limit_key, request, response, meter_name, should_meter=False):
         """
-        Track usage after the response is available, so we can include the status code.
+        Track usage after the response (RATE LIMITING ONLY).
+        
+        🔥 ALL USAGE TRACKING REMOVED: Agent-level logging now handles:
+        - Convex usage logging (with actual token counts)
+        - Stripe billing sync (overage reporting)
+        
+        This method now ONLY handles rate limiting checks, nothing else.
         """
         try:
-            import httpx
-            from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
-            
-            request_id = str(uuid.uuid4())
-            now = int(datetime.utcnow().timestamp() * 1000)  # CRITICAL: Convert to milliseconds for Convex
-            
-            # Get client IP and user agent from request headers
-            client_ip = request.client.host if request.client else "0.0.0.0"
-            user_agent = request.headers.get("user-agent", "unknown")
-            
-            # Get the full URL and path
-            url = str(request.url)
-            path = request.url.path
-            method = request.method
-            
-            # Get response status code
-            status_code = response.status_code
-            
-            # Determine status based on status code
-            status = "success" if status_code < 400 else "error"
-            
-            # Do not attempt external logging if user_id is invalid placeholder
-            if user_id == "invalid-user":
-                logger.warning("[USAGE] Skipping external usage logging due to invalid user_id placeholder.")
-                return
-
-            # Log the usage event with all available context (no retries, no raise)
-            async with httpx.AsyncClient() as client:
-                try:
-                    result = await log_usage_event(
-                        user_id=user_id,
-                        timestamp=now,
-                        model=meter_name,
-                        status=status,
-                        qty=1,
-                        client=client,
-                        request_id=request_id,
-                        endpoint=request.url.hostname,
-                        method=method,
-                        path=path,
-                        status_code=status_code,
-                        user_agent=user_agent,
-                        ip_address=client_ip
-                    )
-                except Exception as log_err:
-                    logger.warning(f"Convex usage log exception (non-fatal): {log_err}")
-                    result = {"success": False, "error": str(log_err)}
-
-                if not result.get("success", True):
-                    logger.warning(f"Convex usage log failed (non-fatal): {result}")
-                
-                # Report to Stripe for successful metered requests
-                if should_meter and status == "success":
-                    try:
-                        await report_usage(user_id, meter_name, 1)
-                    except Exception as e:
-                        logger.error(f"Error reporting usage to Stripe: {e}")
-                        
-                # Note: Rate limiting usage is already tracked in check_rate_limit call above
-                # No need to increment again here as it would double-count the usage
+            # Rate limiting usage is already tracked in check_rate_limit call above
+            # All usage logging and Stripe reporting now happens in agent-level telemetry
+            pass
             
         except Exception as e:
-            # Never raise from usage tracking; logging must not cause 500s
+            # Never raise from rate tracking; must not cause 500s
             logger.error(f"Error in track_usage_after_response (non-fatal): {e}")
             return
 

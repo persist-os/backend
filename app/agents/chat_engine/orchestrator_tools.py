@@ -17,10 +17,8 @@ logger = logging.getLogger(__name__)
 async def create_widget(
     mission: str,
     capabilities: List[str],
-    project_id: str,
-    user_id: str,
     initial_config: Optional[Dict[str, Any]] = None
-) -> str:
+) -> Dict[str, Any]:
     """
     Create a new widget family for the project.
     
@@ -31,35 +29,72 @@ async def create_widget(
     Args:
         mission: Clear mission statement (e.g. "Track character development across chapters")
         capabilities: List of capabilities (e.g. ["timeline", "analysis"])
-        project_id: Get this from the CONTEXT (context["project_id"])
-        user_id: Get this from the CONTEXT (context["user_id"])
         initial_config: Optional initial configuration
     
     Returns:
-        widget_id: ID of created widget, or empty string on failure
-    
-    IMPORTANT: Extract project_id and user_id from the enriched CONTEXT provided in your input.
-    They are available as context["project_id"] and context["user_id"].
+        dict: {
+            "success": bool - Whether widget was created successfully
+            "widget_id": str - ID of created widget (None on failure)
+            "error": str - Error message if failed (None on success)
+        }
     
     Examples:
         - mission="Track timeline of events and chronology"
           capabilities=["timeline", "analysis"]
-          project_id=context["project_id"]
-          user_id=context["user_id"]
           
         - mission="Analyze character arcs and development"
           capabilities=["analysis", "structured_list"]
-          project_id=context["project_id"]
-          user_id=context["user_id"]
           
         - mission="Monitor project progress and milestones"
           capabilities=["tracker", "report"]
-          project_id=context["project_id"]
-          user_id=context["user_id"]
     """
     try:
+        from app.convex_toolkit.api.projects import get_project_by_id
         from app.convex_toolkit.api.project_fingerprint import get_fingerprint_by_project
         from app.agents.project_widgets.runner import generate_single_widget_family
+        from agno.tools.decorators import get_current_context
+        
+        # Get conversation_id from tool context (injected by agent framework)
+        tool_context = get_current_context()
+        conversation_id = tool_context.get("conversation_id")
+        
+        if not conversation_id:
+            logger.error("[Orchestrator Tool] No conversation_id in context")
+            return {
+                "success": False,
+                "widget_id": None,
+                "error": "Missing conversation_id in context"
+            }
+        
+        # Get conversation to extract project_id and user_id
+        from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+        # We need user_id to query, but we can get it from context
+        user_id = tool_context.get("user_id")
+        if not user_id:
+            logger.error("[Orchestrator Tool] No user_id in context")
+            return {
+                "success": False,
+                "widget_id": None,
+                "error": "Missing user_id in context"
+            }
+        
+        conv_result = await get_conversation_by_id(user_id, conversation_id)
+        if not conv_result.get("success"):
+            return {
+                "success": False,
+                "widget_id": None,
+                "error": f"Failed to get conversation: {conv_result.get('error')}"
+            }
+        
+        conversation = conv_result.get("conversation", {})
+        project_id = conversation.get("projectId")
+        
+        if not project_id:
+            return {
+                "success": False,
+                "widget_id": None,
+                "error": "Conversation not linked to project"
+            }
         
         logger.info(
             f"[Orchestrator Tool] Creating widget | "
@@ -68,15 +103,25 @@ async def create_widget(
             f"project: {project_id}"
         )
         
-        # Get project fingerprint for context
+        # Get project fingerprint for context (optional - widget can work without it)
         fingerprint_response = await get_fingerprint_by_project(project_id)
-        if not fingerprint_response or not fingerprint_response.get("data"):
-            logger.error(f"[Orchestrator Tool] No fingerprint found for project {project_id}")
-            return ""
+        project_fingerprint = {}
+        fingerprint_id = None
         
-        fingerprint_data = fingerprint_response["data"]
-        fingerprint_id = fingerprint_data.get("_id")
-        project_fingerprint = fingerprint_data.get("fingerprint", {})
+        if fingerprint_response and fingerprint_response.get("data"):
+            fingerprint_data = fingerprint_response["data"]
+            fingerprint_id = fingerprint_data.get("_id")
+            project_fingerprint = fingerprint_data.get("fingerprint", {})
+            logger.info(
+                f"[Orchestrator Tool] Using project fingerprint (id: {fingerprint_id}) | "
+                f"goals: {len(project_fingerprint.get('goals', []))}, "
+                f"constraints: {len(project_fingerprint.get('constraints', []))}"
+            )
+        else:
+            logger.warning(
+                f"[Orchestrator Tool] No fingerprint found for project {project_id} - "
+                f"proceeding with empty fingerprint (widget will work with available context)"
+            )
         
         # Map capabilities to widget_type (use first capability as primary type)
         # If capabilities include "tracker", use "task_tracker", else use first capability
@@ -107,22 +152,31 @@ async def create_widget(
                 f"[Orchestrator Tool] ✅ Created widget {widgets_id} | "
                 f"type: {widget_type} | mission: {mission[:50]}..."
             )
-            return widgets_id
+            return {
+                "success": True,
+                "widget_id": widgets_id,
+                "error": None
+            }
         else:
             logger.error(f"[Orchestrator Tool] Widget creation failed: {result.error}")
-            return ""
+            return {
+                "success": False,
+                "widget_id": None,
+                "error": result.error
+            }
         
     except Exception as e:
         logger.error(f"[Orchestrator Tool] Failed to create widget: {e}", exc_info=True)
-        # Silent failure - orchestrator errors don't impact chat
-        return ""
+        return {
+            "success": False,
+            "widget_id": None,
+            "error": str(e)
+        }
 
 
 @tool
 async def trigger_widget_update(
     widget_id: str,
-    project_id: str,
-    user_id: str,
     reason: Optional[str] = None
 ) -> bool:
     """
@@ -133,8 +187,6 @@ async def trigger_widget_update(
     
     Args:
         widget_id: ID of widget to trigger
-        project_id: Project context
-        user_id: User ID
         reason: Optional reason for trigger (for logging and context)
     
     Returns:
@@ -143,23 +195,39 @@ async def trigger_widget_update(
     Examples:
         - trigger_widget_update(
             widget_id="widget_123",
-            project_id="proj_456",
-            user_id="user_789",
             reason="User discussed new character development"
           )
           
         - trigger_widget_update(
             widget_id="widget_456",
-            project_id="proj_789",
-            user_id="user_123",
             reason="Timeline event mentioned in conversation"
           )
     """
     try:
-        # Trigger via background job system
-        # Echo's monitors will use context-enriched intelligence
         from app.background_jobs.types.job_types import JobType, WidgetExecutionPayload
         from app.background_jobs.job_trigger import trigger_background_job
+        from agno.tools.decorators import get_current_context
+        from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+        
+        # Get conversation_id from tool context
+        tool_context = get_current_context()
+        conversation_id = tool_context.get("conversation_id")
+        user_id = tool_context.get("user_id")
+        
+        if not conversation_id or not user_id:
+            logger.error("[Orchestrator Tool] Missing conversation_id or user_id in context")
+            return False
+        
+        # Get project_id from conversation
+        conv_result = await get_conversation_by_id(user_id, conversation_id)
+        if not conv_result.get("success"):
+            logger.error(f"[Orchestrator Tool] Failed to get conversation: {conv_result.get('error')}")
+            return False
+        
+        project_id = conv_result.get("conversation", {}).get("projectId")
+        if not project_id:
+            logger.error("[Orchestrator Tool] Conversation not linked to project")
+            return False
         
         payload = WidgetExecutionPayload(
             widget_id=widget_id,

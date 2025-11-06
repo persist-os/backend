@@ -317,6 +317,90 @@ class ContextFormatter:
         return "\n".join(context_parts)
     
     @staticmethod
+    def format_a2a_notes_context(
+        a2a_notes: List[Dict[str, Any]],
+        max_items: Optional[int] = None
+    ) -> str:
+        """
+        Format agent-to-agent notes into readable context for agents.
+        
+        A2A notes contain important inter-agent communication, observations, and reports
+        that help agents coordinate and build on each other's work.
+        
+        Args:
+            a2a_notes: List of A2A note objects with agentId, report, timestamps
+            max_items: Maximum number of notes (None = all items)
+            
+        Returns:
+            Formatted string with A2A notes context
+        """
+        if not a2a_notes:
+            return ""
+        
+        effective_max_items = max_items if max_items is not None else len(a2a_notes)
+        
+        context_parts = ["=== 🤖 AGENT NETWORK NOTES (Inter-Agent Communication) ==="]
+        context_parts.append("Recent notes from other agents in the network:\n")
+        
+        for idx, note in enumerate(a2a_notes[:effective_max_items], 1):
+            agent_id = note.get("agentId", "unknown")
+            report = note.get("report", {})
+            created_at = note.get("createdAt", 0)
+            
+            # Format agent name nicely
+            agent_name = agent_id.replace("_", " ").title()
+            context_parts.append(f"{idx}. 🤖 From: {agent_name}")
+            
+            # Add timestamp if available
+            if created_at:
+                from datetime import datetime
+                timestamp_str = datetime.fromtimestamp(created_at / 1000).strftime("%Y-%m-%d %H:%M")
+                context_parts.append(f"   🕒 Time: {timestamp_str}")
+            
+            # Format report content based on structure
+            if isinstance(report, dict):
+                # Handle structured reports
+                if report.get("type"):
+                    context_parts.append(f"   📋 Type: {report['type']}")
+                
+                if report.get("summary"):
+                    context_parts.append(f"   📝 Summary: {report['summary']}")
+                
+                if report.get("observations"):
+                    obs = report["observations"]
+                    if isinstance(obs, list):
+                        context_parts.append(f"   👁️ Observations:")
+                        for obs_item in obs[:3]:  # Limit to 3 observations
+                            context_parts.append(f"      • {obs_item}")
+                    else:
+                        context_parts.append(f"   👁️ Observations: {obs}")
+                
+                if report.get("recommendations"):
+                    recs = report["recommendations"]
+                    if isinstance(recs, list):
+                        context_parts.append(f"   💡 Recommendations:")
+                        for rec in recs[:3]:  # Limit to 3 recommendations
+                            context_parts.append(f"      • {rec}")
+                    else:
+                        context_parts.append(f"   💡 Recommendations: {recs}")
+                
+                if report.get("metadata"):
+                    metadata = report["metadata"]
+                    if isinstance(metadata, dict):
+                        # Show key metadata fields
+                        if metadata.get("projectId"):
+                            context_parts.append(f"   🎯 Project: {metadata['projectId']}")
+                        if metadata.get("conversationId"):
+                            context_parts.append(f"   💬 Conversation: {metadata['conversationId']}")
+            elif isinstance(report, str):
+                # Handle simple string reports
+                context_parts.append(f"   📝 Report: {report}")
+            
+            context_parts.append("")  # Spacing between notes
+        
+        return "\n".join(context_parts)
+    
+    @staticmethod
     def format_project_items_context(
         project_items: List[Dict[str, Any]], 
         max_items: Optional[int] = None,
@@ -599,7 +683,8 @@ class ContextFormatter:
         
         PRIORITY ORDER (high to low):
         1. User info + Crystals (established behavioral patterns) - ALWAYS INCLUDED
-        1.5. Chaos insights (serendipitous content) - HIGH PRIORITY
+        1.5. A2A Notes (inter-agent communication) - HIGH PRIORITY
+        1.6. Chaos insights (serendipitous content) - HIGH PRIORITY
         2. Project Fingerprint + Items (project understanding + attached content) - HIGH PRIORITY
         3. Shards (fresh insights with raw quotes) - HIGH PRIORITY
         4. Vector search: Shards and Stardust - HIGH PRIORITY (fresh insights)
@@ -630,6 +715,18 @@ class ContextFormatter:
         
         priority_1_text = "\n\n".join(priority_1_parts)
         priority_1_size = len(priority_1_text)
+        
+        # PRIORITY 1.5: A2A Notes (HIGH PRIORITY - inter-agent communication)
+        priority_1_5_parts = []
+        if enrichment_result.get("a2a_notes"):
+            a2a_context = ContextFormatter.format_a2a_notes_context(
+                enrichment_result["a2a_notes"]
+            )
+            if a2a_context:
+                priority_1_5_parts.append(a2a_context)
+        
+        priority_1_5_text = "\n\n".join(priority_1_5_parts)
+        priority_1_5_size = len(priority_1_5_text)
         
         # PRIORITY 2: Project fingerprint + items (HIGH PRIORITY - project context)
         priority_2_parts = []
@@ -666,7 +763,7 @@ class ContextFormatter:
         priority_3_size = len(priority_3_text)
         
         # Calculate remaining budget for vector search results
-        used_budget = priority_1_size + priority_2_size + priority_3_size
+        used_budget = priority_1_size + priority_1_5_size + priority_2_size + priority_3_size
         remaining_budget = max(0, effective_max_chars - used_budget)
         
         # PRIORITY 3-5: Vector search results (notes, conversations, crystals)
@@ -759,6 +856,8 @@ class ContextFormatter:
         final_parts = []
         if priority_1_text:
             final_parts.append(priority_1_text)
+        if priority_1_5_text:
+            final_parts.append(priority_1_5_text)
         if chaos_context:
             final_parts.append(chaos_context)
         if priority_2_text:
@@ -775,6 +874,7 @@ class ContextFormatter:
             f"[ContextFormatter] Context assembly complete | "
             f"Total: {len(full_context)} chars | "
             f"User+Crystals: {priority_1_size} chars | "
+            f"A2A Notes: {priority_1_5_size} chars | "
             f"Chaos: {len(chaos_context)} chars | "
             f"Project Items: {priority_2_size} chars | "
             f"Shards: {priority_3_size} chars | "

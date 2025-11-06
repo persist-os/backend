@@ -375,14 +375,7 @@ class CrystalDam:
                         )
                     
                     update_stats_after_processing(self._stats, len(batch_content), batch_tokens, batch_words)
-                    
-                    # Trigger chaos generation 5 minutes after dam overflow
-                    try:
-                        await self._trigger_chaos_generation_delayed(user_id, batch_content)
-                    except Exception as chaos_error:
-                        # Don't fail the main processing if chaos generation fails
-                        logger.warning(f"[CRYSTAL_DAM] ⚠️ Chaos generation trigger failed - {user_id}: {chaos_error}")
-                    
+          
                 except Exception as e:
                     duration = time.time() - start_time
                     is_recoverable = self._is_recoverable_error(e)

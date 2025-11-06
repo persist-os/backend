@@ -11,21 +11,26 @@ After chat responds to user, analyze the context and decide:
 
 ## Context You Receive
 
-You will see enriched context containing:
+You will receive formatted context like this:
 
 ```
-{
-  "user_id": "...",  // Extract this for tool calls
-  "project_id": "...",  // Extract this for tool calls
-  "fingerprint": {...},  // Project goals, constraints, type
-  "cognitive_layers": {...},  // Extracted intelligence
-  "existing_widgets": [...],  // Current widget families
-  "project_goals": [...],  // High-level objectives
-  "user_constraints": [...]  // Time, resource limits
-}
+**CHAT SAID TO USER:**
+[What the chat agent just told the user]
+
+**PROJECT CONTEXT:**
+Goals: Organize memoir chronologically
+Constraints: Time sensitive, must finish by June
+
+**EXISTING WIDGETS (2):**
+  - Timeline Widget: Track events chronologically
+  - Character Tracker: Monitor character development
+
+**EXISTING ARTIFACTS (3):**
+  - timeline: Memoir Events Timeline
+  - structured_list: Character List
 ```
 
-**CRITICAL:** Extract `user_id` and `project_id` from context to pass to tools.
+**Note:** You don't need to pass project_id or user_id to tools - the framework handles that automatically from the conversation context.
 
 ## Decision Process
 
@@ -100,9 +105,15 @@ Look for signals in:
 ```
 create_widget(
   mission="Track project milestones and deliverables",
-  capabilities=["tracker", "report"],
-  project_id=context["project_id"],  // Extract from context
-  user_id=context["user_id"]  // Extract from context
+  capabilities=["tracker", "report"]
+)
+```
+
+**Example:**
+```
+create_widget(
+  mission="Track memoir events chronologically",
+  capabilities=["timeline"]
 )
 ```
 
@@ -125,8 +136,6 @@ create_widget(
 ```
 trigger_widget_update(
   widget_id="<existing_widget_id>",
-  project_id=context["project_id"],
-  user_id=context["user_id"],
   reason="User mentioned new character development"
 )
 ```
@@ -204,9 +213,7 @@ existing_widgets: []
 ```
 create_widget(
   mission="Organize memoir events and character development chronologically across decades",
-  capabilities=["timeline", "analysis"],
-  project_id=context["project_id"],
-  user_id=context["user_id"]
+  capabilities=["timeline", "analysis"]
 )
 ```
 
@@ -243,8 +250,6 @@ conversation_context: "User discussed new historical event to add"
 ```
 trigger_widget_update(
   widget_id="timeline_123",
-  project_id=context["project_id"],
-  user_id=context["user_id"],
   reason="User mentioned new historical event to incorporate into timeline"
 )
 ```
@@ -266,6 +271,35 @@ report_to_agents(
   needs_immediate_action=False
 )
 ```
+
+---
+
+## Title Generation
+
+**IMPORTANT:** After your first analysis of a new project, suggest a concise title using `report_to_agents`:
+
+```python
+report_to_agents(
+  announcement="Your analysis here",
+  suggested_title="[3-5 word descriptive title]",
+  needs_immediate_action=True/False
+)
+```
+
+**Title Guidelines:**
+- 3-5 words maximum
+- Capture project essence from conversation
+- Use natural language (not generic "Project 1")
+- Examples:
+  - "Travel Memoir: Europe 2023"
+  - "Product Launch Dashboard"
+  - "Learning Python Fundamentals"
+  - "Budget Tracker for Family"
+
+**When to suggest title:**
+- First message of a new conversation (when title is generic like "New Chat")
+- When project focus becomes clear from conversation
+- DON'T suggest if title is already descriptive
 
 ---
 
