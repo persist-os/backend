@@ -20,21 +20,41 @@ async def similarity_search(
     query: str,
     content_types: Optional[List[str]] = None,
     limit: int = 10,
-    threshold: float = 0.35
+    threshold: float = 0.35,
+    filters: Optional[Dict[str, Any]] = None
 ) -> ConvexResponse[List[Dict[str, Any]]]:
-    """Perform similarity search across user's content"""
+    """
+    Perform similarity search across user's content.
+    
+    Args:
+        user_id: User ID for filtering
+        query: Search query text
+        content_types: Content types to search (e.g. ["note", "message"])
+        limit: Max results
+        threshold: Minimum similarity score
+        filters: Additional filters (e.g. {"conversationId": "conv_123"} for message search)
+        
+    Returns:
+        ConvexResponse with list of search results
+    """
     try:
+        args = {
+            "userId": user_id,
+            "operation": "similarity_search",
+            "query": query,
+            "contentTypes": content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"],
+            "limit": limit,
+            "threshold": threshold
+        }
+        
+        # Add filters if provided (for message search by conversation)
+        if filters:
+            args["filters"] = filters
+        
         raw_response = await call_convex_api(
             path="api/vectorSearch/action",
             method="POST",
-            args={
-                "userId": user_id,
-                "operation": "similarity_search",
-                "query": query,
-                "contentTypes": content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"],
-                "limit": limit,
-                "threshold": threshold
-            }
+            args=args
         )
         return unwrap_convex_response(raw_response, context="similarity_search")
     except Exception as e:
@@ -144,10 +164,24 @@ async def search_similar_content(
     query: str,
     content_types: Optional[List[str]] = None,
     limit: int = 10,
-    threshold: float = 0.35
+    threshold: float = 0.35,
+    filters: Optional[Dict[str, Any]] = None
 ) -> ConvexResponse[List[Dict[str, Any]]]:
-    """Search for similar content - alias for similarity_search"""
-    return await similarity_search(user_id, query, content_types, limit, threshold)
+    """
+    Search for similar content - alias for similarity_search.
+    
+    Args:
+        user_id: User ID for filtering
+        query: Search query text
+        content_types: Content types to search (e.g. ["note", "message"])
+        limit: Max results
+        threshold: Minimum similarity score
+        filters: Additional filters (e.g. {"conversationId": "conv_123"} for message search)
+        
+    Returns:
+        ConvexResponse with list of search results
+    """
+    return await similarity_search(user_id, query, content_types, limit, threshold, filters)
 
 async def search_with_context_grading(
     user_id: str,

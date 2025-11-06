@@ -42,12 +42,16 @@ class ContextEnrichmentService:
         vector_search_threshold: float = 0.35,
         content_types: Optional[List[str]] = None,
         include_user_info: bool = True,
-        project_id: Optional[str] = None
+        project_id: Optional[str] = None,
+        conversation_id: Optional[str] = None,
+        include_widgets: bool = False,
+        include_artifacts: bool = False,
+        include_cognitive_field: bool = False
     ) -> Dict[str, Any]:
         """
         Enrich conversation context with user information and relevant content.
         
-        Uses vector search for all content types (crystals, notes, conversations, shards, stardust)
+        Uses vector search for all content types (notes, conversations, shards, stardust, messages)
         with semantic similarity matching.
         
         Args:
@@ -56,16 +60,23 @@ class ContextEnrichmentService:
             use_vector_search: Whether to perform vector search
             vector_search_limit: Number of vector search results to fetch
             vector_search_threshold: Minimum similarity score (0-1) for vector search
-            content_types: Vector search content types (e.g. ["crystal", "note", "conversation", "shard", "stardust"])
+            content_types: Vector search content types (e.g. ["note", "message", "shard", "stardust"])
             include_user_info: Whether to include user info and crystals
             project_id: Optional project ID to fetch attached items for
+            conversation_id: Optional conversation ID for semantic message search (auto-adds "message" to content_types)
+            include_widgets: Whether to fetch existing widgets for project (requires project_id)
+            include_artifacts: Whether to fetch existing artifacts for project (requires project_id)
+            include_cognitive_field: Whether to fetch cognitive field for project (requires project_id)
             
         Returns:
             Dictionary containing:
             - user_info_formatted: Formatted user info + crystals (empty string if not available)
-            - vector_search_results: List of relevant content items (empty list if not used)
+            - vector_search_results: List of relevant content items including messages (empty list if not used)
             - project_items: List of project items (empty list if not used)
             - project_fingerprint: Full project fingerprint dict (None if not available)
+            - project_cognitive_field: Project-specific cognitive field (None if not requested)
+            - existing_widgets: List of widget families (empty list if not requested)
+            - existing_artifacts: List of artifacts (empty list if not requested)
             - user_data_raw: Raw user data for custom formatting
             - enrichment_metadata: Metadata about what was fetched (includes strategy params)
         """
@@ -76,6 +87,9 @@ class ContextEnrichmentService:
             "cognitive_field_results": [],
             "project_items": [],
             "project_fingerprint": None,
+            "project_cognitive_field": None,
+            "existing_widgets": [],
+            "existing_artifacts": [],
             "user_data_raw": None,
             "enrichment_metadata": {
                 "user_info_fetched": False,
@@ -83,10 +97,15 @@ class ContextEnrichmentService:
                 "shard_search_performed": False,
                 "project_items_fetched": False,
                 "project_fingerprint_fetched": False,
+                "project_cognitive_field_fetched": False,
+                "widgets_fetched": False,
+                "artifacts_fetched": False,
                 "crystal_count": 0,
                 "shard_count": 0,
                 "relevant_content_count": 0,
                 "project_items_count": 0,
+                "widget_count": 0,
+                "artifact_count": 0,
                 # MAB strategy params (populated if MAB selection used)
                 "strategy_params": {
                     "threshold": vector_search_threshold,
@@ -146,6 +165,16 @@ class ContextEnrichmentService:
                 # Use provided content types or default to all searchable types including shards and stardust
                 search_content_types = content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"]
                 
+                # Add "message" to content types if conversation_id provided (for semantic message search)
+                if conversation_id and "message" not in search_content_types:
+                    search_content_types.append("message")
+                    logger.debug(f"[ContextEnrichment] Added 'message' to search types for conversation {conversation_id}")
+                
+                # Build filters for message search
+                filters = None
+                if conversation_id and "message" in search_content_types:
+                    filters = {"conversationId": conversation_id}
+                
                 # Define fetch function for cache
                 async def do_vector_search():
                     return await search_similar_content(
@@ -153,7 +182,8 @@ class ContextEnrichmentService:
                         query=user_message,
                         content_types=search_content_types,
                         limit=vector_search_limit,
-                        threshold=vector_search_threshold
+                        threshold=vector_search_threshold,
+                        filters=filters
                     )
                 
                 # Use cache service
@@ -233,9 +263,9 @@ class ContextEnrichmentService:
             )
             # Continue with empty results - don't fail the entire enrichment
         
-        # === PROJECT DATA FETCH (fingerprint + items) ===
+        # === PROJECT DATA FETCH (fingerprint + items + widgets + artifacts + cognitive field) ===
         if project_id:
-            # Fetch fingerprint and items in parallel
+            # Fetch all project data in parallel for speed
             async def fetch_fingerprint():
                 """Fetch project fingerprint"""
                 try:
@@ -255,13 +285,54 @@ class ContextEnrichmentService:
                     logger.error(f"[ContextEnrichment] Project items fetch failed: {str(e)}", exc_info=True)
                     return None
             
-            # Fetch in parallel for speed
+            async def fetch_widgets():
+                """Fetch project widgets"""
+                if not include_widgets:
+                    return None
+                try:
+                    logger.debug(f"[ContextEnrichment] Fetching project widgets - project: {project_id}")
+                    from app.convex_toolkit.api.project_widgets_convex import get_project_widgets_by_project
+                    return await get_project_widgets_by_project(project_id, user_id)
+                except Exception as e:
+                    logger.error(f"[ContextEnrichment] Widgets fetch failed: {str(e)}", exc_info=True)
+                    return None
+            
+            async def fetch_artifacts():
+                """Fetch project artifacts"""
+                if not include_artifacts:
+                    return None
+                try:
+                    logger.debug(f"[ContextEnrichment] Fetching project artifacts - project: {project_id}")
+                    from app.convex_toolkit.api.widget_artifacts_convex import get_project_artifacts
+                    return await get_project_artifacts(project_id, user_id, limit=50)
+                except Exception as e:
+                    logger.error(f"[ContextEnrichment] Artifacts fetch failed: {str(e)}", exc_info=True)
+                    return None
+            
+            async def fetch_cognitive_field():
+                """Fetch project cognitive field"""
+                if not include_cognitive_field:
+                    return None
+                try:
+                    logger.debug(f"[ContextEnrichment] Fetching project cognitive field - project: {project_id}")
+                    from app.convex_toolkit.api.cognitive_convex import query_cognitive_field
+                    return await query_cognitive_field(user_id, filters={"projectId": project_id}, limit=1)
+                except Exception as e:
+                    logger.error(f"[ContextEnrichment] Cognitive field fetch failed: {str(e)}", exc_info=True)
+                    return None
+            
+            # Fetch all in parallel for speed
             logger.debug(f"[ContextEnrichment] Starting parallel project data fetch - project: {project_id}")
-            fingerprint, project_items = await asyncio.gather(
+            fetch_results = await asyncio.gather(
                 fetch_fingerprint(),
                 fetch_items(),
+                fetch_widgets(),
+                fetch_artifacts(),
+                fetch_cognitive_field(),
                 return_exceptions=True
             )
+            
+            fingerprint, project_items, widgets_result, artifacts_result, cognitive_field_result = fetch_results
             
             # Process fingerprint
             if isinstance(fingerprint, Exception):
@@ -278,11 +349,68 @@ class ContextEnrichmentService:
                 logger.error(f"[ContextEnrichment] Project items task failed: {str(project_items)}", exc_info=project_items)
                 project_items = None
             
-                if project_items:
-                    result["project_items"] = project_items
-                    result["enrichment_metadata"]["project_items_fetched"] = True
-                    result["enrichment_metadata"]["project_items_count"] = len(project_items)
-                    logger.debug(f"[ContextEnrichment] Project items processed - Found {len(project_items)} items")
+            if project_items:
+                result["project_items"] = project_items
+                result["enrichment_metadata"]["project_items_fetched"] = True
+                result["enrichment_metadata"]["project_items_count"] = len(project_items)
+                logger.debug(f"[ContextEnrichment] Project items processed - Found {len(project_items)} items")
+            
+            # Process widgets
+            if isinstance(widgets_result, Exception):
+                logger.error(f"[ContextEnrichment] Widgets task failed: {str(widgets_result)}", exc_info=widgets_result)
+                widgets_result = None
+            
+            if widgets_result:
+                widgets = []
+                if hasattr(widgets_result, 'success') and widgets_result.success:
+                    widgets = widgets_result.data or []
+                elif isinstance(widgets_result, dict) and widgets_result.get("success"):
+                    widgets = widgets_result.get("data", [])
+                elif isinstance(widgets_result, list):
+                    widgets = widgets_result
+                
+                if widgets:
+                    result["existing_widgets"] = widgets
+                    result["enrichment_metadata"]["widgets_fetched"] = True
+                    result["enrichment_metadata"]["widget_count"] = len(widgets)
+                    logger.debug(f"[ContextEnrichment] Widgets processed - Found {len(widgets)} widgets")
+            
+            # Process artifacts
+            if isinstance(artifacts_result, Exception):
+                logger.error(f"[ContextEnrichment] Artifacts task failed: {str(artifacts_result)}", exc_info=artifacts_result)
+                artifacts_result = None
+            
+            if artifacts_result:
+                artifacts = []
+                if hasattr(artifacts_result, 'success') and artifacts_result.success:
+                    artifacts = artifacts_result.data or []
+                elif isinstance(artifacts_result, dict) and artifacts_result.get("success"):
+                    artifacts = artifacts_result.get("data", [])
+                elif isinstance(artifacts_result, list):
+                    artifacts = artifacts_result
+                
+                if artifacts:
+                    result["existing_artifacts"] = artifacts
+                    result["enrichment_metadata"]["artifacts_fetched"] = True
+                    result["enrichment_metadata"]["artifact_count"] = len(artifacts)
+                    logger.debug(f"[ContextEnrichment] Artifacts processed - Found {len(artifacts)} artifacts")
+            
+            # Process cognitive field
+            if isinstance(cognitive_field_result, Exception):
+                logger.error(f"[ContextEnrichment] Cognitive field task failed: {str(cognitive_field_result)}", exc_info=cognitive_field_result)
+                cognitive_field_result = None
+            
+            if cognitive_field_result:
+                cognitive_field = None
+                if isinstance(cognitive_field_result, dict) and cognitive_field_result.get("success"):
+                    cf_data = cognitive_field_result.get("data")
+                    if cf_data and isinstance(cf_data, list) and len(cf_data) > 0:
+                        cognitive_field = cf_data[0]  # Get first result
+                
+                if cognitive_field:
+                    result["project_cognitive_field"] = cognitive_field
+                    result["enrichment_metadata"]["project_cognitive_field_fetched"] = True
+                    logger.debug(f"[ContextEnrichment] Project cognitive field fetched - project: {project_id}")
         
         # Add chaos injection to enriched context
         try:
@@ -352,16 +480,15 @@ class ContextEnrichmentService:
                 logger.warning(f"[_fetch_project_items] Project not found: {project_id}")
                 return []
             
-            # Extract item IDs from project
+            # Extract item IDs from project (simplified: notes, ONE conversation, shards)
             note_ids = project.get('noteIds', [])[:50]  # Limit to 50 most recent
-            conversation_ids = project.get('conversationIds', [])[:50]
-            crystal_ids = project.get('crystalIds', [])[:50]
+            conversation_id = project.get('conversationId')  # Single conversation per project
             shard_ids = project.get('shardIds', [])[:50]
             
             logger.debug(
                 f"[_fetch_project_items] Project {project_id} has "
-                f"{len(note_ids)} notes, {len(conversation_ids)} conversations, "
-                f"{len(crystal_ids)} crystals, {len(shard_ids)} shards"
+                f"{len(note_ids)} notes, conversation: {bool(conversation_id)}, "
+                f"{len(shard_ids)} shards"
             )
             
             # Fetch items in parallel
@@ -389,61 +516,32 @@ class ContextEnrichmentService:
                 except Exception as e:
                     logger.warning(f"[_fetch_project_items] Failed to fetch notes: {str(e)}")
             
-            # Fetch conversations using toolkit function
-            if conversation_ids:
+            # Fetch single conversation for project
+            if conversation_id:
                 try:
-                    from app.convex_toolkit.api.chat_convex import get_multiple_conversations
-                    conversations_result = await get_multiple_conversations(conversation_ids, user_id)
+                    from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+                    conversation_result = await get_conversation_by_id(user_id, conversation_id)
                     
-                    # Ensure conversations_result is a dict
-                    if isinstance(conversations_result, dict) and conversations_result.get("success"):
-                        for conv in conversations_result.get("conversations", []):
-                            # Get last 3 messages for context
-                            messages = conv.get("messages", [])
-                            recent_messages = messages[-3:] if len(messages) > 3 else messages
-                            messages_preview = "\n".join([
-                                f"{msg.get('role', 'unknown')}: {msg.get('content', '')[:200]}"
-                                for msg in recent_messages
-                            ])
-                            
-                            items.append({
-                                "type": "conversation",
-                                "id": conv.get("_id"),
-                                "title": conv.get("title", "Untitled Conversation"),
-                                "content": messages_preview,
-                                "createdAt": conv.get("_creationTime", 0),
-                                "updatedAt": conv.get("updatedAt", 0)
-                            })
-                    else:
-                        logger.warning(f"[_fetch_project_items] Conversations result is not a dict or failed: {type(conversations_result)}")
+                    if conversation_result.get("success") and conversation_result.get("conversation"):
+                        conv = conversation_result["conversation"]
+                        # Get last 5 messages for context
+                        messages = conv.get("messages", [])
+                        recent_messages = messages[-5:] if len(messages) > 5 else messages
+                        messages_preview = "\n".join([
+                            f"{msg.get('role', 'unknown')}: {msg.get('content', '')[:200]}"
+                            for msg in recent_messages
+                        ])
+                        
+                        items.append({
+                            "type": "conversation",
+                            "id": conv.get("_id"),
+                            "title": conv.get("title", "Untitled Conversation"),
+                            "content": messages_preview,
+                            "createdAt": conv.get("_creationTime", 0),
+                            "updatedAt": conv.get("updatedAt", 0)
+                        })
                 except Exception as e:
-                    logger.warning(f"[_fetch_project_items] Failed to fetch conversations: {str(e)}")
-            
-            # Fetch crystals using toolkit function
-            if crystal_ids:
-                try:
-                    from app.convex_toolkit.api.crystal_convex import get_batch_crystal_data
-                    crystals_result = await get_batch_crystal_data(
-                        user_id=user_id,
-                        crystal_ids=crystal_ids,
-                        include_shards=False,
-                        include_related=False
-                    )
-                    
-                    if crystals_result.success and crystals_result.data:
-                        crystal_data = crystals_result.data.get("crystals", {})
-                        for crystal_id, crystal in crystal_data.items():
-                            if crystal:
-                                items.append({
-                                    "type": "crystal",
-                                    "id": crystal.get("_id"),
-                                    "title": crystal.get("name", "Unnamed Crystal"),
-                                    "content": f"Type: {crystal.get('crystal_type', 'unknown')}\nDimension: {crystal.get('dimension', 'unknown')}\nDescription: {crystal.get('description', 'No description')}",
-                                    "createdAt": crystal.get("_creationTime", 0),
-                                    "updatedAt": crystal.get("updatedAt", 0)
-                                })
-                except Exception as e:
-                    logger.warning(f"[_fetch_project_items] Failed to fetch crystals: {str(e)}")
+                    logger.warning(f"[_fetch_project_items] Failed to fetch conversation: {str(e)}")
             
             # Fetch shards individually (no batch endpoint available yet)
             if shard_ids:

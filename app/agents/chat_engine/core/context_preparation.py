@@ -44,18 +44,20 @@ class ContextEnrichmentResult:
 async def enrich_chat_context(
     user_id: str,
     user_message: str,
-    user_info: Optional[str] = None
+    user_info: Optional[str] = None,
+    conversation_id: Optional[str] = None
 ) -> ContextEnrichmentResult:
     """
-    Enrich context with MAB-selected strategy.
+    Enrich context with MAB-selected strategy and semantic message search.
     
     Args:
         user_id: User identifier
         user_message: User's message content
         user_info: Optional existing user info
+        conversation_id: Optional conversation ID for semantic message search
         
     Returns:
-        ContextEnrichmentResult with enriched context and metadata
+        ContextEnrichmentResult with enriched context and metadata (includes semantic messages)
     """
     enrichment_result = None
     enrichment_metadata = None
@@ -73,7 +75,7 @@ async def enrich_chat_context(
         
         logger.debug(
             f"[ContextPreparation:Convergence] Strategy: {strategy.get('arm_id')} | "
-            f"vec_limit: {strategy.get('limit')}"
+            f"vec_limit: {strategy.get('limit')} | conversation: {conversation_id is not None}"
         )
         
         # Use context enrichment service with Convergence-selected params
@@ -84,7 +86,8 @@ async def enrich_chat_context(
             vector_search_limit=strategy.get("limit", 5),
             vector_search_threshold=strategy.get("threshold", 0.35),
             content_types=strategy.get("content_types", ["cognitive_field", "note", "conversation", "shard", "stardust"]),
-            include_user_info=True
+            include_user_info=True,
+            conversation_id=conversation_id  # Enable semantic message search
         )
         
         # Build complete context using centralized formatting

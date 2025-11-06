@@ -1,0 +1,2 @@
+Analyzes conversation context and decides when to create ONE widget or trigger widget updates. Works asynchronously in background after chat responds.
+

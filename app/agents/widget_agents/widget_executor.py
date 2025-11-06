@@ -33,6 +33,8 @@ from app.agents.widget_agents.conversational_entity_factory import get_conversat
 from app.agents.widget_agents.widget_question import request_user_input
 from app.agents.widget_agents.artifact_generator import generate_artifacts_from_plan
 from app.convex_toolkit.api.widget_artifacts_convex import save_artifacts_batch
+from app.services.agent_execution_planner import get_agent_execution_planner
+from app.services.agent_coordinator import get_agent_coordinator
 
 logger = logging.getLogger(__name__)
 
@@ -141,27 +143,96 @@ async def execute_widget(
         
         logger.info(f"[WIDGET_EXEC] Family has sufficient information, proceeding")
         
-        # Plan actions first
-        action_plan = await plan_artifact_actions(
-            widget_config=widget_config,
-            existing_artifacts=existing_artifacts,
-            sibling_families=sibling_families,
-            project_id=project_id,
-            user_id=user_id
-        )
+        # Check if widget has multi-agent roster
+        agent_roster = widget_config.get("agentRoster", [])
         
-        if action_plan.collaboration_notes:
-            logger.info(f"[WIDGET_EXEC] Collaboration: {action_plan.collaboration_notes}")
-        
-        # Execute plan (create/update artifacts with proper locking)
-        generated_artifacts = await generate_artifacts_from_plan(
-            action_plan=action_plan,
-            widget_config=widget_config,
-            existing_artifacts=existing_artifacts,
-            project_id=project_id,
-            user_id=user_id,
-            execution_prompt=execution_prompt
-        )
+        if agent_roster and len(agent_roster) > 1:
+            # ================================================================
+            # MULTI-AGENT EXECUTION PATH
+            # ================================================================
+            logger.info(
+                f"[WIDGET_EXEC] Multi-agent execution: {len(agent_roster)} agents in roster"
+            )
+            
+            # Step 1: Plan multi-agent execution
+            planner = get_agent_execution_planner()
+            execution_plan = await planner.plan_execution(
+                widget_config=widget_config,
+                existing_artifacts=existing_artifacts,
+                project_id=project_id,
+                user_id=user_id
+            )
+            
+            logger.info(
+                f"[WIDGET_EXEC] Execution plan: {execution_plan.total_agents} agents, "
+                f"{execution_plan.core_agents} core, {execution_plan.specialist_agents} specialists"
+            )
+            
+            # Step 2: Execute multi-agent plan (agents coordinate with dependencies)
+            coordinator = get_agent_coordinator()
+            coordination_result = await coordinator.execute_plan(
+                plan=execution_plan,
+                widget_config=widget_config,
+                existing_artifacts=existing_artifacts,
+                sibling_families=sibling_families,
+                project_id=project_id,
+                user_id=user_id,
+                execution_prompt=execution_prompt
+            )
+            
+            if not coordination_result.get("success"):
+                logger.error(
+                    f"[WIDGET_EXEC] Multi-agent coordination failed: "
+                    f"{coordination_result.get('error')}"
+                )
+                raise Exception(f"Multi-agent execution failed: {coordination_result.get('error')}")
+            
+            # Step 3: Generate artifacts from multi-agent output
+            final_output = coordination_result.get("final_output", {})
+            generated_artifacts = await _generate_artifacts_from_multi_agent_output(
+                multi_agent_output=final_output,
+                widget_config=widget_config,
+                existing_artifacts=existing_artifacts,
+                project_id=project_id,
+                user_id=user_id
+            )
+            
+            logger.info(
+                f"[WIDGET_EXEC] Multi-agent execution complete: "
+                f"{coordination_result.get('agents_executed')} agents, "
+                f"{coordination_result.get('execution_time_seconds'):.2f}s"
+            )
+            
+        else:
+            # ================================================================
+            # SINGLE-AGENT EXECUTION PATH (legacy, backward compatible)
+            # ================================================================
+            logger.info(
+                f"[WIDGET_EXEC] Single-agent execution "
+                f"(no roster or single agent)"
+            )
+            
+            # Plan actions first
+            action_plan = await plan_artifact_actions(
+                widget_config=widget_config,
+                existing_artifacts=existing_artifacts,
+                sibling_families=sibling_families,
+                project_id=project_id,
+                user_id=user_id
+            )
+            
+            if action_plan.collaboration_notes:
+                logger.info(f"[WIDGET_EXEC] Collaboration: {action_plan.collaboration_notes}")
+            
+            # Execute plan (create/update artifacts with proper locking)
+            generated_artifacts = await generate_artifacts_from_plan(
+                action_plan=action_plan,
+                widget_config=widget_config,
+                existing_artifacts=existing_artifacts,
+                project_id=project_id,
+                user_id=user_id,
+                execution_prompt=execution_prompt
+            )
         
         logger.info(
             f"[WIDGET_EXEC] Successfully generated {len(generated_artifacts)} artifacts"
@@ -230,5 +301,122 @@ async def execute_widget(
             success=False
         ))
         
+        raise
+
+
+async def _generate_artifacts_from_multi_agent_output(
+    multi_agent_output: Dict[str, Any],
+    widget_config: Dict[str, Any],
+    existing_artifacts: List[Dict[str, Any]],
+    project_id: str,
+    user_id: str
+) -> List[Dict[str, Any]]:
+    """
+    Convert multi-agent coordination output into artifacts.
+    
+    Multi-agent output contains structured data from the final agent in the chain.
+    This function extracts artifact data and formats it for Convex storage.
+    
+    Args:
+        multi_agent_output: Final output from multi-agent coordination
+        widget_config: Widget configuration
+        existing_artifacts: Existing artifacts (for context)
+        project_id: Project ID
+        user_id: User ID
+    
+    Returns:
+        List of artifact dicts ready for Convex storage
+    """
+    try:
+        from app.models.artifact_registry import ArtifactRegistry
+        
+        widget_id = widget_config.get("_id") or widget_config.get("widget_id")
+        widget_title = widget_config.get("title", "Unknown Widget")
+        widget_type = widget_config.get("widget_type", "unknown")
+        family_identity = widget_config.get("familyIdentity", {})
+        
+        logger.info(
+            f"[MULTI_AGENT_ARTIFACTS] Converting multi-agent output to artifacts "
+            f"for widget {widget_id}"
+        )
+        
+        # Extract artifacts from multi-agent output
+        # Multi-agent output should contain "artifacts" key with list of artifacts
+        artifacts_data = multi_agent_output.get("artifacts", [])
+        
+        if not artifacts_data:
+            # If no artifacts key, treat entire output as single artifact
+            logger.info(
+                "[MULTI_AGENT_ARTIFACTS] No 'artifacts' key found, "
+                "treating output as single artifact"
+            )
+            artifacts_data = [multi_agent_output]
+        
+        generated_artifacts = []
+        
+        for artifact_data in artifacts_data:
+            artifact_type = artifact_data.get("artifactType") or artifact_data.get("artifact_type", "unknown")
+            
+            # Get Pydantic model for validation
+            artifact_model = ArtifactRegistry.get_model(artifact_type)
+            if not artifact_model:
+                logger.warning(
+                    f"[MULTI_AGENT_ARTIFACTS] No model for type {artifact_type}, "
+                    f"saving as-is"
+                )
+            
+            # Check if updating existing artifact
+            existing_artifact_id = None
+            for existing in existing_artifacts:
+                if existing.get("artifact_type") == artifact_type:
+                    existing_artifact_id = existing.get("_id") or existing.get("artifact_id")
+                    break
+            
+            # Build artifact dict for Convex
+            artifact_dict = {
+                "projectId": widget_config.get("projectId", project_id),
+                "widgetId": widget_id,
+                "userId": user_id,
+                "artifactType": artifact_type,
+                "artifactData": artifact_data.get("data", artifact_data),
+                "metadata": {
+                    "generatedAt": datetime.now().isoformat(),
+                    "widgetTitle": widget_title,
+                    "widgetType": widget_type,
+                    "familyName": family_identity.get("familyName", "Unknown"),
+                    "action": "update" if existing_artifact_id else "create",
+                    "multiAgent": True,  # Flag to indicate multi-agent generation
+                }
+            }
+            
+            if existing_artifact_id:
+                artifact_dict["_id"] = existing_artifact_id
+            
+            generated_artifacts.append(artifact_dict)
+            
+            logger.info(
+                f"[MULTI_AGENT_ARTIFACTS] Prepared artifact: "
+                f"type={artifact_type}, action={'update' if existing_artifact_id else 'create'}"
+            )
+        
+        # Save artifacts to Convex
+        if generated_artifacts:
+            saved_artifacts = await save_artifacts_batch(
+                artifacts=generated_artifacts,
+                project_id=project_id
+            )
+            logger.info(
+                f"[MULTI_AGENT_ARTIFACTS] Saved {len(saved_artifacts)} artifacts to Convex"
+            )
+            return saved_artifacts
+        else:
+            logger.warning("[MULTI_AGENT_ARTIFACTS] No artifacts generated from multi-agent output")
+            return []
+        
+    except Exception as e:
+        logger.error(
+            f"[MULTI_AGENT_ARTIFACTS] Failed to generate artifacts: {e}",
+            exc_info=True
+        )
         raise
 

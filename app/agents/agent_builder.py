@@ -82,8 +82,18 @@ def build_agent_kwargs(
     return agent_kwargs
 
 
-def attach_telemetry_wrapper(agent: Agent, agent_config: AgentConfig, user_id: str, session_id: Optional[str]) -> None:
-    """Attach a run_with_events wrapper to the agent for convenient telemetry.
+def attach_telemetry_wrapper(
+    agent: Agent, 
+    agent_config: AgentConfig, 
+    user_id: str, 
+    session_id: Optional[str],
+    project_id: Optional[str] = None,
+    widget_id: Optional[str] = None
+) -> None:
+    """
+    Attach a run_with_events wrapper to the agent for convenient telemetry.
+    
+    🔮 ORACLE PHASE 4: Enhanced to include projectId/widgetId for usage tracking.
     
     Modifies the agent in-place by adding a run_with_events method.
     """
@@ -93,6 +103,8 @@ def attach_telemetry_wrapper(agent: Agent, agent_config: AgentConfig, user_id: s
         "agentType": agent_config.agent_type,
         "userId": user_id,
         "sessionId": session_id,
+        "projectId": project_id,  # 🔮 ORACLE: Added for usage tracking
+        "widgetId": widget_id,    # 🔮 ORACLE: Added for usage tracking
         "agentId": getattr(agent, "id", None),
         "agentName": getattr(agent, "name", None),
     }

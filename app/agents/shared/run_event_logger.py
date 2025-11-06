@@ -108,15 +108,25 @@ def run_agent_with_events(
             final_content = "\n".join(content_fragments).strip()
 
         if final_content:
+            # 🔮 ORACLE PHASE 4: Add createdAt for CONVEX_SAVE_ABSOLUTE_LAW compliance
+            import time
             final_event_payload = {
                 "eventType": "FinalContent",
                 "event": {"content": final_content},
                 "runId": getattr(final_output, "run_id", None),
+                "createdAt": int(time.time() * 1000),  # ✅ REQUIRED by Convex validator
                 **base_context,
                 "userId": base_context.get("userId"),
                 "sessionId": base_context.get("sessionId"),
             }
             _append_event_if_valid(events, final_event_payload)
+
+    # 🔮 ORACLE PHASE 2: Log LLM usage for Stripe billing
+    _log_usage_async(final_output, telemetry_context)
+
+    # 🔮 ORACLE PHASE 4: Persist events to Convex agnoRunEvents table
+    if events:
+        _persist_events_async(events)
 
     logger.debug("Collected %d Agno events for agent run", len(events))
     return final_output, events
@@ -149,6 +159,12 @@ def _normalise_event_payload(
             payload[target] = payload.pop(source)
 
     payload["eventType"] = event_type
+    
+    # 🔮 ORACLE PHASE 4: Ensure createdAt is ALWAYS present (LAW #3 compliance)
+    # Convex requires createdAt as v.float64() - if missing, add current timestamp
+    if "createdAt" not in payload:
+        import time
+        payload["createdAt"] = int(time.time() * 1000)  # Unix timestamp in milliseconds
 
     base_keys = {
         "runId",
@@ -188,3 +204,82 @@ def _append_event_if_valid(events: List[AgnoRunEvent], payload: Dict[str, Any]) 
         events.append(AgnoRunEvent.model_validate(payload))
     except Exception as exc:
         logger.warning("Failed to serialise Agno event %s: %s", payload.get("eventType"), exc, exc_info=True)
+
+
+def _log_usage_async(run_output: RunOutput, telemetry_context: Optional[Dict[str, Any]]) -> None:
+    """
+    Log LLM usage from agent run to Convex for Stripe billing.
+    
+    🔮 ORACLE PHASE 2: Non-blocking usage logging called after every agent run.
+    
+    This function extracts metrics and schedules usage logging without blocking the agent response.
+    """
+    import asyncio
+    from app.utils.runoutput_utils import extract_metrics_from_runoutput
+    from app.services.usage_logger import log_agent_usage
+    
+    # Extract metrics
+    metrics = extract_metrics_from_runoutput(run_output)
+    
+    if not metrics:
+        logger.debug("[ORACLE] No metrics available for usage logging")
+        return
+    
+    # Extract required context
+    if not telemetry_context:
+        logger.debug("[ORACLE] No telemetry context for usage logging")
+        return
+    
+    user_id = telemetry_context.get("userId")
+    agent_type = telemetry_context.get("agentType")
+    
+    if not user_id or not agent_type:
+        logger.debug(f"[ORACLE] Missing user_id or agent_type for usage logging: {user_id}/{agent_type}")
+        return
+    
+    # Extract model info from run_output
+    provider = getattr(run_output, "model_provider", "unknown")
+    model_id = getattr(run_output, "model", "unknown")
+    session_id = telemetry_context.get("sessionId")
+    project_id = telemetry_context.get("projectId")
+    
+    # Schedule logging task (fire-and-forget, non-blocking)
+    try:
+        asyncio.create_task(
+            log_agent_usage(
+                user_id=user_id,
+                agent_type=agent_type,
+                metrics=metrics,
+                provider=provider,
+                model_id=model_id,
+                session_id=session_id,
+                project_id=project_id,
+            )
+        )
+        logger.debug(f"[ORACLE] Scheduled usage logging for {user_id}/{agent_type}")
+    except Exception as e:
+        # Non-blocking: Don't fail if logging can't be scheduled
+        logger.warning(f"[ORACLE] Failed to schedule usage logging: {e}")
+
+
+def _persist_events_async(events: List[AgnoRunEvent]) -> None:
+    """
+    Persist AgnoRunEvents to Convex agnoRunEvents table.
+    
+    🔮 ORACLE PHASE 4: Non-blocking event persistence for telemetry.
+    
+    This function schedules event persistence without blocking the agent response.
+    """
+    import asyncio
+    from app.convex_toolkit.api.agno_run_events_convex import record_agno_run_events
+    
+    if not events:
+        return
+    
+    # Schedule persistence task (fire-and-forget, non-blocking)
+    try:
+        asyncio.create_task(record_agno_run_events(events))
+        logger.debug(f"[ORACLE] Scheduled persistence of {len(events)} AgnoRunEvents")
+    except Exception as e:
+        # Non-blocking: Don't fail if persistence can't be scheduled
+        logger.warning(f"[ORACLE] Failed to schedule event persistence: {e}")

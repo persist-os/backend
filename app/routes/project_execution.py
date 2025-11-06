@@ -219,17 +219,14 @@ async def wake_project(
                 detail=f"Failed to wake project: {update_response.error}"
             )
         
-        # Trigger decision engine to resume autonomous execution
-        from app.services.project_decision_engine import get_decision_engine
-        engine = await get_decision_engine()
-        await engine.start_decision_loop(project_id, user_id)
+        # NOTE: Decision engine removed - orchestrator handles widget orchestration via PostAction
+        logger.info(f"[PROJECT_EXECUTION] Project {project_id} wake complete - orchestrator will handle via PostAction")
         
         return {
             "success": True, 
             "data": {
                 "project_id": project_id,
-                "status": "working",
-                "decision_loop_started": True
+                "status": "working"
             }
         }
         

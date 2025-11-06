@@ -1,6 +1,9 @@
+from __future__ import annotations  # 🔮 ORACLE: Fix Pydantic forward reference issue
+
 from typing import Any, Dict, List, Optional
 
 from agno.agent import RunOutput
+from agno.session.summary import SessionSummary  # Import for Pydantic forward reference resolution
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.agno_run_event_model import AgnoRunEvent
@@ -40,7 +43,10 @@ class AgentInvocationConfig(BaseModel):
 
 
 class AgentInvocationResult(BaseModel):
-    """Structured result for an agent invocation."""
+    """Structured result for an agent invocation.
+    
+    🔮 ORACLE PHASE 1: Now provides metrics access.
+    """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -51,3 +57,20 @@ class AgentInvocationResult(BaseModel):
     def output_data(self):
         """Convenience property to access the actual output content/data."""
         return self.run_output.content if self.run_output else None
+    
+    @property
+    def metrics(self) -> Optional[Dict[str, int]]:
+        """
+        Convenience property to access LLM metrics (token counts).
+        
+        🔮 ORACLE: Extracts metrics from RunOutput for usage tracking.
+        
+        Returns:
+            Dict with input_tokens, output_tokens, total_tokens if available, None otherwise
+        """
+        from app.utils.runoutput_utils import extract_metrics_from_runoutput
+        return extract_metrics_from_runoutput(self.run_output)
+
+
+# Rebuild model to resolve forward references from agno library
+AgentInvocationResult.model_rebuild()

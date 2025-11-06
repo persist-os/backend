@@ -528,51 +528,6 @@ class EnqueueBackgroundTasksAction(PostAction):
             logger.error(f"[EnqueueBackgroundTasksAction] Error: {str(e)}", exc_info=True)
 
 
-class TriggerProjectDecisionEngineAction(PostAction):
-    """
-    Trigger project decision engine after conversation messages.
-    
-    CRITICAL: This makes projects "living" by re-evaluating after new info.
-    ONLY runs for project conversations (project_id present).
-    Triggers EVERY message (no throttling).
-    """
-    
-    async def execute(
-        self,
-        run_output: RunOutput,
-        events: List[AgnoRunEvent],
-        context: Dict[str, Any]
-    ) -> None:
-        """Trigger decision engine for project."""
-        try:
-            project_id = context.get("project_id")
-            user_id = context.get("user_id")
-            
-            # Only run for project conversations
-            if not project_id:
-                logger.debug("[TriggerProjectDecisionEngineAction] ⏭️ Skipping - no project_id in context")
-                return
-            
-            if not user_id:
-                logger.debug("[TriggerProjectDecisionEngineAction] ⏭️ Skipping - no user_id in context")
-                return
-            
-            logger.info(f"[TriggerProjectDecisionEngineAction] 🔄 Triggering decision engine for project {project_id}")
-            
-            # Import here to avoid circular dependency
-            from app.services.project_decision_engine import get_decision_engine
-            
-            # Trigger decision engine (non-blocking)
-            import asyncio
-            engine = await get_decision_engine()
-            asyncio.create_task(engine.start_decision_loop(project_id, user_id))
-            
-            logger.info(f"[TriggerProjectDecisionEngineAction] Decision engine triggered for project {project_id}")
-            
-        except Exception as e:
-            logger.error(f"[TriggerProjectDecisionEngineAction] Error: {str(e)}", exc_info=True)
-
-
 class UpdateProjectFingerprintAction(PostAction):
     """
     Smart fingerprint management - CREATE or UPDATE automatically.
@@ -647,6 +602,9 @@ class EmbedMessagesAction(PostAction):
     """
     Generates embeddings for user + assistant messages.
     Runs after EVERY assistant response (non-blocking).
+    
+    PATTERN: Follows note embedding pattern (store in contentEmbeddings table).
+    Uses generate_content_embedding() like all other content types.
     """
     
     async def execute(
@@ -664,13 +622,18 @@ class EmbedMessagesAction(PostAction):
             context: Shared context with conversation_id (session_id)
         """
         try:
-            from app.agents.shared_services.embedding_service import embedding_service, EmbeddingRequest
-            from app.convex_toolkit.api.chat_convex import get_recent_messages, patch_message
+            from app.agents.shared_services.embedding_service import generate_content_embedding
+            from app.convex_toolkit.api.chat_convex import get_recent_messages
             
             conversation_id = context.get("session_id")
+            user_id = context.get("user_id")
             
             if not conversation_id:
                 logger.warning("[EmbedMessagesAction] No conversation_id in context")
+                return
+            
+            if not user_id:
+                logger.warning("[EmbedMessagesAction] No user_id in context")
                 return
             
             # Get latest exchange (user + assistant messages)
@@ -689,40 +652,97 @@ class EmbedMessagesAction(PostAction):
             user_msg = messages[-2]  # Second to last
             assistant_msg = messages[-1]  # Last
             
-            # Generate embeddings (batch for efficiency)
-            requests = [
-                EmbeddingRequest(
-                    text=user_msg.get("content", ""),
-                    content_id=user_msg.get("_id"),
-                    content_type="message",
-                    user_id=user_msg.get("userId")
-                ),
-                EmbeddingRequest(
-                    text=assistant_msg.get("content", ""),
-                    content_id=assistant_msg.get("_id"),
-                    content_type="message",
-                    user_id=assistant_msg.get("userId")
-                )
-            ]
+            # Embed each message using standard pattern (like notes)
+            # Fire-and-forget via asyncio.create_task (non-blocking)
+            import asyncio
             
-            results = await embedding_service.batch_generate_embeddings(requests, max_concurrent=2)
+            for msg in [user_msg, assistant_msg]:
+                msg_id = msg.get("_id")
+                msg_role = msg.get("role", "unknown")
+                msg_content = msg.get("content", "")
+                msg_user_id = msg.get("userId", user_id)
+                
+                if not msg_content or not msg_content.strip():
+                    logger.warning(f"[EmbedMessagesAction] Skipping empty message {msg_id}")
+                    continue
+                
+                # Generate title for embedding
+                title = f"Message - {msg_role.capitalize()}"
+                if len(msg_content) > 50:
+                    title = f"{title}: {msg_content[:50]}..."
+                
+                # Store in contentEmbeddings table (standard pattern)
+                asyncio.create_task(generate_content_embedding(
+                    user_id=msg_user_id,
+                    content_id=msg_id,
+                    content_type="message",
+                    title=title,
+                    content=msg_content,
+                    store_in_db=True,
+                    metadata={
+                        "conversationId": conversation_id,
+                        "role": msg_role
+                    }
+                ))
+                
+                logger.info(f"[EmbedMessagesAction] 🚀 Triggered embedding for {msg_role} message {msg_id}")
             
-            # Store embeddings back in messages
-            for i, result in enumerate(results):
-                if result.success:
-                    msg = messages[-2 + i]
-                    patch_result = await patch_message(msg.get("_id"), result.embedding)
-                    
-                    if patch_result.get("success"):
-                        logger.info(f"[EmbedMessagesAction] ✅ Embedded message {msg.get('_id')} ({len(result.embedding)}d)")
-                    else:
-                        logger.error(f"[EmbedMessagesAction] ❌ Failed to store embedding: {patch_result.get('error')}")
-                else:
-                    logger.error(f"[EmbedMessagesAction] ❌ Failed to embed message: {result.error}")
+            logger.info(f"[EmbedMessagesAction] ✅ Embedding tasks created for conversation {conversation_id}")
             
         except Exception as e:
             logger.error(f"[EmbedMessagesAction] Failed: {str(e)}", exc_info=True)
             # Do NOT raise - post-actions should never block the main response
+
+
+class OrchestratorAnalysisAction(PostAction):
+    """
+    Thin wrapper for orchestrator service.
+    
+    Lyra Track 1: Dual-agent chat architecture.
+    - Chat streams response + calls report_to_agents tool (A2A network announcement)
+    - Orchestrator reads A2A notes + analyzes + creates/triggers widgets
+    
+    All logic is in orchestrator_service.py (clean separation).
+    """
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Run orchestrator service (thin wrapper)."""
+        try:
+            from app.agents.chat_engine.orchestrator_service import get_orchestrator_service
+            
+            # Extract context
+            user_id = context.get("user_id")
+            project_id = context.get("project_id")
+            
+            # Only run for project conversations
+            if not project_id:
+                logger.debug("[OrchestratorAction] No project_id - skipping")
+                return
+            
+            # Get chat output
+            chat_output = run_output.content if hasattr(run_output, 'content') else str(run_output)
+            
+            # Delegate to service
+            orchestrator = get_orchestrator_service()
+            a2a_note = await orchestrator.analyze_and_orchestrate(
+                user_id=user_id,
+                project_id=project_id,
+                chat_output=chat_output
+            )
+            
+            # Store A2A note in context for next agents
+            context["orchestrator_a2a"] = a2a_note.model_dump() if hasattr(a2a_note, 'model_dump') else {}
+            
+            logger.info(f"[OrchestratorAction] ✅ Complete for project {project_id}")
+            
+        except Exception as e:
+            logger.error(f"[OrchestratorAction] Failed: {e}", exc_info=True)
+            # Silent failure - orchestrator errors don't impact chat
 
 
 # Registry of available actions
@@ -738,9 +758,9 @@ ACTION_REGISTRY = {
     "GenerateConversationTitle": GenerateConversationTitleAction,
     "TrackContextUsage": TrackContextUsageAction,
     "EnqueueBackgroundTasks": EnqueueBackgroundTasksAction,
-    "TriggerProjectDecisionEngine": TriggerProjectDecisionEngineAction,
     "UpdateProjectFingerprint": UpdateProjectFingerprintAction,
     "EmbedMessages": EmbedMessagesAction,
+    "OrchestratorAnalysis": OrchestratorAnalysisAction,  # Lyra Track 1: Dual-agent chat orchestration
 }
 
 

@@ -155,9 +155,9 @@ async def execute_widget(
         
         # STEP 2: Fetch ALL widget families in project (widget discovers siblings)
         logger.info(f"[ARTIFACT_EXECUTOR_V2] Discovering sibling families")
-        from app.convex_toolkit.api.project_widgets_convex import get_project_widgets
+        from app.convex_toolkit.api.project_widgets_convex import get_project_widgets_by_project
         
-        all_families_response = await get_project_widgets(
+        all_families_response = await get_project_widgets_by_project(
             project_id=project_id,
             user_id=user_id
         )

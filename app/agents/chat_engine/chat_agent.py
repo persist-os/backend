@@ -113,7 +113,8 @@ class ChatAgent:
                     context_result = await enrich_chat_context(
                         user_id=safe_user_id,
                         user_message=input_text,
-                        user_info=user_info
+                        user_info=user_info,
+                        conversation_id=safe_session_id  # Enable semantic message search
                     )
                     
                     user_info = context_result.user_info
@@ -200,8 +201,8 @@ class ChatAgent:
                     "GenerateConversationTitle",  # Generate title after first exchange
                     "SuggestionTrigger",         # Generate conversation suggestions
                     "TrackContextUsage",         # Track context usage for analytics
-                    "UpdateProjectFingerprint",  # Update project fingerprint (every other message, project only)
-                    "TriggerProjectDecisionEngine"  # Trigger decision engine for living projects
+                    "OrchestratorAnalysis",      # Lyra Track 1: Analyze chat + create/trigger widgets
+                    "UpdateProjectFingerprint"   # Update project fingerprint (every other message, project only)
                 ],
                 # Pass chat-specific context to post-actions
                 telemetry_context=telemetry_context

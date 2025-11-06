@@ -64,10 +64,14 @@ class LayerExecutor:
         self,
         user_id: str,
         shards: List[Dict[str, Any]],
-        stardust: List[Dict[str, Any]]
+        stardust: List[Dict[str, Any]],
+        existing_field: Optional[Dict[str, Any]] = None
     ) -> LayeredFormationResult:
         """
-        Execute all four layers with resilience.
+        Execute layer formation with INTELLIGENT layer selection (staggered approach).
+        
+        Uses select_layers_to_update() to determine which 0-1 layers need updating.
+        This is the staggered system - quality over speed, only update when meaningful.
         
         Each layer is independent - failures don't cascade.
         Layers 2-4 work with whatever previous layers succeeded.
@@ -76,17 +80,32 @@ class LayerExecutor:
         
         logger.info(f"[FORMATION] Starting for {user_id}: {len(shards)} shards, {len(stardust)} stardust")
         
-        # # Gate: Check readiness
-        # ready, reason = quality_gate.check_formation_readiness(user_id, shards, stardust)
-        # if not ready:
-        #     logger.warning(f"[FORMATION] Not ready: {reason}")
-        #     return self._build_result({}, {0: reason}, time.time() - start)
+        # Use intelligent layer selection (staggered approach - 0-1 layers per run)
+        from app.background_jobs.executors.cognitive_field_formation import select_layers_to_update
         
-        # Execute layers sequentially, building on successes
+        layers_to_update = select_layers_to_update(
+            cognitive_field=existing_field,
+            shards=shards,
+            stardust=stardust,
+            force_all=False  # NEVER force all - always staggered
+        )
+        
+        if not layers_to_update:
+            logger.info(f"[FORMATION] No layers need updating (staggered system)")
+            return self._build_result({}, {}, time.time() - start)
+        
+        logger.info(f"[FORMATION] Staggered update: will update layers {layers_to_update}")
+        
+        # Execute ONLY the selected layers
         layer_outputs = {}
         errors = {}
         
         for layer_config in ALL_LAYERS:
+            # Skip layers that don't need updating (staggered approach)
+            if layer_config.layer_number not in layers_to_update:
+                logger.debug(f"[FORMATION] Skipping Layer {layer_config.layer_number} (not selected)")
+                continue
+            
             result = await self._execute_layer(
                 layer_config=layer_config,
                 user_id=user_id,
@@ -107,7 +126,7 @@ class LayerExecutor:
                     break
         
         total_time = time.time() - start
-        logger.info(f"[FORMATION] Complete in {total_time:.1f}s - {len(layer_outputs)}/5 layers succeeded")
+        logger.info(f"[FORMATION] Complete in {total_time:.1f}s - {len(layer_outputs)} layers updated")
         
         return self._build_result(layer_outputs, errors, total_time)
     

@@ -166,8 +166,16 @@ def create_agent(
     # Create agent
     agent = Agent(**agent_kwargs)
     
-    # Attach telemetry wrapper
-    attach_telemetry_wrapper(agent, agent_config, user_id, session_id)
+    # Attach telemetry wrapper with project/widget context
+    # 🔮 ORACLE PHASE 4: Pass project_id/widget_id for usage tracking
+    attach_telemetry_wrapper(
+        agent, 
+        agent_config, 
+        user_id, 
+        session_id,
+        project_id=kwargs.get('project_id'),  # Extract from kwargs if available
+        widget_id=kwargs.get('widget_id')     # Extract from kwargs if available
+    )
     
     return agent
 
@@ -193,6 +201,7 @@ async def run_agent(
     output_schema: Optional[type[BaseModel]] = None,
     context_profile: Optional[ContextProfile] = None,
     post_actions: Optional[list[str]] = None,
+    tools: Optional[list] = None,
     **kwargs: Any,
 ):
     """
@@ -242,6 +251,23 @@ async def run_agent(
             temperature=0.7,
             max_tokens=2048
         )
+        
+        # Agent with tools (for orchestrator/background agents)
+        from agno.tools import tool
+        
+        @tool
+        async def create_widget(mission: str, project_id: str) -> str:
+            \"\"\"Create a widget with a specific mission.\"\"\"
+            # Implementation
+            return "widget_id"
+        
+        result = await run_agent(
+            user_id="user123",
+            input="Analyze conversation for widget opportunities",
+            agent_type="orchestrator",
+            tools=[create_widget],
+            project_id="proj_123"
+        )
     
     Args:
         user_id: User identifier (REQUIRED)
@@ -263,6 +289,7 @@ async def run_agent(
         output_schema: Pydantic model for structured output
         context_profile: Context enrichment profile
         post_actions: Post-processing actions
+        tools: Optional list of tools (functions decorated with @tool) for agent to use
         telemetry_context: Additional context for post-actions (passed via kwargs)
         **kwargs: Additional agent parameters
     
@@ -276,6 +303,8 @@ async def run_agent(
         provider=provider or "google",
         model_id=model_id,
         output_schema=output_schema,
+        tools=tools,  # Pass tools for orchestrator agents
+        tool_choice="auto" if tools else "none",  # Enable tool calling if tools provided
         model_settings=AIModelConfig(
             temperature=temperature,
             max_tokens=max_tokens
@@ -300,12 +329,15 @@ async def run_agent(
     )
     
     # Create agent
+    # 🔮 ORACLE PHASE 4: Pass project_id/widget_id to create_agent for telemetry
     agent = create_agent(
         user_id=user_id,
         session_id=session_id,
         user_info=user_info,
-        agent_config=agent_config,
+        agent_config=agent_config,  # Tools now passed via agent_config
         notepad_context=notepad_context,
+        project_id=project_id,  # Explicitly pass for telemetry
+        widget_id=widget_id,    # Explicitly pass for telemetry
         **kwargs
     )
     

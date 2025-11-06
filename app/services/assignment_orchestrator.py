@@ -168,15 +168,8 @@ class AssignmentOrchestrator:
         """
         logger.info(f"[ORCHESTRATOR] Widget {widget_id} completed in project {project_id}")
         
-        try:
-            # Trigger decision engine to decide what to do next
-            from app.services.project_decision_engine import get_decision_engine
-            
-            engine = await get_decision_engine()
-            engine.start_decision_loop(project_id, user_id)
-            
-        except Exception as e:
-            logger.error(f"[ORCHESTRATOR] Error triggering decision engine: {e}", exc_info=True)
+        # NOTE: Decision engine removed - orchestrator now handles widget decisions via PostAction
+        logger.info(f"[ORCHESTRATOR] Widget processing complete - orchestrator will handle next actions")
 
 
 # Legacy function for backward compatibility

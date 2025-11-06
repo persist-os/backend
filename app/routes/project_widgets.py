@@ -35,11 +35,15 @@ async def generate_widgets(
     """
     Generate and save personalized widgets for a project.
     
+    DEPRECATED: Manual widget generation endpoint.
+    Use orchestrator for production. Keep for testing only.
+    
     This is a thin wrapper that:
     1. Authenticates the user
     2. Fetches fingerprint data if needed
     3. Delegates to the agent runner for generation and saving
     """
+    logger.warning("[DEPRECATED] Manual generate endpoint used - prefer orchestrator for production")
     try:
         # Authenticate the request
         auth_result = await auth_service.authenticate_request(http_request)

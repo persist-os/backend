@@ -101,12 +101,31 @@ class AgentInvocation:
         # Step 2: Run Agent with Telemetry
         telemetry_context = self._build_telemetry_context()
         
-        run_output, events = run_agent_with_events(
-            self._agent,
-            telemetry_context=telemetry_context,
-            input=enriched_input,
-            **run_kwargs,
-        )
+        # Check if agent has async tools - if so, use async execution
+        has_tools = bool(self._agent.tools)
+        
+        if has_tools:
+            # Use async execution for agents with tools (avoids async/sync mismatch)
+            logger.info(f"[AgentInvocation] Using async execution (agent has {len(self._agent.tools)} tools)")
+            
+            # Call agent.arun() directly for async tool support
+            run_output = await self._agent.arun(
+                enriched_input,
+                stream=False,
+                **run_kwargs
+            )
+            
+            # For async execution, we don't capture detailed events yet
+            # (would need to implement async version of run_agent_with_events)
+            events = []
+        else:
+            # Use sync execution for agents without tools (original behavior)
+            run_output, events = run_agent_with_events(
+                self._agent,
+                telemetry_context=telemetry_context,
+                input=enriched_input,
+                **run_kwargs,
+            )
         
         # Step 3: Execute Post Actions
         if self._invocation_config.post_actions:

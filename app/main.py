@@ -20,6 +20,7 @@ from app.routes.content_sharing import router as content_sharing_router
 from app.routes.convergence_testing import router as convergence_testing_router
 from app.routes.convergence_config import router as convergence_config_router
 from app.routes.intelligence_processing import router as intelligence_processing_router
+from app.routes.multi_agent_testing import router as multi_agent_testing_router
 from app.services.session_file_manager import session_file_manager
 
 
@@ -444,6 +445,7 @@ app.include_router(content_sharing_router, prefix="/api/v1/content-sharing", tag
 # Convergence Testing Routes (internal, for optimization)
 app.include_router(convergence_testing_router, tags=["Convergence Testing"])
 app.include_router(convergence_config_router, prefix="/api/v1/convergence", tags=["Convergence Config"])
+app.include_router(multi_agent_testing_router, tags=["Multi-Agent Testing"])
 
 # Translation routes (AI-powered translation with caching)
 from app.routes.translation import router as translation_router
