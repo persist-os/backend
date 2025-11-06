@@ -101,6 +101,61 @@ class InformationCheck(BaseModel):
     )
 
 
+async def _ensure_prompts_exist(
+    widget_config: Dict[str, Any],
+    operation: str,
+    user_id: str
+) -> bool:
+    """
+    Ensure prompts exist for widget operation. Generate if missing.
+    
+    Non-blocking lazy prompt generation - logs errors but doesn't fail execution.
+    
+    Args:
+        widget_config: Widget configuration with familyIdentity and agentRoster
+        operation: Operation type (e.g., "information_check", "artifact_generation")
+        user_id: User ID
+    
+    Returns:
+        True if prompts exist or were generated, False if generation failed
+    """
+    try:
+        from app.convex_toolkit.api.prompts_convex import query_widget_prompts
+        from app.services.widget_prompt_generator import get_widget_prompt_generator
+        
+        widget_id = widget_config.get("_id") or widget_config.get("widget_id")
+        
+        # Check if prompts exist
+        prompts_response = await query_widget_prompts(
+            widget_id=widget_id,
+            operation=operation
+        )
+        
+        if prompts_response.success and prompts_response.data:
+            logger.info(f"[PROMPTS] Found {len(prompts_response.data)} prompts for {operation}")
+            return True
+        
+        # No prompts - generate them
+        logger.warning(f"[PROMPTS] No prompts found for {operation}, generating...")
+        generator = get_widget_prompt_generator()
+        prompt_id = await generator.generate_widget_prompt(
+            widget_config=widget_config,
+            operation=operation,
+            user_id=user_id
+        )
+        
+        if prompt_id:
+            logger.info(f"[PROMPTS] ✅ Generated prompt: {prompt_id}")
+            return True
+        else:
+            logger.error(f"[PROMPTS] ❌ Failed to generate prompt")
+            return False
+            
+    except Exception as e:
+        logger.error(f"[PROMPTS] Error ensuring prompts: {e}", exc_info=True)
+        return False
+
+
 async def execute_widget(
     widget_id: str,
     widget_config: Dict[str, Any],
@@ -174,7 +229,35 @@ async def execute_widget(
                 f"[ARTIFACT_EXECUTOR_V2] Discovered {len(sibling_families)} sibling families"
             )
         
-        # STEP 3: Pre-check - Does widget have enough information?
+        # STEP 3: Fetch project conversation for message vector search
+        logger.info(f"[ARTIFACT_EXECUTOR_V2] Fetching project conversation")
+        from app.convex_toolkit.api.chat_convex import get_or_create_project_conversation
+        
+        conversation_response = await get_or_create_project_conversation(
+            project_id=project_id,
+            user_id=user_id
+        )
+        project_conversation_id = conversation_response.get("conversationId") if conversation_response.get("success") else None
+        
+        if project_conversation_id:
+            logger.info(f"[ARTIFACT_EXECUTOR_V2] Using conversation {project_conversation_id} for context")
+        else:
+            logger.warning(f"[ARTIFACT_EXECUTOR_V2] No conversation found, vector search will skip messages")
+        
+        # STEP 3.5: Ensure prompts exist (lazy generation)
+        logger.info(f"[ARTIFACT_EXECUTOR_V2] Ensuring prompts exist")
+        await _ensure_prompts_exist(
+            widget_config=widget_config,
+            operation="information_check",
+            user_id=user_id
+        )
+        await _ensure_prompts_exist(
+            widget_config=widget_config,
+            operation="artifact_generation",
+            user_id=user_id
+        )
+        
+        # STEP 4: Pre-check - Does widget have enough information?
         logger.info(f"[ARTIFACT_EXECUTOR_V2] Running information check")
         info_check = await _check_information_completeness(
             widget_config=widget_config,
@@ -182,7 +265,8 @@ async def execute_widget(
             sibling_families=sibling_families,
             project_id=project_id,
             user_id=user_id,
-            execution_prompt=execution_prompt
+            execution_prompt=execution_prompt,
+            conversation_id=project_conversation_id
         )
         
         # STEP 3: If missing info, ask questions and pause
@@ -218,7 +302,7 @@ async def execute_widget(
                 )
                 # Execution stops here - will resume when user answers
         
-        # STEP 4: Widget has enough info - proceed with artifact generation
+        # STEP 6: Widget has enough info - proceed with artifact generation
         logger.info(f"[ARTIFACT_EXECUTOR_V2] Family has sufficient information, proceeding")
         
         # Generate artifacts with full family awareness
@@ -229,7 +313,8 @@ async def execute_widget(
             project_id=project_id,
             user_id=user_id,
             widget_id=widget_id,
-            execution_prompt=execution_prompt
+            execution_prompt=execution_prompt,
+            conversation_id=project_conversation_id
         )
         
         logger.info(
@@ -281,7 +366,8 @@ async def _check_information_completeness(
     sibling_families: List[Dict[str, Any]],
     project_id: str,
     user_id: str,
-    execution_prompt: Optional[str]
+    execution_prompt: Optional[str],
+    conversation_id: Optional[str] = None
 ) -> InformationCheck:
     """
     Pre-check: Ask widget family if it has enough information to complete its task.
@@ -311,6 +397,18 @@ async def _check_information_completeness(
                 "siblings": PromptFormatters.format_siblings(sibling_families),
                 "execution_context": PromptFormatters.format_execution_context(execution_prompt)
             },
+            context_profile=ContextProfile(
+                include_user_info=True,
+                include_shards=True,
+                include_project_items=True,
+                include_a2a_notes=True,
+                manual_overrides={
+                    "project_id": project_id,
+                    "conversation_id": conversation_id,
+                    "content_types": ["message", "note", "shard"],
+                    "vector_search_limit": 10
+                }
+            ),
             output_schema=InformationCheck  # Pydantic-native structured output
         )
         
@@ -424,7 +522,8 @@ async def _generate_artifacts(
     project_id: str,
     user_id: str,
     widget_id: str,
-    execution_prompt: Optional[str]
+    execution_prompt: Optional[str],
+    conversation_id: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     """
     Generate artifacts using widget family AI with full family awareness and runtime discovery.
@@ -483,7 +582,8 @@ async def _generate_artifacts(
                         user_id=user_id,
                         execution_prompt=execution_prompt,
                         existing_artifact_id=action.artifact_id,
-                        existing_artifacts=existing_artifacts
+                        existing_artifacts=existing_artifacts,
+                        conversation_id=conversation_id
                     )
                     
                     if updated_artifact:
@@ -505,7 +605,8 @@ async def _generate_artifacts(
                     user_id=user_id,
                     execution_prompt=execution_prompt,
                     existing_artifact_id=None,
-                    existing_artifacts=existing_artifacts
+                    existing_artifacts=existing_artifacts,
+                    conversation_id=conversation_id
                 )
                 
                 if new_artifact:
@@ -528,7 +629,8 @@ async def _generate_single_artifact(
     user_id: str,
     execution_prompt: Optional[str],
     existing_artifact_id: Optional[str],
-    existing_artifacts: List[Dict[str, Any]]
+    existing_artifacts: List[Dict[str, Any]],
+    conversation_id: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     """
     Generate or update a single artifact using Universal Prompt System.
@@ -576,7 +678,18 @@ async def _generate_single_artifact(
                 "action": "update" if existing_artifact_id else "create",
                 "existing_artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts)
             },
-            context_profile=ContextProfile.MINIMAL,
+            context_profile=ContextProfile(
+                include_user_info=True,
+                include_shards=True,
+                include_project_items=True,
+                include_a2a_notes=True,
+                manual_overrides={
+                    "project_id": project_id,
+                    "conversation_id": conversation_id,
+                    "content_types": ["message", "note", "shard"],
+                    "vector_search_limit": 10
+                }
+            ),
             output_schema=artifact_model
         )
         

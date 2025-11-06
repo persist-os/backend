@@ -124,7 +124,8 @@ async def generate_single_artifact(
     project_id: str,
     execution_prompt: Optional[str],
     existing_artifact_id: Optional[str],
-    existing_artifacts: List[Dict[str, Any]]
+    existing_artifacts: List[Dict[str, Any]],
+    conversation_id: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     """
     Generate or update a single artifact using Universal Prompt System.
@@ -172,7 +173,18 @@ async def generate_single_artifact(
                 "action": "update" if existing_artifact_id else "create",
                 "existing_artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts)
             },
-            context_profile=ContextProfile.MINIMAL,
+            context_profile=ContextProfile(
+                include_user_info=True,
+                include_shards=True,
+                include_project_items=True,
+                include_a2a_notes=True,
+                manual_overrides={
+                    "project_id": project_id,
+                    "conversation_id": conversation_id,
+                    "content_types": ["message", "note", "shard"],
+                    "vector_search_limit": 10
+                }
+            ),
             output_schema=artifact_model
         )
         

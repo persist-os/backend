@@ -48,15 +48,23 @@ async def generate_widgets(
         logger.info(f"[SPAWN_WIDGET] Manual widget generation for project {request.project_id} by user {user_id}")
         logger.info(f"[SPAWN_WIDGET] Description: {request.widget_description[:100]}...")
 
-        # Get fingerprint ID from project (1:1 relationship)
+        # Get fingerprint data from project (1:1 relationship)
+        fingerprint_data = None
+        fingerprint_id = None
         try:
             from app.convex_toolkit.api.project_fingerprint import get_fingerprint_by_project
-            fingerprint = await get_fingerprint_by_project(request.project_id, user_id)
-            fingerprint_id = fingerprint.get("_id") if fingerprint else None
-            logger.info(f"[SPAWN_WIDGET] Retrieved fingerprint ID: {fingerprint_id}")
+            fingerprint = await get_fingerprint_by_project(request.project_id)  # ✅ Only project_id
+            if fingerprint:
+                fingerprint_data = fingerprint  # Full fingerprint data
+                fingerprint_id = fingerprint.get("_id") or fingerprint.get("fingerprintId")
+                logger.info(f"[SPAWN_WIDGET] Retrieved fingerprint ID: {fingerprint_id}")
+            else:
+                logger.warning(f"[SPAWN_WIDGET] No fingerprint found for project {request.project_id}")
+                # Create empty fingerprint data for backward compatibility
+                fingerprint_data = {}
         except Exception as e:
-            logger.warning(f"[SPAWN_WIDGET] No fingerprint found, proceeding anyway: {e}")
-            fingerprint_id = None
+            logger.warning(f"[SPAWN_WIDGET] Error fetching fingerprint: {e}")
+            fingerprint_data = {}
 
         # Parse description into a widget need
         # For now, use a simple approach - let the agent figure out capabilities
@@ -69,6 +77,7 @@ async def generate_widgets(
         # Delegate to single-widget runner
         result = await generate_single_widget_family(
             widget_need=widget_need,
+            project_fingerprint=fingerprint_data,  # ✅ Pass full fingerprint data
             project_id=request.project_id,
             fingerprint_id=fingerprint_id or "",
             user_id=user_id

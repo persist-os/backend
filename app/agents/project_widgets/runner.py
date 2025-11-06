@@ -206,21 +206,21 @@ async def _save_single_widget(
 ) -> str:
     """Save single widget family to Convex."""
     
-    widget_type = widget_family.get('widget_type') or widget_family.get('family_type')
+    widget_type = widget_family.get('widget_type') or widget_family.get('widgetType') or widget_family.get('family_type')
     logger.info(f"[SingleWidget] Saving {widget_type} to Convex...")
     
-    response = await create_project_widgets(
-        project_id=project_id,
-        fingerprint_id=fingerprint_id,
-        user_id=user_id,
-        widget_families=[widget_family],  # List of one
-        generated_at=datetime.now().isoformat()
-    )
+    # Build widgets_data dict in the format create_project_widgets expects
+    widgets_data = {
+        "projectId": project_id,
+        "fingerprintId": fingerprint_id,
+        "userId": user_id,
+        "widgets": [widget_family],  # ✅ Convex expects "widgets", not "widgetFamilies"
+        "generated_at": datetime.now().isoformat()
+    }
     
-    if not response.success:
-        raise Exception(f"Failed to save widget: {response.error}")
+    # create_project_widgets returns widgets_id directly (string)
+    widgets_id = await create_project_widgets(widgets_data)
     
-    widgets_id = response.data.get("widgets_id")
     logger.info(f"[SingleWidget] Saved with ID: {widgets_id}")
     
     return widgets_id
