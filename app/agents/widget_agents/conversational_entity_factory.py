@@ -69,18 +69,18 @@ class ConversationalEntityFactory:
                 message=message
             )
             
-            if message_response.get("success"):
-                message_id = message_response.get("messageId") or message_response.get("id")
+            if message_response.success:  # ✅ Use attribute
+                # message_response.data contains conversationId (mutation returns conversationId)
+                conversation_id_from_response = message_response.data if isinstance(message_response.data, str) else conversation_id
                 logger.info(
-                    f"[ConversationalFactory] ✅ Successfully posted message {message_id} "
-                    f"to conversation {conversation_id}"
+                    f"[ConversationalFactory] ✅ Successfully posted message to conversation {conversation_id_from_response}"
                 )
                 return ConversationalEntityResult(
                     success=True,
-                    message_id=message_id
+                    message_id=conversation_id_from_response  # Use conversationId as message identifier
                 )
             else:
-                error_msg = message_response.get('error', 'Unknown error')
+                error_msg = message_response.error or 'Unknown error'  # ✅ Use attribute
                 logger.error(
                     f"[ConversationalFactory] Failed to post message to conversation {conversation_id}: {error_msg}"
                 )
@@ -113,8 +113,7 @@ class ConversationalEntityFactory:
             "contentType": "widget_introduction",
             "familyMetadata": {
                 "familyId": widget_id,
-                "familyName": family_name,
-                "mission": mission
+                "familyName": family_name
             }
         }
         
@@ -218,6 +217,31 @@ class ConversationalEntityFactory:
             "a2aMetadata": {
                 "agentId": agent_id,
                 "report": a2a_metadata
+            }
+        }
+        
+        return await self._post_to_conversation(project_id, user_id, message, conversation_id)
+    
+    async def post_widget_agent_announcement(
+        self,
+        project_id: str,
+        user_id: str,
+        widget_id: str,
+        family_name: str,
+        agent_name: str,  # e.g., "Preflight Question Generator", "Artifact Planner", "Information Checker"
+        announcement: str,
+        conversation_id: str  # REQUIRED: Chat always provides conversation_id
+    ) -> ConversationalEntityResult:
+        """Post widget agent announcement as conversation message."""
+        message = {
+            "content": f"🔧 **{family_name}** ({agent_name}): {announcement}",
+            "role": "assistant",
+            "timestamp": int(__import__('time').time() * 1000),
+            "contentType": "widget_agent_announcement",
+            "familyMetadata": {
+                "familyId": widget_id,
+                "familyName": family_name,
+                "agentName": agent_name
             }
         }
         

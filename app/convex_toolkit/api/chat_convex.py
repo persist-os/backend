@@ -4,6 +4,7 @@ import logging
 from .base import call_convex_api
 from app.services.context_cache_service import context_cache_service
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_list
+from app.convex_toolkit.models.base import ConvexResponse
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +101,7 @@ async def add_message_to_conversation(
     user_id: str, 
     conversation_id: str, 
     message: Dict[str, Any]
-) -> Dict[str, Any]:
+) -> ConvexResponse[str]:
     """
     Add a message to an existing conversation in Convex with write-through caching.
     
@@ -110,7 +111,7 @@ async def add_message_to_conversation(
         message (Dict[str, Any]): The message to add
         
     Returns:
-        Dict[str, Any]: The updated conversation data
+        ConvexResponse[str]: The conversation ID on success
     """
     try:
         logger.info(f"[add_message_to_conversation] Adding message to conversation {conversation_id} for user {user_id}")
@@ -129,11 +130,11 @@ async def add_message_to_conversation(
     
         if not result:
             logger.error(f"[add_message_to_conversation] Empty response from Convex API")
-            return {"success": False, "error": "Empty response from Convex"}
+            return ConvexResponse(success=False, error="Empty response from Convex")
             
         if isinstance(result, dict) and result.get("error"):
             logger.error(f"[add_message_to_conversation] Convex API error: {result.get('error')}")
-            return result
+            return ConvexResponse(success=False, error=result.get('error', 'Unknown error'))
         
         # Write-through caching: Update cache with new message after successful Convex save
         unwrapped = unwrap_convex_response(result, context="add_message_to_conversation")
@@ -165,13 +166,27 @@ async def add_message_to_conversation(
                 logger.warning(f"[add_message_to_conversation] Failed to update cache: {str(cache_error)}")
                 # Don't fail the operation if cache update fails
             
-        return result
+            # Extract conversationId from unwrapped.data (mutation returns conversationId string)
+            conversation_id_result = unwrapped.data if isinstance(unwrapped.data, str) else conversation_id
+            # Convert StandardConvexResponse to ConvexResponse (Gold Standard pattern)
+            return ConvexResponse(
+                success=True,
+                data=conversation_id_result,
+                message=unwrapped.message
+            )
+        else:
+            # Convert StandardConvexResponse to ConvexResponse on error
+            return ConvexResponse(
+                success=False,
+                error=unwrapped.error or "Failed to add message",
+                message=unwrapped.message
+            )
         
     except Exception as e:
         logger.error(f"[add_message_to_conversation] Exception during message addition: {str(e)}")
         import traceback
         traceback.print_exc()
-        return {"success": False, "error": str(e)}
+        return ConvexResponse(success=False, error=str(e))
 
 
 async def update_conversation_title(

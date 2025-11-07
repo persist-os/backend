@@ -1,0 +1,72 @@
+# Structured List Artifact Instructions
+
+**Use for:** Table-like data with editable fields (tasks, resources, contacts, inventory)
+
+## Schema Structure
+
+```json
+{
+  "type": "structured_list",
+  "dataModel": {
+    "layout": "table" | "cards",
+    "fields": [
+      {
+        "key": "field_name",
+        "type": "text" | "badge" | "select" | "number",
+        "label": "Display Label",
+        "editable": true | false,
+        "options": ["option1", "option2"]  // for badge/select types
+      }
+    ]
+  },
+  "data": [
+    {"field_name": "value1", "other_field": "value2"},
+    {"field_name": "value3", "other_field": "value4"}
+  ],
+  "tags": ["optional", "categorization", "tags"]
+}
+```
+
+## CRITICAL: FLAT STRUCTURE ONLY
+
+- "data" MUST be a flat array of objects
+- Each object in "data" has keys matching "dataModel.fields"
+- **FORBIDDEN**: NO nested structures, NO "categories", NO "items" arrays
+- Example: `[{"title": "Item 1", "status": "Active"}, {"title": "Item 2", "status": "Pending"}]`
+- Wrong: `[{"category": "Cat1", "items": [...]}]` ❌
+
+## Requirements
+
+1. Define 3-6 fields that match the widget's purpose
+2. Use appropriate field types:
+   - "text": Free-form text content
+   - "badge": Status indicators with predefined options (e.g., ["Todo", "In Progress", "Done"])
+   - "select": Dropdown categories with predefined options
+   - "number": Numeric values (progress, counts, metrics)
+3. Populate data array with 5-10 rows using the enriched user context
+4. Ensure dataModel.fields array is properly defined (NOT empty, at least 3 fields)
+5. Ensure data rows match the field keys from dataModel.fields EXACTLY
+6. Generate REAL, actionable data - NOT placeholders
+
+## Field Type Guidelines
+
+- **text**: Free-form text content
+- **badge**: Status indicators with predefined options (e.g., ["Todo", "In Progress", "Done"])
+- **select**: Dropdown categories with predefined options
+- **number**: Numeric values (progress, counts, metrics)
+
+## Example Field Definitions
+
+- Task list: title (text), status (badge), priority (select), progress (number)
+- Contact list: name (text), role (text), status (badge), email (text)
+- Inventory: item (text), category (select), quantity (number), status (badge)
+
+## CRITICAL NOTES
+
+- DO NOT include "metadata" field - backend adds this automatically
+- DO NOT include "projectId", "userId", "_id", "createdAt", "updatedAt" - backend adds these
+- "dataModel" MUST include "layout" and "fields" array (NOT empty)
+- "fields" array MUST have at least 3 field definitions
+- "data" array MUST match the field keys defined in "dataModel.fields"
+- **CRITICAL: FLAT STRUCTURE ONLY** - "data" MUST be a flat array of objects, NO nested structures
+

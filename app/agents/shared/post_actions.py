@@ -971,19 +971,18 @@ class OrchestratorAnalysisAction(PostAction):
                 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
                 import time
                 
-                # Check if widgets were created
+                # Check if widgets were created (for content message only)
                 widget_action_result = a2a_note.metadata.get("widget_action_result") if hasattr(a2a_note, 'metadata') else {}
                 has_widgets = bool(widget_action_result)
                 
+                # ✅ FIX: Removed 'metadata' field - Convex validator doesn't allow it
+                # Widget action result is already stored in A2A note, no need to duplicate
                 message = {
                     "content": "Orchestration complete" + (" - widgets created" if has_widgets else ""),
                     "role": "assistant",
                     "timestamp": int(time.time() * 1000),
-                    "contentType": "orchestrator_complete",
-                    "metadata": {
-                        "has_widgets": has_widgets,
-                        "widget_action_result": widget_action_result
-                    }
+                    "contentType": "orchestrator_complete"
+                    # metadata field removed - was causing 500 error
                 }
                 
                 factory = get_conversational_factory()

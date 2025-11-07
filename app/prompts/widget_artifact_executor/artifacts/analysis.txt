@@ -1,0 +1,81 @@
+# Analysis Artifact Instructions
+
+**Use for:** Data insights with optional visualizations (charts, graphs, key findings)
+
+## Schema Structure
+
+```json
+{
+  "type": "analysis",
+  "dataModel": {
+    "layout": "insights",
+    "showCharts": true | false,
+    "chartType": "bar" | "line" | "pie"
+  },
+  "data": {
+    "insights": [
+      {
+        "title": "Insight Title",
+        "description": "Detailed insight description",
+        "impact": "high" | "medium" | "low",
+        "metric": "Metric name",
+        "value": "Metric value",
+        "category": "Category name"
+      }
+    ],
+    "chartData": {
+      "label": "Label1",
+      "value": 10
+    }
+  },
+  "tags": ["optional", "categorization", "tags"]
+}
+```
+
+## Requirements
+
+1. Generate 3-5 actionable insights based on the widget's purpose
+2. Each insight MUST have:
+   - `title` (string): Clear, descriptive title
+   - `description` (string): Detailed explanation
+   - `impact` (REQUIRED): "high" | "medium" | "low"
+3. Each insight MAY have:
+   - `metric` (string): Metric name
+   - `value` (string): Metric value
+   - `category` (string): Category classification
+   - `id` (string): Optional unique identifier
+4. If `showCharts` is true, include `chartData` as a Record<string, any>
+5. Use enriched user context (crystals, shards, project items) to derive insights
+6. Generate REAL, data-driven insights - NOT placeholders
+
+## Insight Impact Guidelines
+
+- **high impact**: Critical findings requiring immediate action
+- **medium impact**: Important observations worth attention
+- **low impact**: Informational findings for awareness
+
+## Chart Data Format
+
+- `chartData` should be a Record<string, any> (object/dict)
+- Frontend will use this for chart rendering based on `chartType`
+- Example: `{"Jan": 100, "Feb": 150, "Mar": 200}` for bar/line charts
+- Example: `{"Category A": 30, "Category B": 50, "Category C": 20}` for pie charts
+
+## CRITICAL NOTES
+
+- DO NOT include "metadata" field - backend adds this automatically
+- DO NOT include "projectId", "userId", "_id", "createdAt", "updatedAt" - backend adds these
+- "dataModel.showCharts" is OPTIONAL - defaults to false if omitted
+- "dataModel.chartType" is OPTIONAL - only needed if showCharts is true
+- "data.chartData" is OPTIONAL - only needed if showCharts is true
+- "data.insights" MUST be an array with at least 1 insight
+- Each insight MUST have `impact` field with value "high", "medium", or "low"
+
+## Data Structure Alignment
+
+**Frontend expects:**
+- `data.insights: Array<{title: string, description: string, impact: "high" | "medium" | "low", ...}>`
+- `data.chartData?: Record<string, any>` - Optional chart data object
+
+**CRITICAL:** Ensure your output matches the TypeScript `AnalysisArtifact` interface exactly.
+

@@ -82,10 +82,22 @@ class AgentExecutionPlanner:
             # Step 3: Topological sort (execution order)
             execution_order = self._topological_sort(dependency_graph)
             
-            # Step 4: Generate execution steps
+            # Step 4: Assign existing artifacts to agents (CRITICAL: Always UPDATE if artifact exists)
+            artifact_assignments = self._assign_existing_artifacts(
+                agent_roster=agent_roster,
+                existing_artifacts=existing_artifacts,
+                spawn_decisions=spawn_decisions
+            )
+            
+            # Step 5: Generate execution steps
             steps = []
             for order_idx, agent_id in enumerate(execution_order):
                 agent = next(a for a in agent_roster if a.get("agentId") == agent_id)
+                
+                # Get artifact assignment for this agent
+                artifact_assignment = artifact_assignments.get(agent_id, {})
+                assigned_artifact_id = artifact_assignment.get("artifact_id")
+                artifact_type = artifact_assignment.get("artifact_type") or agent.get("artifactType")
                 
                 step = AgentExecutionStep(
                     agent_id=agent_id,
@@ -95,6 +107,8 @@ class AgentExecutionPlanner:
                     dependencies=dependency_graph.get(agent_id, []),
                     input_from=dependency_graph.get(agent_id, [None])[0] if dependency_graph.get(agent_id) else None,
                     output_key=f"{agent_id}_output",
+                    assigned_artifact_id=assigned_artifact_id,  # NEW: Assigned existing artifact ID
+                    artifact_type=artifact_type,  # NEW: Artifact type this agent will generate/update
                     responsibilities=agent.get("responsibilities", []),
                     execution_order=order_idx
                 )
@@ -407,6 +421,221 @@ class AgentExecutionPlanner:
         
         logger.debug(f"[EXEC_PLANNER] Topological sort complete: {sorted_order}")
         return sorted_order
+    
+    def _resolve_artifact_name_to_id(
+        self,
+        existing_artifacts: List[Dict[str, Any]],
+        artifact_name: Optional[str],
+        artifact_type: Optional[str] = None
+    ) -> Optional[str]:
+        """
+        Resolve artifact name to ID programmatically (like widget name resolution).
+        
+        CRITICAL: Never rely on LLM output IDs. Always resolve programmatically.
+        
+        Matching logic:
+        1. Normalize artifact name (strip, lowercase, remove quotes)
+        2. Match by title/name field (exact match, case-insensitive)
+        3. Filter by artifact_type if provided (secondary filter)
+        4. Return most recent artifact ID if multiple matches
+        
+        Args:
+            existing_artifacts: List of artifact dicts
+            artifact_name: Artifact name/title to match
+            artifact_type: Optional artifact type filter
+        
+        Returns:
+            Artifact ID (_id) or None if not found
+        """
+        if not artifact_name or not existing_artifacts:
+            return None
+        
+        try:
+            # Normalize input: strip whitespace, remove quotes, lowercase
+            artifact_name_normalized = artifact_name.strip().strip('"').strip("'").lower()
+            
+            # Filter by type if provided
+            candidates = existing_artifacts
+            if artifact_type:
+                candidates = [
+                    a for a in existing_artifacts
+                    if isinstance(a, dict) and (a.get("type") or a.get("artifactType")) == artifact_type
+                ]
+            
+            # Search for matching artifact by title/name
+            matches = []
+            for artifact in candidates:
+                if not isinstance(artifact, dict):
+                    continue
+                
+                # Try multiple title fields (matches Convex schema)
+                artifact_title = (
+                    artifact.get("title") or 
+                    artifact.get("name") or 
+                    artifact.get("data", {}).get("title") or
+                    ""
+                ).strip()
+                
+                artifact_title_normalized = artifact_title.lower()
+                
+                # Exact match (case-insensitive, whitespace-normalized)
+                if artifact_name_normalized == artifact_title_normalized:
+                    artifact_id = artifact.get("_id") or artifact.get("artifact_id")
+                    updated_at = artifact.get("updatedAt") or artifact.get("createdAt") or 0
+                    if artifact_id:
+                        matches.append((artifact_id, updated_at))
+            
+            # Return most recent match (highest updatedAt)
+            if matches:
+                matches.sort(key=lambda x: x[1], reverse=True)
+                artifact_id = matches[0][0]
+                logger.info(
+                    f"[EXEC_PLANNER] ✅ Resolved artifact name '{artifact_name}' "
+                    f"(normalized: '{artifact_name_normalized}') to ID '{artifact_id}' programmatically"
+                )
+                return artifact_id
+            
+            # Log available artifacts for debugging
+            available_titles = [
+                (a.get("title") or a.get("name") or "Unnamed").strip()
+                for a in candidates[:10] if isinstance(a, dict)  # Limit to first 10
+            ]
+            logger.warning(
+                f"[EXEC_PLANNER] Artifact name '{artifact_name}' (normalized: '{artifact_name_normalized}') "
+                f"not found. Available artifacts: {available_titles}"
+            )
+            return None
+            
+        except Exception as e:
+            logger.error(
+                f"[EXEC_PLANNER] Error resolving artifact name '{artifact_name}': {e}",
+                exc_info=True
+            )
+            return None
+    
+    def _assign_existing_artifacts(
+        self,
+        agent_roster: List[Dict[str, Any]],
+        existing_artifacts: List[Dict[str, Any]],
+        spawn_decisions: Dict[str, bool]
+    ) -> Dict[str, Dict[str, str]]:
+        """
+        Assign existing artifacts to agents during planning.
+        
+        CRITICAL: Always assign programmatically using name-based matching FIRST.
+        Never rely on LLM output IDs.
+        
+        Matching priority:
+        1. Name-based resolution (if agent has artifactName/artifactTitle)
+        2. Type-based matching (if name not available)
+        3. Most recent artifact of matching type
+        
+        Args:
+            agent_roster: Agent roster from widget config
+            existing_artifacts: Existing artifacts in project
+            spawn_decisions: Which agents will spawn
+        
+        Returns:
+            Dict mapping agent_id → {"artifact_id": "...", "artifact_type": "..."}
+        """
+        assignments = {}
+        
+        # Build artifact lookup by type (most recent first) - for fallback
+        artifacts_by_type: Dict[str, List[Dict[str, Any]]] = {}
+        for artifact in existing_artifacts:
+            if not isinstance(artifact, dict):
+                continue
+            artifact_type = artifact.get("type") or artifact.get("artifactType")
+            if artifact_type:
+                if artifact_type not in artifacts_by_type:
+                    artifacts_by_type[artifact_type] = []
+                artifacts_by_type[artifact_type].append(artifact)
+        
+        # Sort each type's artifacts by updatedAt (most recent first)
+        for artifact_type in artifacts_by_type:
+            artifacts_by_type[artifact_type].sort(
+                key=lambda a: a.get("updatedAt") or a.get("createdAt") or 0,
+                reverse=True
+            )
+        
+        logger.info(
+            f"[EXEC_PLANNER] Assigning artifacts: "
+            f"{len(existing_artifacts)} existing artifacts, "
+            f"{len(artifacts_by_type)} types found"
+        )
+        
+        # Assign artifacts to agents
+        for agent in agent_roster:
+            agent_id = agent.get("agentId")
+            
+            # Skip agents that won't spawn
+            if not spawn_decisions.get(agent_id):
+                continue
+            
+            # Get artifact type from agent config
+            artifact_type = agent.get("artifactType")
+            if not artifact_type:
+                artifact_type = agent.get("widget_config", {}).get("defaultArtifactType")
+            
+            # Get artifact name from agent config (NEW: name-based matching)
+            artifact_name = agent.get("artifactName") or agent.get("artifactTitle")
+            
+            artifact_id = None
+            
+            # PRIORITY 1: Name-based resolution (if name provided)
+            if artifact_name:
+                artifact_id = self._resolve_artifact_name_to_id(
+                    existing_artifacts=existing_artifacts,
+                    artifact_name=artifact_name,
+                    artifact_type=artifact_type  # Use type as filter
+                )
+                if artifact_id:
+                    logger.info(
+                        f"[EXEC_PLANNER] ✅ Assigned artifact '{artifact_name}' "
+                        f"({artifact_type}) to agent {agent_id} via name-based matching"
+                    )
+            
+            # PRIORITY 2: Type-based matching (fallback if name not found)
+            if not artifact_id and artifact_type:
+                matching_artifacts = artifacts_by_type.get(artifact_type, [])
+                if matching_artifacts:
+                    # Assign most recent artifact of this type
+                    assigned_artifact = matching_artifacts[0]
+                    artifact_id = assigned_artifact.get("_id") or assigned_artifact.get("artifact_id")
+                    
+                    if artifact_id:
+                        logger.info(
+                            f"[EXEC_PLANNER] ✅ Assigned existing artifact {artifact_id} "
+                            f"({artifact_type}) to agent {agent_id} via type-based matching"
+                        )
+            
+            # Record assignment (even if None - agent will CREATE)
+            assignments[agent_id] = {
+                "artifact_id": artifact_id,
+                "artifact_type": artifact_type or "structured_list"  # Default fallback
+            }
+            
+            if not artifact_id:
+                logger.info(
+                    f"[EXEC_PLANNER] No existing {artifact_type} artifact found, "
+                    f"agent {agent_id} will CREATE new artifact"
+                )
+        
+        # Validation: Ensure all agents have assignments
+        for agent in agent_roster:
+            agent_id = agent.get("agentId")
+            if spawn_decisions.get(agent_id) and agent_id not in assignments:
+                logger.warning(
+                    f"[EXEC_PLANNER] Agent {agent_id} spawned but has no artifact assignment"
+                )
+                # Create default assignment
+                artifact_type = agent.get("artifactType") or "structured_list"
+                assignments[agent_id] = {
+                    "artifact_id": None,
+                    "artifact_type": artifact_type
+                }
+        
+        return assignments
 
 
 # Singleton instance

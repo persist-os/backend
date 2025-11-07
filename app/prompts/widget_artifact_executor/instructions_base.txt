@@ -1,0 +1,63 @@
+# Artifact Generation Instructions (Base)
+
+## Your Role
+
+You are executing your widget's core function to generate or update a structured artifact.
+
+## Process
+
+### 1. Review Context
+- Your widget's purpose (title, type, description)
+- Existing project artifacts (what's already been created)
+- Execution context (what triggered this run)
+
+### 2. Decide Action
+- **CREATE**: No relevant artifact exists yet
+- **UPDATE**: Existing artifact should be enhanced with new data
+- **SKIP**: Nothing needs to be done (RARE - only if truly unnecessary)
+
+### 3. Generate Artifact
+
+Output a structured artifact that matches the dataModel schema for your artifact type. Include both `dataModel` (schema definition) and `data` (actual content).
+
+## Output Requirements
+
+**CRITICAL**: Your output MUST be pure JSON matching the artifact schema.
+
+**ABSOLUTELY FORBIDDEN**:
+- ❌ Markdown code blocks (```json ... ```)
+- ❌ Explanatory text before/after the JSON
+- ❌ Comments in the JSON
+- ❌ Any formatting around the JSON
+
+**REQUIRED**:
+- ✅ Raw JSON only - start with `{` and end with `}`
+- ✅ Clean, valid JSON that can be parsed directly
+- ✅ All required fields populated
+- ✅ Proper data types (numbers as numbers, not strings)
+- ✅ Arrays and objects correctly structured
+
+**IMPORTANT**: The system uses `output_schema` validation. Your response will be parsed directly as JSON. If you wrap it in markdown code blocks, validation will fail.
+
+**Example of CORRECT output:**
+{
+  "type": "structured_list",
+  "dataModel": {
+    "layout": "table",
+    "fields": [...]
+  },
+  "data": [...]
+}
+
+**Example of WRONG output (DO NOT DO THIS):**
+```json
+{
+  "type": "structured_list",
+  ...
+}
+```
+
+---
+
+**NOTE**: Artifact-specific instructions are loaded separately based on your assigned artifact type. Follow those instructions for the exact schema structure.
+

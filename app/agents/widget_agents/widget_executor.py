@@ -80,6 +80,9 @@ async def execute_widget(
         
         logger.info(f"[WIDGET_EXEC] Discovering artifacts and siblings")
         
+        # Inject conversation_id into widget_config for agent announcements
+        widget_config_with_conversation = {**widget_config, "conversation_id": conversation_id}
+        
         # Fetch in parallel for speed
         existing_artifacts, sibling_families = await asyncio.gather(
             discover_project_artifacts(project_id, user_id),
@@ -104,7 +107,7 @@ async def execute_widget(
         
         # Generate preflight questions proactively
         preflight_questions = await generate_preflight_questions(
-            widget_config=widget_config,
+            widget_config=widget_config_with_conversation,
             existing_artifacts=existing_artifacts,
             sibling_families=sibling_families,
             project_id=project_id,
@@ -214,7 +217,7 @@ async def execute_widget(
             
             # Plan actions first
             action_plan = await plan_artifact_actions(
-                widget_config=widget_config,
+                widget_config=widget_config_with_conversation,
                 existing_artifacts=existing_artifacts,
                 sibling_families=sibling_families,
                 project_id=project_id,
@@ -227,10 +230,11 @@ async def execute_widget(
             # Execute plan (create/update artifacts with proper locking)
             generated_artifacts = await generate_artifacts_from_plan(
                 action_plan=action_plan,
-                widget_config=widget_config,
+                widget_config=widget_config_with_conversation,
                 existing_artifacts=existing_artifacts,
                 project_id=project_id,
                 user_id=user_id,
+                conversation_id=conversation_id,
                 execution_prompt=execution_prompt
             )
         

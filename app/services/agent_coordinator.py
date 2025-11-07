@@ -111,6 +111,10 @@ class AgentCoordinator:
                         if dep_output.artifact_id:
                             dependency_artifact_ids.append(dep_output.artifact_id)
                 
+                # CRITICAL: Use assigned artifact ID from plan (if exists)
+                # This ensures agents UPDATE existing artifacts instead of creating duplicates
+                assigned_artifact_id = step.assigned_artifact_id if hasattr(step, 'assigned_artifact_id') else None
+                
                 # Execute agent with artifact persistence (Phase 3: Use new function)
                 execution_result = await self.execute_agent_with_artifact_persistence(
                     step=step,
@@ -124,7 +128,8 @@ class AgentCoordinator:
                     execution_prompt=execution_prompt,
                     session_id=session_id,
                     session_summary=current_session_summary,
-                    dependency_artifact_ids=dependency_artifact_ids
+                    dependency_artifact_ids=dependency_artifact_ids,
+                    assigned_artifact_id=assigned_artifact_id  # NEW: Pass assigned artifact ID from plan
                 )
                 
                 # Extract agent output and artifact info
@@ -280,7 +285,7 @@ class AgentCoordinator:
         sibling_families: List[Dict[str, Any]],
         execution_prompt: Optional[str],
         session_summary: Optional[Any] = None,
-        artifact_type: str = "structured_list"
+        artifact_type: str = "report"
     ) -> str:
         """
         Build role-specific prompt for agent.
@@ -369,7 +374,8 @@ class AgentCoordinator:
         execution_prompt: Optional[str] = None,
         session_id: Optional[str] = None,
         session_summary: Optional[Any] = None,
-        dependency_artifact_ids: List[str] = []
+        dependency_artifact_ids: List[str] = [],
+        assigned_artifact_id: Optional[str] = None  # NEW: Artifact ID assigned during planning
     ) -> Dict[str, Any]:
         """
         Execute agent with immediate artifact generation and persistence.
@@ -451,18 +457,20 @@ class AgentCoordinator:
                 )
             
             # Step 1.5: Extract artifact type BEFORE execution (for schema enforcement)
-            artifact_type = None
+            # CRITICAL: Use artifact_type from step (assigned during planning) FIRST
+            artifact_type = step.artifact_type if hasattr(step, 'artifact_type') and step.artifact_type else None
             
-            # Check agent config (from widget roster) FIRST
-            agent_roster = widget_config.get("agentRoster", [])
-            agent_config = next(
-                (a for a in agent_roster if a.get("agentId") == step.agent_id),
-                None
-            )
-            if agent_config:
-                artifact_type = agent_config.get("artifactType")
+            # Fallback: Check agent config (from widget roster)
+            if not artifact_type:
+                agent_roster = widget_config.get("agentRoster", [])
+                agent_config = next(
+                    (a for a in agent_roster if a.get("agentId") == step.agent_id),
+                    None
+                )
+                if agent_config:
+                    artifact_type = agent_config.get("artifactType")
             
-            # Check widget config
+            # Fallback: Check widget config
             if not artifact_type:
                 artifact_type = widget_config.get("defaultArtifactType")
             
@@ -512,7 +520,7 @@ class AgentCoordinator:
                 widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
                 session_id=session_id,
                 operation=operation,  # Pass operation for Universal Prompt System
-                output_schema=artifact_model,  # Enforce artifact structure
+                # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
                 context_profile=ContextProfile(
                     include_user_info=True,
                     include_shards=True,
@@ -529,25 +537,50 @@ class AgentCoordinator:
             
             execution_time = (datetime.now() - start_time).total_seconds()
             
-            # Parse output - when output_schema is used, result.output_data is the Pydantic model
-            # Gold standard pattern: artifact_generator.py uses result.output_data.model_dump(by_alias=True)
-            if artifact_model and result.output_data:
-                # output_schema was used - output_data is already validated Pydantic model
-                if hasattr(result.output_data, 'model_dump'):
-                    # It's a Pydantic model - extract dict
-                    output_data = result.output_data.model_dump(by_alias=True)
-                    logger.info(f"[AGENT_COORD] Using validated output_data from result (output_schema enforced)")
+            # Parse output manually (Agno auto-parsing is broken per PARSING_FIX_COMPLETE.md)
+            from agno.utils.string import parse_response_model_str
+            
+            if artifact_model:
+                # Extract raw text - EXACT same pattern as intelligence_agent.py:199-267
+                raw_output = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
+                
+                if isinstance(raw_output, str):
+                    # Parse manually using Gold Standard pattern
+                    parsed_artifact = parse_response_model_str(raw_output, artifact_model)
+                    if parsed_artifact:
+                        # Convert to dict for downstream processing
+                        if hasattr(parsed_artifact, 'model_dump'):
+                            output_data = parsed_artifact.model_dump(by_alias=True)
+                        elif isinstance(parsed_artifact, dict):
+                            output_data = parsed_artifact
+                        else:
+                            output_data = artifact_model.model_validate(parsed_artifact).model_dump(by_alias=True)
+                        logger.info(f"[AGENT_COORD] Successfully parsed artifact output manually")
+                    else:
+                        logger.warning(f"[AGENT_COORD] Failed to parse artifact output - will use raw output with lenient validation")
+                        # LENIENT MODE: Wrap raw output instead of failing
+                        output_data = {"raw_content": raw_output}
+                elif isinstance(raw_output, artifact_model):
+                    # Already parsed (shouldn't happen with manual parsing, but handle gracefully)
+                    output_data = raw_output.model_dump(by_alias=True) if hasattr(raw_output, 'model_dump') else raw_output
+                    logger.info(f"[AGENT_COORD] Output already parsed (unexpected)")
+                elif isinstance(raw_output, dict):
+                    # Already a dict - validate it matches the model
+                    try:
+                        validated = artifact_model.model_validate(raw_output)
+                        output_data = validated.model_dump(by_alias=True)
+                        logger.info(f"[AGENT_COORD] Validated dict output")
+                    except Exception as e:
+                        logger.warning(f"[AGENT_COORD] Failed to validate dict output: {e} - using as-is with lenient validation")
+                        output_data = raw_output  # Use as-is, downstream lenient validation will handle it
                 else:
-                    # It's already a dict (shouldn't happen with output_schema, but handle gracefully)
-                    output_data = result.output_data if isinstance(result.output_data, dict) else {"content": result.output_data}
-                    logger.warning(f"[AGENT_COORD] output_data is not a Pydantic model - output_schema may not have been enforced")
+                    logger.error(f"[AGENT_COORD] Unexpected output type: {type(raw_output)}")
+                    output_data = {"content": str(raw_output)}  # Fallback
             else:
-                # Fallback: parse from run_output.content (shouldn't happen with output_schema)
+                # No artifact_model - extract raw content
                 output_data = result.run_output.content if hasattr(result.run_output, 'content') else {}
                 if not isinstance(output_data, dict):
                     output_data = {"content": output_data}
-                if artifact_model:
-                    logger.warning(f"[AGENT_COORD] Using run_output.content fallback - output_schema may not have been enforced")
             
             # Extract session summary if available
             session_summary_value = None
@@ -592,8 +625,8 @@ class AgentCoordinator:
                             f"Content preview: {output_data[:500]}"
                         )
             
-            # Step 4: Validate output matches artifact schema (double-check validation for fallback case)
-            if artifact_model and output_data and not (result.output_data and hasattr(result.output_data, 'model_dump')):
+            # Step 4: Validate output matches artifact schema (manual parsing already validated, but double-check)
+            if artifact_model and output_data:
                 # Only validate if output_schema wasn't used (fallback case)
                 try:
                     validated_data = artifact_model.model_validate(output_data)
@@ -616,33 +649,77 @@ class AgentCoordinator:
                 session_summary=session_summary_value
             )
             
-            # Step 4: Check if artifact of this type already exists (for update vs create)
-            existing_artifact_id = None
+            # Step 4: Use assigned artifact ID from plan FIRST (planning phase assigned it)
+            # CRITICAL: Always UPDATE if artifact exists (assigned during planning)
+            # Fallback to searching existing_artifacts if not assigned
+            existing_artifact_id = assigned_artifact_id
             
-            # Validate existing_artifacts structure (should be list of dicts)
-            if existing_artifacts:
-                # Ensure it's a list
-                if not isinstance(existing_artifacts, list):
-                    logger.error(
-                        f"[AGENT_COORD] CRITICAL: existing_artifacts is not a list, got {type(existing_artifacts).__name__}. "
-                        f"Converting to empty list."
-                    )
-                    existing_artifacts = []
-                # Validate all items are dicts
-                elif not all(isinstance(a, dict) for a in existing_artifacts):
-                    logger.error(
-                        f"[AGENT_COORD] CRITICAL: existing_artifacts contains non-dict items. "
-                        f"Types: {[type(a).__name__ for a in existing_artifacts[:5]]}"
-                    )
-                    # Filter to only dicts for safety
-                    existing_artifacts = [a for a in existing_artifacts if isinstance(a, dict)]
+            if not existing_artifact_id:
+                # Try name-based resolution if agent has artifact name (NEW: programmatic guardrail)
+                agent_roster = widget_config.get("agentRoster", [])
+                agent_config = next(
+                    (a for a in agent_roster if a.get("agentId") == step.agent_id),
+                    None
+                )
+                if agent_config:
+                    artifact_name = agent_config.get("artifactName") or agent_config.get("artifactTitle")
+                    if artifact_name:
+                        # Use planner's resolution method programmatically
+                        from app.services.agent_execution_planner import get_agent_execution_planner
+                        planner = get_agent_execution_planner()
+                        existing_artifact_id = planner._resolve_artifact_name_to_id(
+                            existing_artifacts=existing_artifacts,
+                            artifact_name=artifact_name,
+                            artifact_type=artifact_type
+                        )
+                        if existing_artifact_id:
+                            logger.info(
+                                f"[AGENT_COORD] ✅ Resolved artifact '{artifact_name}' "
+                                f"to ID {existing_artifact_id} via name-based fallback"
+                            )
+                
+                # Fallback: Type-based search if name resolution failed
+                if not existing_artifact_id:
+                    # Validate existing_artifacts structure (should be list of dicts)
+                    if existing_artifacts:
+                        # Ensure it's a list
+                        if not isinstance(existing_artifacts, list):
+                            logger.error(
+                                f"[AGENT_COORD] CRITICAL: existing_artifacts is not a list, got {type(existing_artifacts).__name__}. "
+                                f"Converting to empty list."
+                            )
+                            existing_artifacts = []
+                        # Validate all items are dicts
+                        elif not all(isinstance(a, dict) for a in existing_artifacts):
+                            logger.error(
+                                f"[AGENT_COORD] CRITICAL: existing_artifacts contains non-dict items. "
+                                f"Types: {[type(a).__name__ for a in existing_artifacts[:5]]}"
+                            )
+                            # Filter to only dicts for safety
+                            existing_artifacts = [a for a in existing_artifacts if isinstance(a, dict)]
+                    
+                    # Search for matching artifact (fallback if not assigned during planning)
+                    for artifact in existing_artifacts:
+                        # Artifacts use 'type' field (not 'artifactType') per Convex schema
+                        artifact_type_field = artifact.get("type") or artifact.get("artifactType")
+                        if artifact_type_field == artifact_type:
+                            existing_artifact_id = artifact.get("_id") or artifact.get("artifact_id")
+                            logger.info(
+                                f"[AGENT_COORD] Found matching artifact {existing_artifact_id} "
+                                f"for agent {step.agent_id} (type-based fallback search)"
+                            )
+                            break
             
-            for artifact in existing_artifacts:
-                # Artifacts use 'type' field (not 'artifactType') per Convex schema
-                artifact_type_field = artifact.get("type") or artifact.get("artifactType")
-                if artifact_type_field == artifact_type:
-                    existing_artifact_id = artifact.get("_id") or artifact.get("artifact_id")
-                    break
+            if existing_artifact_id:
+                logger.info(
+                    f"[AGENT_COORD] ✅ Agent {step.agent_id} will UPDATE existing artifact {existing_artifact_id} "
+                    f"(type: {artifact_type})"
+                )
+            else:
+                logger.info(
+                    f"[AGENT_COORD] Agent {step.agent_id} will CREATE new {artifact_type} artifact "
+                    f"(no existing artifact found)"
+                )
             
             # Step 5: Save agent output as artifact using generate_single_artifact() pattern
             # Artifact type already validated and model retrieved above
@@ -656,30 +733,165 @@ class AgentCoordinator:
             # Convert output_data (BaseArtifactAIGenerated) to BaseArtifactCreate using helper method
             from app.models.artifacts import BaseArtifactAIGenerated, BaseArtifactCreate
             
-            # Convert output_data to BaseArtifactAIGenerated if needed
-            if hasattr(output_data, 'model_dump'):
-                # Already a Pydantic model - convert to dict then validate
-                ai_artifact_dict = output_data.model_dump(by_alias=True)
-                ai_artifact = BaseArtifactAIGenerated.model_validate(ai_artifact_dict)
-            else:
-                # Already a dict - validate to ensure structure matches
-                ai_artifact = BaseArtifactAIGenerated.model_validate(output_data)
+            # LENIENT MODE: Try to parse, but fallback to wrapping raw output if validation fails
+            # Priority is saving to Convex even if format is wrong
+            ai_artifact = None
+            try:
+                # Convert output_data to BaseArtifactAIGenerated if needed
+                if hasattr(output_data, 'model_dump'):
+                    # Already a Pydantic model - convert to dict then validate
+                    ai_artifact_dict = output_data.model_dump(by_alias=True)
+                    # CRITICAL: Ensure type is valid before validation
+                    from app.models.artifact_registry import VALID_ARTIFACT_TYPES
+                    if ai_artifact_dict.get("type") not in VALID_ARTIFACT_TYPES:
+                        ai_artifact_dict["type"] = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else "structured_list"
+                    ai_artifact = BaseArtifactAIGenerated.model_validate(ai_artifact_dict)
+                else:
+                    # Already a dict - try to validate, but be lenient
+                    if isinstance(output_data, dict):
+                        # Try to extract fields from various possible structures
+                        normalized_data = {}
+                        
+                        # Extract type (try multiple possible keys/locations)
+                        # CRITICAL: Ensure type is always valid Convex type
+                        from app.models.artifact_registry import VALID_ARTIFACT_TYPES
+                        extracted_type = (
+                            output_data.get("type") or 
+                            output_data.get("artifactType") or 
+                            artifact_type or 
+                            None
+                        )
+                        # Validate extracted type is valid, fallback to artifact_type or "structured_list"
+                        if extracted_type and extracted_type in VALID_ARTIFACT_TYPES:
+                            normalized_data["type"] = extracted_type
+                        elif artifact_type and artifact_type in VALID_ARTIFACT_TYPES:
+                            normalized_data["type"] = artifact_type
+                        else:
+                            normalized_data["type"] = "structured_list"  # Safe default
+                        
+                        # Extract dataModel (try multiple possible keys/locations)
+                        normalized_data["dataModel"] = (
+                            output_data.get("dataModel") or 
+                            output_data.get("data_model") or 
+                            output_data.get("schema") or
+                            output_data.get("model") or
+                            {}
+                        )
+                        
+                        # Extract data (try multiple possible keys/locations)
+                        normalized_data["data"] = (
+                            output_data.get("data") or
+                            output_data.get("content") or
+                            output_data.get("items") or
+                            output_data  # Fallback: use entire output as data
+                        )
+                        
+                        # Extract tags
+                        normalized_data["tags"] = (
+                            output_data.get("tags") or
+                            output_data.get("tag") or
+                            None
+                        )
+                        
+                        # Use model_validate with defaults - will use defaults for missing fields
+                        ai_artifact = BaseArtifactAIGenerated.model_validate(normalized_data)
+                    else:
+                        # Not a dict - wrap it as data
+                        # CRITICAL: Ensure type is always valid Convex type
+                        from app.models.artifact_registry import VALID_ARTIFACT_TYPES
+                        final_type = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else "structured_list"
+                        ai_artifact = BaseArtifactAIGenerated(
+                            type=final_type,
+                            data_model={},
+                            data=output_data,
+                            tags=None
+                        )
+            except Exception as parse_error:
+                # CRITICAL: Don't fail - wrap raw output and save anyway
+                logger.warning(
+                    f"[AGENT_COORD] Failed to parse artifact output (lenient mode): {parse_error}. "
+                    f"Wrapping raw output and saving anyway."
+                )
+                logger.debug(f"[AGENT_COORD] Raw output_data: {output_data}")
+                
+                # Wrap whatever we got into a valid structure
+                # CRITICAL: Ensure type is always valid Convex type
+                from app.models.artifact_registry import VALID_ARTIFACT_TYPES
+                final_type = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else "structured_list"
+                ai_artifact = BaseArtifactAIGenerated(
+                    type=final_type,
+                    data_model={"raw": True, "parse_error": str(parse_error)},
+                    data=output_data if isinstance(output_data, (dict, list)) else {"raw_content": str(output_data)},
+                    tags=None
+                )
             
-            # Validate structured_list artifact has proper dataModel structure
+            # LENIENT MODE: Validate structured_list artifact but don't block saving
+            # Priority is saving to Convex even if structure isn't perfect
             if artifact_type == "structured_list":
                 data_model = ai_artifact.data_model
                 if not isinstance(data_model, dict):
-                    logger.error(f"[AGENT_COORD] Invalid dataModel for structured_list: expected dict, got {type(data_model)}")
-                    raise ValueError(f"dataModel must be a dict with 'layout' and 'fields'")
-                if "layout" not in data_model:
-                    logger.error(f"[AGENT_COORD] Missing 'layout' in dataModel for structured_list")
-                    raise ValueError("dataModel must include 'layout' field")
-                if "fields" not in data_model or not isinstance(data_model.get("fields"), list):
-                    logger.error(f"[AGENT_COORD] Missing or invalid 'fields' array in dataModel for structured_list")
-                    raise ValueError("dataModel must include 'fields' array with at least one field definition")
-                if len(data_model.get("fields", [])) == 0:
-                    logger.error(f"[AGENT_COORD] Empty 'fields' array in dataModel for structured_list")
-                    raise ValueError("dataModel.fields must have at least one field definition")
+                    logger.warning(f"[AGENT_COORD] Invalid dataModel for structured_list: expected dict, got {type(data_model)}. Saving anyway.")
+                    # Fix it - ensure data_model is a dict
+                    ai_artifact.data_model = {}
+                elif "layout" not in data_model:
+                    logger.warning(f"[AGENT_COORD] Missing 'layout' in dataModel for structured_list. Saving anyway.")
+                    # Add default layout
+                    ai_artifact.data_model.setdefault("layout", "list")
+                elif "fields" not in data_model or not isinstance(data_model.get("fields"), list):
+                    logger.warning(f"[AGENT_COORD] Missing or invalid 'fields' array in dataModel for structured_list. Saving anyway.")
+                    # Add default fields array
+                    ai_artifact.data_model.setdefault("fields", [])
+                elif len(data_model.get("fields", [])) == 0:
+                    logger.warning(f"[AGENT_COORD] Empty 'fields' array in dataModel for structured_list. Saving anyway.")
+                    # Keep empty - will be fixed later if needed
+                
+                # LENIENT: Ensure data is a list, but don't fail if it's not
+                data = ai_artifact.data
+                if not isinstance(data, list):
+                    logger.warning(f"[AGENT_COORD] Invalid data for structured_list: expected list, got {type(data)}. Converting to list.")
+                    # Convert to list format
+                    if isinstance(data, dict):
+                        ai_artifact.data = [data]
+                    else:
+                        ai_artifact.data = [{"content": str(data)}]
+                    data = ai_artifact.data
+                
+                # Get expected field keys from schema (if available)
+                field_keys = set()
+                if isinstance(data_model, dict) and isinstance(data_model.get("fields"), list):
+                    field_keys = {field.get("key") for field in data_model.get("fields", []) if isinstance(field, dict) and "key" in field}
+                
+                # LENIENT: Warn about nested structures but don't fail
+                if isinstance(data, list):
+                    for idx, row in enumerate(data):
+                        if not isinstance(row, dict):
+                            logger.warning(f"[AGENT_COORD] Invalid data row {idx} for structured_list: expected dict, got {type(row)}. Skipping validation.")
+                            continue
+                        
+                        # Check for nested structures (warn only)
+                        for key, value in row.items():
+                            if isinstance(value, (list, dict)):
+                                # Allow empty lists/dicts and simple arrays of primitives (for badge/select options)
+                                if isinstance(value, list) and len(value) > 0 and not all(isinstance(item, (str, int, float, bool)) for item in value):
+                                    logger.warning(f"[AGENT_COORD] Nested structure detected in data[{idx}].{key}: {type(value)}. Saving anyway.")
+                                elif isinstance(value, dict) and len(value) > 0:
+                                    logger.warning(f"[AGENT_COORD] Nested object detected in data[{idx}].{key}. Saving anyway.")
+                        
+                        # Warn if row has unexpected keys (but don't fail - might be extra fields)
+                        if field_keys:
+                            unexpected_keys = set(row.keys()) - field_keys
+                            if unexpected_keys:
+                                logger.warning(f"[AGENT_COORD] data[{idx}] has unexpected keys: {unexpected_keys}. Expected: {field_keys}")
+            
+            # CRITICAL: Final validation - ensure type is always valid Convex type before saving
+            from app.models.artifact_registry import VALID_ARTIFACT_TYPES
+            if ai_artifact.type not in VALID_ARTIFACT_TYPES:
+                logger.warning(
+                    f"[AGENT_COORD] Invalid artifact type '{ai_artifact.type}' detected. "
+                    f"Fixing to valid type: {artifact_type or 'report'}"
+                )
+                # Use artifact_type from step config if valid, otherwise use "structured_list"
+                ai_artifact.type = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else "report"
             
             # Use helper method to convert AI-generated artifact to Create model
             artifact_create = BaseArtifactCreate.from_ai_generated(

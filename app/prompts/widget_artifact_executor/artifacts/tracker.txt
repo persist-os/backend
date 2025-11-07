@@ -1,0 +1,91 @@
+# Tracker Artifact Instructions
+
+**Use for:** Progress tracking over time (goals, metrics, milestones, KPIs)
+
+## Schema Structure
+
+```json
+{
+  "type": "tracker",
+  "dataModel": {
+    "layout": "tracker",
+    "trackers": [
+      {
+        "key": "metric_key",
+        "label": "Metric Label",
+        "target": 100,
+        "unit": "%",
+        "format": "number" | "percentage" | "currency" | "text"
+      }
+    ]
+  },
+  "data": {
+    "entries": [
+      {
+        "id": "entry_id",
+        "timestamp": 1234567890000,
+        "values": {
+          "metric_key": 75,
+          "other_metric": 42
+        },
+        "note": "Optional note about this update"
+      }
+    ]
+  },
+  "tags": ["optional", "categorization", "tags"]
+}
+```
+
+## Requirements
+
+1. Define 2-5 trackers (metrics to track) in `dataModel.trackers` array
+2. Each tracker MUST have:
+   - `key` (string): Unique identifier for the metric
+   - `label` (string): Display label
+3. Each tracker MAY have:
+   - `target` (number): Optional target value for progress calculation
+   - `unit` (string): Unit of measurement (e.g., "%", "items", "hours", "USD")
+   - `format` (string): "number" | "percentage" | "currency" | "text"
+4. Generate 5-10 tracking entries in reverse chronological order (newest first)
+5. Each entry MUST have:
+   - `id` (string): Unique entry identifier
+   - `timestamp` (number): Unix timestamp in milliseconds
+   - `values` (object): Object with keys matching tracker keys, values are numbers or strings
+6. Each entry MAY have:
+   - `note` (string): Optional note about this update
+7. Use enriched user context to create realistic, personalized tracking data
+8. Generate REAL, meaningful progress data - NOT placeholders
+
+## Tracker Format Guidelines
+
+- **number**: Plain numbers (counts, totals) - value should be number
+- **percentage**: Values with % (completion rates, growth) - value should be number (0-100)
+- **currency**: Monetary values (revenue, costs) - value should be number
+- **text**: Text-based metrics (status, category) - value should be string
+
+## Example Tracker Definitions
+
+- Task completion: `{key: "tasks_completed", label: "Tasks Completed", target: 50, unit: "tasks", format: "number"}`
+- Progress: `{key: "progress", label: "Overall Progress", target: 100, unit: "%", format: "percentage"}`
+- Revenue: `{key: "revenue", label: "Total Revenue", target: 10000, unit: "USD", format: "currency"}`
+- Status: `{key: "status", label: "Current Status", format: "text"}`
+
+## CRITICAL NOTES
+
+- DO NOT include "metadata" field - backend adds this automatically
+- DO NOT include "projectId", "userId", "_id", "createdAt", "updatedAt" - backend adds these
+- "dataModel.trackers" MUST be an array with at least 1 tracker definition
+- "data.entries" MUST be an array with at least 1 entry
+- Entries should be in reverse chronological order (newest first)
+- Each entry's `values` object MUST have keys matching `dataModel.trackers[].key`
+- `timestamp` MUST be a number (Unix timestamp in milliseconds)
+- All tracker keys defined in `dataModel.trackers` should have corresponding values in each entry's `values` object
+
+## Data Structure Alignment
+
+**Frontend expects:**
+- `dataModel.trackers: Array<{key: string, label: string, target?: number, unit?: string, format?: string}>`
+- `data.entries: Array<{id: string, timestamp: number, values: Record<string, number | string>, note?: string}>`
+
+**CRITICAL:** Ensure your output matches the TypeScript `TrackerArtifact` interface exactly. This is for progress tracking over time, NOT widget execution logs or timelines.
+

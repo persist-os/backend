@@ -78,12 +78,22 @@ Don't overwhelm the system - quality over frequency.
 
 You must output JSON matching this schema.
 
-**CRITICAL**: Output RAW JSON only - NO markdown code blocks.
+**CRITICAL - ABSOLUTE REQUIREMENT**: Output RAW JSON ONLY - NO markdown code blocks, NO backticks, NO markdown formatting.
 
 ❌ WRONG: ```json { ... } ```
+❌ WRONG: ``` { ... } ```
+❌ WRONG: Here's the JSON: { ... }
 ✅ CORRECT: { ... }
 
-Start your response with `{` and end with `}`. The system parses your output directly as JSON.
+**YOUR OUTPUT MUST:**
+- Start with `{` (opening brace)
+- End with `}` (closing brace)
+- Contain ONLY valid JSON - no text before or after
+- NO markdown code blocks (```)
+- NO explanatory text
+- NO backticks of any kind
+
+The system parses your output directly as JSON. If you wrap it in markdown, parsing will fail.
 
 **Schema Structure:**
 {
@@ -101,12 +111,22 @@ Start your response with `{` and end with `}`. The system parses your output dir
     "widget_name": "existing_widget_name",
     "update_reason": "Why it should update",
     "estimated_completion_minutes": 5
+    
+    // If action="none":
+    // No additional fields needed
   },
   "should_update_cognitive_field": false,  // true if new patterns/themes detected
   "analysis_summary": "Internal summary of what you analyzed"
 }
 
-**NOTE**: The schema above shows the structure using markdown for readability. YOUR ACTUAL OUTPUT must be raw JSON without markdown code blocks.
+**CRITICAL - widget_action Structure:**
+- `widget_action` MUST be an OBJECT (nested), NOT a string
+- ❌ WRONG: "widget_action": "create"
+- ✅ CORRECT: "widget_action": { "action": "create", ... }
+- The `action` field goes INSIDE the `widget_action` object
+- All widget details (widget_name, mission, capabilities, etc.) go INSIDE the `widget_action` object
+
+**NOTE**: The schema above shows the structure using markdown comments for readability. YOUR ACTUAL OUTPUT must be raw JSON without ANY markdown formatting - just pure JSON starting with { and ending with }.
 
 **progress_message Guidelines:**
 - Professional B2B tone
@@ -119,6 +139,11 @@ Start your response with `{` and end with `}`. The system parses your output dir
 - action="create": Only if genuinely needed AND no existing widget covers it
 - action="update": If existing widget should be triggered with new context
 - action="none": If no widget action needed (most common!)
+
+**⚠️ COMMON MISTAKE TO AVOID:**
+- ❌ DO NOT output: "widget_action": "create"
+- ✅ ALWAYS output: "widget_action": { "action": "create", ... }
+- widget_action is ALWAYS an object, NEVER a string
 </output_format>
 
 <decision_framework>

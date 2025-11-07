@@ -28,6 +28,9 @@ class PreflightQuestions(BaseModel):
     reasoning: str = Field(
         description="Why these questions are needed"
     )
+    announcement: str = Field(
+        description="Conversational announcement about what the preflight question generator is doing (e.g., 'Analyzing widget requirements and identifying information gaps. Generated 3 questions to ensure complete context.')"
+    )
 
 
 async def generate_preflight_questions(
@@ -87,12 +90,30 @@ async def generate_preflight_questions(
             logger.warning("[PREFLIGHT] No output_data in result, using defaults")
             return PreflightQuestions(
                 questions=["Please provide more context about what you want this widget to do."],
-                reasoning="Unable to generate specific questions"
+                reasoning="Unable to generate specific questions",
+                announcement="Unable to generate preflight questions - defaulting to generic question."
             )
         
         logger.info(
             f"[PREFLIGHT] Generated {len(questions.questions)} questions: {questions.reasoning}"
         )
+        
+        # Post announcement to conversation if available
+        conversation_id = widget_config.get("conversation_id")
+        if conversation_id and questions.announcement:
+            try:
+                family_name = widget_config.get("familyIdentity", {}).get("familyName", "Widget")
+                await post_preflight_announcement(
+                    project_id=project_id,
+                    user_id=user_id,
+                    widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
+                    family_name=family_name,
+                    announcement=questions.announcement,
+                    conversation_id=conversation_id
+                )
+            except Exception as e:
+                logger.warning(f"[PREFLIGHT] Failed to post announcement: {e}")
+        
         return questions
         
     except Exception as e:
@@ -100,7 +121,8 @@ async def generate_preflight_questions(
         # Default fallback questions
         return PreflightQuestions(
             questions=["Please provide more context about your project."],
-            reasoning=f"Error during question generation: {str(e)}"
+            reasoning=f"Error during question generation: {str(e)}",
+            announcement=f"Error during question generation - defaulting to generic question."
         )
 
 
@@ -155,8 +177,7 @@ async def post_preflight_questions(
             "contentType": "preflight_questions",
             "familyMetadata": {
                 "familyId": widget_id,
-                "familyName": family_name,
-                "questionCount": len(questions.questions)
+                "familyName": family_name
             }
         }
         
@@ -173,8 +194,37 @@ async def post_preflight_questions(
             )
             
     except Exception as e:
-        logger.error(
-            f"[PREFLIGHT] Exception posting questions: {e}",
-            exc_info=True
+            logger.error(
+                f"[PREFLIGHT] Exception posting questions: {e}",
+                exc_info=True
+            )
+
+
+async def post_preflight_announcement(
+    project_id: str,
+    user_id: str,
+    widget_id: str,
+    family_name: str,
+    announcement: str,
+    conversation_id: str
+) -> None:
+    """Post preflight question generator announcement to conversation."""
+    try:
+        factory = get_conversational_factory()
+        result = await factory.post_widget_agent_announcement(
+            project_id=project_id,
+            user_id=user_id,
+            widget_id=widget_id,
+            family_name=family_name,
+            agent_name="Preflight Question Generator",
+            announcement=announcement,
+            conversation_id=conversation_id
         )
+        
+        if result.success:
+            logger.info(f"[PREFLIGHT] ✅ Posted announcement to conversation")
+        else:
+            logger.warning(f"[PREFLIGHT] Failed to post announcement: {result.error}")
+    except Exception as e:
+        logger.warning(f"[PREFLIGHT] Exception posting announcement: {e}")
 

@@ -31,15 +31,49 @@ CRITICAL NOTES:
 - "dataModel" MUST include "layout" and "fields" array (NOT empty)
 - "fields" array MUST have at least 3 field definitions
 - "data" array MUST match the field keys defined in "dataModel.fields"
+- **CRITICAL: FLAT STRUCTURE ONLY** - "data" MUST be a flat array of objects, NO nested structures
+- **FORBIDDEN**: NO "categories", NO "items", NO nested arrays or objects in "data"
+- Each row in "data" is a simple object with keys matching "dataModel.fields"
 
 INSTRUCTIONS:
 1. Define 3-6 fields that match the widget's purpose
 2. Use appropriate field types (text for content, badge for status, select for categories, number for metrics)
 3. Populate data array with 5-10 rows using the enriched user context
 4. Ensure dataModel.fields array is properly defined (NOT empty)
-5. Ensure data rows match the field keys from dataModel.fields
-6. Use the enriched context (crystals, shards, project items, vector search) to personalize the data
-7. Generate REAL, actionable data - NOT placeholders
+5. Ensure data rows match the field keys from dataModel.fields EXACTLY
+6. **CRITICAL**: "data" MUST be a flat array - each element is a simple object with field keys
+7. Use the enriched context (crystals, shards, project items, vector search) to personalize the data
+8. Generate REAL, actionable data - NOT placeholders
+
+FLAT STRUCTURE EXAMPLE (CORRECT):
+```json
+{
+  "type": "structured_list",
+  "dataModel": {
+    "layout": "table",
+    "fields": [
+      {"key": "title", "type": "text", "label": "Title", "editable": true},
+      {"key": "status", "type": "badge", "label": "Status", "editable": true, "options": ["Active", "Pending"]}
+    ]
+  },
+  "data": [
+    {"title": "Item 1", "status": "Active"},
+    {"title": "Item 2", "status": "Pending"}
+  ]
+}
+```
+
+NESTED STRUCTURE EXAMPLE (WRONG - DO NOT DO THIS):
+```json
+{
+  "data": [
+    {
+      "category": "Category 1",
+      "items": [{"title": "Item 1"}]  // ❌ FORBIDDEN - NO nested structures
+    }
+  ]
+}
+```
 
 FIELD TYPE GUIDELINES:
 - "text": Free-form text content

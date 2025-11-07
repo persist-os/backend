@@ -78,7 +78,8 @@ async def generate_artifacts_from_plan(
                         project_id=project_id,
                         execution_prompt=execution_prompt,
                         existing_artifact_id=action.artifact_id,
-                        existing_artifacts=existing_artifacts
+                        existing_artifacts=existing_artifacts,
+                        conversation_id=conversation_id
                     )
                     
                     if updated_artifact:
@@ -101,7 +102,8 @@ async def generate_artifacts_from_plan(
                     project_id=project_id,
                     execution_prompt=execution_prompt,
                     existing_artifact_id=None,
-                    existing_artifacts=existing_artifacts
+                    existing_artifacts=existing_artifacts,
+                    conversation_id=conversation_id
                 )
                 
                 if new_artifact:
@@ -188,15 +190,78 @@ async def generate_single_artifact(
                     "vector_search_limit": 10
                 }
             ),
-            output_schema=artifact_model
+            # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
         )
         
-        # Extract generated artifact
-        artifact_data = result.output_data
+        # Parse output manually (Agno auto-parsing is broken per PARSING_FIX_COMPLETE.md)
+        from agno.utils.string import parse_response_model_str
         
-        if not artifact_data:
-            logger.error("[SINGLE_ARTIFACT] No output_data in result")
-            return None
+        if artifact_model:
+            # Extract raw text - EXACT same pattern as intelligence_agent.py:199-267
+            raw_output = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
+            
+            if isinstance(raw_output, str):
+                # Parse manually using Gold Standard pattern
+                parsed_artifact = parse_response_model_str(raw_output, artifact_model)
+                if parsed_artifact:
+                    # Convert to dict for downstream processing
+                    if hasattr(parsed_artifact, 'model_dump'):
+                        artifact_data = parsed_artifact.model_dump(by_alias=True)
+                    elif isinstance(parsed_artifact, dict):
+                        artifact_data = parsed_artifact
+                    else:
+                        artifact_data = artifact_model.model_validate(parsed_artifact).model_dump(by_alias=True)
+                    logger.info(f"[SINGLE_ARTIFACT] Successfully parsed artifact output manually")
+                else:
+                    logger.warning("[SINGLE_ARTIFACT] Failed to parse artifact output - will use raw output with lenient validation")
+                    # LENIENT MODE: Wrap raw output instead of failing
+                    artifact_data = {"raw_content": raw_output}
+            elif isinstance(raw_output, artifact_model):
+                # Already parsed (shouldn't happen with manual parsing, but handle gracefully)
+                artifact_data = raw_output.model_dump(by_alias=True) if hasattr(raw_output, 'model_dump') else raw_output
+                logger.info(f"[SINGLE_ARTIFACT] Output already parsed (unexpected)")
+            elif isinstance(raw_output, dict):
+                # Already a dict - validate it matches the model
+                try:
+                    validated = artifact_model.model_validate(raw_output)
+                    artifact_data = validated.model_dump(by_alias=True)
+                    logger.info(f"[SINGLE_ARTIFACT] Validated dict output")
+                except Exception as e:
+                    logger.warning(f"[SINGLE_ARTIFACT] Failed to validate dict output: {e} - using as-is with lenient validation")
+                    artifact_data = raw_output  # Use as-is, downstream lenient validation will handle it
+            else:
+                logger.error(f"[SINGLE_ARTIFACT] Unexpected output type: {type(raw_output)}")
+                return None
+        else:
+            # No artifact_model - extract raw content
+            artifact_data = result.run_output.content if hasattr(result.run_output, 'content') else {}
+            if not artifact_data:
+                logger.error("[SINGLE_ARTIFACT] No output_data in result")
+                return None
+        
+        # Post announcement about artifact generation if conversation_id available
+        if conversation_id:
+            try:
+                from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
+                family_name = widget_config.get("familyIdentity", {}).get("familyName", "Widget")
+                factory = get_conversational_factory()
+                
+                action_text = "updating" if existing_artifact_id else "creating"
+                announcement = f"Generating {artifact_type} artifact ({action_text}). Analyzing context and synthesizing content."
+                
+                result_announcement = await factory.post_widget_agent_announcement(
+                    project_id=project_id,
+                    user_id=user_id,
+                    widget_id=widget_id,
+                    family_name=family_name,
+                    agent_name="Artifact Generator",
+                    announcement=announcement,
+                    conversation_id=conversation_id
+                )
+                if result_announcement.success:
+                    logger.info(f"[SINGLE_ARTIFACT] ✅ Posted announcement to conversation")
+            except Exception as e:
+                logger.warning(f"[SINGLE_ARTIFACT] Failed to post announcement: {e}")
         
         # Build artifact dict for Convex
         artifact_dict = {
@@ -204,7 +269,7 @@ async def generate_single_artifact(
             "widgetId": widget_id,
             "userId": user_id,
             "artifactType": artifact_type,
-            "artifactData": artifact_data.model_dump(by_alias=True),
+            "artifactData": artifact_data,  # Already a dict from manual parsing
             "metadata": {
                 "generatedAt": datetime.now().isoformat(),
                 "widgetTitle": widget_title,
@@ -227,7 +292,7 @@ async def generate_single_artifact(
             success = await update_artifact_collaboration(
                 artifact_id=existing_artifact_id,
                 widget_id=widget_id,
-                artifact_data=artifact_data.model_dump(by_alias=True),
+                artifact_data=artifact_data,  # Already a dict from manual parsing
                 user_id=user_id
             )
             

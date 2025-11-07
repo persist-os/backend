@@ -86,6 +86,7 @@ class PromptQueryContext(BaseModel):
     project_id: Optional[str] = None
     widget_id: Optional[str] = None
     operation: Optional[str] = None
+    artifact_type: Optional[str] = None  # e.g., "structured_list", "report" - loads artifact-specific instructions
     
     # Widget-specific context (NEW - for lazy generation)
     widget_config: Optional[Dict[str, Any]] = None  # Widget familyIdentity and agentRoster
@@ -127,7 +128,8 @@ class PromptQueryService:
         self,
         agent_type: Optional[str] = None,
         widget_id: Optional[str] = None,
-        operation: Optional[str] = None
+        operation: Optional[str] = None,
+        artifact_type: Optional[str] = None
     ) -> List[PromptBlock]:
         """
         Load prompts from files (TIER 0 + TIER 1).
@@ -253,9 +255,39 @@ class PromptQueryService:
         else:
             logger.debug(f"[PromptQuery] No agent-specific prompt files found for {folder_name} (OK if intentional)")
         
+        # ============================================================================
+        # TIER 1.5: Artifact-specific blocks (if artifact_type provided)
+        # ============================================================================
+        artifact_blocks_loaded = 0
+        if artifact_type and folder_name:
+            artifact_file_path = f"{folder_name}/artifacts/{artifact_type}"
+            try:
+                content = load_prompt(artifact_file_path)
+                if content and content.strip():
+                    block = PromptBlock(
+                        id=f"{folder_name}_artifact_{artifact_type}",
+                        content=content,
+                        type="block",
+                        tags=[folder_name, "artifact", artifact_type, "instructions"],
+                        scope="widget" if widget_id else "operation" if operation else "agent",
+                        scope_id=widget_id or operation or agent_type,
+                        effectiveness=1.0,  # Static files always 1.0 (vetted)
+                        usage_count=0,
+                        success_rate=1.0,
+                        created_by="system",
+                        description=f"{artifact_type} artifact instructions for {folder_name}"
+                    )
+                    blocks.append(block)
+                    artifact_blocks_loaded += 1
+                    logger.info(f"[PromptQuery] ✅ Loaded artifact-specific instructions: {artifact_file_path}.txt")
+            except FileNotFoundError:
+                logger.debug(f"[PromptQuery] Artifact-specific file not found: {artifact_file_path}.txt (OK - using base instructions)")
+            except Exception as e:
+                logger.warning(f"[PromptQuery] Failed to load artifact-specific file {artifact_file_path}.txt: {e}")
+        
         # Final summary
         total_blocks = len(blocks)
-        logger.info(f"[PromptQuery] ✅ TOTAL: {total_blocks} blocks loaded ({platform_blocks_loaded} platform + {agent_blocks_loaded} agent-specific)")
+        logger.info(f"[PromptQuery] ✅ TOTAL: {total_blocks} blocks loaded ({platform_blocks_loaded} platform + {agent_blocks_loaded} agent-specific + {artifact_blocks_loaded} artifact-specific)")
         
         return blocks
     
@@ -287,7 +319,8 @@ class PromptQueryService:
             blocks_from_files = self._load_prompts_from_files(
                 agent_type=context.agent_type,
                 widget_id=context.widget_id,
-                operation=context.operation
+                operation=context.operation,
+                artifact_type=context.artifact_type  # Load artifact-specific instructions if provided
             )
             
             if blocks_from_files:

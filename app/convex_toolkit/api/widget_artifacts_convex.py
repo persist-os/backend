@@ -26,17 +26,17 @@ async def create_widget_artifacts(
     execution_id: str
 ) -> ConvexResponse[List[str]]:
     """
-    Create multiple artifact outputs for a single widget execution.
+    Create multiple artifacts for a single widget execution.
     
-    All artifacts share the same execution_id (outputId) to group them together.
-    Each artifact is saved as a separate widget_output document.
+    Uses the artifacts endpoints (not widgetOutputs).
+    Each artifact is saved as a separate artifact document.
     
     Args:
         widget_id: Widget ID
         project_id: Project ID
         user_id: User ID
         artifacts: List of artifact dicts (each with artifact_type, artifact_schema, artifact_data, metadata)
-        execution_id: Shared execution ID for all artifacts from this execution
+        execution_id: Shared execution ID for all artifacts from this execution (legacy field, not stored)
     
     Returns:
         ConvexResponse containing list of created artifact IDs
@@ -47,7 +47,6 @@ async def create_widget_artifacts(
             return ConvexResponse(success=True, data=[])
         
         artifact_ids = []
-        operations = []
         lock_service = get_artifact_lock_service()
         
         for artifact in artifacts:
@@ -55,100 +54,85 @@ async def create_widget_artifacts(
             
             # CRITICAL: Acquire lock before artifact operation
             async with lock_service.locked(project_id, artifact_type, retry=True):
-                # Check collaboration mode
-                collaboration_mode = artifact.get("collaboration_mode", "create")
+                # Check if artifact of this type already exists for collaboration
+                # Use find_artifact_by_project_and_type to get the actual Convex ID (_id)
+                existing_artifact_result = await find_artifact_by_project_and_type(
+                    project_id=project_id,
+                    artifact_type=artifact_type,
+                    user_id=user_id
+                )
                 
-                if collaboration_mode == "update" and artifact.get("existing_artifact_id"):
-                    # Update existing artifact (multi-widget collaboration)
-                    existing_artifact_id = artifact["existing_artifact_id"]
-                    existing_contributors = artifact.get("existing_contributors", [])
-                    
-                    # Append current widget to contributors if not already there
-                    updated_contributors = existing_contributors.copy()
-                    if widget_id not in updated_contributors:
-                        updated_contributors.append(widget_id)
-                    
-                    update_data = {
-                        "userId": user_id,  # ✅ REQUIRED by Convex validator
-                        "artifactData": artifact["artifact_data"],
-                        "artifactSchema": artifact["artifact_schema"],
-                        "contributors": updated_contributors,
-                        "lastContributor": widget_id,
-                        "version": artifact.get("version", 1) + 1,  # Increment version
-                        "updatedAt": int(datetime.now().timestamp() * 1000)
-                    }
-                    
-                    operations.append({
-                        "type": "update",
-                        "id": existing_artifact_id,
-                        "updateData": update_data  # ✅ Match widgetOutputUpdateValidator
-                    })
-                    
+                existing_artifact = existing_artifact_result.data if existing_artifact_result.success else None
+                existing_artifact_id = existing_artifact.get("_id") if existing_artifact else None
+                
+                # Check collaboration mode - update if artifact exists and collaboration is enabled
+                collaboration_mode = artifact.get("collaboration_mode", "create")
+                should_update = (
+                    collaboration_mode == "update" and 
+                    existing_artifact_id is not None
+                )
+                
+                if should_update:
+                    # Update existing artifact using its Convex ID (_id)
                     logger.info(
                         f"[WIDGET_ARTIFACTS] Updating existing artifact {existing_artifact_id} "
                         f"(locked) with widget {widget_id} as contributor"
                     )
                     
+                    raw_response = await call_convex_api(
+                        path=f"api/artifacts/{existing_artifact_id}",
+                        method="PATCH",
+                        args={
+                            "data": artifact["artifact_data"],
+                            "tags": artifact.get("tags"),
+                            "updatedBy": widget_id,
+                        }
+                    )
+                    
+                    # Unwrap response
+                    response = unwrap_convex_response(raw_response, context="update_artifact")
+                    if response.success:
+                        artifact_ids.append(existing_artifact_id)
+                    else:
+                        logger.error(f"[WIDGET_ARTIFACTS] Failed to update artifact {existing_artifact_id}: {response.error}")
+                
                 else:
-                    # Create new artifact (first widget to create this type)
-                    output_data = {
-                        "outputId": execution_id,  # Same execution ID for all artifacts
-                        "widgetId": widget_id,
-                        "projectId": project_id,  # Backend keeps "projectId" naming
-                        "userId": user_id,
-                        "artifactType": artifact["artifact_type"],
-                        "artifactSchema": artifact["artifact_schema"],
-                        "artifactData": artifact["artifact_data"],
-                        # Collaboration fields
-                        "contributors": [widget_id],  # Initialize with current widget
-                        "lastContributor": widget_id,
-                        "version": 1,  # First version
-                        "userApproved": False,  # Not yet approved
-                        # NO createdAt - auto-generated by Convex mutation
-                    }
-                    
-                    operations.append({
-                        "type": "create",
-                        "createData": output_data  # ✅ Match widgetOutputCreateValidator
-                    })
-                    
+                    # Create new artifact (first widget to create this type, or collaboration disabled)
                     logger.info(
                         f"[WIDGET_ARTIFACTS] Creating new artifact of type {artifact_type} "
                         f"(locked) by widget {widget_id}"
                     )
+                    
+                    create_data = {
+                        "type": artifact["artifact_type"],
+                        "dataModel": artifact["artifact_schema"],
+                        "data": artifact["artifact_data"],
+                        "tags": artifact.get("tags"),
+                        "metadata": {
+                            "version": artifact.get("version", 1),
+                            "lastUpdatedBy": widget_id,
+                        },
+                        "projectId": project_id,
+                        "widgetId": widget_id,
+                        "userId": user_id,
+                    }
+                    
+                    raw_response = await call_convex_api(
+                        path="api/artifacts/create",
+                        method="POST",
+                        args=create_data
+                    )
+                    
+                    # Unwrap response - response.data contains the Convex-generated artifact ID
+                    response = unwrap_convex_response(raw_response, context="create_artifact")
+                    if response.success and response.data:
+                        artifact_ids.append(response.data)
+                    else:
+                        logger.error(f"[WIDGET_ARTIFACTS] Failed to create artifact: {response.error}")
             
             # Lock automatically released after 'with' block
         
-        # Call Convex mutation with batch operations
-        logger.info(f"[WIDGET_ARTIFACTS] Sending {len(operations)} operations to Convex")
-        raw_response = await call_convex_api(
-            path="api/widgetOutputs/mutate",
-            method="POST",
-            args={"operations": operations}
-        )
-        
-        # ✅ LAW #1: Unwrap to ConvexResponse
-        response = unwrap_convex_response(raw_response, context="create_widget_artifacts")
-        
-        # ✅ LAW #2: Use attributes, not .get()
-        if not response.success:
-            logger.error(f"[WIDGET_ARTIFACTS] Save failed: {response.error}")
-            return ConvexResponse(success=False, error=response.error)
-        
-        # Extract artifact IDs from response data
-        artifact_ids = []
-        if response.data:
-            if isinstance(response.data, dict) and "results" in response.data:
-                # Response has results array
-                results = response.data["results"]
-                artifact_ids = [r["id"] for r in results if r.get("success") and r.get("id")]
-            elif isinstance(response.data, list):
-                # Response is direct list of IDs
-                artifact_ids = response.data
-            else:
-                logger.warning(f"[WIDGET_ARTIFACTS] Unexpected data format: {type(response.data)}")
-        
-        logger.info(f"[WIDGET_ARTIFACTS] ✅ Created {len(artifact_ids)} artifacts for widget {widget_id}")
+        logger.info(f"[WIDGET_ARTIFACTS] ✅ Created/updated {len(artifact_ids)} artifacts for widget {widget_id}")
         return ConvexResponse(success=True, data=artifact_ids)
         
     except Exception as e:
@@ -176,13 +160,14 @@ async def find_artifact_by_project_and_type(
         ConvexResponse with artifact data if found, None otherwise
     """
     try:
+        # Use artifacts query endpoint to find by project and type
         raw_response = await call_convex_api(
-            path=f"api/widgetOutputs/findByProjectAndType",
-            method="GET",
+            path="api/artifacts/query",
+            method="POST",
             args={
-                "projectId": project_id,
-                "artifactType": artifact_type,
-                "userId": user_id
+                "userId": user_id,
+                "filters": {"projectId": project_id},
+                "limit": 100,  # Get all artifacts for project
             }
         )
         
@@ -192,8 +177,16 @@ async def find_artifact_by_project_and_type(
         if not wrapped.success:
             return ConvexResponse.error_response(wrapped.error or "Failed to find artifact")
         
+        # Filter by artifact type from the results
+        artifacts = wrapped.data if wrapped.data else []
+        matching_artifact = None
+        for artifact in artifacts:
+            if artifact.get("type") == artifact_type:
+                matching_artifact = artifact
+                break
+        
         # Return the artifact data (or None if not found)
-        return ConvexResponse.success_response(wrapped.data)
+        return ConvexResponse.success_response(matching_artifact)
         
     except Exception as e:
         logger.error(
@@ -222,8 +215,9 @@ async def get_project_artifacts(
         ConvexResponse containing list of artifact documents
     """
     try:
+        # ✅ FIX: Use correct artifacts endpoint (widgetOutputs doesn't exist)
         response = await call_convex_api(
-            path="api/widgetOutputs/query",
+            path="api/artifacts/query",
             method="POST",
             args={
                 "userId": user_id,
@@ -263,8 +257,9 @@ async def get_widget_artifacts(
         List of artifact output documents
     """
     try:
+        # ✅ FIX: Use correct artifacts endpoint (widgetOutputs doesn't exist)
         response = await call_convex_api(
-            path="api/widgetOutputs/query",
+            path="api/artifacts/query",
             method="POST",
             args={
                 "userId": user_id,
@@ -292,37 +287,24 @@ async def get_artifacts_by_execution(
     user_id: str
 ) -> List[Dict[str, Any]]:
     """
-    Get all artifacts from a single execution (grouped by outputId).
+    Get all artifacts from a single execution.
+    
+    DEPRECATED: Artifacts schema doesn't have outputId field.
+    This function is kept for backward compatibility but returns empty list.
+    Use get_widget_artifacts() or get_project_artifacts() instead.
     
     Args:
-        execution_id: Execution ID (outputId)
+        execution_id: Execution ID (legacy outputId - not supported in artifacts schema)
         user_id: User ID for ownership verification
     
     Returns:
-        List of artifact output documents from this execution
+        Empty list (artifacts don't support execution grouping)
     """
-    try:
-        response = await call_convex_api(
-            path="api/widgetOutputs/query",
-            method="POST",
-            args={
-                "userId": user_id,
-                "filters": {"outputId": execution_id},
-                "orderBy": "asc"  # Just "asc" or "desc", not an object
-            }
-        )
-        
-        if isinstance(response, dict) and "data" in response:
-            return response["data"]
-        elif isinstance(response, list):
-            return response
-        else:
-            logger.warning(f"[WIDGET_ARTIFACTS] Unexpected response format: {type(response)}")
-            return []
-        
-    except Exception as e:
-        logger.error(f"[WIDGET_ARTIFACTS] Failed to get execution artifacts: {e}", exc_info=True)
-        return []
+    logger.warning(
+        f"[WIDGET_ARTIFACTS] get_artifacts_by_execution called with execution_id={execution_id} - "
+        f"artifacts schema doesn't support outputId. Use get_widget_artifacts() or get_project_artifacts() instead."
+    )
+    return []
 
 
 async def save_artifacts_batch(
@@ -335,9 +317,10 @@ async def save_artifacts_batch(
     
     Simplified version for artifact_executor_v2.
     Handles both create and update operations based on presence of _id field.
+    Uses artifacts endpoints (not widgetOutputs).
     
     Args:
-        artifacts: List of artifact dicts with projectId, widgetId, artifactType, artifactData
+        artifacts: List of artifact dicts with type, dataModel, data, widgetId
         user_id: User ID
         project_id: Project ID
     
@@ -356,45 +339,52 @@ async def save_artifacts_batch(
             artifact_id = artifact.get("_id")
             
             if artifact_id:
-                # Update existing artifact
+                # Update existing artifact using PATCH endpoint
                 logger.info(f"[SAVE_BATCH] Updating artifact {artifact_id}")
-                response = await call_convex_api(
-                    path="api/widgetOutputs/update",
-                    method="POST",
+                raw_response = await call_convex_api(
+                    path=f"api/artifacts/{artifact_id}",
+                    method="PATCH",
                     args={
-                        "outputId": artifact_id,
-                        "userId": user_id,
-                        "updates": {
-                            "artifactData": artifact["artifactData"],
-                            "updatedAt": int(datetime.now().timestamp() * 1000)
-                        }
-                    }
-                )
-                artifact_ids.append(artifact_id)
-            else:
-                # Create new artifact
-                logger.info(f"[SAVE_BATCH] Creating new artifact of type {artifact.get('artifactType')}")
-                response = await call_convex_api(
-                    path="api/widgetOutputs/create",
-                    method="POST",
-                    args={
-                        "userId": user_id,
-                        "projectId": project_id,
-                        "widgetId": artifact["widgetId"],
-                        "outputId": f"{artifact['widgetId']}_{int(datetime.now().timestamp())}",
-                        "artifactType": artifact["artifactType"],
-                        "artifactData": artifact["artifactData"],
-                        "metadata": artifact.get("metadata", {})
+                        "data": artifact.get("data") or artifact.get("artifactData"),
+                        "tags": artifact.get("tags"),
+                        "updatedBy": artifact.get("widgetId") or user_id,
                     }
                 )
                 
-                # Extract artifact ID from response
-                if isinstance(response, dict):
-                    new_id = response.get("data") or response.get("id")
-                    if new_id:
-                        artifact_ids.append(new_id)
-                elif isinstance(response, str):
-                    artifact_ids.append(response)
+                response = unwrap_convex_response(raw_response, context="update_artifact_batch")
+                if response.success:
+                    artifact_ids.append(artifact_id)
+                else:
+                    logger.error(f"[SAVE_BATCH] Failed to update artifact {artifact_id}: {response.error}")
+            else:
+                # Create new artifact using POST endpoint
+                logger.info(f"[SAVE_BATCH] Creating new artifact of type {artifact.get('type') or artifact.get('artifactType')}")
+                
+                create_data = {
+                    "type": artifact.get("type") or artifact.get("artifactType"),
+                    "dataModel": artifact.get("dataModel") or artifact.get("artifactSchema"),
+                    "data": artifact.get("data") or artifact.get("artifactData"),
+                    "tags": artifact.get("tags"),
+                    "metadata": {
+                        "version": artifact.get("metadata", {}).get("version", 1) if isinstance(artifact.get("metadata"), dict) else 1,
+                        "lastUpdatedBy": artifact.get("widgetId") or user_id,
+                    },
+                    "projectId": project_id,
+                    "widgetId": artifact.get("widgetId"),
+                    "userId": user_id,
+                }
+                
+                raw_response = await call_convex_api(
+                    path="api/artifacts/create",
+                    method="POST",
+                    args=create_data
+                )
+                
+                response = unwrap_convex_response(raw_response, context="create_artifact_batch")
+                if response.success and response.data:
+                    artifact_ids.append(response.data)
+                else:
+                    logger.error(f"[SAVE_BATCH] Failed to create artifact: {response.error}")
         
         logger.info(f"[SAVE_BATCH] Saved {len(artifact_ids)} artifacts")
         return ConvexResponse(success=True, data=artifact_ids)
@@ -412,7 +402,7 @@ async def update_artifact_collaboration(
 ) -> bool:
     """
     Update an existing artifact with new data from a collaborating widget.
-    Appends widget_id to contributors array and increments version.
+    Uses artifacts PATCH endpoint (not widgetOutputs).
     
     Args:
         artifact_id: Artifact ID to update
@@ -424,20 +414,17 @@ async def update_artifact_collaboration(
         True if successful, False otherwise
     """
     try:
-        response = await call_convex_api(
-            path="api/widgetOutputs/updateCollaboration",
-            method="POST",
+        raw_response = await call_convex_api(
+            path=f"api/artifacts/{artifact_id}",
+            method="PATCH",
             args={
-                "artifactId": artifact_id,
-                "widgetId": widget_id,
-                "artifactData": artifact_data,
-                "userId": user_id
+                "data": artifact_data,
+                "updatedBy": widget_id,
             }
         )
         
-        if isinstance(response, dict):
-            return response.get("success", False)
-        return False
+        response = unwrap_convex_response(raw_response, context="update_artifact_collaboration")
+        return response.success
         
     except Exception as e:
         logger.error(f"[WIDGET_ARTIFACTS] Failed to update artifact collaboration: {e}", exc_info=True)

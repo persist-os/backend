@@ -30,6 +30,16 @@ class AgentExecutionStep(BaseModel):
     )
     output_key: str = Field(..., description="Key for this agent's output")
     
+    # Artifact Assignment (NEW)
+    assigned_artifact_id: Optional[str] = Field(
+        None,
+        description="Existing artifact ID assigned to this agent (if artifact type matches existing artifact)"
+    )
+    artifact_type: Optional[str] = Field(
+        None,
+        description="Artifact type this agent will generate/update"
+    )
+    
     # Task
     responsibilities: List[str] = Field(..., description="What this agent does")
     

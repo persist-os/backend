@@ -35,6 +35,9 @@ class InformationCheck(BaseModel):
         None,
         description="Suggested answers for each question (parallel array)"
     )
+    announcement: str = Field(
+        description="Conversational announcement about the information check (e.g., 'Checking if widget has sufficient information to proceed. Found 2 missing pieces: deadline and target audience.')"
+    )
 
 
 class ArtifactAction(BaseModel):
@@ -62,6 +65,9 @@ class ArtifactActionPlan(BaseModel):
     collaboration_notes: Optional[str] = Field(
         None,
         description="Notes about collaboration with sibling families"
+    )
+    announcement: str = Field(
+        description="Conversational announcement about the artifact planning (e.g., 'Planning artifact actions. Will create timeline and update existing report with new data.')"
     )
 
 
@@ -186,13 +192,35 @@ async def check_information_completeness(
             return InformationCheck(
                 has_enough_info=False,
                 missing_info=["Unable to verify information completeness"],
-                questions=["Please provide more context about what you want this widget to do."]
+                questions=["Please provide more context about what you want this widget to do."],
+                announcement="Unable to verify information completeness - defaulting to requesting more context."
             )
         
         logger.info(
             f"[INFO_CHECK] Result: has_enough_info={info_check.has_enough_info}, "
             f"questions={len(info_check.questions)}"
         )
+        
+        # Post announcement to conversation if available
+        conversation_id = widget_config.get("conversation_id")
+        if conversation_id and info_check.announcement:
+            try:
+                from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
+                family_name = widget_config.get("familyIdentity", {}).get("familyName", "Widget")
+                factory = get_conversational_factory()
+                result = await factory.post_widget_agent_announcement(
+                    project_id=project_id,
+                    user_id=user_id,
+                    widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
+                    family_name=family_name,
+                    agent_name="Information Checker",
+                    announcement=info_check.announcement,
+                    conversation_id=conversation_id
+                )
+                if result.success:
+                    logger.info(f"[INFO_CHECK] ✅ Posted announcement to conversation")
+            except Exception as e:
+                logger.warning(f"[INFO_CHECK] Failed to post announcement: {e}")
         
         return info_check
         
@@ -202,7 +230,8 @@ async def check_information_completeness(
         return InformationCheck(
             has_enough_info=False,
             missing_info=["Error during information check"],
-            questions=["Please provide more context about your project."]
+            questions=["Please provide more context about your project."],
+            announcement="Error during information check - requesting more context."
         )
 
 
@@ -260,10 +289,33 @@ async def plan_artifact_actions(
                         artifact_type=default_type,
                         reason="Planning failed, defaulting to create"
                     )
-                ]
+                ],
+                announcement="Planning failed - defaulting to create single artifact."
             )
         
         logger.info(f"[ARTIFACT_PLAN] Planned {len(action_plan.actions)} actions")
+        
+        # Post announcement to conversation if available
+        conversation_id = widget_config.get("conversation_id")
+        if conversation_id and action_plan.announcement:
+            try:
+                from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
+                family_name = widget_config.get("familyIdentity", {}).get("familyName", "Widget")
+                factory = get_conversational_factory()
+                result = await factory.post_widget_agent_announcement(
+                    project_id=project_id,
+                    user_id=user_id,
+                    widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
+                    family_name=family_name,
+                    agent_name="Artifact Planner",
+                    announcement=action_plan.announcement,
+                    conversation_id=conversation_id
+                )
+                if result.success:
+                    logger.info(f"[ARTIFACT_PLAN] ✅ Posted announcement to conversation")
+            except Exception as e:
+                logger.warning(f"[ARTIFACT_PLAN] Failed to post announcement: {e}")
+        
         return action_plan
         
     except Exception as e:
@@ -277,7 +329,8 @@ async def plan_artifact_actions(
                     artifact_type=default_type,
                     reason="Error during planning, defaulting to create"
                 )
-            ]
+            ],
+            announcement="Error during planning - defaulting to create single artifact."
         )
 
 

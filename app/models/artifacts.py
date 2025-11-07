@@ -42,10 +42,13 @@ class BaseArtifactAIGenerated(BaseModel):
     - tags: optional categorization
     
     NO rigid nested Pydantic models - just flexible dicts.
+    
+    LENIENT MODE: All fields are optional with defaults to allow saving malformed output.
+    Priority is saving to Convex even if format is wrong.
     """
-    type: str = Field(..., description="Artifact type: structured_list, report, analysis, summary, tracker, timeline")
-    data_model: Dict[str, Any] = Field(..., alias="dataModel", description="Any structure defining artifact schema")
-    data: Any = Field(..., description="Any structure with artifact data (list, dict, whatever)")
+    type: str = Field(default="structured_list", description="Artifact type: structured_list, report, analysis, summary, tracker, timeline")
+    data_model: Dict[str, Any] = Field(default_factory=dict, alias="dataModel", description="Any structure defining artifact schema")
+    data: Any = Field(default_factory=dict, description="Any structure with artifact data (list, dict, whatever)")
     tags: Optional[List[str]] = Field(default=None, description="Optional tags")
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)

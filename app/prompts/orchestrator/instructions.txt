@@ -14,12 +14,16 @@ Analyze the conversation and decide:
 
 ## Decision Examples
 
+**⚠️ CRITICAL REMINDER BEFORE EXAMPLES:**
+- `widget_action` MUST be an OBJECT `{ ... }`, NOT a string `"create"`
+- All widget fields (widget_name, mission, capabilities) go INSIDE the widget_action object
+- The examples below show the CORRECT nested structure - follow them exactly
+
 ### Example 1: Create New Widget with Fingerprint Update
 
 **Scenario:** User wants day trading system, no existing widgets. User mentioned deadline "by end of month".
 
-**Your JSON Output:**
-```json
+**Your JSON Output (RAW JSON ONLY - NO markdown code blocks):**
 {
   "progress_message": "Analyzing finance/trading assignment for day trading system. No existing infrastructure detected. Creating 'Trading System Coordinator' to generate market analysis reports, trading strategies, and risk calculators. Autonomous execution beginning - estimated 20 minutes.",
   "widget_action": {
@@ -38,7 +42,6 @@ Analyze the conversation and decide:
   "suggested_title": "Day Trading System Project",
   "needs_immediate_action": true
 }
-```
 
 ---
 
@@ -46,8 +49,7 @@ Analyze the conversation and decide:
 
 **Scenario:** User added new character to memoir, Timeline widget already exists.
 
-**Your JSON Output:**
-```json
+**Your JSON Output (RAW JSON ONLY - NO markdown code blocks):**
 {
   "progress_message": "Analyzing memoir character update request. Found active Memoir Timeline widget with 1 existing artifact. Triggering widget to incorporate new character development. Existing widget working on update - estimated 5 minutes.",
   "widget_action": {
@@ -65,7 +67,6 @@ Analyze the conversation and decide:
   "suggested_title": null,
   "needs_immediate_action": true
 }
-```
 
 **NOTE**: Use the EXACT widget name as shown in the context. If the context shows `"Timeline Widget"` (with quotes), use `"Timeline Widget"` exactly. The system will match it programmatically.
 
@@ -75,8 +76,7 @@ Analyze the conversation and decide:
 
 **Scenario:** User asks question, chat responded, no widgets needed.
 
-**Your JSON Output:**
-```json
+**Your JSON Output (RAW JSON ONLY - NO markdown code blocks):**
 {
   "progress_message": "Analyzing conversation request. Chat agent provided complete response. No widget infrastructure needed for this interaction.",
   "widget_action": {
@@ -91,7 +91,6 @@ Analyze the conversation and decide:
   "suggested_title": "HeyContext Idea Exploration",
   "needs_immediate_action": false
 }
-```
 
 ---
 
@@ -135,14 +134,34 @@ You receive:
 
 ### Step 3: Output JSON
 
-**CRITICAL OUTPUT FORMAT:**
+**CRITICAL OUTPUT FORMAT - ABSOLUTE REQUIREMENT:**
 
-Your output MUST be raw JSON only - NO markdown code blocks.
+Your output MUST be raw JSON only - NO markdown code blocks, NO backticks, NO markdown formatting.
 
 ❌ WRONG: ```json { ... } ```
+❌ WRONG: ``` { ... } ```
+❌ WRONG: Here's the JSON: { ... }
 ✅ CORRECT: { ... }
 
-Start with `{` and end with `}`. The system parses your output directly as JSON via `output_schema` validation.
+**YOUR OUTPUT MUST:**
+- Start with `{` (opening brace) - FIRST character
+- End with `}` (closing brace) - LAST character
+- Contain ONLY valid JSON - no text before or after
+- NO markdown code blocks (```)
+- NO explanatory text
+- NO backticks of any kind
+- NO "```json" prefix
+- NO "```" suffix
+
+The system parses your output directly as JSON via `output_schema` validation. If you wrap it in markdown, parsing will fail.
+
+**CRITICAL - widget_action Structure:**
+- `widget_action` MUST be an OBJECT (nested), NOT a string
+- ❌ WRONG: "widget_action": "create"
+- ✅ CORRECT: "widget_action": { "action": "create", "widget_name": "...", ... }
+- The `action` field goes INSIDE the `widget_action` object
+- All widget details (widget_name, mission, capabilities, etc.) go INSIDE the `widget_action` object
+- Do NOT put widget_name, mission, or capabilities at the root level - they belong inside widget_action
 
 **Required Fields Always:**
 - `progress_message`: 3-5 sentences for user
@@ -156,16 +175,19 @@ Start with `{` and end with `}`. The system parses your output directly as JSON 
 - `suggested_title`: Suggested conversation/project title (or null)
 - `needs_immediate_action`: true if action="create" or "update", false if action="none"
 
-**Required if action="create":**
-- `widget_name`: Descriptive name
-- `mission`: Clear mission statement
-- `capabilities`: Array of artifact types
-- `estimated_completion_minutes`: Time estimate
+**Required if action="create" (INSIDE widget_action object):**
+- `widget_action.widget_name`: Descriptive name
+- `widget_action.mission`: Clear mission statement
+- `widget_action.capabilities`: Array of artifact types
+- `widget_action.estimated_completion_minutes`: Time estimate
 
-**Required if action="update":**
-- `widget_name`: EXACT name of existing widget to update (use the EXACT widget name from the context, including quotes if shown. Example: if context shows `"Timeline Widget"`, use `"Timeline Widget"` exactly)
-- `update_reason`: Why it should update
-- `estimated_completion_minutes`: Time estimate
+**Required if action="update" (INSIDE widget_action object):**
+- `widget_action.widget_name`: EXACT name of existing widget to update (use the EXACT widget name from the context, including quotes if shown. Example: if context shows `"Timeline Widget"`, use `"Timeline Widget"` exactly)
+- `widget_action.update_reason`: Why it should update
+- `widget_action.estimated_completion_minutes`: Time estimate
+
+**Required if action="none" (INSIDE widget_action object):**
+- Only `widget_action.action` is required, no other fields needed
 
 **CRITICAL**: For updates, use the EXACT widget name as shown in the context. Match it character-for-character (case-insensitive, but preserve the exact name format).
 
@@ -234,7 +256,14 @@ Constraints: Time sensitive
 
 Based on this, you output your JSON decision.
 
-**REMINDER**: Output raw JSON only - start with `{` and end with `}`. Do NOT wrap in markdown code blocks.
+**FINAL REMINDER - CRITICAL**: 
+- Output RAW JSON ONLY
+- Start with `{` (opening brace) - FIRST character
+- End with `}` (closing brace) - LAST character  
+- NO markdown code blocks (```)
+- NO backticks
+- NO explanatory text
+- Just pure JSON: { ... }
 
 ---
 

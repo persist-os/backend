@@ -190,6 +190,17 @@ async def get_project_widgets_by_project(project_id: str, user_id: Optional[str]
 
         logger.info(f"[get_project_widgets_by_project] Raw Convex response: {result}")
         
+        # Check if result indicates failure before unwrapping
+        if not result or not result.get("success"):
+            error_detail = result.get("error") if result else None
+            message_detail = result.get("message") if result else None
+            error_detail = error_detail or message_detail or "Unknown error"
+            logger.warning(
+                f"[get_project_widgets_by_project] Convex API returned failure: {error_detail}\n"
+                f"  Full response: {result}"
+            )
+            return None
+        
         # Use response handler to unwrap nested response
         wrapped = unwrap_convex_response(result, context="project_widgets")
         
@@ -197,7 +208,18 @@ async def get_project_widgets_by_project(project_id: str, user_id: Optional[str]
             logger.info(f"[get_project_widgets_by_project] Successfully unwrapped widgets for project {project_id}")
             return wrapped.data
         else:
-            logger.warning(f"[get_project_widgets_by_project] Failed to get widgets: {wrapped.error}")
+            # Preserve error from wrapped OR fall back to raw result
+            error_detail = (
+                wrapped.error 
+                or (result.get("error") if isinstance(result, dict) else None)
+                or (result.get("message") if isinstance(result, dict) else None)
+                or f"Unknown error (status: {result.get('status_code', 'N/A') if isinstance(result, dict) else 'N/A'})"
+            )
+            logger.warning(
+                f"[get_project_widgets_by_project] Failed to get widgets: {error_detail}\n"
+                f"  Wrapped response: success={wrapped.success}, error={wrapped.error}, data={wrapped.data is not None}\n"
+                f"  Raw response: {result}"
+            )
             return None
 
     except Exception as e:
