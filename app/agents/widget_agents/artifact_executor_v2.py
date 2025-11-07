@@ -257,7 +257,28 @@ async def execute_widget(
             user_id=user_id
         )
         
-        # STEP 4: Pre-check - Does widget have enough information?
+        # STEP 4: Post A2A planning announcement (Pattern B: A2A Posting)
+        try:
+            from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
+            
+            await store_a2a_note(
+                agent_id=widget_id,
+                conversation_id=project_conversation_id,
+                project_id=project_id,
+                report={
+                    "announcement": f"{family_name} starting artifact generation",
+                    "existing_artifacts": len(existing_artifacts),
+                    "sibling_families": len(sibling_families),
+                    "status": "planning"
+                },
+                user_id=user_id
+            )
+            logger.info(f"[A2A] ✅ Posted planning announcement for {family_name}")
+        except Exception as e:
+            logger.warning(f"[A2A] Failed to post planning announcement: {e}")
+            # Don't fail execution on A2A error
+        
+        # STEP 5: Pre-check - Does widget have enough information?
         logger.info(f"[ARTIFACT_EXECUTOR_V2] Running information check")
         info_check = await _check_information_completeness(
             widget_config=widget_config,
@@ -269,7 +290,7 @@ async def execute_widget(
             conversation_id=project_conversation_id
         )
         
-        # STEP 3: If missing info, ask questions and pause
+        # STEP 6: If missing info, ask questions and pause
         if not info_check.has_enough_info:
             logger.info(
                 f"[ARTIFACT_EXECUTOR_V2] Widget needs more information. "
@@ -302,7 +323,7 @@ async def execute_widget(
                 )
                 # Execution stops here - will resume when user answers
         
-        # STEP 6: Widget has enough info - proceed with artifact generation
+        # STEP 7: Widget has enough info - proceed with artifact generation
         logger.info(f"[ARTIFACT_EXECUTOR_V2] Family has sufficient information, proceeding")
         
         # Generate artifacts with full family awareness
@@ -320,6 +341,32 @@ async def execute_widget(
         logger.info(
             f"[ARTIFACT_EXECUTOR_V2] Successfully generated {len(generated_artifacts)} artifacts"
         )
+        
+        # Post A2A completion announcement (Pattern B: A2A Posting)
+        try:
+            from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
+            
+            family_identity = widget_config.get("familyIdentity", {})
+            family_name = family_identity.get("familyName", widget_config.get("title", "Widget"))
+            
+            await store_a2a_note(
+                agent_id=widget_id,
+                conversation_id=project_conversation_id,
+                project_id=project_id,
+                report={
+                    "announcement": f"{family_name} completed artifact generation",
+                    "artifacts_created": [
+                        {"type": a.get("artifactType"), "id": a.get("_id")}
+                        for a in generated_artifacts
+                    ],
+                    "status": "completed"
+                },
+                user_id=user_id
+            )
+            logger.info(f"[A2A] ✅ Posted completion announcement for {family_name}")
+        except Exception as e:
+            logger.warning(f"[A2A] Failed to post completion announcement: {e}")
+            # Don't fail execution on A2A error
         
         # Track prompt effectiveness (async, non-blocking)
         # Track multiple operations that were used

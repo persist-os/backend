@@ -193,6 +193,27 @@ Return ONLY the prompt text, no explanation."""
                     f"[PromptGen] ✅ Generated and saved prompt for {family_name} - "
                     f"{operation} (ID: {prompt_id})"
                 )
+                
+                # VERIFICATION: Confirm prompt is discoverable (Pattern C)
+                try:
+                    from app.convex_toolkit.api.prompts_convex import query_widget_prompts
+                    
+                    verify_response = await query_widget_prompts(
+                        widget_id=widget_id,
+                        operation=operation
+                    )
+                    
+                    if verify_response.success and verify_response.data:
+                        found_prompt = any(p.get("_id") == prompt_id for p in verify_response.data)
+                        if found_prompt:
+                            logger.info(f"[PromptGen] ✅ Verified prompt {prompt_id} is discoverable")
+                        else:
+                            logger.warning(f"[PromptGen] ⚠️ Prompt {prompt_id} not found in query results")
+                    else:
+                        logger.warning(f"[PromptGen] ⚠️ Failed to verify prompt: {verify_response.error}")
+                except Exception as e:
+                    logger.warning(f"[PromptGen] ⚠️ Verification error: {e}")
+                
                 return prompt_id
             else:
                 logger.error(f"[PromptGen] Failed to save prompt: {prompt_id_response.error}")
