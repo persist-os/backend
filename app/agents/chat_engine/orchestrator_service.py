@@ -46,7 +46,9 @@ class OrchestratorService:
         user_id: str,
         project_id: str,
         chat_output: str,
-        conversation_id: Optional[str] = None
+        conversation_id: str,
+        fingerprint_id: str,
+        cognitive_field_id: str
     ) -> A2ANote:
         """
         Run orchestrator analysis and return A2A notes.
@@ -137,11 +139,11 @@ class OrchestratorService:
             logger.info(f"[OrchestratorService] 📋 Decision action: {decision.widget_action.action}")
             logger.info(f"[OrchestratorService] 📋 Intelligence updates: fingerprint={decision.should_update_fingerprint}, cognitive_field={decision.should_update_cognitive_field}")
             
-            # Get all IDs needed for intelligence updates
-            all_ids = await self._get_all_ids(project_id, user_id, conversation_id)
-            fingerprint_id = all_ids.get("fingerprint_id")
-            cognitive_field_id = all_ids.get("cognitive_field_id")
-            conversation_id = all_ids.get("conversation_id") or conversation_id
+            # IDs are required - no lookups needed
+            logger.info(
+                f"[OrchestratorService] ✅ Using provided IDs (no lookups): "
+                f"conversation={conversation_id}, fingerprint={fingerprint_id}, cognitive_field={cognitive_field_id}"
+            )
             
             # Trigger fingerprint update if orchestrator decided
             fingerprint_update_result = None
@@ -927,10 +929,10 @@ Your entire output is posted to chat as your progress update.
                     "layers_updated": layers_updated
                 }
             else:
-                logger.warning(f"[OrchestratorService] ⚠️ Cognitive field update had errors: {formation_result.errors}")
+                logger.warning(f"[OrchestratorService] ⚠️ Cognitive field update had errors: {formation_result.errors_by_layer}")
                 return {
                     "success": False,
-                    "errors": formation_result.errors
+                    "errors": formation_result.errors_by_layer
                 }
                 
         except Exception as e:

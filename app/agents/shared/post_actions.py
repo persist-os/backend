@@ -363,6 +363,29 @@ class PersistConversationAction(PostAction):
             context["final_session_id"] = final_session_id
             logger.info(f"[PersistConversationAction] Conversation persisted: {final_session_id}")
             
+            # Extract IDs from project if available (they're stored there from initializeConversation)
+            project_id = context.get("project_id")
+            if project_id:
+                from app.convex_toolkit.api.projects import get_project_by_id
+                project = await get_project_by_id(project_id, user_id)
+                if project:
+                    # fingerprintId is stored on project from initializeConversation
+                    fingerprint_id = project.get("fingerprintId")
+                    if fingerprint_id:
+                        context["fingerprint_id"] = fingerprint_id
+                        logger.debug(f"[PersistConversationAction] Extracted fingerprint_id from project: {fingerprint_id}")
+                    
+                    # cognitive_field_id - get from conversation if we have conversation_id
+                    if final_session_id:
+                        from app.convex_toolkit.api.cognitive_convex import get_cognitive_field_by_conversation
+                        cognitive_response = await get_cognitive_field_by_conversation(final_session_id, user_id)
+                        if cognitive_response.success and cognitive_response.data:
+                            cognitive_data = cognitive_response.data
+                            cognitive_field_id = cognitive_data.get("fieldId") if isinstance(cognitive_data, dict) else None
+                            if cognitive_field_id:
+                                context["cognitive_field_id"] = cognitive_field_id
+                                logger.debug(f"[PersistConversationAction] Extracted cognitive_field_id from conversation: {cognitive_field_id}")
+            
         except Exception as e:
             logger.error(f"[PersistConversationAction] Error: {str(e)}", exc_info=True)
 
@@ -777,7 +800,9 @@ class OrchestratorAnalysisAction(PostAction):
             # Extract context
             user_id = context.get("user_id")
             project_id = context.get("project_id")
-            conversation_id = context.get("conversation_id")
+            # Get conversation ID - prefer final_session_id from PersistConversationAction
+            # (which runs before this action and sets the actual conversation ID)
+            conversation_id = context.get("final_session_id") or context.get("conversation_id") or context.get("session_id")
             
             logger.info(
                 f"[OrchestratorAction] 📋 Context extracted - "
@@ -838,6 +863,27 @@ class OrchestratorAnalysisAction(PostAction):
                 f"length: {len(chat_output)} chars | preview: {chat_output_preview}"
             )
             
+            # Get IDs from context - these MUST be set by PersistConversationAction
+            # PersistConversationAction should extract them from project when available
+            fingerprint_id = context.get("fingerprint_id")
+            cognitive_field_id = context.get("cognitive_field_id")
+            
+            # IDs are required - fail if missing
+            if not conversation_id:
+                logger.error(f"[OrchestratorAction] ❌ Missing conversation_id - cannot orchestrate")
+                return
+            if not fingerprint_id:
+                logger.error(f"[OrchestratorAction] ❌ Missing fingerprint_id - cannot orchestrate (should be set by PersistConversationAction)")
+                return
+            if not cognitive_field_id:
+                logger.error(f"[OrchestratorAction] ❌ Missing cognitive_field_id - cannot orchestrate (should be set by PersistConversationAction)")
+                return
+            
+            logger.info(
+                f"[OrchestratorAction] 📋 All IDs available - "
+                f"conversation={conversation_id}, fingerprint={fingerprint_id}, cognitive_field={cognitive_field_id}"
+            )
+            
             # Delegate to orchestrator service
             logger.info(f"[OrchestratorAction] 🎯 Delegating to orchestrator service...")
             from app.agents.chat_engine.orchestrator_service import get_orchestrator_service
@@ -850,10 +896,12 @@ class OrchestratorAnalysisAction(PostAction):
             try:
                 a2a_note = await asyncio.wait_for(
                     orchestrator.analyze_and_orchestrate(
-                user_id=user_id,
-                project_id=project_id,
-                chat_output=chat_output,
-                        conversation_id=conversation_id
+                        user_id=user_id,
+                        project_id=project_id,
+                        chat_output=chat_output,
+                        conversation_id=conversation_id,
+                        fingerprint_id=fingerprint_id,
+                        cognitive_field_id=cognitive_field_id
                     ),
                     timeout=60.0  # 60 second timeout - orchestrator is background
             )

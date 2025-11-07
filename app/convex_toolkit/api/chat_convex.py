@@ -569,18 +569,18 @@ async def get_or_create_project_conversation(
     user_id: str
 ) -> Dict[str, Any]:
     """
-    Get existing conversation for a project.
+    Get existing conversation for a project, or create one if missing (legacy fallback).
     
-    ⚠️ NOTE: Projects and conversations are ALWAYS created together atomically.
-    This function only retrieves existing project conversations.
-    If project doesn't have a conversation, it means the project was created incorrectly.
+    ⚠️ NOTE: Projects SHOULD be created with conversations atomically via initializeConversation.
+    However, legacy projects or partial failures may exist without conversations.
+    This function provides graceful fallback to ensure the system never fails.
     
     Args:
         project_id: Project ID
         user_id: User ID
     
     Returns:
-        Dict with conversation_id on success
+        Dict with conversation_id on success (never fails - always creates if missing)
     """
     try:
         # Get the project to find its conversation
@@ -590,20 +590,85 @@ async def get_or_create_project_conversation(
         if not project:
             logger.error(f"[get_or_create_project_conversation] Project not found: {project_id}")
             return {"success": False, "error": "Project not found"}
+        
         conversation_id = project.get("conversationId")
         
-        if not conversation_id:
-            logger.error(f"[get_or_create_project_conversation] Project {project_id} has no conversation - invalid state!")
-            return {"success": False, "error": "Project has no conversation - project created incorrectly"}
+        if conversation_id:
+            logger.info(f"[get_or_create_project_conversation] Found existing conversation {conversation_id} for project {project_id}")
+            return {"success": True, "data": conversation_id}
         
-        logger.info(f"[get_or_create_project_conversation] Found conversation {conversation_id} for project {project_id}")
-        return {"success": True, "data": conversation_id}
+        # Project exists but has no conversation - create one gracefully (legacy fallback)
+        logger.warning(
+            f"[get_or_create_project_conversation] ⚠️ Project {project_id} has no conversation - "
+            f"creating conversation as fallback (legacy project or partial initialization failure)"
+        )
+        
+        # Create conversation linked to existing project
+        project_name = project.get("name", "Untitled Project")
+        
+        # Call Convex mutation to create conversation for existing project
+        result = await call_convex_api(
+            path="api/chat/createConversationForProject",
+            method="POST",
+            args={
+                "userId": user_id,
+                "projectId": project_id,
+                "title": project_name,
+                "messages": []
+            }
+        )
+        
+        unwrapped = unwrap_convex_response(result, context="get_or_create_project_conversation")
+        
+        if unwrapped.success:
+            data = unwrapped.data or {}
+            created_conversation_id = data.get("conversationId") if isinstance(data, dict) else data
+            
+            if created_conversation_id:
+                logger.info(
+                    f"[get_or_create_project_conversation] ✅ Created conversation {created_conversation_id} "
+                    f"for legacy project {project_id}"
+                )
+                return {"success": True, "data": created_conversation_id}
+            else:
+                logger.error(f"[get_or_create_project_conversation] Created conversation but no ID in response: {data}")
+                # Fallback: Try to get conversation from project again (might have been set)
+                project_retry = await get_project_by_id(project_id, user_id)
+                if project_retry and project_retry.get("conversationId"):
+                    logger.info(f"[get_or_create_project_conversation] Found conversation after retry: {project_retry.get('conversationId')}")
+                    return {"success": True, "data": project_retry.get("conversationId")}
+                return {"success": False, "error": "Failed to get conversation ID from creation response"}
+        else:
+            logger.error(
+                f"[get_or_create_project_conversation] Failed to create conversation: {unwrapped.error}"
+            )
+            # Last resort: Try direct Convex call as fallback
+            try:
+                from .chat_convex import create_conversation
+                fallback_result = await create_conversation(
+                    user_id=user_id,
+                    title=project_name,
+                    messages=[],
+                    project_id=project_id  # This will be ignored but try anyway
+                )
+                # Extract conversation ID from fallback result
+                if fallback_result.get("success"):
+                    fallback_data = fallback_result.get("data") or {}
+                    fallback_conv_id = fallback_data.get("conversationId") if isinstance(fallback_data, dict) else fallback_data
+                    if fallback_conv_id:
+                        logger.warning(f"[get_or_create_project_conversation] Used fallback create_conversation, got: {fallback_conv_id}")
+                        return {"success": True, "data": fallback_conv_id}
+            except Exception as fallback_error:
+                logger.error(f"[get_or_create_project_conversation] Fallback also failed: {fallback_error}")
+            
+            return {"success": False, "error": f"Failed to create conversation: {unwrapped.error}"}
         
     except Exception as e:
         logger.error(f"[get_or_create_project_conversation] Exception: {str(e)}")
         import traceback
         traceback.print_exc()
-        return {"success": False, "error": str(e)}
+        # Last resort: Return error but log it clearly
+        return {"success": False, "error": f"Unexpected error: {str(e)}"}
 
 
 

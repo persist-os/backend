@@ -8,6 +8,7 @@ Analyzes widget family's agent roster and generates execution plan with:
 """
 
 import logging
+import re
 from typing import Dict, Any, List, Optional
 from app.models.agent_coordination import (
     AgentExecutionPlan,
@@ -200,11 +201,19 @@ class AgentExecutionPlanner:
         Dependencies inferred from:
         1. Explicit dependencies (if stored in roster)
         2. Implicit dependencies (agents that spawn conditionally depend on always-spawning agents)
+        3. Semantic dependencies parsed from spawn conditions (e.g., "when agent X completes")
         
         Returns:
             Dict mapping agent_id → [dependency_agent_ids]
         """
         graph = {}
+        
+        # Build agent lookup by role name and ID
+        agent_by_id = {a.get("agentId"): a for a in agent_roster}
+        agent_by_role = {
+            a.get("roleName", "").lower().replace(" ", "_"): a.get("agentId")
+            for a in agent_roster
+        }
         
         # Get always-spawning (core) agents
         core_agents = [
@@ -213,24 +222,124 @@ class AgentExecutionPlanner:
             if spawn_decisions.get(a.get("agentId")) and "always" in a.get("spawnCondition", "").lower()
         ]
         
+        logger.debug(
+            f"[EXEC_PLANNER] Building dependency graph. "
+            f"Core agents: {core_agents}, "
+            f"Spawning agents: {[aid for aid, spawn in spawn_decisions.items() if spawn]}"
+        )
+        
         for agent in agent_roster:
             agent_id = agent.get("agentId")
             
             # Skip agents that won't spawn
             if not spawn_decisions.get(agent_id):
+                logger.debug(f"[EXEC_PLANNER] Skipping non-spawning agent {agent_id}")
                 continue
             
             spawn_condition = agent.get("spawnCondition", "").lower()
+            role_name = agent.get("roleName", "")
             
-            # Implicit dependency: specialists depend on core agents
-            if "always" not in spawn_condition and core_agents:
-                # Specialist depends on first core agent
-                graph[agent_id] = [core_agents[0]]
+            # Try to parse semantic dependencies from spawn condition
+            dependencies = self._parse_semantic_dependencies(
+                spawn_condition=spawn_condition,
+                agent_by_role=agent_by_role,
+                agent_by_id=agent_by_id,
+                core_agents=core_agents
+            )
+            
+            if dependencies:
+                graph[agent_id] = dependencies
+                logger.debug(
+                    f"[EXEC_PLANNER] Agent {agent_id} ({role_name}) "
+                    f"depends on: {dependencies}"
+                )
             else:
-                # Core agent has no dependencies
-                graph[agent_id] = []
+                # No semantic dependencies found
+                # Implicit dependency: specialists depend on core agents
+                if "always" not in spawn_condition and core_agents:
+                    # Specialist depends on first core agent (fallback)
+                    graph[agent_id] = [core_agents[0]]
+                    logger.debug(
+                        f"[EXEC_PLANNER] Agent {agent_id} ({role_name}) "
+                        f"has no semantic deps, defaulting to first core agent: {core_agents[0]}"
+                    )
+                else:
+                    # Core agent has no dependencies
+                    graph[agent_id] = []
+                    logger.debug(
+                        f"[EXEC_PLANNER] Agent {agent_id} ({role_name}) "
+                        f"has no dependencies (core agent)"
+                    )
         
+        # Validate all dependencies exist in spawning set
+        spawning_agent_ids = {aid for aid, spawn in spawn_decisions.items() if spawn}
+        for agent_id, deps in graph.items():
+            for dep in deps:
+                if dep not in spawning_agent_ids:
+                    logger.warning(
+                        f"[EXEC_PLANNER] Agent {agent_id} depends on {dep}, "
+                        f"but {dep} is not spawning. This may cause cycle detection issues."
+                    )
+        
+        logger.info(f"[EXEC_PLANNER] Built dependency graph: {graph}")
         return graph
+    
+    def _parse_semantic_dependencies(
+        self,
+        spawn_condition: str,
+        agent_by_role: Dict[str, str],
+        agent_by_id: Dict[str, Dict[str, Any]],
+        core_agents: List[str]
+    ) -> List[str]:
+        """
+        Parse semantic dependencies from spawn condition text.
+        
+        Examples:
+        - "when the insight weaver completes" → depends on "insight_weaver"
+        - "after historical_data_miner finishes" → depends on "historical_data_miner"
+        
+        Returns:
+            List of agent IDs this agent depends on
+        """
+        dependencies = []
+        
+        # Common patterns for semantic dependencies
+        # Match multi-word role names (e.g., "insight weaver", "historical data miner")
+        patterns = [
+            r"when\s+(?:the\s+)?([a-z\s_]+?)\s+(?:completes|finishes|done)",
+            r"after\s+(?:the\s+)?([a-z\s_]+?)\s+(?:completes|finishes|done)",
+            r"following\s+(?:the\s+)?([a-z\s_]+)",
+            r"depends?\s+on\s+(?:the\s+)?([a-z\s_]+)",
+        ]
+        
+        for pattern in patterns:
+            matches = re.findall(pattern, spawn_condition, re.IGNORECASE)
+            for match in matches:
+                # Clean up match (strip whitespace, normalize)
+                role_key = match.strip().lower().replace(" ", "_")
+                
+                # Try exact match first
+                if role_key in agent_by_role:
+                    dep_id = agent_by_role[role_key]
+                    if dep_id not in dependencies:
+                        dependencies.append(dep_id)
+                        logger.debug(
+                            f"[EXEC_PLANNER] Parsed semantic dependency: "
+                            f"'{match}' → agent {dep_id}"
+                        )
+                else:
+                    # Try partial matches (e.g., "insight_weaver" matches "insight weaver")
+                    for role_name, agent_id in agent_by_role.items():
+                        if role_key in role_name or role_name in role_key:
+                            if agent_id not in dependencies:
+                                dependencies.append(agent_id)
+                                logger.debug(
+                                    f"[EXEC_PLANNER] Parsed semantic dependency (partial match): "
+                                    f"'{match}' → agent {agent_id} (role: {role_name})"
+                                )
+                                break
+        
+        return dependencies
     
     def _topological_sort(self, graph: Dict[str, List[str]]) -> List[str]:
         """
@@ -238,32 +347,65 @@ class AgentExecutionPlanner:
         
         Returns agents in execution order (dependencies first).
         """
+        logger.debug(f"[EXEC_PLANNER] Topological sort input graph: {graph}")
+        
         # Calculate in-degree for each agent
-        in_degree = {agent: 0 for agent in graph}
-        for dependencies in graph.values():
-            for dep in dependencies:
-                if dep in in_degree:
-                    in_degree[dep] += 1
+        # In-degree = how many dependencies this agent has (not how many depend on it)
+        # graph[agent] = [dependencies] means this agent depends on those agents
+        in_degree = {}
+        for agent_id, dependencies in graph.items():
+            # Count only dependencies that are in the graph (spawning)
+            valid_deps = [dep for dep in dependencies if dep in graph]
+            in_degree[agent_id] = len(valid_deps)
+            if len(valid_deps) < len(dependencies):
+                missing = set(dependencies) - set(valid_deps)
+                logger.warning(
+                    f"[EXEC_PLANNER] Agent {agent_id} depends on {missing}, "
+                    f"but those agents are not in the graph (may not be spawning)"
+                )
+        
+        logger.debug(f"[EXEC_PLANNER] Calculated in-degrees: {in_degree}")
         
         # Queue of agents with no dependencies
         queue = [agent for agent, degree in in_degree.items() if degree == 0]
         sorted_order = []
         
+        logger.debug(f"[EXEC_PLANNER] Initial queue (agents with no dependencies): {queue}")
+        
         while queue:
             agent = queue.pop(0)
             sorted_order.append(agent)
             
-            # Reduce in-degree for dependent agents
+            # When we process an agent, reduce in-degree of agents that depend on it
+            # Find all agents that have this agent in their dependency list
             for dependent, deps in graph.items():
                 if agent in deps:
+                    # This dependent agent depends on the current agent
+                    # We've processed the dependency, so reduce the dependent's in-degree
                     in_degree[dependent] -= 1
                     if in_degree[dependent] == 0:
                         queue.append(dependent)
+                        logger.debug(
+                            f"[EXEC_PLANNER] Agent {dependent} now has no dependencies, "
+                            f"added to queue"
+                        )
         
         # Check for cycles
         if len(sorted_order) != len(graph):
-            raise ValueError("Dependency cycle detected in agent roster")
+            unprocessed = set(graph.keys()) - set(sorted_order)
+            logger.error(
+                f"[EXEC_PLANNER] Cycle detected! Graph: {graph}, "
+                f"In-degrees: {in_degree}, "
+                f"Sorted order: {sorted_order}, "
+                f"Unprocessed agents: {unprocessed}"
+            )
+            raise ValueError(
+                f"Dependency cycle detected in agent roster. "
+                f"Unprocessed agents: {unprocessed}. "
+                f"Graph: {graph}, In-degrees: {in_degree}"
+            )
         
+        logger.debug(f"[EXEC_PLANNER] Topological sort complete: {sorted_order}")
         return sorted_order
 
 
