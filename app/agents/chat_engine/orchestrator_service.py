@@ -44,7 +44,8 @@ class OrchestratorService:
         self,
         user_id: str,
         project_id: str,
-        chat_output: str
+        chat_output: str,
+        conversation_id: Optional[str] = None
     ) -> A2ANote:
         """
         Run orchestrator analysis and return A2A notes.
@@ -56,6 +57,7 @@ class OrchestratorService:
             user_id: User ID
             project_id: Project context
             chat_output: What chat said to user
+            conversation_id: Optional conversation ID (from context if available)
         
         Returns:
             A2ANote: Orchestrator's announcement to agent network
@@ -97,18 +99,34 @@ class OrchestratorService:
             logger.info(f"[OrchestratorService] 🤖 Running orchestrator agent with tools...")
             logger.debug(f"[OrchestratorService] Available tools: create_widget, trigger_widget_update, report_to_agents")
             
-            # Get conversation_id from project
-            from app.convex_toolkit.api.projects import get_project_by_id
-            project_data = await get_project_by_id(project_id, user_id)
-            conversation_id = project_data.get("conversationId") if project_data else None
+            # Get conversation_id if not provided (fallback to project-scoped conversation query)
+            if not conversation_id:
+                logger.debug(f"[OrchestratorService] No conversation_id provided, querying project-scoped conversation...")
+                try:
+                    from app.convex_toolkit.api.base import call_convex_api
+                    from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+                    
+                    response = await call_convex_api(
+                        path="api/conversations/getProjectScoped",
+                        method="POST",
+                        args={
+                            "projectId": project_id,
+                            "userId": user_id
+                        }
+                    )
+                    
+                    result = unwrap_convex_response(response, context="get_project_scoped_conversation")
+                    if result.success and result.data:
+                        conversation_data = result.data
+                        conversation_id = conversation_data.get("_id") or conversation_data.get("id")
+                        if conversation_id:
+                            logger.info(f"[OrchestratorService] Found project-scoped conversation: {conversation_id}")
+                except Exception as e:
+                    logger.warning(f"[OrchestratorService] Failed to get project-scoped conversation: {e}")
             
             if not conversation_id:
-                logger.error(f"[OrchestratorService] No conversation_id found for project {project_id}")
-                return A2ANote(
-                    agent_id="orchestrator",
-                    announcement="Failed - project has no conversation",
-                    metadata={"error": "no_conversation", "project_id": project_id}
-                )
+                logger.warning(f"[OrchestratorService] No conversation_id available for project {project_id} - will skip A2A reporting")
+                # Continue without conversation_id - tools will handle gracefully
             
             # Use agent_factory with proper invocation (not raw run_agent)
             result = await run_agent(

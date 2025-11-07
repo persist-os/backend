@@ -795,7 +795,8 @@ class OrchestratorAnalysisAction(PostAction):
             a2a_note = await orchestrator.analyze_and_orchestrate(
                 user_id=user_id,
                 project_id=project_id,
-                chat_output=chat_output
+                chat_output=chat_output,
+                conversation_id=conversation_id  # ✅ Pass conversation_id from context
             )
             
             logger.info(
@@ -821,6 +822,84 @@ class OrchestratorAnalysisAction(PostAction):
             # Silent failure - orchestrator errors don't impact chat
 
 
+class EnqueueContextEnrichmentFeedbackAction(PostAction):
+    """
+    Enqueue context enrichment feedback job (delayed for engagement computation).
+    
+    This MAB system learns which enrichment strategies work best per user.
+    Uses implicit feedback (engagement score) computed from conversation patterns.
+    Explicit ratings will also update this system via the feedback endpoint.
+    """
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Enqueue context enrichment feedback job with delay for engagement calculation."""
+        try:
+            from app.background_jobs.job_triggers import trigger_context_enrichment_feedback
+            from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+            
+            enrichment_metadata = context.get("enrichment_metadata")
+            if not enrichment_metadata:
+                logger.debug("[EnqueueContextEnrichmentFeedback] No enrichment_metadata found")
+                return
+            
+            user_id = context.get("user_id")
+            session_id = context.get("session_id")
+            
+            if not user_id:
+                logger.warning("[EnqueueContextEnrichmentFeedback] Missing user_id")
+                return
+            
+            # Context Enrichment MAB feedback (delayed - 60s for engagement calculation)
+            context_decision_id = enrichment_metadata.get("decision_id")
+            if context_decision_id and session_id:
+                try:
+                    # Get actual message index from conversation
+                    message_index = 0  # Default fallback
+                    try:
+                        conversation_result = await get_conversation_by_id(user_id, session_id)
+                        if conversation_result.get("success"):
+                            conversation = conversation_result.get("conversation", {})
+                            messages = conversation.get("messages", [])
+                            message_index = len(messages) - 1  # Last message index
+                    except Exception as conv_error:
+                        logger.warning(f"[EnqueueContextEnrichmentFeedback] Error calculating message index: {str(conv_error)}")
+                    
+                    context_feedback_job_id = await trigger_context_enrichment_feedback(
+                        user_id=user_id,
+                        decision_id=context_decision_id,
+                        conversation_id=session_id,
+                        message_index=message_index,
+                        agent_type="chat",
+                        delay_seconds=60  # Short delay for engagement calculation
+                    )
+                    
+                    if context_feedback_job_id:
+                        logger.info(
+                            f"[EnqueueContextEnrichmentFeedback] ✅ Scheduled context enrichment feedback job {context_feedback_job_id} | "
+                            f"decision: {context_decision_id} | delay: 60s"
+                        )
+                    else:
+                        logger.warning(
+                            f"[EnqueueContextEnrichmentFeedback] Failed to schedule context enrichment feedback job | "
+                            f"decision: {context_decision_id}"
+                        )
+                except Exception as e:
+                    logger.error(
+                        f"[EnqueueContextEnrichmentFeedback] Exception scheduling context enrichment feedback: {str(e)}",
+                        exc_info=True
+                    )
+            else:
+                logger.debug("[EnqueueContextEnrichmentFeedback] No context decision_id found in metadata")
+                
+        except Exception as e:
+            logger.error(f"[EnqueueContextEnrichmentFeedback] Error: {str(e)}", exc_info=True)
+
+
 # Registry of available actions
 ACTION_REGISTRY = {
     "SaveNote": SaveNoteAction,
@@ -837,6 +916,7 @@ ACTION_REGISTRY = {
     "UpdateProjectFingerprint": UpdateProjectFingerprintAction,
     "EmbedMessages": EmbedMessagesAction,
     "OrchestratorAnalysis": OrchestratorAnalysisAction,  # Lyra Track 1: Dual-agent chat orchestration
+    "EnqueueContextEnrichmentFeedback": EnqueueContextEnrichmentFeedbackAction,
 }
 
 

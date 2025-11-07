@@ -9,6 +9,7 @@ class JobType(str, Enum):
     COGNITIVE_FIELD_FORMATION = "cognitive_field_formation"
     CHATGPT_IMPORT = "chatgpt_import"
     CONTEXT_ENRICHMENT_FEEDBACK = "context_enrichment_feedback"
+    CHAT_MODEL_FEEDBACK = "chat_model_feedback"  # Chat model selection MAB reward tracking
     FORMATION_MAB_REWARD = "formation_mab_reward"  # Cognitive field formation MAB reward tracking
     CONVERGENCE_OPTIMIZATION = "convergence_optimization"  # Convergence parameter optimization
     STARDUST_STREAM_DETECTION = "stardust_stream_detection"  # Real-time stardust detection

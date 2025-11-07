@@ -182,6 +182,30 @@ async def lifespan(app: FastAPI):
         logger.error(f"[STARTUP] ❌ Failed to initialize background job system: {e}")
         # Continue startup even if background jobs fail (graceful degradation)
     
+    # === CONVERGENCE RUNTIME INITIALIZATION ===
+    try:
+        from app.services.convergence_runtime_service import (
+            convergence_runtime_service,
+            CHAT_CONTEXT_ARMS,
+        )
+        await convergence_runtime_service.configure_system("chat", CHAT_CONTEXT_ARMS)
+        logger.info("[STARTUP] ✅ Configured Convergence runtime for agent_type='chat'")
+    except Exception as e:
+        logger.error(f"[STARTUP] ❌ Failed to configure Convergence runtime: {e}", exc_info=True)
+        # Continue startup even if Convergence runtime fails (graceful degradation)
+    
+    # === ADAPTIVE MODEL SELECTOR INITIALIZATION ===
+    try:
+        from app.services.adaptive_model_selector import (
+            adaptive_model_selector,
+            INITIAL_CHAT_MODEL_ARMS,
+        )
+        await adaptive_model_selector.configure_system("chat", INITIAL_CHAT_MODEL_ARMS)
+        logger.info("[STARTUP] ✅ Configured Adaptive Model Selector for agent_type='chat'")
+    except Exception as e:
+        logger.error(f"[STARTUP] ❌ Failed to configure Adaptive Model Selector: {e}", exc_info=True)
+        # Continue startup even if model selector fails (graceful degradation)
+    
     yield
     
     # === BACKGROUND JOB SYSTEM SHUTDOWN ===
@@ -400,9 +424,10 @@ app.include_router(project_discovery.router, tags=["Project Discovery"])
 from app.routes.project_widgets import router as project_widgets_router
 app.include_router(project_widgets_router, tags=["Project Widgets"])
 
-# Assignment Execution routes (async-first assignment orchestration)
-from app.routes.project_execution import router as project_execution_router
-app.include_router(project_execution_router, tags=["Assignment Execution"])
+# Execution Plans routes (AI-generated widget execution plans)
+# TODO: Re-enable when execution_plans route is implemented
+# from app.routes.execution_plans import router as execution_plans_router
+# app.include_router(execution_plans_router)
 
 # Widget Runner routes (widget execution and outputs)
 from app.routes.widget_runner import router as widget_runner_router

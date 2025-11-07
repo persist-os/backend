@@ -102,10 +102,17 @@ async def _create_custom_evaluator_file(convergence_config: Dict[str, Any], user
         convergence_config['_evaluator_code'] = evaluator_code
         convergence_config['_evaluator_module'] = module_name
         
-        # For Reddit presets, also prepare the agent runner file
-        if "reddit" in convergence_config.get("api", {}).get("name", "").lower():
+        # Detect agent type and prepare agent runner file
+        api_name = convergence_config.get("api", {}).get("name", "").lower()
+        if "reddit" in api_name:
             logger.info("[EXECUTOR:CONVERGENCE] Reddit preset detected, preparing agent runner file")
-            convergence_config['_reddit_runner_needed'] = True
+            convergence_config['_runner_type'] = 'reddit'
+        elif "discord" in api_name:
+            logger.info("[EXECUTOR:CONVERGENCE] Discord preset detected, preparing agent runner file")
+            convergence_config['_runner_type'] = 'discord'
+        elif "gmail" in api_name:
+            logger.info("[EXECUTOR:CONVERGENCE] Gmail preset detected, preparing agent runner file")
+            convergence_config['_runner_type'] = 'gmail'
         
         logger.info(f"[EXECUTOR:CONVERGENCE] ✅ Prepared custom evaluator: {module_name}.{function_name}")
         
@@ -159,29 +166,51 @@ async def _run_convergence_with_custom_evaluator(convergence_config: Dict[str, A
         with open(evaluator_file, 'w') as f:
             f.write(evaluator_code)
         
-        # For Reddit presets, also copy the agent runner file
-        if convergence_config.get('_reddit_runner_needed'):
-            logger.info("[EXECUTOR:CONVERGENCE] Copying Reddit agent runner file")
-            # Use absolute path from the backend directory
-            # Go up from backend/app/background_jobs/executors to PersistOS root
+        # For agent presets, copy the appropriate agent runner file
+        runner_type = convergence_config.get('_runner_type')
+        if runner_type:
+            logger.info(f"[EXECUTOR:CONVERGENCE] Copying {runner_type} agent runner file")
+            
+            # Calculate path to PersistOS root
             # __file__ is at: backend/app/background_jobs/executors/convergence_optimization.py
             # We need to go up 4 levels: executors -> background_jobs -> app -> backend -> PersistOS root
             backend_dir = Path(__file__).parent.parent.parent.parent.parent
-            runner_source = backend_dir / "the-convergence/examples/agno_agents/reddit/reddit_agent_runner.py"
-            runner_dest = temp_path / "reddit_agent_runner.py"
             
-            logger.info(f"[EXECUTOR:CONVERGENCE] Looking for runner at: {runner_source}")
-            logger.info(f"[EXECUTOR:CONVERGENCE] Current working directory: {Path.cwd()}")
-            logger.info(f"[EXECUTOR:CONVERGENCE] Executor file location: {Path(__file__)}")
+            # Determine runner file names
+            runner_files = {
+                'reddit': ('reddit_agent_runner.py', 'reddit'),
+                'discord': ('discord_agent_runner.py', 'discord'),
+                'gmail': ('gmail_agent_runner.py', 'gmail')
+            }
             
-            if runner_source.exists():
-                runner_dest.write_text(runner_source.read_text())
-                logger.info(f"[EXECUTOR:CONVERGENCE] ✅ Copied runner file: {runner_dest}")
+            if runner_type not in runner_files:
+                logger.error(f"[EXECUTOR:CONVERGENCE] Unknown runner type: {runner_type}")
             else:
-                logger.error(f"[EXECUTOR:CONVERGENCE] ❌ Runner source not found: {runner_source}")
-                logger.error(f"[EXECUTOR:CONVERGENCE] Backend dir: {backend_dir}")
-                logger.error(f"[EXECUTOR:CONVERGENCE] Backend dir exists: {backend_dir.exists()}")
-                raise FileNotFoundError(f"Reddit agent runner not found at {runner_source}")
+                runner_filename, agent_dir = runner_files[runner_type]
+                runner_source = backend_dir / f"the-convergence/examples/agno_agents/{agent_dir}/{runner_filename}"
+                base_runner_source = backend_dir / "the-convergence/examples/agno_agents/base_agent_runner.py"
+                runner_dest = temp_path / runner_filename
+                base_runner_dest = temp_path / "base_agent_runner.py"
+                
+                logger.info(f"[EXECUTOR:CONVERGENCE] Looking for runner at: {runner_source}")
+                
+                if runner_source.exists():
+                    runner_dest.write_text(runner_source.read_text())
+                    logger.info(f"[EXECUTOR:CONVERGENCE] ✅ Copied {runner_type} runner file: {runner_dest}")
+                    # Also copy the shared base runner needed by all agents
+                    if base_runner_source.exists():
+                        base_runner_dest.write_text(base_runner_source.read_text())
+                        logger.info(f"[EXECUTOR:CONVERGENCE] ✅ Copied base runner file: {base_runner_dest}")
+                    else:
+                        logger.error(
+                            f"[EXECUTOR:CONVERGENCE] ❌ Base runner not found: {base_runner_source}"
+                        )
+                        raise FileNotFoundError(f"Base agent runner not found at {base_runner_source}")
+                else:
+                    logger.error(f"[EXECUTOR:CONVERGENCE] ❌ Runner source not found: {runner_source}")
+                    logger.error(f"[EXECUTOR:CONVERGENCE] Backend dir: {backend_dir}")
+                    logger.error(f"[EXECUTOR:CONVERGENCE] Backend dir exists: {backend_dir.exists()}")
+                    raise FileNotFoundError(f"{runner_type} agent runner not found at {runner_source}")
         
         logger.info(f"[EXECUTOR:CONVERGENCE] ✅ Created files: {config_file}, {evaluator_file}")
         

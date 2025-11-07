@@ -9,28 +9,55 @@ from typing import Dict, Any, Optional
 from dataclasses import dataclass
 
 from app.agents.shared.context_enrichment_service import context_enrichment_service
+from app.services.convergence_runtime_service import convergence_runtime_service
 
 logger = logging.getLogger(__name__)
 
 
-async def _select_enrichment_strategy_with_convergence(user_id: str, agent_type: str) -> Dict[str, Any]:
+async def _select_enrichment_strategy_with_convergence(
+    user_id: str,
+    agent_type: str,
+    conversation_id: str,
+    message_index: int
+) -> Dict[str, Any]:
     """
     Select optimal enrichment strategy using Convergence SDK optimization.
     
     Args:
         user_id: User identifier
         agent_type: Type of agent (chat, widget, etc.)
+        conversation_id: Conversation ID (required for decision tracking)
+        message_index: Message index (required for decision tracking)
         
     Returns:
-        Strategy configuration dictionary
+        Strategy configuration dictionary with arm_id, decision_id, and params
+        Returns None on error (will trigger fallback)
     """
     try:
-        return None
+        # Pass conversation_id and message_index in context for decision tracking
+        selection = await convergence_runtime_service.select_strategy(
+            user_id=user_id,
+            agent_type=agent_type,
+            context={
+                "conversation_id": conversation_id,
+                "message_index": message_index,
+            }
+        )
+        
+        # Transform RuntimeSelection to dict format expected by existing code
+        strategy_dict = {
+            "arm_id": selection.arm_id,
+            "decision_id": selection.decision_id,
+            **selection.params  # Unpack params dict (threshold, limit, content_types)
+        }
+        
+        return strategy_dict
     except Exception as e:
-        logger.error(f"[ContextPreparation] Convergence strategy selection error: {e}")
+        logger.error(
+            f"[ContextPreparation] Convergence strategy selection error: {e}",
+            exc_info=True
+        )
         return None
-
-    # TODO: Implement Convergence SDK
 
 @dataclass
 class ContextEnrichmentResult:
@@ -44,17 +71,21 @@ class ContextEnrichmentResult:
 async def enrich_chat_context(
     user_id: str,
     user_message: str,
-    user_info: Optional[str] = None,
-    conversation_id: Optional[str] = None
+    conversation_id: str,
+    message_index: int,
+    user_info: Optional[str] = None
 ) -> ContextEnrichmentResult:
     """
     Enrich context with MAB-selected strategy and semantic message search.
     
+    Now ensures conversation_id and message_index are ALWAYS available.
+    
     Args:
         user_id: User identifier
         user_message: User's message content
+        conversation_id: Conversation ID (required for decision tracking and semantic message search)
+        message_index: Message index (required for decision tracking)
         user_info: Optional existing user info
-        conversation_id: Optional conversation ID for semantic message search
         
     Returns:
         ContextEnrichmentResult with enriched context and metadata (includes semantic messages)
@@ -64,18 +95,43 @@ async def enrich_chat_context(
     strategy = None
     
     try:
-        # Safety check: ensure strategy is valid
-        strategy = {
-            "arm_id": "balanced_mixed",
-            "decision_id": None,
-            "threshold": 0.35,
-            "limit": 5,
-            "content_types": ["cognitive_field", "note", "conversation", "shard", "stardust"]
-        }
+        # Select strategy using Convergence runtime
+        # Pass conversation_id and message_index for decision tracking
+        strategy = await _select_enrichment_strategy_with_convergence(
+            user_id=user_id,
+            agent_type="chat",
+            conversation_id=conversation_id,
+            message_index=message_index
+        )
+        
+        # Fallback to first default arm if selection fails
+        if strategy is None:
+            logger.warning(
+                f"[ContextPreparation] Strategy selection failed, using fallback | user={user_id}"
+            )
+            # Use first default arm as fallback
+            default_arms = convergence_runtime_service._get_default_arms_for_agent("chat")
+            if default_arms:
+                first_arm = default_arms[0]
+                strategy = {
+                    "arm_id": first_arm["arm_id"],
+                    "decision_id": None,
+                    **first_arm.get("params", {})
+                }
+            else:
+                # Ultimate fallback if no defaults available
+                strategy = {
+                    "arm_id": "balanced_mixed",
+                    "decision_id": None,
+                    "threshold": 0.35,
+                    "limit": 5,
+                    "content_types": ["cognitive_field", "note", "conversation", "shard", "stardust"]
+                }
         
         logger.debug(
             f"[ContextPreparation:Convergence] Strategy: {strategy.get('arm_id')} | "
-            f"vec_limit: {strategy.get('limit')} | conversation: {conversation_id is not None}"
+            f"decision={strategy.get('decision_id')} | "
+            f"vec_limit={strategy.get('limit')} | conversation: {conversation_id is not None}"
         )
         
         # Use context enrichment service with Convergence-selected params

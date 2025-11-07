@@ -31,15 +31,21 @@ async def store_a2a_note(
         StandardConvexResponse with note_id
     """
     try:
+        # Build args dict - only include optional fields if they're not None (Pattern 2: Backend-to-Convex Bridge)
+        args: Dict[str, Any] = {
+            "agentId": agent_id,
+            "report": report
+        }
+        
+        if conversation_id is not None:
+            args["conversationId"] = conversation_id
+        if project_id is not None:
+            args["projectId"] = project_id
+        
         response = await call_convex_api(
             path="api/a2a/store",
             method="POST",
-            args={
-                "agentId": agent_id,
-                "report": report,
-                "conversationId": conversation_id,
-                "projectId": project_id
-            }
+            args=args
         )
         
         return unwrap_convex_response(response, context="store_a2a_note")
@@ -66,14 +72,20 @@ async def get_latest_a2a_notes(
         StandardConvexResponse with list of notes
     """
     try:
+        # Build args dict - only include fields if they're not None (Pattern 2: Backend-to-Convex Bridge)
+        args: Dict[str, Any] = {
+            "limit": limit
+        }
+        
+        if conversation_id is not None:
+            args["conversationId"] = conversation_id
+        if project_id is not None:
+            args["projectId"] = project_id
+        
         response = await call_convex_api(
             path="api/a2a/latest",
             method="POST",
-            args={
-                "conversationId": conversation_id,
-                "projectId": project_id,
-                "limit": limit
-            }
+            args=args
         )
         
         return unwrap_convex_response(response, context="get_latest_a2a_notes")

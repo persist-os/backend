@@ -10,6 +10,16 @@ from datetime import datetime
 import io
 import httpx
 
+from app.auth.auth_service import auth_service
+from app.models.feedback_models import ChatMessageFeedbackRequest
+from app.services.model_reward_calculator import normalize_rating
+from app.background_jobs.job_triggers import (
+    trigger_chat_model_feedback_with_rating,
+    trigger_context_enrichment_feedback_with_rating,
+)
+from app.convex_toolkit.api.base import call_convex_api
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -416,6 +426,206 @@ async def send_to_discord(feedback_data: dict, webhook_url: str):
             if response.status != 204:
                 logger.error(f"Discord webhook failed: {response.status} - {await response.text()}")
                 raise Exception(f"Discord webhook failed with status {response.status}")
+
+@router.post("/chat_message")
+async def submit_chat_message_feedback(
+    request: ChatMessageFeedbackRequest,
+    http_request: Request
+):
+    """
+    Submit chat message feedback with star rating.
+    
+    Updates both model selection MAB and context enrichment MAB systems.
+    Follows Pattern 1: The Full-Stack API Call (Gold Standard).
+    
+    Flow:
+    1. Authenticate user
+    2. Store feedback in Convex (via createContentFeedback)
+    3. Trigger model selection feedback job (with rating)
+    4. Trigger context enrichment feedback job (with rating, if context_decision_id provided)
+    5. Return success with job IDs
+    """
+    try:
+        # Step 1: Auth (LAW II: API Integration)
+        auth_result = await auth_service.authenticate_request(http_request)
+        user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
+        
+        if not user_id:
+            raise HTTPException(status_code=401, detail="User not authenticated")
+        
+        # Step 2: Validation (Pydantic auto-validates request body)
+        # request is already validated by Pydantic
+        
+        # Step 3: Store feedback in Convex via createContentFeedback mutation
+        feedback_content_snapshot = {
+            "messageContent": "",  # Not needed for feedback storage
+            "conversationId": request.conversation_id,
+            "messageRole": "assistant",
+            "messageIndex": request.message_index,  # NEW - exact message index for chat
+            "enrichment_metadata": {
+                "model_selection_decision_id": request.decision_id,
+                "decision_id": request.context_decision_id,  # Context enrichment decision ID
+            }
+        }
+        
+        try:
+            # Build args dict, omitting None values to avoid validation errors
+            feedback_args = {
+                "entityType": "chat_message",
+                "entityId": request.message_id,
+                "rating": request.rating,
+                "userId": user_id,
+                "contentSnapshot": feedback_content_snapshot,
+            }
+            if request.feedback_text:
+                feedback_args["feedbackText"] = request.feedback_text
+            # Omit projectId and widgetId if None (optional fields)
+            
+            feedback_response = await call_convex_api(
+                path="api/feedback/content",
+                method="POST",
+                args=feedback_args
+            )
+            
+            # HTTP endpoint returns { success: true, feedbackId }
+            # unwrap_convex_response now handles feedbackId extraction (returns string ID)
+            feedback_result = unwrap_convex_response(feedback_response, context="createContentFeedback")
+            if feedback_result.success and feedback_result.data:
+                # unwrapper returns feedbackId as string when context="createContentFeedback"
+                feedback_id = feedback_result.data if isinstance(feedback_result.data, str) else None
+                # Fallback: if unwrapper returned dict, extract feedbackId
+                if not feedback_id and isinstance(feedback_result.data, dict):
+                    feedback_id = feedback_result.data.get("feedbackId")
+            else:
+                feedback_id = None
+            feedback_text = request.feedback_text  # Extract text feedback
+        except Exception as e:
+            logger.error(f"[ChatFeedback] Failed to store feedback in Convex: {e}", exc_info=True)
+            feedback_id = None
+            feedback_text = request.feedback_text  # Still extract text feedback even if storage failed
+            # Continue even if feedback storage fails - jobs still need to be triggered
+        
+        # Step 3.5: Directly link feedback to decisions (synchronous, immediate)
+        # This happens before background jobs to ensure decisions are updated immediately
+        if feedback_id and feedback_result.success:
+            # Normalize rating to final_reward (1→0.0, 5→1.0)
+            final_reward = normalize_rating(request.rating) if request.rating else None
+            
+            # Update model selection decision (if decision_id exists)
+            if request.decision_id:
+                try:
+                    from app.convex_toolkit.api.chat_model_selection_convex import update_decision_with_feedback
+                    await update_decision_with_feedback(
+                        decision_id=request.decision_id,
+                        feedback_id=feedback_id,
+                        rating=request.rating,
+                        final_reward=final_reward,
+                        feedback_text=request.feedback_text,
+                    )
+                    logger.info(
+                        f"[ChatFeedback] ✅ Linked feedback {feedback_id} to model selection decision {request.decision_id}"
+                    )
+                except Exception as e:
+                    logger.error(
+                        f"[ChatFeedback] Failed to update model selection decision: {e}",
+                        exc_info=True
+                    )
+            
+            # Update context enrichment decision (if context_decision_id exists)
+            if request.context_decision_id:
+                try:
+                    from app.convex_toolkit.api.context_enrichment_convex import update_decision_with_feedback
+                    await update_decision_with_feedback(
+                        decision_id=request.context_decision_id,
+                        feedback_id=feedback_id,
+                        rating=request.rating,
+                        final_reward=final_reward,
+                        feedback_text=request.feedback_text,
+                    )
+                    logger.info(
+                        f"[ChatFeedback] ✅ Linked feedback {feedback_id} to context enrichment decision {request.context_decision_id}"
+                    )
+                except Exception as e:
+                    logger.error(
+                        f"[ChatFeedback] Failed to update context enrichment decision: {e}",
+                        exc_info=True
+                    )
+        
+        # Step 4: Trigger model selection feedback job (with rating)
+        # Background jobs can still run for MAB Bayesian updates, but linking happens synchronously above
+        model_feedback_job_id = None
+        try:
+            model_feedback_job_id = await trigger_chat_model_feedback_with_rating(
+                user_id=user_id,
+                decision_id=request.decision_id,
+                rating=request.rating,
+                feedback_text=feedback_text,
+                feedback_id=feedback_id,  # NEW: Pass feedback ID
+            )
+        except Exception as e:
+            logger.error(f"[ChatFeedback] Failed to trigger model selection feedback job: {e}", exc_info=True)
+        
+        # Step 5: Trigger context enrichment feedback job (with rating, if context_decision_id provided)
+        context_feedback_job_id = None
+        if request.context_decision_id:
+            try:
+                # Use message_index from request, or fetch from decision if missing
+                message_index = request.message_index
+                if message_index is None:
+                    # Fetch from decision as fallback
+                    try:
+                        from app.convex_toolkit.api.context_enrichment_convex import get_decision_by_id
+                        decision_result = await get_decision_by_id(user_id, request.context_decision_id)
+                        # Extract decision from nested response structure
+                        decision = decision_result.get("decision") or decision_result.get("data") or decision_result
+                        if decision and decision.get("messageIndex") is not None:
+                            message_index = decision.get("messageIndex")
+                            logger.info(
+                                f"[ChatFeedback] Fetched message_index={message_index} from decision {request.context_decision_id}"
+                            )
+                        else:
+                            logger.warning(
+                                f"[ChatFeedback] Decision {request.context_decision_id} has no messageIndex, "
+                                f"feedback may not link correctly. Decision keys: {list(decision.keys()) if decision else 'None'}"
+                            )
+                    except Exception as e:
+                        logger.error(
+                            f"[ChatFeedback] Failed to fetch message_index from decision: {e}",
+                            exc_info=True
+                        )
+                        # Continue without message_index - executor may handle it
+                
+                context_feedback_job_id = await trigger_context_enrichment_feedback_with_rating(
+                    user_id=user_id,
+                    decision_id=request.context_decision_id,
+                    conversation_id=request.conversation_id,
+                    message_index=message_index,  # May be None, executor will handle
+                    rating=request.rating,
+                    feedback_text=feedback_text,  # NEW: Pass feedback text
+                    feedback_id=feedback_id,  # NEW: Pass feedback ID
+                    agent_type="chat"
+                )
+            except Exception as e:
+                logger.error(f"[ChatFeedback] Failed to trigger context enrichment feedback job: {e}", exc_info=True)
+        
+        jobs_triggered = []
+        if model_feedback_job_id:
+            jobs_triggered.append({"type": "model_selection", "job_id": model_feedback_job_id})
+        if context_feedback_job_id:
+            jobs_triggered.append({"type": "context_enrichment", "job_id": context_feedback_job_id})
+        
+        return {
+            "success": True,
+            "feedback_id": feedback_id,
+            "jobs_triggered": jobs_triggered
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[ChatFeedback] Failed to submit feedback: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to submit feedback: {str(e)}")
+
 
 @router.get("/health")
 async def feedback_health_check():

@@ -5,7 +5,10 @@ Handles formatting of file attachments and message objects for Convex storage.
 """
 
 import time
+import logging
 from typing import Dict, List, Any, Optional
+
+logger = logging.getLogger(__name__)
 
 
 def format_file_attachments(file_attachments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -82,6 +85,31 @@ def create_assistant_message(
         "content": content, 
         "timestamp": int(time.time() * 1000)
     }
+    
+    # Extract decision IDs from enrichment_metadata for feedback loop
+    if enrichment_metadata:
+        # Model selection decision ID (for model selection MAB feedback)
+        decision_id = enrichment_metadata.get("model_selection_decision_id")
+        if decision_id:
+            assistant_msg["decisionId"] = decision_id
+        else:
+            logger.warning(
+                f"[MessageFormatter] No model_selection_decision_id in enrichment_metadata. "
+                f"Keys: {list(enrichment_metadata.keys())}"
+            )
+        
+        # Context enrichment decision ID (for context enrichment MAB feedback)
+        context_decision_id = enrichment_metadata.get("decision_id")
+        if context_decision_id:
+            assistant_msg["contextDecisionId"] = context_decision_id
+        else:
+            logger.debug(
+                f"[MessageFormatter] No context enrichment decision_id in enrichment_metadata"
+            )
+    else:
+        logger.warning(
+            f"[MessageFormatter] No enrichment_metadata provided - decisionId/contextDecisionId will be missing"
+        )
     
     # Store high-level context metadata (NOT the full 39k+ char enriched context)
     # This provides visibility into what context was available without document size issues

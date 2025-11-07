@@ -247,13 +247,18 @@ class ConvexResponseHandler:
         if context == "conversations" and "conversations" in response:
             return response["conversations"]
         
+        # Special case: Handle createContentFeedback - returns { success: true, feedbackId }
+        if context == "createContentFeedback" and "feedbackId" in response:
+            logger.debug(f"[ConvexResponseHandler] Found feedbackId field for {context}")
+            return response["feedbackId"]
+        
         # Empty successful response
-        if not any(key in response for key in ["data", "conversations", "crystals", "shards"]):
+        if not any(key in response for key in ["data", "conversations", "crystals", "shards", "feedbackId"]):
             logger.debug(f"[ConvexResponseHandler] Empty successful response for {context}")
             return None
         
         # Fallback: Look for any reasonable data field
-        for possible_data_field in ["crystals", "shards", "items", "results"]:
+        for possible_data_field in ["crystals", "shards", "items", "results", "feedbackId"]:
             if possible_data_field in response:
                 return response[possible_data_field]
         

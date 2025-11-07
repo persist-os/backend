@@ -167,6 +167,9 @@ Assistant: {ai_response}"""
                     exc_info=True
                 )
 
+        # 3b. Model Selection MAB feedback is now handled by explicit rating endpoint
+        # (No preemptive job creation - jobs only created when user provides rating via /api/v1/feedback/chat_message)
+
         # 4. Generate and save conversation suggestions
         suggestions = None
         try:

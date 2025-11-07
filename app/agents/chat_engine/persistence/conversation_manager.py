@@ -41,6 +41,8 @@ async def persist_conversation(
     
     # Only add messages to existing conversation
     user_msg = create_user_message(user_message, file_attachments)
+    # Note: create_assistant_message extracts decisionId and contextDecisionId from enrichment_metadata
+    # These are stored directly on the message for frontend access in the feedback loop
     assistant_msg = create_assistant_message(ai_response, enrichment_metadata, user_info)
     
     # Store high-level context metadata (NOT the full 39k+ char enriched context)
