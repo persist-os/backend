@@ -6,7 +6,7 @@ Event logs for activity feeds, audit trails, and event tracking.
 OUTPUT SCHEMA:
 {
   "type": "tracker",
-  "schema": {
+  "dataModel": {
     "layout": "tracker",
     "eventTypes": [
       {
@@ -21,14 +21,13 @@ OUTPUT SCHEMA:
     "events": [
       {
         "id": "event_id",
-        "type": "event_type_id",
-        "title": "Event Title",
-        "description": "Event description",
         "timestamp": <timestamp_ms>,
-        "actor": "Actor name/id",
-        "metadata": {
-          // Optional event-specific data
-        }
+        "type": "event_type_id",
+        "widgetId": "widget_id",
+        "widgetName": "Widget Name",
+        "message": "Event message describing what happened",
+        "status": "idle" | "running" | "success" | "failed",
+        "details": "Optional additional details"
       }
     ]
   },
@@ -41,23 +40,26 @@ OUTPUT SCHEMA:
 }
 
 INSTRUCTIONS:
-1. Define 3-5 event types relevant to the widget's purpose
-2. Each event type should have a label, icon suggestion, and color
+1. Define 3-5 event types relevant to the widget's purpose in dataModel.eventTypes
+2. Each event type should have: type (string), label (string), icon (string), color (string)
 3. Generate 5-10 recent events in reverse chronological order (newest first)
-4. Each event should have a clear title, description, timestamp, and actor
-5. Use enriched user context to create realistic, personalized events
-6. Ensure all required metadata fields are present
-7. Generate REAL, specific events - NOT generic placeholders
+4. Each event MUST have: id (string), timestamp (number), type (string), widgetId (string), message (string)
+5. Each event MAY have: widgetName (string), status ("idle" | "running" | "success" | "failed"), details (string)
+6. Use enriched user context to create realistic, personalized events
+7. Ensure all required metadata fields are present
+8. Generate REAL, specific events - NOT generic placeholders
+
+CRITICAL: Events are for widget execution tracking. The message field should describe what the widget did or what happened.
 
 EVENT TYPE EXAMPLES:
-- Task tracker: created, updated, completed, commented
-- User activity: login, action, milestone, error
-- System events: sync, backup, notification, warning
+- Widget execution: execution_started, execution_completed, execution_failed
+- Widget updates: widget_created, widget_updated, widget_deleted
+- System events: sync_started, sync_completed, error_occurred
 
-ICON SUGGESTIONS:
-- created: plus, add, new
-- updated: edit, pencil, modify
-- completed: check, done, success
-- error: alert, warning, error
+STATUS VALUES:
+- idle: Widget is not currently running
+- running: Widget is actively executing
+- success: Widget execution completed successfully
+- failed: Widget execution encountered an error
 
 Generate the tracker artifact now.

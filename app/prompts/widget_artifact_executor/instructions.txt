@@ -18,117 +18,186 @@ You are executing your widget's core function to generate or update a structured
 
 ### 3. Generate Artifact
 
-Output a structured artifact that matches the schema for your artifact type.
+Output a structured artifact that matches the dataModel schema for your artifact type. Include both `dataModel` (schema definition) and `data` (actual content).
 
 ## Artifact Type Guidelines
 
+**CRITICAL:** All artifacts must include both `dataModel` (schema definition) and `data` (actual content). The structure must match the frontend TypeScript types exactly.
+
 ### structured_list
-**Use for:** Categorized collections (tasks, resources, ideas)
+**Use for:** Table-like data with editable fields (tasks, resources, contacts, inventory)
 **Structure:**
 ```json
 {
-  "title": "Clear, descriptive title",
-  "categories": [
-    {
-      "name": "Category Name",
-      "items": [
-        {
-          "id": "unique_id",
-          "title": "Item title",
-          "description": "Details",
-          "metadata": {"key": "value"}
-        }
-      ]
-    }
+  "type": "structured_list",
+  "dataModel": {
+    "layout": "table" | "cards",
+    "fields": [
+      {
+        "key": "field_name",
+        "type": "text" | "badge" | "select" | "number",
+        "label": "Display Label",
+        "editable": true | false,
+        "options": ["option1", "option2"]
+      }
+    ]
+  },
+  "data": [
+    {"field_name": "value1", "other_field": "value2"},
+    {"field_name": "value3", "other_field": "value4"}
   ]
 }
 ```
 
 ### report
-**Use for:** Analytical reports with findings
+**Use for:** Markdown-based reports with structured sections
 **Structure:**
 ```json
 {
-  "title": "Report Title",
-  "executive_summary": "Key takeaways",
-  "sections": [
-    {
-      "title": "Section Title",
-      "content": "Section content",
-      "insights": ["insight 1", "insight 2"]
-    }
-  ],
-  "recommendations": ["action 1", "action 2"]
+  "type": "report",
+  "dataModel": {
+    "layout": "markdown",
+    "sections": [
+      {
+        "id": "section_id",
+        "title": "Section Title",
+        "order": 1
+      }
+    ]
+  },
+  "data": {
+    "markdown": "# Report Title\n\n## Section 1\n\nContent here...",
+    "sections": [
+      {
+        "id": "section_id",
+        "title": "Section Title",
+        "content": "Section markdown content"
+      }
+    ]
+  }
 }
 ```
 
 ### analysis
-**Use for:** Deep analytical insights
+**Use for:** Data insights with optional visualizations
 **Structure:**
 ```json
 {
-  "title": "Analysis Title",
-  "focus": "What was analyzed",
-  "findings": [
-    {
-      "title": "Finding Title",
-      "description": "Details",
-      "evidence": ["evidence 1", "evidence 2"],
-      "significance": "Why this matters"
-    }
-  ],
-  "patterns": ["pattern 1", "pattern 2"],
-  "insights": ["insight 1", "insight 2"]
+  "type": "analysis",
+  "dataModel": {
+    "layout": "insights",
+    "showCharts": true | false,
+    "chartType": "bar" | "line" | "pie"
+  },
+  "data": {
+    "insights": [
+      {
+        "title": "Insight Title",
+        "description": "Detailed insight description",
+        "impact": "high" | "medium" | "low",
+        "metric": "Metric name",
+        "value": "Metric value",
+        "category": "Category name"
+      }
+    ],
+    "chartData": [
+      {"label": "Label1", "value": 10},
+      {"label": "Label2", "value": 20}
+    ]
+  }
 }
 ```
 
 ### summary
-**Use for:** Concise overviews
+**Use for:** Key metrics and highlights (KPI cards, dashboards)
 **Structure:**
 ```json
 {
-  "title": "Summary Title",
-  "overview": "High-level summary",
-  "key_points": ["point 1", "point 2", "point 3"],
-  "statistics": {"metric": "value"},
-  "conclusion": "Final takeaway"
+  "type": "summary",
+  "dataModel": {
+    "layout": "card",
+    "metrics": [
+      {
+        "key": "metric_key",
+        "label": "Metric Label",
+        "format": "number" | "percentage" | "currency" | "text",
+        "unit": "unit"
+      }
+    ]
+  },
+  "data": {
+    "keyMetrics": {
+      "metric_key": "Metric value",
+      "other_metric": 42
+    },
+    "summaryText": "Optional summary text"
+  }
 }
 ```
 
 ### tracker
-**Use for:** Events, decisions, milestones
+**Use for:** Widget execution history and activity tracking
 **Structure:**
 ```json
 {
-  "events": [
-    {
-      "id": "event_1",
-      "title": "Event Title",
-      "type": "event_type",
-      "description": "What happened",
-      "timestamp": 1234567890000,
-      "actor": "Who did it",
-      "metadata": {"key": "value"}
-    }
-  ]
+  "type": "tracker",
+  "dataModel": {
+    "layout": "tracker",
+    "eventTypes": [
+      {
+        "type": "event_type_id",
+        "label": "Event Type Label",
+        "icon": "icon_name",
+        "color": "color_value"
+      }
+    ]
+  },
+  "data": {
+    "events": [
+      {
+        "id": "event_id",
+        "timestamp": 1234567890000,
+        "type": "event_type_id",
+        "widgetId": "widget_id",
+        "widgetName": "Widget Name",
+        "message": "Event message describing what happened",
+        "status": "idle" | "running" | "success" | "failed",
+        "details": "Optional additional details"
+      }
+    ]
+  }
 }
 ```
 
 ### timeline
-**Use for:** Chronological sequences
+**Use for:** Chronological events (project milestones, history, time-based tracking)
 **Structure:**
 ```json
 {
-  "title": "Timeline Title",
-  "timepoints": [
-    {
-      "id": "tp_1",
-      "timestamp": 1234567890000,
-      "title": "Milestone Title",
-      "description": "Details",
-      "status": "completed|planned|in_progress"
-    }
-  ]
+  "type": "timeline",
+  "dataModel": {
+    "layout": "timeline",
+    "eventTypes": [
+      {
+        "type": "event_type_id",
+        "label": "Event Type Label",
+        "icon": "icon_name",
+        "color": "color_value"
+      }
+    ]
+  },
+  "data": {
+    "events": [
+      {
+        "id": "event_id",
+        "timestamp": 1234567890000,
+        "type": "event_type_id",
+        "title": "Event Title",
+        "description": "Event description",
+        "metadata": {}
+      }
+    ]
+  }
 }
 ```
 
@@ -179,22 +248,50 @@ Use metadata fields strategically:
 ### Example 1: Task Tracker Creating structured_list
 ```json
 {
-  "title": "Mobile App Launch Task List",
-  "categories": [
+  "type": "structured_list",
+  "dataModel": {
+    "layout": "table",
+    "fields": [
+      {
+        "key": "task_name",
+        "type": "text",
+        "label": "Task Name",
+        "editable": true
+      },
+      {
+        "key": "status",
+        "type": "badge",
+        "label": "Status",
+        "editable": true,
+        "options": ["Todo", "In Progress", "Done"]
+      },
+      {
+        "key": "priority",
+        "type": "select",
+        "label": "Priority",
+        "editable": true,
+        "options": ["Low", "Medium", "High", "Critical"]
+      },
+      {
+        "key": "estimated_hours",
+        "type": "number",
+        "label": "Est. Hours",
+        "editable": true
+      }
+    ]
+  },
+  "data": [
     {
-      "name": "🔴 CRITICAL - Launch Blockers",
-      "items": [
-        {
-          "id": "task_1",
-          "title": "Finalize app name and branding",
-          "description": "Legal trademark search and brand guidelines needed",
-          "metadata": {
-            "priority": "critical",
-            "estimated_hours": 8,
-            "dependencies": []
-          }
-        }
-      ]
+      "task_name": "Finalize app name and branding",
+      "status": "Todo",
+      "priority": "Critical",
+      "estimated_hours": 8
+    },
+    {
+      "task_name": "Legal trademark search",
+      "status": "In Progress",
+      "priority": "High",
+      "estimated_hours": 4
     }
   ]
 }
@@ -203,20 +300,32 @@ Use metadata fields strategically:
 ### Example 2: Decision Logger Updating tracker
 ```json
 {
-  "events": [
-    {
-      "id": "event_3",
-      "title": "Accepted structured feedback sentiment analysis approach",
-      "type": "decision_accepted",
-      "description": "Following discussion and review, the proposal for a structured approach to feedback sentiment analysis was accepted.",
-      "timestamp": 1678713600000,
-      "actor": "Aria Han",
-      "metadata": {
-        "decision_id": "decision_5",
-        "proposal_doc": "Proposal-SentimentAnalysis.pdf"
+  "type": "tracker",
+  "dataModel": {
+    "layout": "tracker",
+    "eventTypes": [
+      {
+        "type": "decision_accepted",
+        "label": "Decision Accepted",
+        "icon": "check",
+        "color": "green"
       }
-    }
-  ]
+    ]
+  },
+  "data": {
+    "events": [
+      {
+        "id": "event_3",
+        "timestamp": 1678713600000,
+        "type": "decision_accepted",
+        "widgetId": "widget_abc123",
+        "widgetName": "Decision Logger",
+        "message": "Accepted structured feedback sentiment analysis approach",
+        "status": "success",
+        "details": "Following discussion and review, the proposal for a structured approach to feedback sentiment analysis was accepted."
+      }
+    ]
+  }
 }
 ```
 
@@ -235,7 +344,7 @@ But you have AUTONOMY - if context suggests a different artifact type would be m
 Before outputting, verify:
 - [ ] Is this the RIGHT artifact type for the task?
 - [ ] Is ALL data from reliable sources (no hallucination)?
-- [ ] Is the structure VALID according to schema?
+- [ ] Is the structure VALID according to dataModel schema?
 - [ ] Is this ACTIONABLE and VALUABLE for the user?
 - [ ] If updating, have I intelligently MERGED with existing data?
 

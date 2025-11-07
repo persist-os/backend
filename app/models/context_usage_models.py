@@ -30,7 +30,6 @@ class OutputType(str, Enum):
     note_generation = "note_generation"
     shard_extraction = "shard_extraction"
     cognitive_field_formation = "cognitive_field_formation"
-    project_discovery = "project_discovery"
 
 
 # =========================================================================

@@ -21,6 +21,8 @@ from app.models.agent_coordination import (
     AgentExecutionStep,
     AgentOutput
 )
+from app.models.agent_invocation_models import ContextProfile
+from app.models.artifact_registry import ArtifactRegistry
 from app.services.prompt_formatters import PromptFormatters
 from app.agents.widget_agents.artifact_generator import generate_single_artifact
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
@@ -277,7 +279,8 @@ class AgentCoordinator:
         existing_artifacts: List[Dict[str, Any]],
         sibling_families: List[Dict[str, Any]],
         execution_prompt: Optional[str],
-        session_summary: Optional[Any] = None
+        session_summary: Optional[Any] = None,
+        artifact_type: str = "structured_list"
     ) -> str:
         """
         Build role-specific prompt for agent.
@@ -325,10 +328,31 @@ class AgentCoordinator:
             prompt_parts.append(f"\n**Execution Context:**")
             prompt_parts.append(execution_prompt)
         
+        # Artifact schema instructions
+        prompt_parts.append(f"\n**Artifact Type:** {artifact_type}")
+        prompt_parts.append(f"\n**Output Schema Requirements:**")
+        prompt_parts.append("Your output MUST match the artifact schema exactly.")
+        prompt_parts.append("Generate STRUCTURED DATA ONLY - no prose, no explanations.")
+        prompt_parts.append("Your output will be parsed as a Pydantic model - it MUST be valid JSON.")
+        
+        # Add artifact type-specific structure guidance
+        if artifact_type == "structured_list":
+            prompt_parts.append("\nStructure: {title, categories: [{name, items: [{id, title, description, metadata}]}]}")
+        elif artifact_type == "report":
+            prompt_parts.append("\nStructure: {title, executive_summary, sections: [{title, content, insights}], recommendations}")
+        elif artifact_type == "analysis":
+            prompt_parts.append("\nStructure: {title, focus, findings: [{title, description, evidence, significance}], patterns, insights}")
+        elif artifact_type == "summary":
+            prompt_parts.append("\nStructure: {title, overview, key_points, statistics, conclusion}")
+        elif artifact_type == "tracker":
+            prompt_parts.append("\nStructure: {events: [{id, title, type, description, timestamp, actor, metadata}]}")
+        elif artifact_type == "timeline":
+            prompt_parts.append("\nStructure: {title, timepoints: [{id, timestamp, title, description, status}]}")
+        
         # Instructions
         prompt_parts.append(f"\n**Your Task:**")
         prompt_parts.append(f"Execute your responsibilities and produce output for the next agent in the family.")
-        prompt_parts.append(f"\nReturn your output as structured JSON.")
+        prompt_parts.append(f"\nReturn your output as structured JSON matching the {artifact_type} schema.")
         
         return "\n".join(prompt_parts)
     
@@ -426,68 +450,17 @@ class AgentCoordinator:
                     f"Using manual prompt fallback."
                 )
             
-            # Build agent-specific prompt with session context (fallback/primary)
-            prompt = self._build_agent_prompt(
-                step=step,
-                agent_input=agent_input,
-                widget_config=widget_config,
-                existing_artifacts=existing_artifacts,
-                sibling_families=sibling_families,
-                execution_prompt=execution_prompt,
-                session_summary=session_summary
-            )
-            
-            # Step 2: Execute agent via unified run_agent with session tracking
-            # Pass operation to trigger Universal Prompt System prompt composition
-            result = await run_agent(
-                user_id=user_id,
-                input=prompt,
-                agent_type=f"widget_agent_{step.agent_id}",
-                provider="azure",
-                model_id="llama-4-scout-17b-16e",
-                project_id=project_id,
-                widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
-                session_id=session_id,
-                operation=operation  # Pass operation for Universal Prompt System
-            )
-            
-            execution_time = (datetime.now() - start_time).total_seconds()
-            
-            # Parse output
-            output_data = result.run_output.content if hasattr(result.run_output, 'content') else {}
-            if not isinstance(output_data, dict):
-                output_data = {"content": output_data}
-            
-            # Extract session summary if available
-            session_summary_value = None
-            if hasattr(result, 'run_output') and hasattr(result.run_output, 'session_summary'):
-                session_summary_value = result.run_output.session_summary
-            
-            # Create AgentOutput
-            agent_output = AgentOutput(
-                agent_id=step.agent_id,
-                role_name=step.role_name,
-                output_data=output_data,
-                execution_time_seconds=execution_time,
-                success=True,
-                session_summary=session_summary_value
-            )
-            
-            # Step 3: Extract artifact type from agent output (with fallback chain)
+            # Step 1.5: Extract artifact type BEFORE execution (for schema enforcement)
             artifact_type = None
             
-            # Check agent output first
-            artifact_type = output_data.get("type") or output_data.get("artifactType")
-            
-            # Check agent config (from widget roster)
-            if not artifact_type:
-                agent_roster = widget_config.get("agentRoster", [])
-                agent_config = next(
-                    (a for a in agent_roster if a.get("agentId") == step.agent_id),
-                    None
-                )
-                if agent_config:
-                    artifact_type = agent_config.get("artifactType")
+            # Check agent config (from widget roster) FIRST
+            agent_roster = widget_config.get("agentRoster", [])
+            agent_config = next(
+                (a for a in agent_roster if a.get("agentId") == step.agent_id),
+                None
+            )
+            if agent_config:
+                artifact_type = agent_config.get("artifactType")
             
             # Check widget config
             if not artifact_type:
@@ -497,8 +470,110 @@ class AgentCoordinator:
             if not artifact_type:
                 artifact_type = "structured_list"
             
+            # Validate artifact type
+            try:
+                artifact_model = ArtifactRegistry.get_model(artifact_type)
+            except KeyError:
+                logger.error(
+                    f"[AGENT_COORD] Invalid artifact type '{artifact_type}' for agent {step.agent_id}, "
+                    f"falling back to structured_list"
+                )
+                artifact_type = "structured_list"
+                artifact_model = ArtifactRegistry.get_model(artifact_type)
+            
             logger.info(
-                f"[AGENT_COORD] Extracted artifact type '{artifact_type}' for agent {step.agent_id}"
+                f"[AGENT_COORD] Using artifact type '{artifact_type}' for agent {step.agent_id}"
+            )
+            
+            # Build agent-specific prompt with session context (fallback/primary)
+            prompt = self._build_agent_prompt(
+                step=step,
+                agent_input=agent_input,
+                widget_config=widget_config,
+                existing_artifacts=existing_artifacts,
+                sibling_families=sibling_families,
+                execution_prompt=execution_prompt,
+                session_summary=session_summary,
+                artifact_type=artifact_type
+            )
+            
+            # Step 2: Execute agent via unified run_agent with session tracking
+            # Pass operation to trigger Universal Prompt System prompt composition
+            # Pass context_profile for vector search enrichment (handled internally by agent_factory)
+            result = await run_agent(
+                user_id=user_id,
+                input=prompt,
+                agent_type=f"widget_agent_{step.agent_id}",
+                provider="azure",
+                model_id="llama-4-scout-17b-16e",
+                project_id=project_id,
+                widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
+                session_id=session_id,
+                operation=operation,  # Pass operation for Universal Prompt System
+                output_schema=artifact_model,  # Enforce artifact structure
+                context_profile=ContextProfile(
+                    include_user_info=True,
+                    include_shards=True,
+                    include_project_items=True,
+                    include_a2a_notes=True,
+                    manual_overrides={
+                        "project_id": project_id,
+                        "conversation_id": conversation_id,
+                        "content_types": ["message", "note", "shard"],
+                        "vector_search_limit": 10
+                    }
+                )
+            )
+            
+            execution_time = (datetime.now() - start_time).total_seconds()
+            
+            # Parse output - when output_schema is used, result.output_data is the Pydantic model
+            # Gold standard pattern: artifact_generator.py uses result.output_data.model_dump(by_alias=True)
+            if artifact_model and result.output_data:
+                # output_schema was used - output_data is already validated Pydantic model
+                if hasattr(result.output_data, 'model_dump'):
+                    # It's a Pydantic model - extract dict
+                    output_data = result.output_data.model_dump(by_alias=True)
+                    logger.info(f"[AGENT_COORD] Using validated output_data from result (output_schema enforced)")
+                else:
+                    # It's already a dict (shouldn't happen with output_schema, but handle gracefully)
+                    output_data = result.output_data if isinstance(result.output_data, dict) else {"content": result.output_data}
+                    logger.warning(f"[AGENT_COORD] output_data is not a Pydantic model - output_schema may not have been enforced")
+            else:
+                # Fallback: parse from run_output.content (shouldn't happen with output_schema)
+                output_data = result.run_output.content if hasattr(result.run_output, 'content') else {}
+                if not isinstance(output_data, dict):
+                    output_data = {"content": output_data}
+                if artifact_model:
+                    logger.warning(f"[AGENT_COORD] Using run_output.content fallback - output_schema may not have been enforced")
+            
+            # Extract session summary if available
+            session_summary_value = None
+            if hasattr(result, 'run_output') and hasattr(result.run_output, 'session_summary'):
+                session_summary_value = result.run_output.session_summary
+            
+            # Step 3: Validate output matches artifact schema (double-check validation for fallback case)
+            if artifact_model and output_data and not (result.output_data and hasattr(result.output_data, 'model_dump')):
+                # Only validate if output_schema wasn't used (fallback case)
+                try:
+                    validated_data = artifact_model.model_validate(output_data)
+                    output_data = validated_data.model_dump(by_alias=True)
+                    logger.info(f"[AGENT_COORD] Output validated against {artifact_type} schema (fallback validation)")
+                except Exception as e:
+                    logger.error(
+                        f"[AGENT_COORD] Output validation failed for {artifact_type}: {e}. "
+                        f"Output: {str(output_data)[:200]}"
+                    )
+                    # Don't fail - use output_data as-is but log warning
+            
+            # Create AgentOutput
+            agent_output = AgentOutput(
+                agent_id=step.agent_id,
+                role_name=step.role_name,
+                output_data=output_data,
+                execution_time_seconds=execution_time,
+                success=True,
+                session_summary=session_summary_value
             )
             
             # Step 4: Check if artifact of this type already exists (for update vs create)
@@ -530,15 +605,7 @@ class AgentCoordinator:
                     break
             
             # Step 5: Save agent output as artifact using generate_single_artifact() pattern
-            # Validate artifact type
-            from app.models.artifact_registry import ArtifactRegistry
-            try:
-                ArtifactRegistry.get_model(artifact_type)  # Validate type
-            except KeyError:
-                logger.error(
-                    f"[AGENT_COORD] Invalid artifact type '{artifact_type}' for agent {step.agent_id}"
-                )
-                artifact_type = "structured_list"  # Fallback to valid type
+            # Artifact type already validated and model retrieved above
             
             # Build artifact using ArtifactCreate model (CORRECT: artifacts table, not widgetOutputs)
             widget_id = widget_config.get("_id") or widget_config.get("widget_id", "")

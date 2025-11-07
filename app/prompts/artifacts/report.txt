@@ -6,7 +6,7 @@ Markdown documents for reports, documentation, and long-form content.
 OUTPUT SCHEMA:
 {
   "type": "report",
-  "schema": {
+  "dataModel": {
     "layout": "markdown",
     "sections": [
       {
@@ -18,12 +18,13 @@ OUTPUT SCHEMA:
   },
   "data": {
     "markdown": "# Report Title\n\n## Section 1\n\nContent here...",
-    "sections": {
-      "section_id": {
+    "sections": [
+      {
+        "id": "section_id",
         "title": "Section Title",
         "content": "Section markdown content"
       }
-    }
+    ]
   },
   "metadata": {
     "version": 1,

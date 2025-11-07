@@ -6,7 +6,7 @@ Tables or card lists for structured data (tasks, items, records, contacts).
 OUTPUT SCHEMA:
 {
   "type": "structured_list",
-  "schema": {
+  "dataModel": {
     "layout": "table" | "cards",
     "fields": [
       {

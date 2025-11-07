@@ -6,25 +6,23 @@ KPI cards for dashboards, quick metrics, and key performance indicators.
 OUTPUT SCHEMA:
 {
   "type": "summary",
-  "schema": {
+  "dataModel": {
     "layout": "card",
     "metrics": [
       {
         "key": "metric_key",
         "label": "Metric Label",
-        "format": "number" | "percentage" | "currency" | "text"
+        "format": "number" | "percentage" | "currency" | "text",
+        "unit": "unit"
       }
     ]
   },
   "data": {
-    "metrics": {
-      "metric_key": {
-        "value": "Metric value",
-        "change": "+10%",  // optional: change indicator
-        "trend": "up" | "down" | "stable",  // optional: trend direction
-        "description": "Brief explanation"
-      }
-    }
+    "keyMetrics": {
+      "metric_key": "Metric value",
+      "other_metric": 42
+    },
+    "summaryText": "Optional summary text"
   },
   "metadata": {
     "version": 1,
@@ -35,23 +33,19 @@ OUTPUT SCHEMA:
 }
 
 INSTRUCTIONS:
-1. Define 3-6 key metrics that match the widget's purpose
-2. Each metric should have a clear label and appropriate format
-3. Provide current values with optional change indicators and trends
-4. Include brief descriptions explaining each metric
-5. Use enriched user context to calculate or estimate realistic values
-6. Ensure all required metadata fields are present
-7. Generate REAL, meaningful metrics - NOT placeholders
+1. Define 3-6 key metrics that match the widget's purpose in dataModel.metrics array
+2. Each metric definition should have: key (string), label (string), format (optional), unit (optional)
+3. Provide metric values in data.keyMetrics object, keyed by metric key
+4. Metric values can be strings, numbers, or any format - frontend will format based on metric definition
+5. Optionally include summaryText for additional context
+6. Use enriched user context to calculate or estimate realistic values
+7. Ensure all required metadata fields are present
+8. Generate REAL, meaningful metrics - NOT placeholders
 
 METRIC FORMATS:
-- number: Plain numbers (counts, totals)
-- percentage: Values with % (completion rates, growth)
-- currency: Monetary values (revenue, costs)
-- text: Text-based metrics (status, category)
-
-TREND INDICATORS:
-- up: Positive trend (increasing)
-- down: Negative trend (decreasing)
-- stable: No significant change
+- number: Plain numbers (counts, totals) - value should be number
+- percentage: Values with % (completion rates, growth) - value can be number or string
+- currency: Monetary values (revenue, costs) - value should be number
+- text: Text-based metrics (status, category) - value should be string
 
 Generate the summary artifact now.

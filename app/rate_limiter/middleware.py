@@ -101,7 +101,6 @@ METERED_ROUTE_PREFIXES = [
     "/api/v1/smart-notes/refine-text",     # Text refinement (AI)
     "/api/v1/widgets/run",                  # Widget execution (AI-powered)
     "/api/v1/crystal_intelligence/analyze", # Crystal analysis (AI)
-    "/api/v1/project-discovery",           # Project discovery conversation (AI)
     "/api/v1/translate",                    # AI-powered translation
     "/api/v1/crystal-formation/manual",     # Manual crystal formation (AI)
     "/api/v1/project-widgets/generate",     # Widget generation (AI)

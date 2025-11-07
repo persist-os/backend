@@ -6,7 +6,7 @@ Chronological events for project milestones, history, and time-based tracking.
 OUTPUT SCHEMA:
 {
   "type": "timeline",
-  "schema": {
+  "dataModel": {
     "layout": "timeline",
     "eventTypes": [
       {
@@ -21,15 +21,11 @@ OUTPUT SCHEMA:
     "events": [
       {
         "id": "event_id",
+        "timestamp": <timestamp_ms>,
         "type": "event_type_id",
         "title": "Event Title",
         "description": "Event description",
-        "date": "YYYY-MM-DD",
-        "timestamp": <timestamp_ms>,
-        "status": "past" | "current" | "future",
-        "metadata": {
-          // Optional event-specific data
-        }
+        "metadata": {}
       }
     ]
   },
@@ -42,20 +38,17 @@ OUTPUT SCHEMA:
 }
 
 INSTRUCTIONS:
-1. Define 3-5 event types relevant to the timeline purpose
-2. Each event type should have a label, icon suggestion, and color
+1. Define 3-5 event types relevant to the timeline purpose in dataModel.eventTypes
+2. Each event type should have: type (string), label (string), icon (string), color (string)
 3. Generate 5-10 events spanning past, present, and future
 4. Events should be in chronological order (past to future)
-5. Include date (YYYY-MM-DD format) and timestamp for each event
-6. Mark status as past, current, or future based on date
+5. Each event MUST have: id (string), timestamp (number), type (string - REQUIRED), title (string)
+6. Each event MAY have: description (string), metadata (object)
 7. Use enriched user context to create realistic, project-relevant events
 8. Ensure all required metadata fields are present
 9. Generate REAL, specific events - NOT generic placeholders
 
-EVENT STATUS:
-- past: Events that already occurred
-- current: Current/ongoing events
-- future: Planned/upcoming events
+CRITICAL: The `type` field is REQUIRED and must match one of the event types defined in dataModel.eventTypes. Do NOT include `status` or `date` fields - frontend only uses `timestamp`.
 
 EVENT TYPE EXAMPLES:
 - Project timeline: kickoff, milestone, review, delivery

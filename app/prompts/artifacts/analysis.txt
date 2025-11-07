@@ -6,7 +6,7 @@ Data analysis with insights and visualizations (charts).
 OUTPUT SCHEMA:
 {
   "type": "analysis",
-  "schema": {
+  "dataModel": {
     "layout": "insights",
     "showCharts": true | false,
     "chartType": "bar" | "line" | "pie"
@@ -18,18 +18,14 @@ OUTPUT SCHEMA:
         "description": "Detailed insight description",
         "impact": "high" | "medium" | "low",
         "metric": "Metric name",
-        "value": "Metric value"
+        "value": "Metric value",
+        "category": "Category name"
       }
     ],
-    "chartData": {
-      "labels": ["Label1", "Label2", ...],
-      "datasets": [
-        {
-          "label": "Dataset Name",
-          "data": [value1, value2, ...]
-        }
-      ]
-    }
+    "chartData": [
+      {"label": "Label1", "value": 10},
+      {"label": "Label2", "value": 20}
+    ]
   },
   "metadata": {
     "version": 1,
@@ -41,11 +37,12 @@ OUTPUT SCHEMA:
 
 INSTRUCTIONS:
 1. Generate 3-5 actionable insights based on the widget's purpose
-2. Each insight should have a clear title, description, impact level, and supporting metric
-3. If showCharts is true, include chartData with appropriate structure for the chartType
-4. Use enriched user context (crystals, shards, project items) to derive insights
-5. Ensure all required metadata fields are present
-6. Generate REAL, data-driven insights - NOT placeholders
+2. Each insight MUST have: title (string), description (string), impact (REQUIRED: "high" | "medium" | "low")
+3. Each insight MAY have: metric (string), value (string), category (string)
+4. If showCharts is true, include chartData as an array of objects (e.g., [{"label": "A", "value": 10}, {"label": "B", "value": 20}])
+5. Use enriched user context (crystals, shards, project items) to derive insights
+6. Ensure all required metadata fields are present
+7. Generate REAL, data-driven insights - NOT placeholders
 
 INSIGHT GUIDELINES:
 - high impact: Critical findings requiring immediate action
@@ -53,7 +50,8 @@ INSIGHT GUIDELINES:
 - low impact: Informational findings for awareness
 
 CHART DATA FORMAT:
-- Bar/Line: labels (x-axis) + datasets with data arrays (y-axis values)
-- Pie: labels (categories) + single dataset with data array (percentages/counts)
+- chartData must be an array of objects
+- Each object should have label/value pairs (e.g., [{"label": "Jan", "value": 100}, {"label": "Feb", "value": 150}])
+- Frontend will use the first object's keys as dataKey for charts
 
 Generate the analysis artifact now.
