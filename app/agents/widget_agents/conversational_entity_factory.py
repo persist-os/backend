@@ -32,7 +32,8 @@ class ConversationalEntityFactory:
         self,
         project_id: str,
         user_id: str,
-        message: Dict[str, Any]
+        message: Dict[str, Any],
+        conversation_id: str  # REQUIRED: Chat always provides conversation_id
     ) -> ConversationalEntityResult:
         """
         Core method - post message to project conversation.
@@ -41,39 +42,23 @@ class ConversationalEntityFactory:
         Used by all public methods.
         
         CRITICAL: This is async and should be awaited - never use run_until_complete.
+        
+        Args:
+            project_id: Project ID
+            user_id: User ID
+            message: Message dict to post
+            conversation_id: Conversation ID from chat (REQUIRED - never queried)
         """
         try:
             logger.info(
                 f"[ConversationalFactory] Posting message to project {project_id} "
-                f"for user {user_id}, content length: {len(message.get('content', ''))} chars"
+                f"for user {user_id}, conversation {conversation_id}, "
+                f"content length: {len(message.get('content', ''))} chars"
             )
             
-            from app.convex_toolkit.api.chat_convex import (
-                get_or_create_project_conversation,
-                add_message_to_conversation
-            )
+            from app.convex_toolkit.api.chat_convex import add_message_to_conversation
             
-            # Get or create project conversation
-            logger.debug(f"[ConversationalFactory] Getting conversation for project {project_id}")
-            conversation_response = await get_or_create_project_conversation(
-                project_id=project_id,
-                user_id=user_id
-            )
-            
-            if not conversation_response.get("success"):
-                error_msg = conversation_response.get('error', 'Unknown error')
-                logger.error(
-                    f"[ConversationalFactory] Failed to get conversation for project {project_id}: {error_msg}"
-                )
-                return ConversationalEntityResult(
-                    success=False,
-                    error=f"Failed to get conversation: {error_msg}"
-                )
-            
-            conversation_id = conversation_response.get("data")
-            logger.info(f"[ConversationalFactory] Found conversation {conversation_id} for project {project_id}")
-            
-            # Post message
+            # Post message directly - conversation_id is always provided by chat
             logger.debug(
                 f"[ConversationalFactory] Adding message to conversation {conversation_id}, "
                 f"contentType: {message.get('contentType', 'none')}"
@@ -117,7 +102,8 @@ class ConversationalEntityFactory:
         user_id: str,
         widget_id: str,
         family_name: str,
-        mission: str
+        mission: str,
+        conversation_id: str  # REQUIRED: Chat always provides conversation_id
     ) -> ConversationalEntityResult:
         """Post widget introduction when spawned."""
         message = {
@@ -132,7 +118,7 @@ class ConversationalEntityFactory:
             }
         }
         
-        return await self._post_to_conversation(project_id, user_id, message)
+        return await self._post_to_conversation(project_id, user_id, message, conversation_id)
     
     async def post_artifact_creation(
         self,
@@ -142,7 +128,8 @@ class ConversationalEntityFactory:
         artifact_type: str,
         artifact_title: str,
         widget_id: str,
-        family_name: str
+        family_name: str,
+        conversation_id: str  # REQUIRED: Chat always provides conversation_id
     ) -> ConversationalEntityResult:
         """Post artifact creation notification."""
         message = {
@@ -158,7 +145,7 @@ class ConversationalEntityFactory:
             }
         }
         
-        return await self._post_to_conversation(project_id, user_id, message)
+        return await self._post_to_conversation(project_id, user_id, message, conversation_id)
     
     async def post_widget_status(
         self,
@@ -167,7 +154,8 @@ class ConversationalEntityFactory:
         widget_id: str,
         family_name: str,
         status: str,  # "working", "completed", "paused", "failed"
-        status_message: str
+        status_message: str,
+        conversation_id: str  # REQUIRED: Chat always provides conversation_id
     ) -> ConversationalEntityResult:
         """Post widget status update."""
         emoji = {
@@ -184,12 +172,11 @@ class ConversationalEntityFactory:
             "contentType": "widget_status",
             "familyMetadata": {
                 "familyId": widget_id,
-                "familyName": family_name,
-                "status": status
+                "familyName": family_name
             }
         }
         
-        return await self._post_to_conversation(project_id, user_id, message)
+        return await self._post_to_conversation(project_id, user_id, message, conversation_id)
 
 
 # Singleton instance

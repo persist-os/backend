@@ -24,7 +24,8 @@ async def generate_artifacts_from_plan(
     existing_artifacts: List[Dict[str, Any]],
     project_id: str,
     user_id: str,
-    execution_prompt: Optional[str]
+    conversation_id: str,  # REQUIRED: Chat always provides conversation_id
+    execution_prompt: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     """
     Execute artifact action plan (create/update/skip).

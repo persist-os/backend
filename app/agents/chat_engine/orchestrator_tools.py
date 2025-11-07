@@ -259,10 +259,23 @@ async def trigger_widget_update(
             logger.error("[Orchestrator Tool] Missing user_id or project_id")
             return False
         
+        # Get conversation_id from project (stored when conversation is created)
+        from app.convex_toolkit.api.projects import get_project_by_id
+        project = await get_project_by_id(project_id, user_id)
+        if not project:
+            logger.error(f"[Orchestrator Tool] Project {project_id} not found")
+            return False
+        
+        conversation_id = project.get("conversationId")
+        if not conversation_id:
+            logger.error(f"[Orchestrator Tool] Project {project_id} has no conversationId")
+            return False
+        
         payload = WidgetExecutionPayload(
             widget_id=widget_id,
             project_id=project_id,
             user_id=user_id,
+            conversation_id=conversation_id,  # From project (stored when conversation created)
             scheduled=False,
             execution_prompt=f"Orchestrator trigger: {reason or 'Check for updates'}",
             metadata={"trigger_source": "orchestrator", "trigger_reason": reason}

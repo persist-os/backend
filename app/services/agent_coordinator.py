@@ -22,6 +22,9 @@ from app.models.agent_coordination import (
     AgentOutput
 )
 from app.services.prompt_formatters import PromptFormatters
+from app.agents.widget_agents.artifact_generator import generate_single_artifact
+from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
+from app.services.widget_prompt_generator import get_widget_prompt_generator
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +42,7 @@ class AgentCoordinator:
         sibling_families: List[Dict[str, Any]],
         project_id: str,
         user_id: str,
+        conversation_id: str,  # REQUIRED: Chat always provides conversation_id
         execution_prompt: Optional[str] = None,
         session_id: Optional[str] = None
     ) -> Dict[str, Any]:
@@ -96,8 +100,17 @@ class AgentCoordinator:
                         f"[AGENT_COORD] Agent {step.agent_id} receiving input from {step.input_from}"
                     )
                 
-                # Execute agent with session context
-                agent_result = await self._execute_single_agent(
+                # Collect artifact IDs from dependencies
+                dependency_artifact_ids = []
+                for dep_key in step.dependencies:
+                    if dep_key in agent_outputs:
+                        dep_output = agent_outputs[dep_key]
+                        # Check if dependency produced an artifact
+                        if dep_output.artifact_id:
+                            dependency_artifact_ids.append(dep_output.artifact_id)
+                
+                # Execute agent with artifact persistence (Phase 3: Use new function)
+                execution_result = await self.execute_agent_with_artifact_persistence(
                     step=step,
                     agent_input=agent_input,
                     widget_config=widget_config,
@@ -105,10 +118,22 @@ class AgentCoordinator:
                     sibling_families=sibling_families,
                     project_id=project_id,
                     user_id=user_id,
+                    conversation_id=conversation_id,  # REQUIRED: Chat always provides conversation_id
                     execution_prompt=execution_prompt,
                     session_id=session_id,
-                    session_summary=current_session_summary
+                    session_summary=current_session_summary,
+                    dependency_artifact_ids=dependency_artifact_ids
                 )
+                
+                # Extract agent output and artifact info
+                agent_result = execution_result.get("agent_output")
+                artifact_id = execution_result.get("artifact_id")
+                artifact_type = execution_result.get("artifact_type")
+                
+                # Store artifact ID in agent output for dependency tracking (Phase 5)
+                if artifact_id:
+                    agent_result.artifact_id = artifact_id
+                    agent_result.artifact_type = artifact_type
                 
                 # Store output
                 agent_outputs[step.output_key] = agent_result
@@ -125,6 +150,11 @@ class AgentCoordinator:
                         f"[AGENT_COORD] Agent {step.agent_id} failed: {agent_result.error}"
                     )
                     # Continue with other agents (graceful degradation)
+                elif artifact_id:
+                    logger.info(
+                        f"[AGENT_COORD] Agent {step.agent_id} completed with artifact {artifact_id} "
+                        f"(type: {artifact_type})"
+                    )
             
             # Aggregate final output (last agent's output)
             final_step = plan.steps[-1]
@@ -137,10 +167,17 @@ class AgentCoordinator:
                 f"{len(agent_outputs)} agents executed, {execution_time:.2f}s"
             )
             
+            # Collect artifact IDs from all agents
+            artifact_ids = []
+            for output in agent_outputs.values():
+                if output.artifact_id:
+                    artifact_ids.append(output.artifact_id)
+            
             return {
                 "success": True,
                 "final_output": final_output.output_data if final_output else {},
                 "agent_outputs": {k: v.output_data for k, v in agent_outputs.items()},
+                "artifact_ids": artifact_ids,  # Phase 5: Include artifact IDs
                 "execution_time_seconds": execution_time,
                 "agents_executed": len(agent_outputs),
                 "plan": plan
@@ -294,6 +331,335 @@ class AgentCoordinator:
         prompt_parts.append(f"\nReturn your output as structured JSON.")
         
         return "\n".join(prompt_parts)
+    
+    async def execute_agent_with_artifact_persistence(
+        self,
+        step: AgentExecutionStep,
+        agent_input: Optional[Dict[str, Any]],
+        widget_config: Dict[str, Any],
+        existing_artifacts: List[Dict[str, Any]],
+        sibling_families: List[Dict[str, Any]],
+        project_id: str,
+        user_id: str,
+        conversation_id: str,  # REQUIRED: Chat always provides conversation_id
+        execution_prompt: Optional[str] = None,
+        session_id: Optional[str] = None,
+        session_summary: Optional[Any] = None,
+        dependency_artifact_ids: List[str] = []
+    ) -> Dict[str, Any]:
+        """
+        Execute agent with immediate artifact generation and persistence.
+        
+        PHASE 1: Creates new Gold Standard for per-agent artifact persistence.
+        Follows pattern from generate_single_artifact() in artifact_generator.py.
+        
+        Steps:
+        1. Generate prompt (manual for Phase 1, widget prompt generator in Phase 2)
+        2. Execute agent via run_agent()
+        3. Extract artifact type from agent output (with fallback chain)
+        4. Check if artifact of this type already exists (for update vs create)
+        5. Generate artifact using generate_single_artifact() pattern
+        6. Save to Convex immediately
+        7. Post artifact creation to chat immediately
+        8. Return dict with agent_output, artifact_id, artifact_type, success
+        
+        Args:
+            step: Agent execution step from plan
+            agent_input: Input from dependency (if exists)
+            widget_config: Widget configuration
+            existing_artifacts: Existing artifacts (for context and update detection)
+            sibling_families: Sibling widget families (for context)
+            project_id: Project ID
+            user_id: User ID
+            execution_prompt: Optional execution context
+            session_id: Optional session ID for multi-agent conversation
+            session_summary: Optional session summary from previous agents
+            dependency_artifact_ids: List of artifact IDs from dependencies
+        
+        Returns:
+            Dict with:
+                - agent_output: AgentOutput object
+                - artifact_id: Artifact ID if artifact was created/updated, None otherwise
+                - artifact_type: Artifact type that was generated
+                - success: Whether execution succeeded
+        """
+        start_time = datetime.now()
+        
+        try:
+            logger.info(
+                f"[AGENT_COORD] Executing agent {step.agent_id} ({step.role_name}) "
+                f"with artifact persistence"
+            )
+            
+            # Step 1: Generate prompt using widget prompt generator (Phase 2 integration)
+            # Try widget prompt generator first, fallback to manual prompt building
+            prompt = None
+            prompt_generator = get_widget_prompt_generator()
+            
+            # Infer operation from agent role/responsibilities
+            operation = "artifact_generation"
+            if any("plan" in r.lower() for r in step.responsibilities):
+                operation = "planning"
+            elif any("validate" in r.lower() or "review" in r.lower() for r in step.responsibilities):
+                operation = "validation"
+            
+            try:
+                # Try to generate prompt using widget prompt generator
+                generated_prompt_id = await prompt_generator.generate_widget_prompt(
+                    widget_config=widget_config,
+                    operation=operation,
+                    user_id=user_id
+                )
+                
+                if generated_prompt_id:
+                    logger.info(
+                        f"[AGENT_COORD] Generated prompt ID {generated_prompt_id} "
+                        f"for agent {step.agent_id} (operation: {operation})"
+                    )
+                    # Note: Prompt ID is stored, but we still need prompt content for execution
+                    # Universal Prompt System will fetch prompt blocks during run_agent()
+                    # For now, we'll use manual prompt as the actual input
+                    # Future refinement: Fetch prompt content by ID and use it directly
+            except Exception as e:
+                logger.warning(
+                    f"[AGENT_COORD] Prompt generation failed for agent {step.agent_id}: {e}. "
+                    f"Using manual prompt fallback."
+                )
+            
+            # Build agent-specific prompt with session context (fallback/primary)
+            prompt = self._build_agent_prompt(
+                step=step,
+                agent_input=agent_input,
+                widget_config=widget_config,
+                existing_artifacts=existing_artifacts,
+                sibling_families=sibling_families,
+                execution_prompt=execution_prompt,
+                session_summary=session_summary
+            )
+            
+            # Step 2: Execute agent via unified run_agent with session tracking
+            # Pass operation to trigger Universal Prompt System prompt composition
+            result = await run_agent(
+                user_id=user_id,
+                input=prompt,
+                agent_type=f"widget_agent_{step.agent_id}",
+                provider="azure",
+                model_id="llama-4-scout-17b-16e",
+                project_id=project_id,
+                widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
+                session_id=session_id,
+                operation=operation  # Pass operation for Universal Prompt System
+            )
+            
+            execution_time = (datetime.now() - start_time).total_seconds()
+            
+            # Parse output
+            output_data = result.run_output.content if hasattr(result.run_output, 'content') else {}
+            if not isinstance(output_data, dict):
+                output_data = {"content": output_data}
+            
+            # Extract session summary if available
+            session_summary_value = None
+            if hasattr(result, 'run_output') and hasattr(result.run_output, 'session_summary'):
+                session_summary_value = result.run_output.session_summary
+            
+            # Create AgentOutput
+            agent_output = AgentOutput(
+                agent_id=step.agent_id,
+                role_name=step.role_name,
+                output_data=output_data,
+                execution_time_seconds=execution_time,
+                success=True,
+                session_summary=session_summary_value
+            )
+            
+            # Step 3: Extract artifact type from agent output (with fallback chain)
+            artifact_type = None
+            
+            # Check agent output first
+            artifact_type = output_data.get("type") or output_data.get("artifactType")
+            
+            # Check agent config (from widget roster)
+            if not artifact_type:
+                agent_roster = widget_config.get("agentRoster", [])
+                agent_config = next(
+                    (a for a in agent_roster if a.get("agentId") == step.agent_id),
+                    None
+                )
+                if agent_config:
+                    artifact_type = agent_config.get("artifactType")
+            
+            # Check widget config
+            if not artifact_type:
+                artifact_type = widget_config.get("defaultArtifactType")
+            
+            # Fallback to default
+            if not artifact_type:
+                artifact_type = "structured_list"
+            
+            logger.info(
+                f"[AGENT_COORD] Extracted artifact type '{artifact_type}' for agent {step.agent_id}"
+            )
+            
+            # Step 4: Check if artifact of this type already exists (for update vs create)
+            existing_artifact_id = None
+            
+            # Validate existing_artifacts structure (should be list of dicts)
+            if existing_artifacts:
+                # Ensure it's a list
+                if not isinstance(existing_artifacts, list):
+                    logger.error(
+                        f"[AGENT_COORD] CRITICAL: existing_artifacts is not a list, got {type(existing_artifacts).__name__}. "
+                        f"Converting to empty list."
+                    )
+                    existing_artifacts = []
+                # Validate all items are dicts
+                elif not all(isinstance(a, dict) for a in existing_artifacts):
+                    logger.error(
+                        f"[AGENT_COORD] CRITICAL: existing_artifacts contains non-dict items. "
+                        f"Types: {[type(a).__name__ for a in existing_artifacts[:5]]}"
+                    )
+                    # Filter to only dicts for safety
+                    existing_artifacts = [a for a in existing_artifacts if isinstance(a, dict)]
+            
+            for artifact in existing_artifacts:
+                # Artifacts use 'type' field (not 'artifactType') per Convex schema
+                artifact_type_field = artifact.get("type") or artifact.get("artifactType")
+                if artifact_type_field == artifact_type:
+                    existing_artifact_id = artifact.get("_id") or artifact.get("artifact_id")
+                    break
+            
+            # Step 5: Save agent output as artifact using generate_single_artifact() pattern
+            # Validate artifact type
+            from app.models.artifact_registry import ArtifactRegistry
+            try:
+                ArtifactRegistry.get_model(artifact_type)  # Validate type
+            except KeyError:
+                logger.error(
+                    f"[AGENT_COORD] Invalid artifact type '{artifact_type}' for agent {step.agent_id}"
+                )
+                artifact_type = "structured_list"  # Fallback to valid type
+            
+            # Build artifact using ArtifactCreate model (CORRECT: artifacts table, not widgetOutputs)
+            widget_id = widget_config.get("_id") or widget_config.get("widget_id", "")
+            widget_title = widget_config.get("title", "Unknown Widget")
+            widget_type = widget_config.get("widget_type", "unknown")
+            
+            # Use agent output as artifact data (agent already generated the content)
+            # Build ArtifactCreate model following artifacts_convex.py pattern
+            from app.models.artifacts import ArtifactCreate, ArtifactMetadataCreate
+            
+            artifact_create = ArtifactCreate(
+                type=artifact_type,
+                data_model=output_data.get("dataModel", output_data.get("data_model", {})),
+                data=output_data.get("data", output_data),  # Use agent output as data
+                tags=output_data.get("tags", []),
+                metadata=ArtifactMetadataCreate(
+                    last_updated_by=widget_id,
+                    version=1
+                ),
+                project_id=project_id,
+                widget_id=widget_id,
+                user_id=user_id
+            )
+            
+            # Save to Convex using artifacts API (CORRECT: api/artifacts/create, not api/widgetOutputs/create)
+            from app.convex_toolkit.api.artifacts_convex import (
+                create_artifact,
+                update_artifact
+            )
+            
+            artifact_id = None
+            if existing_artifact_id:
+                # Update existing artifact
+                update_response = await update_artifact(
+                    artifact_id=existing_artifact_id,
+                    data=artifact_create.data,
+                    tags=artifact_create.tags,
+                    updated_by=widget_id
+                )
+                if update_response.success:
+                    artifact_id = existing_artifact_id
+                    logger.info(
+                        f"[AGENT_COORD] Updated artifact {artifact_id} "
+                        f"(type: {artifact_type})"
+                    )
+                else:
+                    logger.error(
+                        f"[AGENT_COORD] Failed to update artifact {existing_artifact_id}: {update_response.error}"
+                    )
+            else:
+                # Create new artifact
+                create_response = await create_artifact(artifact_create)
+                if create_response.success and create_response.data:
+                    artifact_id = create_response.data  # Returns artifact ID string
+                    logger.info(
+                        f"[AGENT_COORD] Created artifact {artifact_id} "
+                        f"(type: {artifact_type})"
+                    )
+                else:
+                    logger.error(
+                        f"[AGENT_COORD] Failed to create artifact: {create_response.error}"
+                    )
+            
+            # Step 6: Post artifact creation to chat immediately
+            if artifact_id:
+                factory = get_conversational_factory()
+                family_identity = widget_config.get("familyIdentity", {})
+                family_name = family_identity.get("familyName", "Widget")
+                widget_id = widget_config.get("_id") or widget_config.get("widget_id")
+                
+                post_result = await factory.post_artifact_creation(
+                    project_id=project_id,
+                    user_id=user_id,
+                    artifact_id=artifact_id,
+                    artifact_type=artifact_type,
+                    artifact_title=f"{step.role_name} Output",
+                    widget_id=widget_id,
+                    family_name=family_name,
+                    conversation_id=conversation_id  # Pass conversation_id from chat
+                )
+                
+                if post_result.success:
+                    logger.info(
+                        f"[AGENT_COORD] Posted artifact {artifact_id} to conversation"
+                    )
+                else:
+                    logger.warning(
+                        f"[AGENT_COORD] Failed to post artifact to chat: {post_result.error}"
+                    )
+            
+            return {
+                "agent_output": agent_output,
+                "artifact_id": artifact_id,
+                "artifact_type": artifact_type,
+                "success": True
+            }
+            
+        except Exception as e:
+            execution_time = (datetime.now() - start_time).total_seconds()
+            logger.error(
+                f"[AGENT_COORD] Agent {step.agent_id} execution failed: {e}",
+                exc_info=True
+            )
+            
+            # Return failed AgentOutput
+            failed_output = AgentOutput(
+                agent_id=step.agent_id,
+                role_name=step.role_name,
+                output_data={},
+                execution_time_seconds=execution_time,
+                success=False,
+                error=str(e),
+                session_summary=None
+            )
+            
+            return {
+                "agent_output": failed_output,
+                "artifact_id": None,
+                "artifact_type": None,
+                "success": False
+            }
 
 
 # Singleton instance

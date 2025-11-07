@@ -109,7 +109,8 @@ async def post_preflight_questions(
     user_id: str,
     widget_id: str,
     family_name: str,
-    questions: PreflightQuestions
+    questions: PreflightQuestions,
+    conversation_id: str  # REQUIRED: Chat always provides conversation_id
 ) -> None:
     """
     Post preflight questions to project conversation.
@@ -155,7 +156,7 @@ async def post_preflight_questions(
             }
         }
         
-        result = await factory._post_to_conversation(project_id, user_id, message)
+        result = await factory._post_to_conversation(project_id, user_id, message, conversation_id)
         
         if result.success:
             logger.info(

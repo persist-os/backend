@@ -69,6 +69,16 @@ class WidgetScheduler:
                 "updatedAt": now
             }
             
+            # Get conversation_id from project (stored when conversation is created)
+            from app.convex_toolkit.api.projects import get_project_by_id
+            project = await get_project_by_id(project_id, user_id)
+            if not project:
+                return {"success": False, "error": f"Project {project_id} not found"}
+            
+            conversation_id = project.get("conversationId")
+            if not conversation_id:
+                return {"success": False, "error": f"Project {project_id} has no conversationId - conversation must be created first"}
+            
             # Save the updates
             await update_widget(widget_id, updates)
             
@@ -77,6 +87,7 @@ class WidgetScheduler:
                 widget_id=widget_id,
                 project_id=project_id,
                 user_id=user_id,
+                conversation_id=conversation_id,  # From project (stored when conversation created)
                 scheduled=True,
                 execution_prompt=execution_prompt,
                 metadata={"scheduled": True, "frequency": frequency}
@@ -173,12 +184,28 @@ class WidgetScheduler:
                     # Skip if widget is already running
                     if widget.get("lastRunStatus") == "running":
                         continue
+                    
+                    # Get conversation_id from project (stored when conversation is created)
+                    project_id = widget["projectId"]
+                    user_id = widget["userId"]
+                    from app.convex_toolkit.api.projects import get_project_by_id
+                    project = await get_project_by_id(project_id, user_id)
+                    
+                    if not project:
+                        logger.warning(f"[WIDGET_SCHEDULER] Project {project_id} not found, skipping widget {widget['id']}")
+                        continue
+                    
+                    conversation_id = project.get("conversationId")
+                    if not conversation_id:
+                        logger.warning(f"[WIDGET_SCHEDULER] Project {project_id} has no conversationId, skipping widget {widget['id']}")
+                        continue
                         
                     # Dispatch the job
                     job_payload = WidgetExecutionPayload(
                         widget_id=widget["id"],
-                        project_id=widget["projectId"],
-                        user_id=widget["userId"],
+                        project_id=project_id,
+                        user_id=user_id,
+                        conversation_id=conversation_id,  # From project (stored when conversation created)
                         scheduled=True,
                         metadata={
                             "scheduled": True,

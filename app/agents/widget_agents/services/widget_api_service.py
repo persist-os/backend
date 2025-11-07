@@ -8,7 +8,7 @@ from typing import Dict, Any, Optional
 from fastapi import HTTPException, Request
 
 from app.auth.auth_service import auth_service
-from app.agents.widget_agents.artifact_executor_v2 import execute_widget
+from app.agents.widget_agents.widget_executor import execute_widget
 from app.convex_toolkit.api.project_widgets_convex import get_widget_by_id
 from app.convex_toolkit.api.widget_outputs_convex import get_latest_widget_output
 from app.convex_toolkit.api.widget_artifacts_convex import create_widget_artifacts
@@ -105,6 +105,18 @@ class WidgetAPIService:
                 logger.error(f"[WidgetAPI] Widget {widget_id} not found in project {project_id}")
                 raise HTTPException(status_code=404, detail="Widget not found")
             
+            # Get conversation_id from project (stored when conversation is created)
+            from app.convex_toolkit.api.projects import get_project_by_id
+            project = await get_project_by_id(project_id, authenticated_user_id)
+            if not project:
+                logger.error(f"[WidgetAPI] Project {project_id} not found")
+                raise HTTPException(status_code=404, detail="Project not found")
+            
+            conversation_id = project.get("conversationId")
+            if not conversation_id:
+                logger.error(f"[WidgetAPI] Project {project_id} has no conversationId - conversation must be created first")
+                raise HTTPException(status_code=400, detail="Project has no conversation - conversation must be created first")
+            
             # Execute widget using executor
             logger.info(f"[WidgetAPI] Executing widget: {widget_id} for user: {authenticated_user_id}")
             if execution_prompt:
@@ -115,6 +127,7 @@ class WidgetAPIService:
                 widget_config=widget_data,
                 user_id=authenticated_user_id,
                 project_id=project_id,
+                conversation_id=conversation_id,  # From project (stored when conversation created)
                 execution_prompt=execution_prompt
             )
             

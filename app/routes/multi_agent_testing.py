@@ -333,10 +333,10 @@ async def _execute_test_widget(
     project_id: str
 ) -> Dict[str, Any]:
     """
-    Execute test widget using REAL execute_widget function from artifact_executor_v2.
+    Execute test widget using REAL execute_widget function from widget_executor.
     Creates actual artifacts in Convex via the real production flow.
     """
-    from app.agents.widget_agents.artifact_executor_v2 import execute_widget
+    from app.agents.widget_agents.widget_executor import execute_widget
     from app.agents.widget_agents.widget_question import NeedsUserInputException
     from datetime import datetime
     
@@ -395,12 +395,23 @@ This is a test execution to validate the {family_name} can handle this scenario.
 Please generate appropriate artifacts for tracking and managing this product launch.
 """
         
+        # Get conversation_id from project (stored when conversation is created)
+        from app.convex_toolkit.api.projects import get_project_by_id
+        project = await get_project_by_id(project_id, user_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project {project_id} not found")
+        
+        conversation_id = project.get("conversationId")
+        if not conversation_id:
+            raise HTTPException(status_code=400, detail=f"Project {project_id} has no conversationId - conversation must be created first")
+        
         # Call the REAL execute_widget function
         result = await execute_widget(
             widget_id=widget_id,
             widget_config=widget_config,
             user_id=user_id,
             project_id=project_id,
+            conversation_id=conversation_id,  # From project (stored when conversation created)
             execution_prompt=execution_prompt
         )
         

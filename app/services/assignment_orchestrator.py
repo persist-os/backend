@@ -106,11 +106,26 @@ class AssignmentOrchestrator:
                     failed_count += 1
                     continue
                 
+                # Get conversation_id from project (stored when conversation is created)
+                from app.convex_toolkit.api.projects import get_project_by_id
+                project = await get_project_by_id(project_id, user_id)
+                if not project:
+                    logger.warning(f"[ORCHESTRATOR] Project {project_id} not found, skipping widget")
+                    failed_count += 1
+                    continue
+                
+                conversation_id = project.get("conversationId")
+                if not conversation_id:
+                    logger.warning(f"[ORCHESTRATOR] Project {project_id} has no conversationId, skipping widget")
+                    failed_count += 1
+                    continue
+                
                 # Create payload
                 payload = WidgetExecutionPayload(
                     widget_id=widget_id,
                     user_id=user_id,
                     project_id=project_id,
+                    conversation_id=conversation_id,  # From project (stored when conversation created)
                     scheduled=False,
                     execution_prompt=None
                 )

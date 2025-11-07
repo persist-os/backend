@@ -89,6 +89,7 @@ class WidgetExecutionPayload(JobPayload):
         widget_id: ID of the widget to execute
         project_id: ID of the project context
         user_id: ID of the user who owns the widget
+        conversation_id: Conversation ID from chat (REQUIRED - chat always provides it)
         scheduled: Whether this is a scheduled execution (vs manual)
         execution_prompt: Optional custom prompt for this execution
         metadata: Additional metadata for the execution
@@ -96,6 +97,7 @@ class WidgetExecutionPayload(JobPayload):
     widget_id: str
     project_id: str
     user_id: str
+    conversation_id: str  # REQUIRED: Chat always provides conversation_id
     scheduled: bool = False
     execution_prompt: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)

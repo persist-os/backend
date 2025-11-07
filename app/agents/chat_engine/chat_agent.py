@@ -665,7 +665,7 @@ class ChatAgent:
             await self.memory.append(memory_key, "Assistant", full_response, safe_user_id)
             
             # Persist conversation to Convex (fast - returns immediately)
-            # Note: enrichment_metadata now tracked internally by AgentInvocation
+            # Pass enrichment_metadata from context_result for MAB feedback tracking
             final_session_id = await persist_conversation(
                 user_id=safe_user_id,
                 session_id=safe_session_id,
@@ -674,7 +674,7 @@ class ChatAgent:
                 ai_response=full_response,
                 conversation_title="New Conversation",
                 file_attachments=file_attachments,
-                enrichment_metadata=None,  # AgentInvocation handles context tracking internally
+                enrichment_metadata=context_result.enrichment_metadata if context_result else None,
                 user_info=user_info,
                 project_id=self.project_id,
                 widget_id=self.widget_id,

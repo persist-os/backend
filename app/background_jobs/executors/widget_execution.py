@@ -124,7 +124,8 @@ async def execute_widget_background(
             widget_id=typed_payload.widget_id,
             family_name=family_name,
             status="working",
-            status_message="I'm working on this..."
+            status_message="I'm working on this...",
+            conversation_id=typed_payload.conversation_id  # Use conversation_id from payload
         )
         
         if working_result.success:
@@ -139,7 +140,8 @@ async def execute_widget_background(
                 widget_config=widget,  # ✅ Pass full widget object, not just config
                 user_id=typed_payload.user_id,
                 project_id=typed_payload.project_id,
-                execution_prompt=typed_payload.execution_prompt
+                execution_prompt=typed_payload.execution_prompt,
+                conversation_id=typed_payload.conversation_id  # Pass conversation_id from payload
             )
             
         except NeedsUserInputException as e:
@@ -260,7 +262,8 @@ async def execute_widget_background(
             widget_id=typed_payload.widget_id,
             family_name=family_name,
             status="completed",
-            status_message=completion_message
+            status_message=completion_message,
+            conversation_id=typed_payload.conversation_id  # Use conversation_id from payload
         )
         
         if completion_result.success:

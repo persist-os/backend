@@ -90,9 +90,10 @@ def request_user_input(
     project_id = context.get("project_id") if context else None
     user_id = context.get("user_id") if context else None
     family_name = context.get("family_name", "Widget") if context else "Widget"
+    conversation_id = context.get("conversation_id") if context else None  # REQUIRED from context
     
     # Post question as normal chat message if we have required context
-    if widget_id and project_id and user_id:
+    if widget_id and project_id and user_id and conversation_id:
         try:
             from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
             
@@ -106,7 +107,7 @@ def request_user_input(
             
             loop = asyncio.get_event_loop()
             post_result = loop.run_until_complete(
-                factory._post_to_conversation(project_id, user_id, question_message)
+                factory._post_to_conversation(project_id, user_id, question_message, conversation_id)
             )
             
             if post_result.success:

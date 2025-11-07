@@ -96,11 +96,6 @@ class OrchestratorService:
             # Run orchestrator WITHOUT tools (outputs structured analysis)
             logger.info(f"[OrchestratorService] 🤖 Running orchestrator agent...")
             
-            # Get conversation_id for project
-            conversation_id = await self._get_project_conversation_id(
-                project_id, user_id, conversation_id
-            )
-            
             # Import structured output model
             from app.models.orchestrator_models import OrchestratorDecision
             
@@ -182,7 +177,8 @@ class OrchestratorService:
                     result = await factory._post_to_conversation(
                         project_id=project_id,
                         user_id=user_id,
-                        message=message
+                        message=message,
+                        conversation_id=conversation_id  # Use conversation_id from chat
                     )
                     
                     if result.success:
@@ -202,14 +198,16 @@ class OrchestratorService:
                     widget_name=decision.widget_action.widget_name,
                     mission=decision.widget_action.mission,
                     capabilities=decision.widget_action.capabilities,
-                    orchestrator_vision=decision.analysis_summary  # Pass orchestrator's vision
+                    orchestrator_vision=decision.analysis_summary,  # Pass orchestrator's vision
+                    conversation_id=conversation_id  # Pass conversation_id from chat
                 )
             elif decision.widget_action.action == "update":
                 widget_action_result = await self._trigger_widget_update_programmatically(
                     user_id=user_id,
                     project_id=project_id,
                     widget_id=decision.widget_action.widget_id,
-                    reason=decision.widget_action.update_reason
+                    reason=decision.widget_action.update_reason,
+                    conversation_id=conversation_id  # Pass conversation_id from chat
                 )
             
             logger.info(f"[OrchestratorService] ✅ Analysis complete for project {project_id}")
@@ -245,58 +243,6 @@ class OrchestratorService:
                     "project_id": project_id
                 }
             )
-    
-    async def _get_project_conversation_id(
-        self,
-        project_id: str,
-        user_id: str,
-        conversation_id: Optional[str]
-    ) -> Optional[str]:
-        """
-        Get conversation_id for project using toolkit (not direct API calls).
-        
-        CRITICAL: Per LAW I (Investigate) and Toolkit Architecture Rules, we MUST use
-        toolkit functions, never call_convex_api directly. This ensures:
-        - Proper error handling via toolkit
-        - Consistent response format
-        - Single source of truth for Convex access
-        
-        Pattern: Follows Pattern 2 (Backend-to-Convex Bridge) from patterns.md
-        
-        Args:
-            project_id: Project ID to find conversation for
-            user_id: User ID for authorization
-            conversation_id: Optional existing conversation_id (returns immediately if provided)
-        
-        Returns:
-            Optional[str]: Conversation ID if found, None otherwise
-        
-        Raises:
-            None: All exceptions are caught and logged, returns None on failure
-        """
-        if conversation_id:
-            return conversation_id
-        
-        try:
-            from app.convex_toolkit.api.chat_convex import get_or_create_project_conversation
-            
-            result = await get_or_create_project_conversation(
-                project_id=project_id,
-                user_id=user_id
-            )
-            
-            if result.get("success"):
-                found_id = result.get("data")
-                if found_id:
-                    logger.info(f"[OrchestratorService] Found project conversation: {found_id}")
-                    return found_id
-            
-            logger.warning(f"[OrchestratorService] No conversation found for project {project_id}")
-            return None
-            
-        except Exception as e:
-            logger.error(f"[OrchestratorService] Failed to get conversation: {e}")
-            return None
     
     async def _load_enriched_context(
         self,
@@ -485,7 +431,8 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         widget_name: Optional[str],
         mission: Optional[str],
         capabilities: Optional[List[str]],
-        orchestrator_vision: Optional[str] = None
+        orchestrator_vision: Optional[str] = None,
+        conversation_id: Optional[str] = None
     ) -> Optional[str]:
         """Create widget programmatically using toolkit function."""
         if not widget_name or not mission or not capabilities:
@@ -557,6 +504,7 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                             user_id=user_id,
                             scheduled=False,
                             execution_prompt="Automatic activation after creation",
+                            conversation_id=conversation_id,  # Pass conversation_id from chat
                             metadata={"trigger_source": "auto_activation", "layout_id": widgets_id}
                         )
                         
@@ -595,7 +543,8 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         user_id: str,
         project_id: str,
         widget_id: Optional[str],
-        reason: Optional[str]
+        reason: Optional[str],
+        conversation_id: Optional[str] = None
     ) -> Optional[str]:
         """Trigger widget update programmatically using toolkit function."""
         if not widget_id:
@@ -617,6 +566,7 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                 user_id=user_id,
                 scheduled=False,
                 execution_prompt=f"Orchestrator trigger: {reason or 'Check for updates'}",
+                conversation_id=conversation_id,  # Pass conversation_id from chat
                 metadata={"trigger_source": "orchestrator", "trigger_reason": reason}
             )
             
@@ -738,12 +688,8 @@ Your entire output is posted to chat as your progress update.
         }
         
         try:
-            # Get conversation_id if not provided
-            if not conversation_id:
-                conversation_id = await self._get_project_conversation_id(
-                    project_id, user_id, None
-                )
-                result["conversation_id"] = conversation_id
+            # Use conversation_id as provided (from chat)
+            result["conversation_id"] = conversation_id
             
             if not conversation_id:
                 logger.warning(f"[OrchestratorService] No conversation_id found for project {project_id}")

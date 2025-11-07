@@ -74,4 +74,6 @@ class AgentOutput(BaseModel):
     success: bool
     error: Optional[str] = None
     session_summary: Optional[Any] = Field(None, description="Session summary from agent execution")
+    artifact_id: Optional[str] = Field(None, description="Artifact ID if agent created/updated an artifact")
+    artifact_type: Optional[str] = Field(None, description="Artifact type if agent created/updated an artifact")
 
