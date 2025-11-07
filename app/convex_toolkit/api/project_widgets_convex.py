@@ -10,7 +10,7 @@ from app.convex_toolkit.convex_response_handler import unwrap_convex_response, u
 logger = logging.getLogger(__name__)
 
 
-async def create_project_widgets(widgets_data: Dict[str, Any]) -> str:
+async def create_project_widgets(widgets_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     Create or update project widgets in Convex using the clean upsert endpoint.
     
@@ -44,13 +44,17 @@ async def create_project_widgets(widgets_data: Dict[str, Any]) -> str:
             # ✅ Handle new Convex response structure: {layoutId, widgetIds, widgetCount}
             if isinstance(convex_result, dict) and "layoutId" in convex_result:
                 widgets_id = convex_result["layoutId"]
-                logger.info(f"[create_project_widgets] Upserted widgets with layout ID: {widgets_id}, widget count: {convex_result.get('widgetCount', 0)}")
+                widget_ids = convex_result.get("widgetIds", [])
+                logger.info(f"[create_project_widgets] Upserted widgets with layout ID: {widgets_id}, widget count: {convex_result.get('widgetCount', 0)}, widget IDs: {widget_ids}")
+                # Return dict with both layoutId and widgetIds for single widget creation
+                if widget_ids:
+                    return {"layoutId": widgets_id, "widgetIds": widget_ids, "widgetId": widget_ids[0]}
+                return {"layoutId": widgets_id, "widgetIds": [], "widgetId": widgets_id}
             else:
                 # Legacy: single string ID
                 widgets_id = convex_result
                 logger.info(f"[create_project_widgets] Upserted widgets with ID: {widgets_id}")
-            
-            return widgets_id
+                return {"layoutId": widgets_id, "widgetIds": [], "widgetId": widgets_id}
         else:
             error_msg = result.get("error", "Unknown error") if result else "Empty response from Convex"
             logger.error(f"[create_project_widgets] Failed to upsert widgets: {error_msg}")

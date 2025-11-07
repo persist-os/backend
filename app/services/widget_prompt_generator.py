@@ -195,6 +195,9 @@ Return ONLY the prompt text, no explanation."""
                 )
                 
                 # VERIFICATION: Confirm prompt is discoverable (Pattern C)
+                # WHY: Prompts must be queryable by widget_id + operation for Universal Prompt System.
+                # If a prompt is saved but not discoverable, widgets will fail silently.
+                # Per Phase 4 of widget_superpowers_activation blueprint. Non-blocking per LAW IV.
                 try:
                     from app.convex_toolkit.api.prompts_convex import query_widget_prompts
                     
@@ -213,6 +216,7 @@ Return ONLY the prompt text, no explanation."""
                         logger.warning(f"[PromptGen] ⚠️ Failed to verify prompt: {verify_response.error}")
                 except Exception as e:
                     logger.warning(f"[PromptGen] ⚠️ Verification error: {e}")
+                    # Non-blocking - prompt generation succeeds even if verification fails
                 
                 return prompt_id
             else:

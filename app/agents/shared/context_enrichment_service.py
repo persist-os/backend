@@ -385,16 +385,21 @@ class ContextEnrichmentService:
             fingerprint_response, project_items, widgets_result, artifacts_result, cognitive_field_result = fetch_results
             
             # Process fingerprint - UNWRAP ConvexResponse
+            # ✅ CRITICAL: Per CONVEX_SAVE_ABSOLUTE_LAW.md LAW #2.5, we MUST unwrap ConvexResponse
+            # before storing in result dict. This matches the pattern used for widgets_result,
+            # artifacts_result, and cognitive_field_result in the same function.
+            # Pattern: Follows Gold Standard unwrapping pattern from context_enrichment_service.py:424-425
             if isinstance(fingerprint_response, Exception):
                 logger.error(f"[ContextEnrichment] Fingerprint task failed: {str(fingerprint_response)}", exc_info=fingerprint_response)
                 fingerprint_response = None
             
             if fingerprint_response:
                 # ✅ CORRECT - Unwrap ConvexResponse to get actual data
+                # Per LAW #2: Use .success, .data attributes (NEVER .get())
                 if hasattr(fingerprint_response, 'success') and fingerprint_response.success:
-                    fingerprint_data = fingerprint_response.data  # Extract .data
+                    fingerprint_data = fingerprint_response.data  # Extract .data attribute
                     if fingerprint_data:
-                        result["assignment_fingerprint"] = fingerprint_data  # ✅ Store dict, not response
+                        result["assignment_fingerprint"] = fingerprint_data  # ✅ Store dict, not ConvexResponse
                         result["enrichment_metadata"]["assignment_fingerprint_fetched"] = True
                         logger.debug(f"[ContextEnrichment] Assignment fingerprint fetched - project: {project_id}")
                 elif hasattr(fingerprint_response, 'success') and not fingerprint_response.success:

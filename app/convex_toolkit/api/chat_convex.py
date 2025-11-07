@@ -72,7 +72,9 @@ async def create_conversation(
         unwrapped = unwrap_convex_response(result, context="create_conversation")
         if unwrapped.success:
             try:
-                conversation_id = unwrapped.data
+                # unwrapped.data is now { conversationId, projectId, fingerprintId, cognitiveFieldId }
+                data = unwrapped.data
+                conversation_id = data.get("conversationId") if isinstance(data, dict) else data
                 if conversation_id:
                     # Cache the new conversation data
                     await context_cache_service.cache_conversation(
@@ -582,14 +584,12 @@ async def get_or_create_project_conversation(
     """
     try:
         # Get the project to find its conversation
-        from .projects import get_project
-        project_response = await get_project(project_id, user_id)
+        from .projects import get_project_by_id
+        project = await get_project_by_id(project_id, user_id)
         
-        if not project_response.get("success"):
+        if not project:
             logger.error(f"[get_or_create_project_conversation] Project not found: {project_id}")
             return {"success": False, "error": "Project not found"}
-        
-        project = project_response.get("data", {})
         conversation_id = project.get("conversationId")
         
         if not conversation_id:

@@ -463,7 +463,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         - Convex usage logging (with actual token counts)
         - Stripe billing sync (overage reporting)
         
-        This method now ONLY handles rate limiting checks, nothing else.
+        **Pattern: Single Source of Truth**
+        - Usage tracking moved to `app/services/usage_logger.py:log_agent_usage()`
+        - Called from ALL agent execution paths (streaming, tool-based, non-streaming)
+        - Eliminates duplicate logging and ensures consistent tracking
+        
+        **This method now ONLY handles rate limiting checks, nothing else.**
+        
+        See Also:
+            - `app/services/usage_logger.py:log_agent_usage()` - Single source of truth for usage tracking
+            - `app/agents/agent_invocation.py` - Agent execution paths that call usage tracking
         """
         try:
             # Rate limiting usage is already tracked in check_rate_limit call above

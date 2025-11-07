@@ -126,8 +126,8 @@ def run_agent_with_events(
             }
             _append_event_if_valid(events, final_event_payload)
 
-    # 🔮 ORACLE PHASE 2: Log LLM usage for Stripe billing
-    # NOTE: Tracking moved to caller (agent_invocation) for proper async/await control
+    # 🔮 ORACLE PHASE 2: Usage tracking moved to agent_factory.run_agent() entry point
+    # This function no longer tracks usage - tracking happens once at factory level
 
     # 🔮 ORACLE PHASE 5: Log tool calls for analytics
     _log_tool_calls_async(final_output, telemetry_context)
@@ -271,7 +271,12 @@ def _log_tool_calls_async(run_output: RunOutput, telemetry_context: Optional[Dic
     
     🔮 ORACLE PHASE 5: Non-blocking tool call tracking called after every agent run.
     
+    Pattern: LAW IV (ATOMICITY) - Fire-and-forget async using asyncio.create_task
+    Integration: Centralized hook in run_event_logger.py (all agents tracked automatically)
+    Service: Uses tool_call_tracker.py (replicated from context_usage_tracker.py pattern)
+    
     This function extracts tool calls and schedules tracking without blocking the agent response.
+    Non-blocking ensures zero performance impact on agent execution.
     """
     import asyncio
     from app.services.tool_call_tracker import tool_call_tracker

@@ -29,87 +29,35 @@ async def create_project(
     """
     ⚠️ DEPRECATED: Create a standalone project.
     
-    WARNING: Projects should NEVER be created standalone!
-    Use create_conversation() instead which atomically creates:
-    - Project
-    - Assignment Fingerprint
-    - Conversation
-    - ONE Cognitive Field
+    CRITICAL: This function is DEPRECATED and will raise an error.
+    Projects MUST be created atomically with conversations via create_conversation().
     
-    This function is kept for backward compatibility only.
-    Creating a project this way will result in an INCOMPLETE, BROKEN project
-    without its required conversation, fingerprint, and cognitive field.
+    This function violates LAW IV (Atomicity) and creates INCOMPLETE projects
+    without conversations, breaking orchestrator functionality.
+    
+    Migration: Replace all create_project() calls with create_conversation() from chat_convex.py.
+    The new function creates Project + Conversation + Fingerprint + Cognitive Field atomically.
     
     Args:
         user_id: The user's ID
         name: Project name
-        description: Optional project description
-        note_ids: Optional list of note IDs to attach
-        conversation_ids: Optional list of conversation IDs to attach
-        cognitive_field_ids: Optional list of cognitive field IDs to attach
-        shard_ids: Optional list of shard IDs to attach
+        description: Optional project description (DEPRECATED - ignored)
+        note_ids: Optional list of note IDs (DEPRECATED - ignored)
+        conversation_ids: Optional list of conversation IDs (DEPRECATED - ignored)
+        cognitive_field_ids: Optional list of cognitive field IDs (DEPRECATED - ignored)
+        shard_ids: Optional list of shard IDs (DEPRECATED - ignored)
         
     Returns:
         Dict containing success status and project_id
+        
+    Raises:
+        ValueError: Always raises - function is deprecated
     """
-    try:
-        logger.warning(f"[create_project] ⚠️ DEPRECATED: Creating standalone project '{name}' - this will create an INCOMPLETE project!")
-        logger.warning(f"[create_project] Use create_conversation() instead for atomic creation of all 4 entities")
-        
-        # Build args, excluding None values to match Convex optional fields
-        args = {
-            "userId": user_id,
-            "name": name,
-        }
-        
-        # Only include optional fields if they're not None (Convex expects optional fields to be omitted, not null)
-        if description is not None:
-            args["description"] = description
-        if note_ids is not None and len(note_ids) > 0:
-            args["noteIds"] = note_ids
-        if conversation_ids is not None and len(conversation_ids) > 0:
-            args["conversationIds"] = conversation_ids
-        # Map cognitive_field_ids to crystalIds for Convex compatibility
-        if cognitive_field_ids is not None and len(cognitive_field_ids) > 0:
-            args["crystalIds"] = cognitive_field_ids
-        if shard_ids is not None and len(shard_ids) > 0:
-            args["shardIds"] = shard_ids
-
-        result = await call_convex_api(
-            path="api/projects/create",
-            method="POST",
-            args=args
-        )
-        
-        # Use the centralized response handler to unwrap the nested data properly
-        wrapped_response = unwrap_convex_response(result, context="create_project")
-        
-        if wrapped_response.success:
-            # Extract project_id from the properly unwrapped data
-            data = wrapped_response.data
-            project_id = None
-            
-            if isinstance(data, dict):
-                project_id = data.get('projectId') or data.get('_id')
-            elif isinstance(data, str):
-                project_id = data  # Sometimes the ID is returned directly
-                
-            logger.info(f"[create_project] Success: project_id={project_id}")
-            return format_api_response(
-                success=True,
-                data={'project_id': project_id},
-                error=None
-            )
-        else:
-            return format_api_response(
-                success=False,
-                data=None,
-                error=wrapped_response.error
-            )
-        
-    except Exception as e:
-        logger.error(f"[create_project] Exception: {str(e)}")
-        return format_api_response(success=False, error=f"Failed to create project: {str(e)}")
+    raise ValueError(
+        "create_project is DEPRECATED. Use create_conversation() instead. "
+        "Projects must be created atomically with conversations to ensure complete state. "
+        "See app/convex_toolkit/api/chat_convex.py:create_conversation() for the correct pattern."
+    )
 
 
 async def get_project_by_id(project_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -480,20 +428,90 @@ async def get_or_create_project_for_discovery(
                 }
             )
         
-        # Create new project with attached items
-        logger.info(f"[get_or_create_project_for_discovery] Creating new project with attached items")
-        create_result = await create_project(
+        # Create new project atomically with conversation, fingerprint, and cognitive field
+        logger.info(f"[get_or_create_project_for_discovery] Creating new project atomically")
+        from .chat_convex import create_conversation
+        
+        create_result = await create_conversation(
             user_id=user_id,
-            name=project_name,
-            description=project_description,
-            note_ids=note_ids,
-            conversation_ids=conversation_ids,
-            cognitive_field_ids=cognitive_field_ids,
-            shard_ids=shard_ids
+            title=project_name,
+            messages=[]
         )
         
         if create_result.get('success'):
-            project_id = create_result['data']['project_id']
+            # Extract IDs from atomic initialization result
+            data = create_result.get('data')
+            if not data or not isinstance(data, dict):
+                return format_api_response(
+                    success=False,
+                    error="Invalid response format from conversation creation"
+                )
+            
+            project_id = data.get('projectId')
+            conversation_id = data.get('conversationId')
+            fingerprint_id = data.get('fingerprintId')
+            cognitive_field_id = data.get('cognitiveFieldId')
+            
+            if not project_id:
+                return format_api_response(
+                    success=False,
+                    error="Failed to get project ID from conversation creation"
+                )
+            
+            logger.info(f"[get_or_create_project_for_discovery] Created project {project_id} with conversation {conversation_id}, fingerprint {fingerprint_id}")
+            
+            # Add attached content to project (if provided)
+            if note_ids or conversation_ids or cognitive_field_ids or shard_ids:
+                logger.info(f"[get_or_create_project_for_discovery] Adding attached content to project")
+                # Use the function defined in this same file
+                
+                # Add notes
+                for note_id in (note_ids or []):
+                    try:
+                        await add_content_to_project(
+                            project_id=project_id,
+                            user_id=user_id,
+                            content_type="note",
+                            content_id=note_id
+                        )
+                    except Exception as e:
+                        logger.warning(f"[get_or_create_project_for_discovery] Failed to add note {note_id}: {e}")
+                
+                # Add conversations
+                for conv_id in (conversation_ids or []):
+                    try:
+                        await add_content_to_project(
+                            project_id=project_id,
+                            user_id=user_id,
+                            content_type="conversation",
+                            content_id=conv_id
+                        )
+                    except Exception as e:
+                        logger.warning(f"[get_or_create_project_for_discovery] Failed to add conversation {conv_id}: {e}")
+                
+                # Add cognitive fields (crystals)
+                for field_id in (cognitive_field_ids or []):
+                    try:
+                        await add_content_to_project(
+                            project_id=project_id,
+                            user_id=user_id,
+                            content_type="crystal",
+                            content_id=field_id
+                        )
+                    except Exception as e:
+                        logger.warning(f"[get_or_create_project_for_discovery] Failed to add cognitive field {field_id}: {e}")
+                
+                # Add shards
+                for shard_id in (shard_ids or []):
+                    try:
+                        await add_content_to_project(
+                            project_id=project_id,
+                            user_id=user_id,
+                            content_type="shard",
+                            content_id=shard_id
+                        )
+                    except Exception as e:
+                        logger.warning(f"[get_or_create_project_for_discovery] Failed to add shard {shard_id}: {e}")
             
             # Get the full project data
             project_data = await get_project_by_id(project_id, user_id)

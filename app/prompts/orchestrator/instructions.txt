@@ -115,6 +115,8 @@ You receive:
 **Required Fields Always:**
 - `progress_message`: 3-5 sentences for user
 - `widget_action.action`: "create", "update", or "none"
+- `should_update_fingerprint`: true/false (true if new project insights detected)
+- `should_update_cognitive_field`: true/false (true if new patterns/themes detected)
 - `analysis_summary`: Your internal notes
 
 **Required if action="create":**

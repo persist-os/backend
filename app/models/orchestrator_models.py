@@ -56,6 +56,17 @@ class OrchestratorDecision(BaseModel):
         description="Decision about widget creation, update, or no action"
     )
     
+    # Intelligence update decisions (orchestrator as liaison)
+    should_update_fingerprint: bool = Field(
+        default=False,
+        description="Whether to trigger fingerprint update based on new insights in conversation"
+    )
+    
+    should_update_cognitive_field: bool = Field(
+        default=False,
+        description="Whether to trigger cognitive field layer update based on new patterns detected"
+    )
+    
     # Internal metadata
     analysis_summary: str = Field(
         description="Brief internal summary of what was analyzed"

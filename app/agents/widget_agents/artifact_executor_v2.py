@@ -230,6 +230,9 @@ async def execute_widget(
             )
         
         # STEP 3: Fetch project conversation for message vector search
+        # WHY: Widgets need access to conversation messages for context enrichment.
+        # This enables vector search over messages, allowing widgets to understand
+        # project history and user intent. Per Phase 1B of widget_superpowers_activation blueprint.
         logger.info(f"[ARTIFACT_EXECUTOR_V2] Fetching project conversation")
         from app.convex_toolkit.api.chat_convex import get_or_create_project_conversation
         
@@ -258,6 +261,9 @@ async def execute_widget(
         )
         
         # STEP 4: Post A2A planning announcement (Pattern B: A2A Posting)
+        # WHY: Pre-execution coordination enables widget families to collaborate.
+        # Other widgets can see what this widget plans to do and coordinate accordingly.
+        # Per Phase 3 of widget_superpowers_activation blueprint. Non-blocking per LAW IV.
         try:
             from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
             
@@ -276,7 +282,7 @@ async def execute_widget(
             logger.info(f"[A2A] ✅ Posted planning announcement for {family_name}")
         except Exception as e:
             logger.warning(f"[A2A] Failed to post planning announcement: {e}")
-            # Don't fail execution on A2A error
+            # Don't fail execution on A2A error - per LAW IV, non-critical operations wrapped in try/except
         
         # STEP 5: Pre-check - Does widget have enough information?
         logger.info(f"[ARTIFACT_EXECUTOR_V2] Running information check")
@@ -343,6 +349,9 @@ async def execute_widget(
         )
         
         # Post A2A completion announcement (Pattern B: A2A Posting)
+        # WHY: Post-execution communication enables widget families to see what was created.
+        # Other widgets can discover new artifacts and coordinate future work accordingly.
+        # Per Phase 2 of widget_superpowers_activation blueprint. Non-blocking per LAW IV.
         try:
             from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
             
@@ -366,7 +375,7 @@ async def execute_widget(
             logger.info(f"[A2A] ✅ Posted completion announcement for {family_name}")
         except Exception as e:
             logger.warning(f"[A2A] Failed to post completion announcement: {e}")
-            # Don't fail execution on A2A error
+            # Don't fail execution on A2A error - per LAW IV, non-critical operations wrapped in try/except
         
         # Track prompt effectiveness (async, non-blocking)
         # Track multiple operations that were used
@@ -444,6 +453,10 @@ async def _check_information_completeness(
                 "siblings": PromptFormatters.format_siblings(sibling_families),
                 "execution_context": PromptFormatters.format_execution_context(execution_prompt)
             },
+            # Context enrichment with conversation messages enabled
+            # WHY: Widgets need full platform awareness - user info, shards, project items,
+            # A2A notes, and conversation messages. Per Phase 1B of widget_superpowers_activation blueprint.
+            # Pattern: Context Enrichment (Pattern A from blueprint) - copied from chat_agent.py
             context_profile=ContextProfile(
                 include_user_info=True,
                 include_shards=True,
@@ -451,7 +464,7 @@ async def _check_information_completeness(
                 include_a2a_notes=True,
                 manual_overrides={
                     "project_id": project_id,
-                    "conversation_id": conversation_id,
+                    "conversation_id": conversation_id,  # Enables vector search over messages
                     "content_types": ["message", "note", "shard"],
                     "vector_search_limit": 10
                 }

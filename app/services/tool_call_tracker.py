@@ -6,7 +6,9 @@ Tracks which tools were called during agent runs to enable:
 - Analytics: "Which tools are most effective?"
 - Optimization: "Are agents calling tools unnecessarily?"
 
-Pattern: Copied from context_usage_tracker.py (LAW I - COPY)
+Pattern: LAW I (COPY) - Replicated from context_usage_tracker.py (95% structural match)
+Gold Standard: backend/app/services/context_usage_tracker.py
+Convex Integration: Follows Pattern 2 (Backend-to-Convex Bridge) from patterns.md
 """
 
 import logging

@@ -112,13 +112,14 @@ async def discover_sibling_families(
         List of sibling widget dicts
     """
     try:
-        from app.convex_toolkit.api.project_widgets_convex import get_project_widgets
+        from app.convex_toolkit.api.project_widgets_convex import get_project_widgets_by_project
         
         logger.info(f"[DISCOVER] Fetching sibling families for project {project_id}")
-        response = await get_project_widgets(project_id=project_id, user_id=user_id)
+        response = await get_project_widgets_by_project(project_id=project_id, user_id=user_id)
         
-        if response and hasattr(response, 'data'):
-            all_families = response.data or []
+        if response and isinstance(response, dict):
+            # Response is a dict with "widgets" key
+            all_families = response.get("widgets", [])
             # Filter out self
             siblings = [
                 w for w in all_families

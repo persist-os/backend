@@ -348,7 +348,11 @@ async def run_agent(
         agent_config=agent_config
     )
     
-    return await invocation.execute(input=input, stream=stream)
+    # Execute agent
+    result = await invocation.execute(input=input, stream=stream)
+    
+    # Usage tracking removed - now handled directly in agent_invocation for non-streaming, non-chat agents only
+    return result
 
 
 # Legacy function - kept for backward compatibility

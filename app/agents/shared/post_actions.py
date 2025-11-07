@@ -418,45 +418,91 @@ class GenerateConversationTitleAction(PostAction):
         context: Dict[str, Any]
     ) -> None:
         """Generate title if needed."""
+        # 🔍 DIAGNOSTIC LOG: Entry point
+        logger.info("[GenerateConversationTitleAction] 🎬 STARTED - PostAction invoked")
+        
         try:
             from app.background_jobs.job_trigger import trigger_background_job
             from app.background_jobs.types.job_types import JobType, JobPriority
             
             session_id = context.get("session_id")
+            user_id = context.get("user_id")
+            
+            # 🔍 DIAGNOSTIC LOG: Context check
+            logger.info(
+                f"[GenerateConversationTitleAction] 📋 Context check - "
+                f"session_id: {bool(session_id)}, user_id: {bool(user_id)}, "
+                f"context_keys: {list(context.keys())}"
+            )
+            
             if not session_id:
+                logger.warning("[GenerateConversationTitleAction] ⏭️ SKIPPING - No session_id in context")
                 return
             
             # Check if this is the right time for title generation
             from app.convex_toolkit.api.chat_convex import get_conversation_by_id
-            conversation_result = await get_conversation_by_id(
-                context.get("user_id"),
-                session_id
+            logger.info(f"[GenerateConversationTitleAction] 🔍 Fetching conversation {session_id}...")
+            
+            conversation_result = await get_conversation_by_id(user_id, session_id)
+            
+            if not conversation_result.get("success"):
+                logger.warning(
+                    f"[GenerateConversationTitleAction] ⏭️ SKIPPING - Failed to fetch conversation: "
+                    f"{conversation_result.get('error')}"
+                )
+                return
+            
+            conversation = conversation_result.get("conversation", {})
+            message_count = conversation.get("messageCount", 0)
+            existing_title = conversation.get("title", "").strip()
+            
+            # Treat "New Conversation" as placeholder - not a real title
+            is_placeholder_title = existing_title.lower() == "new conversation"
+            has_real_title = existing_title and not is_placeholder_title
+            
+            # 🔍 DIAGNOSTIC LOG: Title check
+            title_preview = existing_title[:50] + "..." if existing_title else "None"
+            logger.info(
+                f"[GenerateConversationTitleAction] 📊 Title check - "
+                f"message_count: {message_count}, has_title: {has_real_title}, "
+                f"is_placeholder: {is_placeholder_title}, title: '{title_preview}'"
             )
             
-            if conversation_result.get("success"):
-                conversation = conversation_result.get("conversation", {})
-                message_count = conversation.get("messageCount", 0)
+            # Generate title if:
+            # 1. Conversation doesn't have a real title yet (empty or "New Conversation" placeholder)
+            # 2. We have at least 2 messages (first exchange completed)
+            if not has_real_title and message_count >= 2:
+                logger.info("[GenerateConversationTitleAction] ✅ Condition met - Triggering title generation...")
                 
-                # Generate title after first AI response (2 messages total)
-                if message_count == 2:
-                    job_id = await trigger_background_job(
-                        job_type=JobType.CONVERSATION_TITLE_GENERATION,
-                        user_id=context.get("user_id"),
-                        payload={
-                            "user_id": context.get("user_id"),
-                            "session_id": session_id,
-                            "user_message": context.get("user_message", ""),
-                            "ai_response": run_output.content if hasattr(run_output, 'content') else "",
-                            "user_info": context.get("user_info")
-                        },
-                        priority=JobPriority.LOW
-                    )
-                    
-                    if job_id:
-                        logger.debug(f"[GenerateConversationTitleAction] Title generation enqueued: {job_id}")
+                job_id = await trigger_background_job(
+                    job_type=JobType.CONVERSATION_TITLE_GENERATION,
+                    user_id=user_id,
+                    payload={
+                        "user_id": user_id,
+                        "session_id": session_id,
+                        "user_message": context.get("user_message", ""),
+                        "ai_response": run_output.content if hasattr(run_output, 'content') else "",
+                        "user_info": context.get("user_info")
+                    },
+                    priority=JobPriority.LOW
+                )
+                
+                if job_id:
+                    logger.info(f"[GenerateConversationTitleAction] ✅ Title generation enqueued: {job_id}")
+                else:
+                    logger.warning("[GenerateConversationTitleAction] ⚠️ Failed to enqueue title generation job")
+            elif has_real_title:
+                logger.info(
+                    f"[GenerateConversationTitleAction] ⏭️ SKIPPING - Conversation already has title: '{existing_title[:50]}...'"
+                )
+            else:
+                logger.info(
+                    f"[GenerateConversationTitleAction] ⏭️ SKIPPING - Not enough messages yet "
+                    f"(message_count: {message_count}, need: >= 2)"
+                )
                         
         except Exception as e:
-            logger.error(f"[GenerateConversationTitleAction] Error: {str(e)}", exc_info=True)
+            logger.error(f"[GenerateConversationTitleAction] ❌ Error: {str(e)}", exc_info=True)
 
 
 class TrackContextUsageAction(PostAction):

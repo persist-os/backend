@@ -9,7 +9,7 @@ Uses:
 
 FLOW:
 1. Discover artifacts + siblings at runtime
-2. Check if widget has enough info (ask questions if not)
+2. Generate preflight questions proactively (post to chat, no exceptions)
 3. Plan actions (create/update/skip)
 4. Execute actions with proper locking
 5. Post artifacts to chat
@@ -24,13 +24,11 @@ from datetime import datetime
 from app.agents.widget_agents.widget_operation_helpers import (
     discover_project_artifacts,
     discover_sibling_families,
-    check_information_completeness,
     plan_artifact_actions,
     track_prompt_effectiveness,
     extract_family_info
 )
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
-from app.agents.widget_agents.widget_question import request_user_input
 from app.agents.widget_agents.artifact_generator import generate_artifacts_from_plan
 from app.convex_toolkit.api.widget_artifacts_convex import save_artifacts_batch
 from app.services.agent_execution_planner import get_agent_execution_planner
@@ -94,12 +92,18 @@ async def execute_widget(
         )
         
         # ====================================================================
-        # STEP 2: INFORMATION CHECK (does widget have enough info?)
+        # STEP 2: PREFLIGHT QUESTION GENERATION (proactive, no exceptions)
         # ====================================================================
         
-        logger.info(f"[WIDGET_EXEC] Running information check")
+        logger.info(f"[WIDGET_EXEC] Running preflight question generation")
         
-        info_check = await check_information_completeness(
+        from app.agents.widget_agents.preflight_question_generator import (
+            generate_preflight_questions,
+            post_preflight_questions
+        )
+        
+        # Generate preflight questions proactively
+        preflight_questions = await generate_preflight_questions(
             widget_config=widget_config,
             existing_artifacts=existing_artifacts,
             sibling_families=sibling_families,
@@ -108,34 +112,21 @@ async def execute_widget(
             execution_prompt=execution_prompt
         )
         
-        # If missing info, ask questions and pause
-        if not info_check.has_enough_info:
+        # Post questions to conversation (non-blocking, informational)
+        if preflight_questions.questions:
             logger.info(
-                f"[WIDGET_EXEC] Widget needs more information. "
-                f"Missing: {info_check.missing_info}"
+                f"[WIDGET_EXEC] Generated {len(preflight_questions.questions)} preflight questions. "
+                f"Posting to conversation."
             )
-            
-            # Ask the first critical question
-            if info_check.questions:
-                first_question = info_check.questions[0]
-                suggested = None
-                if info_check.suggested_answers and len(info_check.suggested_answers) > 0:
-                    suggested = info_check.suggested_answers[0]
-                
-                # This will raise NeedsUserInputException and pause execution
-                request_user_input(
-                    question=first_question,
-                    context={
-                        "user_id": user_id,
-                        "widget_id": widget_id,
-                        "project_id": project_id,
-                        "family_name": family_name,  # For conversation posting
-                        "missing_info": info_check.missing_info,
-                        "all_questions": info_check.questions
-                    },
-                    suggested_answers=suggested
-                )
-                # Execution stops here - will resume when user answers
+            await post_preflight_questions(
+                project_id=project_id,
+                user_id=user_id,
+                widget_id=widget_id,
+                family_name=family_name,
+                questions=preflight_questions
+            )
+        else:
+            logger.info("[WIDGET_EXEC] No preflight questions needed - widget has sufficient context")
         
         # ====================================================================
         # STEP 3: ARTIFACT GENERATION (widget has enough info)

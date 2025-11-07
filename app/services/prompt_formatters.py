@@ -92,7 +92,7 @@ class PromptFormatters:
         Format artifacts as brief summary (for information check).
         
         Args:
-            artifacts: List of artifact dicts
+            artifacts: List of artifact dicts (or strings/other types - handled defensively)
             
         Returns:
             Formatted artifacts summary
@@ -102,8 +102,17 @@ class PromptFormatters:
         
         summary_lines = ["EXISTING ARTIFACTS:"]
         for artifact in artifacts:
-            artifact_type = artifact.get("artifactType", "unknown")
-            widget_id = artifact.get("widgetId", "unknown")
+            # Defensive: handle strings, None, or other types
+            if isinstance(artifact, str):
+                summary_lines.append(f"- {artifact} (unknown type)")
+                continue
+            
+            if not isinstance(artifact, dict):
+                summary_lines.append(f"- Unknown artifact format: {type(artifact).__name__}")
+                continue
+            
+            artifact_type = artifact.get("artifactType") or artifact.get("artifact_type", "unknown")
+            widget_id = artifact.get("widgetId") or artifact.get("widget_id", "unknown")
             
             summary_lines.append(f"- {artifact_type} (created by widget {widget_id})")
         

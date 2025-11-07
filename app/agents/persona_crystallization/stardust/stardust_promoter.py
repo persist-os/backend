@@ -16,8 +16,9 @@ import logging
 from typing import Dict, Any, Optional
 from datetime import datetime
 
-from app.convex_toolkit.api.projects import create_project, add_content_to_project
-from app.convex_toolkit.api.project_fingerprint import create_fingerprint, update_discovery_progress
+from app.convex_toolkit.api.chat_convex import create_conversation
+from app.convex_toolkit.api.projects import add_content_to_project
+from app.convex_toolkit.api.project_fingerprint import update_discovery_progress
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
 
 logger = logging.getLogger(__name__)
@@ -56,12 +57,12 @@ async def create_project_from_stardust(user_id: str, stardust: Dict[str, Any]) -
         project_name = stardust.get("suggestedProjectName", stardust.get("name", "New Project"))
         project_description = stardust.get("suggestedProjectDescription", stardust.get("description", ""))
         
-        # Step 1: Create project with suggested name/description
+        # Step 1: Create project atomically with conversation, fingerprint, and cognitive field
         logger.info(f"📦 [STARDUST PROMOTION] Creating star organism project: '{project_name}'")
-        create_result = await create_project(
+        create_result = await create_conversation(
             user_id=user_id,
-            name=project_name,
-            description=project_description
+            title=project_name,
+            messages=[]
         )
         
         if not create_result.get('success'):
@@ -71,42 +72,49 @@ async def create_project_from_stardust(user_id: str, stardust: Dict[str, Any]) -
                 "error": f"Failed to create project: {create_result.get('error')}"
             }
         
-        project_id = create_result['data']['project_id']
+        # create_conversation returns { conversationId, projectId, fingerprintId, cognitiveFieldId }
+        # Extract IDs from the atomic initialization result
+        data = create_result.get('data')
+        if not data or not isinstance(data, dict):
+            logger.error(f"❌ [STARDUST PROMOTION] Invalid response format: {create_result}")
+            return {
+                "success": False,
+                "error": "Failed to get IDs from conversation creation"
+            }
+        
+        conversation_id = data.get('conversationId')
+        project_id = data.get('projectId')
+        fingerprint_id = data.get('fingerprintId')
+        cognitive_field_id = data.get('cognitiveFieldId')
+        
+        if not project_id:
+            logger.error(f"❌ [STARDUST PROMOTION] No projectId in response data")
+            return {
+                "success": False,
+                "error": "Failed to get project ID from conversation"
+            }
+        
         logger.info(f"✅ [STARDUST PROMOTION] Star organism created: {project_id}")
+        logger.info(f"✅ [STARDUST PROMOTION] Conversation: {conversation_id}, Fingerprint: {fingerprint_id}, Field: {cognitive_field_id}")
         
-        # Step 2: Create fingerprint with pre-filled metadata
-        logger.info(f"🔍 [STARDUST PROMOTION] Creating fingerprint with stardust intelligence")
-        fingerprint_result = await create_fingerprint(
-            project_id=project_id,
-            user_id=user_id,
-            name=f"{project_name} Intelligence",
-            description=f"AI-discovered intelligence from stardust"
-        )
+        # Note: Fingerprint is already created by initializeConversation
+        # Pre-fill fingerprint with stardust's suggested metadata
+        fields_to_update = {}
         
-        if not fingerprint_result.get('success'):
-            logger.warning(f"⚠️ [STARDUST PROMOTION] Failed to create fingerprint: {fingerprint_result.get('error')}")
-            fingerprint_id = None
-        else:
-            fingerprint_id = fingerprint_result['data']['fingerprint_id']
-            logger.info(f"✅ [STARDUST PROMOTION] Fingerprint created: {fingerprint_id}")
-            
-            # Pre-fill fingerprint with stardust's suggested metadata
-            fields_to_update = {}
-            
-            if stardust.get("suggestedDomain"):
-                fields_to_update["domain"] = stardust.get("suggestedDomain")
-            if stardust.get("suggestedComplexity") is not None:
-                fields_to_update["complexity"] = stardust.get("suggestedComplexity")
-            if stardust.get("suggestedTimeHorizon"):
-                fields_to_update["time_horizon"] = stardust.get("suggestedTimeHorizon")
-            
-            if fields_to_update:
-                logger.info(f"🎨 [STARDUST PROMOTION] Pre-filling fingerprint fields: {list(fields_to_update.keys())}")
-                await update_discovery_progress(
-                    project_id=project_id,
-                    fields_update=fields_to_update,
-                    trigger="stardust_promotion"
-                )
+        if stardust.get("suggestedDomain"):
+            fields_to_update["domain"] = stardust.get("suggestedDomain")
+        if stardust.get("suggestedComplexity") is not None:
+            fields_to_update["complexity"] = stardust.get("suggestedComplexity")
+        if stardust.get("suggestedTimeHorizon"):
+            fields_to_update["time_horizon"] = stardust.get("suggestedTimeHorizon")
+        
+        if fields_to_update and fingerprint_id:
+            logger.info(f"🎨 [STARDUST PROMOTION] Pre-filling fingerprint fields: {list(fields_to_update.keys())}")
+            await update_discovery_progress(
+                project_id=project_id,
+                fields_update=fields_to_update,
+                trigger="stardust_promotion"
+            )
         
         # Step 3: Link stardust's related content to the project
         content_linked = 0

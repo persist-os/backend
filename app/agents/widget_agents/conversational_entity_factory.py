@@ -39,28 +39,45 @@ class ConversationalEntityFactory:
         
         EXTRACTED from widget_question.py lines 148-196.
         Used by all public methods.
+        
+        CRITICAL: This is async and should be awaited - never use run_until_complete.
         """
         try:
+            logger.info(
+                f"[ConversationalFactory] Posting message to project {project_id} "
+                f"for user {user_id}, content length: {len(message.get('content', ''))} chars"
+            )
+            
             from app.convex_toolkit.api.chat_convex import (
                 get_or_create_project_conversation,
                 add_message_to_conversation
             )
             
             # Get or create project conversation
+            logger.debug(f"[ConversationalFactory] Getting conversation for project {project_id}")
             conversation_response = await get_or_create_project_conversation(
                 project_id=project_id,
                 user_id=user_id
             )
             
             if not conversation_response.get("success"):
+                error_msg = conversation_response.get('error', 'Unknown error')
+                logger.error(
+                    f"[ConversationalFactory] Failed to get conversation for project {project_id}: {error_msg}"
+                )
                 return ConversationalEntityResult(
                     success=False,
-                    error=f"Failed to get conversation: {conversation_response.get('error')}"
+                    error=f"Failed to get conversation: {error_msg}"
                 )
             
             conversation_id = conversation_response.get("data")
+            logger.info(f"[ConversationalFactory] Found conversation {conversation_id} for project {project_id}")
             
             # Post message
+            logger.debug(
+                f"[ConversationalFactory] Adding message to conversation {conversation_id}, "
+                f"contentType: {message.get('contentType', 'none')}"
+            )
             message_response = await add_message_to_conversation(
                 user_id=user_id,
                 conversation_id=conversation_id,
@@ -68,18 +85,30 @@ class ConversationalEntityFactory:
             )
             
             if message_response.get("success"):
+                message_id = message_response.get("messageId") or message_response.get("id")
+                logger.info(
+                    f"[ConversationalFactory] ✅ Successfully posted message {message_id} "
+                    f"to conversation {conversation_id}"
+                )
                 return ConversationalEntityResult(
                     success=True,
-                    message_id=message_response.get("messageId")
+                    message_id=message_id
                 )
             else:
+                error_msg = message_response.get('error', 'Unknown error')
+                logger.error(
+                    f"[ConversationalFactory] Failed to post message to conversation {conversation_id}: {error_msg}"
+                )
                 return ConversationalEntityResult(
                     success=False,
-                    error=f"Failed to post message: {message_response.get('error')}"
+                    error=f"Failed to post message: {error_msg}"
                 )
             
         except Exception as e:
-            logger.error(f"[ConversationalFactory] Exception: {e}", exc_info=True)
+            logger.error(
+                f"[ConversationalFactory] Exception posting to conversation: {e}",
+                exc_info=True
+            )
             return ConversationalEntityResult(success=False, error=str(e))
     
     async def post_widget_introduction(

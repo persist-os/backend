@@ -92,6 +92,56 @@ grep -r "response\[\"" backend/app/routes/ | wc -l
 
 ---
 
+### LAW #2.5: ALWAYS Unwrap ConvexResponse Before Storage
+
+**NEVER store ConvexResponse objects in data structures meant for business logic.**
+
+**NEVER:**
+```python
+response = await get_assignment_fingerprint(...)
+result["assignment_fingerprint"] = response  # ❌ FORBIDDEN - stores ConvexResponse
+# Later: fingerprint.get("domain") → AttributeError: 'StandardConvexResponse' object has no attribute 'get'
+```
+
+**ALWAYS:**
+```python
+response = await get_assignment_fingerprint(...)
+if hasattr(response, 'success') and response.success:
+    result["assignment_fingerprint"] = response.data  # ✅ MANDATORY - unwrap first
+```
+
+**WHY THIS MATTERS:**
+- Service layers must provide clean data structures to consumers
+- Formatters/consumers should not need to know about ConvexResponse internals
+- Storing ConvexResponse objects breaks implicit contracts and causes `AttributeError`
+- Parallel operations MUST use consistent unwrapping patterns
+
+**PATTERN FOR PARALLEL OPERATIONS:**
+When processing multiple `ConvexResponse` objects from `asyncio.gather()`, ALL must be unwrapped identically:
+```python
+# ✅ CORRECT: All parallel fetches unwrap consistently
+fingerprint_response, widgets_result, artifacts_result = await asyncio.gather(...)
+
+# Process fingerprint
+if fingerprint_response and hasattr(fingerprint_response, 'success') and fingerprint_response.success:
+    result["assignment_fingerprint"] = fingerprint_response.data  # ✅ Unwrap
+
+# Process widgets (same pattern)
+if widgets_result and hasattr(widgets_result, 'success') and widgets_result.success:
+    result["existing_widgets"] = widgets_result.data or []  # ✅ Unwrap
+```
+
+**VERIFICATION:**
+```bash
+# Find all places storing ConvexResponse in dicts (should be 0)
+grep -rn "result\[.*\] = .*response" backend/app/agents/ backend/app/services/ | grep -v "\.data\|response\.data" | wc -l
+
+# Check for consistent unwrapping in parallel operations
+grep -A 5 "asyncio.gather" backend/app/agents/shared/context_enrichment_service.py | grep "result\["
+```
+
+---
+
 ###LAW #3: NEVER Send Auto-Generated Fields in Creation Requests
 
 **Convex AUTO-GENERATES these fields:**
@@ -219,13 +269,17 @@ grep -r "response\.get(" backend/app/routes/ backend/app/agents/ backend/app/bac
 # 2. ALL API functions return StandardConvexResponse (MUST be 0)
 grep -r "-> Dict\[str, Any\]:" app/convex_toolkit/api/ | grep "async def" | wc -l
 
-# 3. Test actual save to Convex
+# 3. ZERO ConvexResponse objects stored in result dicts (MUST be 0)
+# Per LAW #2.5: Must unwrap before storage
+grep -rn "result\[.*\] = .*response" backend/app/agents/ backend/app/services/ | grep -v "\.data\|response\.data" | wc -l
+
+# 4. Test actual save to Convex
 curl -X POST http://localhost:8000/api/v1/your-endpoint \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"user_id": "test_user"}'
 
-# 4. Check logs for ANY error
+# 5. Check logs for ANY error
 tail -f backend.log | grep -i "error\|failed\|attributeerror"
 ```
 
@@ -452,7 +506,160 @@ If you violate these patterns:
 
 ---
 
-**LAST UPDATED**: 2025-10-31  
+---
+
+## 🆕 LAW #6: CONVEX QUERY BUILDER PATTERNS (Added 2025-11-06)
+
+### Query Method Mutually Exclusive
+
+**NEVER:**
+```typescript
+if (limit) {
+  query = query.take(limit);
+}
+const results = await query.collect();  // ❌ ERROR: Can't call .collect() after .take()
+```
+
+**ALWAYS:**
+```typescript
+// Use .take() OR .collect(), not both
+const results = limit 
+  ? await query.take(limit)   // ✅ Returns Promise directly
+  : await query.collect();     // ✅ Returns Promise directly
+```
+
+**WHY THIS MATTERS:**
+- `.take(n)` returns a Promise you await directly
+- `.collect()` returns a Promise you await directly
+- They are **mutually exclusive** - use one OR the other
+
+### Query Variable Immutability
+
+**NEVER:**
+```typescript
+let query = ctx.db.query("table");
+if (conversationId) {
+  query = query.withIndex("by_conversation", ...);  // ❌ Type error!
+}
+```
+
+**ALWAYS:**
+```typescript
+// Separate query paths for different indexes
+if (conversationId) {
+  return await ctx.db.query("table")
+    .withIndex("by_conversation", (q) => q.eq("conversationId", conversationId))
+    .order("desc")
+    .take(limit);
+} else {
+  return await ctx.db.query("table")
+    .withIndex("by_created")
+    .order("desc")
+    .take(limit);
+}
+```
+
+**WHY THIS MATTERS:**
+- Each `.withIndex()` call returns a different TypeScript type
+- Query variables are **immutable** - can't reassign
+- Use separate query paths for each index scenario
+
+---
+
+## 🆕 LAW #7: CONVEX VALIDATOR OPTIONAL FIELDS (Added 2025-11-06)
+
+### Null vs Undefined Handling
+
+**NEVER:**
+```typescript
+// Backend sends None → JSON null
+await c.env.runMutation(internal.mutations.myMutation, {
+  requiredField: value,
+  optionalField: optionalField  // ❌ null fails v.optional() validation!
+});
+```
+
+**ALWAYS:**
+```typescript
+// Build args conditionally - only include optional fields if they have values
+const args: any = { requiredField: value };
+if (optionalField) args.optionalField = optionalField;  // ✅ Omit if falsy
+await c.env.runMutation(internal.mutations.myMutation, args);
+```
+
+**WHY THIS MATTERS:**
+- `v.optional(v.string())` accepts `undefined` OR `string`, NOT `null`
+- Python `None` → JSON `null` → Convex rejects it
+- Only include optional fields if they're truthy
+
+**VERIFICATION:**
+```bash
+# Check HTTP endpoints build args conditionally
+grep -r "runMutation\|runQuery" convex/http.ts | grep -A 5 "optional"
+```
+
+---
+
+## 🆕 LAW #8: VALIDATOR CENTRALIZATION (Added 2025-11-07)
+
+### Hardcoded Args Violation
+
+**NEVER:**
+```typescript
+// ❌ FORBIDDEN: Hardcoded args definitions
+export const getProjectWidgets = query({
+  args: {
+    projectId: v.id("projects"),
+    userId: v.optional(v.string()),
+    includeArchived: v.optional(v.boolean()),
+  },
+  returns: v.array(v.any()),
+  handler: async (ctx, args) => {
+    // ...
+  },
+});
+```
+
+**ALWAYS:**
+```typescript
+// ✅ MANDATORY: Use validators from types files
+import { getProjectWidgetsArgsValidator } from "./types/widgets";
+
+export const getProjectWidgets = query({
+  args: getProjectWidgetsArgsValidator,  // ✅ Imported validator
+  returns: v.array(v.any()),
+  handler: async (ctx, args) => {
+    // ...
+  },
+});
+```
+
+**WHY THIS MATTERS:**
+- Single source of truth for parameter validation
+- Prevents parameter drift across mutations/queries
+- Easier to maintain and update
+- Consistent validation logic
+- Violates DRY principle if hardcoded
+
+**VALIDATOR NAMING CONVENTION:**
+- Pattern: `[functionName]ArgsValidator`
+- Examples:
+  - `getProjectWidgets` → `getProjectWidgetsArgsValidator`
+  - `batchCreateWidgets` → `batchCreateWidgetsArgsValidator`
+  - `updateWidget` → `updateWidgetArgsValidator`
+
+**VERIFICATION:**
+```bash
+# MUST return 0 (no hardcoded args)
+grep -r "args: {" convex/ | grep -v "ArgsValidator" | wc -l
+
+# Check all validators exist in types files
+grep -r "export const.*ArgsValidator" convex/types/
+```
+
+---
+
+**LAST UPDATED**: 2025-11-07  
 **ENFORCEMENT**: ZERO TOLERANCE  
 **COMPLIANCE REQUIRED**: 100%  
 **VIOLATIONS TOLERATED**: 0

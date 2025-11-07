@@ -83,22 +83,27 @@ async def generate_single_widget_family(
             raise ValueError("Agent did not generate a valid widget family")
         
         # Save to Convex (single widget)
-        widgets_id = await _save_single_widget(
+        save_result = await _save_single_widget(
             widget_family=widget_family,
             project_id=project_id,
             fingerprint_id=fingerprint_id,
             user_id=user_id
         )
         
+        # Extract layout ID and widget ID from save result
+        widgets_id = save_result.get("layoutId") if isinstance(save_result, dict) else save_result
+        widget_id = save_result.get("widgetId") if isinstance(save_result, dict) else None
+        
         widget_type = widget_family.get('widget_type') or widget_family.get('family_type')
         logger.info(
             f"[SingleWidget] ✅ Created {widget_type} "
-            f"(widgets_id: {widgets_id})"
+            f"(layout_id: {widgets_id}, widget_id: {widget_id})"
         )
         
         return ProjectWidgetsResponse(
             success=True,
             widgets_id=widgets_id,  # Layout ID from Convex
+            widget_id=widget_id,  # Actual widget ID (Convex ID)
             metadata={
                 "generated_at": datetime.now().isoformat(),
                 "project_id": project_id,
@@ -253,12 +258,12 @@ async def _save_single_widget(
         "generated_at": datetime.now().isoformat()
     }
     
-    # create_project_widgets returns widgets_id directly (string)
-    widgets_id = await create_project_widgets(widgets_data)
+    # create_project_widgets returns dict with layoutId, widgetIds, and widgetId
+    result = await create_project_widgets(widgets_data)
     
-    logger.info(f"[SingleWidget] Saved with ID: {widgets_id}")
+    logger.info(f"[SingleWidget] Saved widgets: {result}")
     
-    return widgets_id
+    return result  # Return full result dict with layoutId and widgetId
 
 
 # ============================================================================

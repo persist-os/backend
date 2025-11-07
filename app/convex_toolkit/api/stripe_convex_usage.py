@@ -6,6 +6,44 @@ from app.utility.async_resource_manager import managed_http_client
 
 logger = logging.getLogger("stripe_convex_usage")
 
+
+async def check_usage_event_exists(request_id: str, client: httpx.AsyncClient = None) -> bool:
+    """
+    Check if a usage event with the given requestId already exists (idempotency check).
+    
+    🔥 BRUTAL IDEMPOTENCY: Prevents duplicate usage logs from retries or recursive calls.
+    
+    Args:
+        request_id: The run_id to check for
+        client: Optional HTTP client (will create one if not provided)
+    
+    Returns:
+        bool: True if event exists, False otherwise
+    """
+    if not request_id:
+        return False
+    
+    url = f"{CONVEX_HTTP_URL}/api/usageEvents/checkUsageEventExists"
+    payload = {"requestId": request_id}
+    
+    try:
+        if client is None:
+            async with managed_http_client("stripe_convex_usage", timeout=5.0) as managed_client:
+                response = await managed_client.post(url, json=payload)
+                response.raise_for_status()
+                result = response.json()
+                return result.get("exists", False)
+        else:
+            response = await client.post(url, json=payload, timeout=5.0)
+            response.raise_for_status()
+            result = response.json()
+            return result.get("exists", False)
+    except Exception as e:
+        # 🔥 BRUTAL: If check fails, assume doesn't exist (allow logging)
+        logger.warning(f"[check_usage_event_exists] Failed: {e}. Assuming doesn't exist.")
+        return False
+
+
 async def log_usage_event(
     user_id: str, 
     timestamp: int, 
@@ -25,6 +63,9 @@ async def log_usage_event(
     """
     Log a usage event with detailed tracking information.
     
+    🔥 BRUTAL FIX: Uses timeout (5s) and managed_http_client to prevent retry accumulation.
+    No retries - fails fast if Convex is slow.
+    
     Args:
         user_id: The ID of the user performing the action
         timestamp: Unix timestamp of the event
@@ -32,7 +73,7 @@ async def log_usage_event(
         status: Status of the request (e.g., 'success', 'error')
         qty: Quantity of usage (e.g., number of tokens, requests)
         client: Optional HTTP client (will create one if not provided)
-        request_id: Optional unique ID for tracing the request
+        request_id: Optional unique ID for idempotency (run_id)
         endpoint: The API endpoint being called (e.g., 'api.openai.com')
         method: HTTP method (e.g., 'GET', 'POST')
         path: The path part of the URL (e.g., '/v1/chat/completions')
@@ -57,24 +98,39 @@ async def log_usage_event(
         **({"requestId": request_id} if request_id else {}),
     }
     logger.debug(f"[log_usage_event] Sending payload to {url}: {payload}")
+    
+    # 🔥 BRUTAL FIX: Use managed_http_client with 5s timeout, NO retries
+    # Fail fast if Convex is slow - don't accumulate retries
     close_client = False
     if client is None:
-        client = httpx.AsyncClient()
-        close_client = True
-    try:
-        response = await client.post(url, json=payload)
-        logger.debug(f"[log_usage_event] Response status: {response.status_code}, body: {response.text}")
-        response.raise_for_status()
-        result = response.json()
-        if not result.get("success", True):
-            logger.error(f"Convex usage log failed: {result}")
-        return result
-    except Exception as e:
-        logger.error(f"Error logging usage event: {e}. Payload: {payload}. Response: {getattr(e, 'response', None) and getattr(e.response, 'text', None)}")
-        raise
-    finally:
-        if close_client:
-            await client.aclose()
+        async with managed_http_client("stripe_convex_usage", timeout=5.0) as managed_client:
+            client = managed_client
+            try:
+                response = await client.post(url, json=payload)
+                logger.debug(f"[log_usage_event] Response status: {response.status_code}, body: {response.text}")
+                response.raise_for_status()
+                result = response.json()
+                if not result.get("success", True):
+                    logger.error(f"Convex usage log failed: {result}")
+                return result
+            except Exception as e:
+                # 🔥 BRUTAL: Log but don't retry - fail fast
+                logger.warning(f"[log_usage_event] Failed (non-retry): {e}. Payload: {payload}")
+                # Return failure dict instead of raising - non-blocking
+                return {"success": False, "error": str(e)}
+    else:
+        # Client provided - use it but with timeout
+        try:
+            response = await client.post(url, json=payload, timeout=5.0)
+            logger.debug(f"[log_usage_event] Response status: {response.status_code}, body: {response.text}")
+            response.raise_for_status()
+            result = response.json()
+            if not result.get("success", True):
+                logger.error(f"Convex usage log failed: {result}")
+            return result
+        except Exception as e:
+            logger.warning(f"[log_usage_event] Failed (non-retry): {e}. Payload: {payload}")
+            return {"success": False, "error": str(e)}
 
 async def get_usage_summary(user_id: str, client: httpx.AsyncClient = None) -> dict:
     """Get usage summary from Convex. If client is None, uses managed_http_client context manager."""

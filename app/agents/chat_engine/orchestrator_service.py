@@ -135,10 +135,37 @@ class OrchestratorService:
                 )
             
             logger.info(f"[OrchestratorService] 📋 Decision action: {decision.widget_action.action}")
+            logger.info(f"[OrchestratorService] 📋 Intelligence updates: fingerprint={decision.should_update_fingerprint}, cognitive_field={decision.should_update_cognitive_field}")
             
-            # Post progress message to chat
-            if conversation_id and decision.progress_message:
-                from app.convex_toolkit.api.chat_convex import add_message_to_conversation
+            # Get all IDs needed for intelligence updates
+            all_ids = await self._get_all_ids(project_id, user_id, conversation_id)
+            fingerprint_id = all_ids.get("fingerprint_id")
+            cognitive_field_id = all_ids.get("cognitive_field_id")
+            conversation_id = all_ids.get("conversation_id") or conversation_id
+            
+            # Trigger fingerprint update if orchestrator decided
+            fingerprint_update_result = None
+            if decision.should_update_fingerprint and conversation_id:
+                fingerprint_update_result = await self._trigger_fingerprint_update(
+                    project_id=project_id,
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    fingerprint_id=fingerprint_id
+                )
+            
+            # Trigger cognitive field layer update if orchestrator decided
+            cognitive_field_update_result = None
+            if decision.should_update_cognitive_field and conversation_id:
+                cognitive_field_update_result = await self._trigger_cognitive_field_update(
+                    project_id=project_id,
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    cognitive_field_id=cognitive_field_id
+                )
+            
+            # Post progress message to chat using conversational factory
+            if decision.progress_message:
+                from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
                 import time
                 
                 try:
@@ -149,16 +176,20 @@ class OrchestratorService:
                         "contentType": "orchestrator_progress"
                     }
                     
-                    await add_message_to_conversation(
+                    factory = get_conversational_factory()
+                    result = await factory._post_to_conversation(
+                        project_id=project_id,
                         user_id=user_id,
-                        conversation_id=conversation_id,
                         message=message
                     )
                     
-                    logger.info(f"[OrchestratorService] ✅ Posted progress message")
+                    if result.success:
+                        logger.info(f"[OrchestratorService] ✅ Posted progress message")
+                    else:
+                        logger.error(f"[OrchestratorService] ❌ Failed to post message: {result.error}")
                     
                 except Exception as e:
-                    logger.error(f"[OrchestratorService] ❌ Failed to post message: {e}")
+                    logger.error(f"[OrchestratorService] ❌ Exception posting message: {e}", exc_info=True)
             
             # Execute widget action programmatically
             widget_action_result = None
@@ -189,7 +220,9 @@ class OrchestratorService:
                     "action": decision.widget_action.action,
                     "widget_action_result": widget_action_result,
                     "existing_widgets": existing_widget_count,
-                    "project_id": project_id
+                    "project_id": project_id,
+                    "fingerprint_update": fingerprint_update_result,
+                    "cognitive_field_update": cognitive_field_update_result
                 }
             )
                 
@@ -217,7 +250,28 @@ class OrchestratorService:
         user_id: str,
         conversation_id: Optional[str]
     ) -> Optional[str]:
-        """Get conversation_id for project using toolkit (not direct API calls)."""
+        """
+        Get conversation_id for project using toolkit (not direct API calls).
+        
+        CRITICAL: Per LAW I (Investigate) and Toolkit Architecture Rules, we MUST use
+        toolkit functions, never call_convex_api directly. This ensures:
+        - Proper error handling via toolkit
+        - Consistent response format
+        - Single source of truth for Convex access
+        
+        Pattern: Follows Pattern 2 (Backend-to-Convex Bridge) from patterns.md
+        
+        Args:
+            project_id: Project ID to find conversation for
+            user_id: User ID for authorization
+            conversation_id: Optional existing conversation_id (returns immediately if provided)
+        
+        Returns:
+            Optional[str]: Conversation ID if found, None otherwise
+        
+        Raises:
+            None: All exceptions are caught and logged, returns None on failure
+        """
         if conversation_id:
             return conversation_id
         
@@ -247,7 +301,28 @@ class OrchestratorService:
         user_id: str,
         project_id: str
     ) -> Dict[str, Any]:
-        """Load enriched context from Nexus."""
+        """
+        Load enriched context from Nexus using shared context enrichment service.
+        
+        This helper extracts context loading logic from the main orchestration function,
+        following separation of concerns principle. Each helper does ONE thing.
+        
+        Pattern: Follows Gold Standard Service Pattern - focused helper functions
+        
+        Args:
+            user_id: User ID for context enrichment
+            project_id: Project ID to enrich context for
+        
+        Returns:
+            Dict[str, Any]: Enriched context containing:
+                - existing_widgets: List of widget families
+                - project_fingerprint: Goals, constraints, insights
+                - project_cognitive_field: Cognitive layers and context
+                - existing_artifacts: Artifacts already created
+        
+        Raises:
+            None: Returns empty dict on failure (non-blocking)
+        """
         logger.info(f"[OrchestratorService] 📊 Fetching enriched context...")
         context = await self.get_enriched_context(user_id, project_id)
         
@@ -267,7 +342,25 @@ class OrchestratorService:
         chat_output: str,
         enriched_context: Dict[str, Any]
     ) -> str:
-        """Build orchestrator input prompt from chat output and context."""
+        """
+        Build orchestrator input prompt from chat output and enriched context.
+        
+        This helper formats the prompt that the orchestrator agent receives,
+        separating prompt construction from orchestration logic.
+        
+        Pattern: Follows Gold Standard Service Pattern - focused helper functions
+        
+        Args:
+            chat_output: The chat agent's response to the user
+            enriched_context: Context dict from _load_enriched_context()
+        
+        Returns:
+            str: Formatted prompt string for orchestrator agent
+        
+        Note:
+            Prompt includes existing widgets, project goals, and chat output
+            to enable intelligent widget creation decisions.
+        """
         existing_widgets = enriched_context.get("existing_widgets", [])
         project_goals = enriched_context.get("assignment_fingerprint", {}).get("goals", [])
         
@@ -322,7 +415,9 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             )
             
             # Extract what we need from enrichment
-            # Use 'or' operator to coerce None values to empty dicts (dict.get() default only applies when key is missing)
+            # CRITICAL: Pattern 12 (Defensive Dict Access) - Use 'or' operator to coerce None values to empty dicts
+            # dict.get(key, default) only uses default when key is MISSING, not when key exists with value None
+            # This ensures graceful degradation for new/empty projects (see patterns.md Pattern 12)
             fingerprint = enrichment.get("assignment_fingerprint") or {}
             cognitive_field = enrichment.get("project_cognitive_field") or {}
             cognitive_layers = cognitive_field.get("layers") or {}
@@ -441,8 +536,45 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             )
             
             if result.success:
-                widgets_id = result.widgets_id  # This is the layout ID from Convex
-                logger.info(f"[OrchestratorService] ✅ Widget created: {widgets_id}")
+                widgets_id = result.widgets_id  # Layout ID from Convex
+                widget_id = result.widget_id  # Actual widget ID (Convex ID) - from response
+                logger.info(f"[OrchestratorService] ✅ Widget created: layout_id={widgets_id}, widget_id={widget_id}")
+                
+                # ✅ NEW: Automatically trigger widget execution via background job
+                # Widget executor will handle: preflight questions, dependency graph, execution
+                if widget_id:
+                    try:
+                        from app.background_jobs.types.job_types import JobType, WidgetExecutionPayload
+                        from app.background_jobs.job_trigger import trigger_background_job
+                        from dataclasses import asdict
+                        
+                        # Trigger background execution with actual widget ID
+                        payload = WidgetExecutionPayload(
+                            widget_id=widget_id,
+                            project_id=project_id,
+                            user_id=user_id,
+                            scheduled=False,
+                            execution_prompt="Automatic activation after creation",
+                            metadata={"trigger_source": "auto_activation", "layout_id": widgets_id}
+                        )
+                        
+                        job_id = await trigger_background_job(
+                            job_type=JobType.WIDGET_EXECUTION,
+                            user_id=user_id,
+                            payload=asdict(payload)
+                        )
+                        
+                        if job_id:
+                            logger.info(f"[OrchestratorService] ✅ Widget execution triggered: {widget_id} (job: {job_id})")
+                        else:
+                            logger.warning(f"[OrchestratorService] ⚠️ Widget execution trigger failed")
+                            
+                    except Exception as e:
+                        logger.error(f"[OrchestratorService] ❌ Auto-activation failed: {e}", exc_info=True)
+                        # Don't fail widget creation if activation fails
+                else:
+                    logger.warning(f"[OrchestratorService] ⚠️ No widget_id in response, skipping auto-activation")
+                
                 return widgets_id
             else:
                 error_msg = result.error or "Unknown error"
@@ -475,6 +607,8 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             logger.info(f"[OrchestratorService] 🔧 Triggering widget update: {widget_id}")
             
             # Create payload for widget execution
+            from dataclasses import asdict
+            
             payload = WidgetExecutionPayload(
                 widget_id=widget_id,
                 project_id=project_id,
@@ -488,7 +622,7 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             job_id = await trigger_background_job(
                 job_type=JobType.WIDGET_EXECUTION,
                 user_id=user_id,
-                payload=payload.model_dump()
+                payload=asdict(payload)
             )
             
             if job_id:
@@ -514,8 +648,9 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         """
         
         # Format existing widgets
+        # CRITICAL: Pattern 12 (Type Validation) - Validate type before list operations
+        # Edge cases can return dict instead of list, causing KeyError when slicing (see patterns.md Pattern 12)
         widgets = enriched_context.get("existing_widgets") or []
-        # Ensure widgets is a list (defensive programming)
         if not isinstance(widgets, list):
             widgets = []
         
@@ -525,8 +660,9 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             widget_info.append(f"  - {w.get('name', 'Unnamed')}: {mission}")
         
         # Format existing artifacts
+        # CRITICAL: Pattern 12 (Type Validation) - Validate type before list slicing
+        # Prevents KeyError: slice(None, 5, None) when artifacts is dict instead of list
         artifacts = enriched_context.get("existing_artifacts") or []
-        # Ensure artifacts is a list (defensive programming)
         if not isinstance(artifacts, list):
             artifacts = []
         
@@ -571,6 +707,235 @@ Example: "Analyzing finance/trading assignment. No existing infrastructure. Crea
 
 Your entire output is posted to chat as your progress update.
 """
+    
+    async def _get_all_ids(
+        self,
+        project_id: str,
+        user_id: str,
+        conversation_id: Optional[str]
+    ) -> Dict[str, Optional[str]]:
+        """
+        Get all IDs needed for intelligence updates.
+        
+        Returns conversationId, projectId, fingerprintId, cognitiveFieldId.
+        Uses toolkit functions following Pattern 2 (Backend-to-Convex Bridge).
+        
+        Args:
+            project_id: Project ID
+            user_id: User ID
+            conversation_id: Optional conversation ID (will fetch if not provided)
+        
+        Returns:
+            Dict with keys: conversation_id, project_id, fingerprint_id, cognitive_field_id
+        """
+        result = {
+            "project_id": project_id,
+            "conversation_id": conversation_id,
+            "fingerprint_id": None,
+            "cognitive_field_id": None
+        }
+        
+        try:
+            # Get conversation_id if not provided
+            if not conversation_id:
+                conversation_id = await self._get_project_conversation_id(
+                    project_id, user_id, None
+                )
+                result["conversation_id"] = conversation_id
+            
+            if not conversation_id:
+                logger.warning(f"[OrchestratorService] No conversation_id found for project {project_id}")
+                return result
+            
+            # Get fingerprint ID
+            from app.convex_toolkit.api.assignment_fingerprint import get_assignment_fingerprint
+            fingerprint_response = await get_assignment_fingerprint(project_id, user_id)
+            if fingerprint_response.success and fingerprint_response.data:
+                fingerprint_data = fingerprint_response.data
+                result["fingerprint_id"] = fingerprint_data.get("_id") if isinstance(fingerprint_data, dict) else None
+            
+            # Get cognitive field ID
+            from app.convex_toolkit.api.cognitive_convex import get_cognitive_field_by_conversation
+            cognitive_response = await get_cognitive_field_by_conversation(conversation_id, user_id)
+            if cognitive_response.success and cognitive_response.data:
+                cognitive_data = cognitive_response.data
+                result["cognitive_field_id"] = cognitive_data.get("fieldId") if isinstance(cognitive_data, dict) else None
+            
+            logger.debug(
+                f"[OrchestratorService] IDs retrieved: "
+                f"conversation={result['conversation_id']}, "
+                f"fingerprint={result['fingerprint_id']}, "
+                f"cognitive_field={result['cognitive_field_id']}"
+            )
+            
+        except Exception as e:
+            logger.error(f"[OrchestratorService] Failed to get IDs: {e}", exc_info=True)
+        
+        return result
+    
+    async def _trigger_fingerprint_update(
+        self,
+        project_id: str,
+        user_id: str,
+        conversation_id: str,
+        fingerprint_id: Optional[str]
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Trigger fingerprint update using fingerprint_updater_agent.
+        
+        Uses the existing fingerprint_updater_agent pattern from post-actions.
+        Orchestrator acts as liaison - decides when to trigger, agent does the work.
+        
+        Args:
+            project_id: Project ID
+            user_id: User ID
+            conversation_id: Conversation ID to get user message from
+            fingerprint_id: Optional fingerprint ID (agent will fetch if needed)
+        
+        Returns:
+            Dict with update result or None on failure
+        """
+        try:
+            logger.info(f"[OrchestratorService] 🔄 Triggering fingerprint update for project {project_id}")
+            
+            # Get latest user message from conversation
+            from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+            conv_result = await get_conversation_by_id(user_id, conversation_id)
+            
+            if not conv_result.get("success"):
+                logger.warning(f"[OrchestratorService] Could not fetch conversation for fingerprint update")
+                return None
+            
+            messages = conv_result.get("conversation", {}).get("messages", [])
+            if not messages:
+                logger.warning(f"[OrchestratorService] No messages in conversation for fingerprint update")
+                return None
+            
+            # Get latest user message
+            user_messages = [m for m in messages if m.get("role") == "user"]
+            if not user_messages:
+                logger.warning(f"[OrchestratorService] No user messages found")
+                return None
+            
+            user_message = user_messages[-1].get("content", "")
+            if not user_message:
+                logger.warning(f"[OrchestratorService] Empty user message")
+                return None
+            
+            # Use fingerprint_updater_agent (same pattern as post-action)
+            from app.agents.project_fingerprint.fingerprint_updater_agent import fingerprint_updater_agent
+            
+            success = await fingerprint_updater_agent.update_or_create_fingerprint(
+                project_id=project_id,
+                user_id=user_id,
+                user_message=user_message,
+                session_id=conversation_id
+            )
+            
+            if success:
+                logger.info(f"[OrchestratorService] ✅ Fingerprint update triggered successfully")
+                return {"success": True, "project_id": project_id}
+            else:
+                logger.warning(f"[OrchestratorService] ⚠️ Fingerprint update returned False")
+                return {"success": False, "project_id": project_id}
+                
+        except Exception as e:
+            logger.error(f"[OrchestratorService] ❌ Fingerprint update failed: {e}", exc_info=True)
+            return {"success": False, "error": str(e)}
+    
+    async def _trigger_cognitive_field_update(
+        self,
+        project_id: str,
+        user_id: str,
+        conversation_id: str,
+        cognitive_field_id: Optional[str]
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Trigger cognitive field layer update using layer_executor.
+        
+        Uses the existing layered cognitive field system for execution.
+        Orchestrator acts as liaison - decides when to trigger, layer_executor does the work.
+        
+        Args:
+            project_id: Project ID
+            user_id: User ID
+            conversation_id: Conversation ID to get shards/stardust from
+            cognitive_field_id: Optional cognitive field ID (will fetch if needed)
+        
+        Returns:
+            Dict with update result or None on failure
+        """
+        try:
+            logger.info(f"[OrchestratorService] 🔄 Triggering cognitive field update for project {project_id}")
+            
+            # Get existing cognitive field if ID not provided
+            if not cognitive_field_id:
+                from app.convex_toolkit.api.cognitive_convex import get_cognitive_field_by_conversation
+                cognitive_response = await get_cognitive_field_by_conversation(conversation_id, user_id)
+                if cognitive_response.success and cognitive_response.data:
+                    cognitive_data = cognitive_response.data
+                    cognitive_field_id = cognitive_data.get("fieldId") if isinstance(cognitive_data, dict) else None
+            
+            if not cognitive_field_id:
+                logger.warning(f"[OrchestratorService] No cognitive field found - cannot update")
+                return None
+            
+            # Get shards and stardust for this conversation
+            # Use query_shard pattern (same as batch_orchestrator)
+            from app.convex_toolkit.api.shard_convex import query_shard
+            from app.convex_toolkit.api.stardust_convex import get_stardust
+            
+            # Get shards for this conversation
+            shards_response = await query_shard(
+                user_id=user_id,
+                filters={"conversationId": conversation_id},
+                limit=100
+            )
+            shards = shards_response.data if (shards_response.success and isinstance(shards_response.data, list)) else []
+            
+            # Get stardust for user (stardust doesn't have conversationId filter, get all user stardust)
+            stardust_response = await get_stardust(user_id=user_id, limit=100)
+            stardust = stardust_response.data if (stardust_response.success and isinstance(stardust_response.data, list)) else []
+            
+            if not shards and not stardust:
+                logger.info(f"[OrchestratorService] No shards/stardust found - skipping cognitive field update")
+                return {"success": False, "reason": "no_data"}
+            
+            # Get existing cognitive field
+            from app.convex_toolkit.api.cognitive_convex import get_cognitive_field_by_conversation
+            cognitive_response = await get_cognitive_field_by_conversation(conversation_id, user_id)
+            existing_field = None
+            if cognitive_response.success and cognitive_response.data:
+                existing_field = cognitive_response.data
+            
+            # Use layer_executor (staggered approach - updates 0-1 layers per run)
+            from app.agents.cognitive_field_layered.layer_executor import layer_executor
+            
+            formation_result = await layer_executor.execute_full_formation(
+                user_id=user_id,
+                shards=shards or [],
+                stardust=stardust or [],
+                existing_field=existing_field
+            )
+            
+            if formation_result.success:
+                layers_updated = len(formation_result.layer_outputs)
+                logger.info(f"[OrchestratorService] ✅ Cognitive field update completed: {layers_updated} layers updated")
+                return {
+                    "success": True,
+                    "cognitive_field_id": cognitive_field_id,
+                    "layers_updated": layers_updated
+                }
+            else:
+                logger.warning(f"[OrchestratorService] ⚠️ Cognitive field update had errors: {formation_result.errors}")
+                return {
+                    "success": False,
+                    "errors": formation_result.errors
+                }
+                
+        except Exception as e:
+            logger.error(f"[OrchestratorService] ❌ Cognitive field update failed: {e}", exc_info=True)
+            return {"success": False, "error": str(e)}
 
 
 # Singleton instance

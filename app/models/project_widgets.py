@@ -151,7 +151,8 @@ class ProjectWidgetsResponse(BaseModel):
     """Response from widget generation with success metadata."""
     success: bool = Field(..., description="Whether generation was successful")
     widgets_config: Optional[ProjectWidgetsConfig] = Field(None, description="Generated widgets configuration")
-    widgets_id: Optional[str] = Field(None, description="ID of saved widgets in Convex")
+    widgets_id: Optional[str] = Field(None, description="Layout ID of saved widgets in Convex")
+    widget_id: Optional[str] = Field(None, description="Actual widget ID (Convex ID) for the created widget")
     error: Optional[str] = Field(None, description="Error message if failed")
     
     # Generation metadata

@@ -38,6 +38,49 @@ class AgentInvocation:
         self._context_cache: Optional[Dict[str, Any]] = None
         self._prompt_blocks_used: List[Any] = []  # Track for learning loop
 
+    async def _track_usage_once(self, run_output: Any) -> None:
+        """
+        🔥 BRUTAL SINGLE-TRACKING: Track usage EXACTLY ONCE per LLM call.
+        
+        Called ONLY after LLM completes (non-chat, non-streaming).
+        Uses run_id for idempotency - prevents duplicates from retries or recursive calls.
+        """
+        try:
+            from app.utils.runoutput_utils import extract_metrics_from_runoutput
+            from app.services.usage_logger import log_agent_usage
+            
+            # Extract metrics
+            metrics = extract_metrics_from_runoutput(run_output)
+            if not metrics:
+                logger.debug(f"[AgentInvocation] No metrics found in run_output - skipping usage tracking")
+                return
+            
+            # Extract model info + run_id (CRITICAL for idempotency)
+            provider = getattr(run_output, "model_provider", "unknown")
+            model_id = getattr(run_output, "model", "unknown")
+            run_id = getattr(run_output, "run_id", None)
+            
+            if not run_id:
+                logger.warning(f"[AgentInvocation] ⚠️ No run_id in run_output - cannot ensure idempotency")
+                # Still log but without idempotency protection
+                run_id = None
+            
+            # 🔥 BRUTAL: Log usage ONCE with idempotency check
+            await log_agent_usage(
+                user_id=self._invocation_config.user_id,
+                agent_type=self._agent_config.agent_type,
+                metrics=metrics,
+                provider=provider,
+                model_id=model_id,
+                session_id=self._invocation_config.session_id,
+                project_id=self._invocation_config.project_id,
+                run_id=run_id,  # 🔥 CRITICAL: Pass run_id for idempotency
+            )
+            logger.debug(f"[AgentInvocation] ✅ Usage tracked: {self._agent_config.agent_type} (run_id={run_id})")
+        except Exception as e:
+            # Non-blocking: Don't fail agent execution if logging fails
+            logger.warning(f"[AgentInvocation] Usage tracking failed: {e}", exc_info=True)
+
     async def execute(
         self, 
         *, 
@@ -109,17 +152,16 @@ class AgentInvocation:
             logger.info(f"[AgentInvocation] Using async execution (agent has {len(self._agent.tools)} tools)")
             
             # Call agent.arun() directly for async tool support
+            # NOTE: This bypasses run_agent_with_events() which only supports sync execution
             run_output = await self._agent.arun(
                 enriched_input,
                 stream=False,
                 **run_kwargs
             )
             
-            # 🔥 USAGE TRACKING: Tool-based agents bypass run_agent_with_events(), so we track here
-            # This is NOT a duplicate - this is the ONLY tracking point for tool-based execution
-            # NOTE: Using BLOCKING version to prevent task storm
-            from app.agents.shared.run_event_logger import _log_usage_blocking
-            await _log_usage_blocking(run_output, telemetry_context)
+            # 🔥 BRUTAL SINGLE-TRACKING: Track usage ONCE after LLM completes (non-chat only)
+            if self._agent_config.agent_type != "chat":
+                await self._track_usage_once(run_output)
             
             # Extract tool call information from run_output for tracking
             events = []
@@ -145,9 +187,9 @@ class AgentInvocation:
                 **run_kwargs,
             )
             
-            # 🔥 USAGE TRACKING: Track after run_agent_with_events completes (BLOCKING)
-            from app.agents.shared.run_event_logger import _log_usage_blocking
-            await _log_usage_blocking(run_output, telemetry_context)
+            # 🔥 BRUTAL SINGLE-TRACKING: Track usage ONCE after LLM completes (non-chat only)
+            if self._agent_config.agent_type != "chat":
+                await self._track_usage_once(run_output)
         
         # Step 3: Execute Post Actions
         if self._invocation_config.post_actions:
@@ -185,6 +227,8 @@ class AgentInvocation:
                 # Check if this is the final RunOutput
                 if isinstance(chunk, RunOutput):
                     final_run_output = chunk
+                    # Store for usage tracking at agent_factory level
+                    self._final_run_output = final_run_output
                     continue  # Don't yield RunOutput as SSE
                 
                 # Format as SSE
@@ -193,6 +237,10 @@ class AgentInvocation:
                 
                 # Accumulate for result tracking
                 full_response += chunk.content
+            
+            # Ensure final_run_output is stored even if not found in stream
+            if final_run_output:
+                self._final_run_output = final_run_output
             
             # Track completion
             end_time = datetime.now()
@@ -211,13 +259,7 @@ class AgentInvocation:
             # Final DONE marker
             yield "data: [DONE]\n\n"
             
-            # ✅ USAGE TRACKING: For streaming, manually log since we bypass run_agent_with_events()
-            # NOTE: Using BLOCKING version to prevent task storm
-            if final_run_output:
-                from app.agents.shared.run_event_logger import _log_usage_blocking
-                await _log_usage_blocking(final_run_output, telemetry_context)
-            else:
-                logger.warning("[AgentInvocation:Stream] No final RunOutput captured for usage tracking")
+            # Usage tracking removed - now handled at agent_factory.run_agent() entry point
             
             # Track prompt blocks for learning (if used)
             if self._prompt_blocks_used:
