@@ -315,9 +315,11 @@ class ChatAgent:
                 widget_id=self.widget_id,
                 # ✨ CONSOLIDATED POST-ACTIONS: All actions in one place
                 post_actions=[
+                    "PersistConversation",       # Persist messages FIRST (required for title generation)
                     "EmbedMessages",              # Auto-embed messages for semantic search
                     "AddToCrystalDam",           # Add to crystal dam for processing
                     "TrackContextUsage",         # Track context usage for analytics
+                    "GenerateConversationTitle",  # Generate title after first exchange (messageCount == 2)
                     "OrchestratorAnalysis",      # Lyra Track 1: Analyze chat + create/trigger widgets
                 ],
                 # Pass chat-specific context to post-actions
@@ -628,6 +630,7 @@ class ChatAgent:
                 widget_id=self.widget_id,
                 # ✨ CONSOLIDATED POST-ACTIONS: All actions in one place
                 post_actions=[
+                    "PersistConversation",       # Persist messages FIRST (required for title generation)
                     "EmbedMessages",              # Auto-embed messages for semantic search
                     "AddToCrystalDam",           # Add to crystal dam for processing
                     "TrackContextUsage",         # Track context usage for analytics

@@ -52,8 +52,9 @@ async def generate_widgets(
         fingerprint_data = None
         fingerprint_id = None
         try:
-            from app.convex_toolkit.api.project_fingerprint import get_fingerprint_by_project
-            fingerprint = await get_fingerprint_by_project(request.project_id)  # ✅ Only project_id
+            from app.convex_toolkit.api.assignment_fingerprint import get_assignment_fingerprint
+            fingerprint_response = await get_assignment_fingerprint(request.project_id, user_id)  # ✅ Only project_id and user_id
+            fingerprint = fingerprint_response.data if fingerprint_response.success else None
             if fingerprint:
                 fingerprint_data = fingerprint  # Full fingerprint data
                 fingerprint_id = fingerprint.get("_id") or fingerprint.get("fingerprintId")
@@ -77,7 +78,7 @@ async def generate_widgets(
         # Delegate to single-widget runner
         result = await generate_single_widget_family(
             widget_need=widget_need,
-            project_fingerprint=fingerprint_data,  # ✅ Pass full fingerprint data
+            assignment_fingerprint=fingerprint_data,  # ✅ Pass full fingerprint data
             project_id=request.project_id,
             fingerprint_id=fingerprint_id or "",
             user_id=user_id

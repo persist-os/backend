@@ -13,6 +13,7 @@ Agent-to-Agent (A2A) Communication:
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
 import logging
+import asyncio
 
 logger = logging.getLogger(__name__)
 
@@ -98,12 +99,16 @@ class OrchestratorService:
                 project_id, user_id, conversation_id
             )
             
-            # Run orchestrator with NO tools - just structured output
+            # Import structured output model
+            from app.models.orchestrator_models import OrchestratorDecision
+            
+            # Run orchestrator with structured output (NO TOOLS)
             result = await run_agent(
                 user_id=user_id,
                 input=orchestrator_input,
                 agent_type="orchestrator",
-                tools=[],  # NO TOOLS - orchestrator outputs text only
+                tools=[],  # NO TOOLS
+                output_schema=OrchestratorDecision,  # Structured JSON output
                 project_id=project_id,
                 session_id=conversation_id,
                 stream=False
@@ -111,39 +116,34 @@ class OrchestratorService:
             
             logger.info(f"[OrchestratorService] ✅ Orchestrator agent completed")
             
-            # Extract orchestrator output - handle AgentInvocationResult or RunOutput
+            # Extract structured decision
             if hasattr(result, 'output_data'):
-                # AgentInvocationResult - use convenience property
-                output = result.output_data
-            elif hasattr(result, 'run_output'):
-                # AgentInvocationResult - direct access
-                output = result.run_output.content if result.run_output else ""
-            elif hasattr(result, 'content'):
-                # RunOutput directly
-                output = result.content
-            elif hasattr(result, 'messages') and result.messages:
-                # Get last assistant message content
-                last_msg = result.messages[-1]
-                output = last_msg.content if hasattr(last_msg, 'content') else ""
+                decision = result.output_data  # Should be OrchestratorDecision object
+            elif hasattr(result, 'run_output') and result.run_output:
+                decision = result.run_output.content
             else:
-                # Fallback
-                logger.error(f"[OrchestratorService] Unexpected result type: {type(result)}, fields: {dir(result)}")
-                output = ""
+                logger.error(f"[OrchestratorService] Failed to extract decision from result type: {type(result)}")
+                decision = None
             
-            if not output:
-                logger.warning(f"[OrchestratorService] Empty output extracted from result type: {type(result)}")
+            if not decision:
+                logger.error(f"[OrchestratorService] No decision extracted - skipping orchestration")
+                return A2ANote(
+                    agent_id="orchestrator",
+                    announcement="Orchestration failed - no decision",
+                    completed_actions=[],
+                    metadata={"error": "No decision extracted", "project_id": project_id}
+                )
             
-            logger.debug(f"[OrchestratorService] Output length: {len(output) if output else 0} chars")
-            logger.debug(f"[OrchestratorService] Output preview: {output[:200] if output else 'EMPTY'}")
+            logger.info(f"[OrchestratorService] 📋 Decision action: {decision.widget_action.action}")
             
-            # Post entire output as orchestrator progress message
-            if conversation_id and output.strip():
+            # Post progress message to chat
+            if conversation_id and decision.progress_message:
                 from app.convex_toolkit.api.chat_convex import add_message_to_conversation
                 import time
                 
                 try:
                     message = {
-                        "content": output.strip(),
+                        "content": decision.progress_message,
                         "role": "assistant",
                         "timestamp": int(time.time() * 1000),
                         "contentType": "orchestrator_progress"
@@ -155,19 +155,39 @@ class OrchestratorService:
                         message=message
                     )
                     
-                    logger.info(f"[OrchestratorService] ✅ Posted orchestrator progress message")
+                    logger.info(f"[OrchestratorService] ✅ Posted progress message")
                     
                 except Exception as e:
                     logger.error(f"[OrchestratorService] ❌ Failed to post message: {e}")
+            
+            # Execute widget action programmatically
+            widget_action_result = None
+            if decision.widget_action.action == "create":
+                widget_action_result = await self._create_widget_programmatically(
+                    user_id=user_id,
+                    project_id=project_id,
+                    widget_name=decision.widget_action.widget_name,
+                    mission=decision.widget_action.mission,
+                    capabilities=decision.widget_action.capabilities,
+                    orchestrator_vision=decision.analysis_summary  # Pass orchestrator's vision
+                )
+            elif decision.widget_action.action == "update":
+                widget_action_result = await self._trigger_widget_update_programmatically(
+                    user_id=user_id,
+                    project_id=project_id,
+                    widget_id=decision.widget_action.widget_id,
+                    reason=decision.widget_action.update_reason
+                )
             
             logger.info(f"[OrchestratorService] ✅ Analysis complete for project {project_id}")
             
             return A2ANote(
                 agent_id="orchestrator",
-                announcement="Posted orchestrator progress update",
-                completed_actions=[],
+                announcement=f"Action: {decision.widget_action.action}",
+                completed_actions=[widget_action_result] if widget_action_result else [],
                 metadata={
-                    "output_posted": bool(output.strip()),
+                    "action": decision.widget_action.action,
+                    "widget_action_result": widget_action_result,
                     "existing_widgets": existing_widget_count,
                     "project_id": project_id
                 }
@@ -232,8 +252,8 @@ class OrchestratorService:
         context = await self.get_enriched_context(user_id, project_id)
         
         existing_widgets = context.get("existing_widgets", [])
-        project_goals = context.get("project_fingerprint", {}).get("goals", [])
-        project_constraints = context.get("project_fingerprint", {}).get("constraints", [])
+        project_goals = context.get("assignment_fingerprint", {}).get("goals", [])
+        project_constraints = context.get("assignment_fingerprint", {}).get("constraints", [])
         
         logger.info(
             f"[OrchestratorService] Context loaded: {len(existing_widgets)} widgets, "
@@ -249,7 +269,7 @@ class OrchestratorService:
     ) -> str:
         """Build orchestrator input prompt from chat output and context."""
         existing_widgets = enriched_context.get("existing_widgets", [])
-        project_goals = enriched_context.get("project_fingerprint", {}).get("goals", [])
+        project_goals = enriched_context.get("assignment_fingerprint", {}).get("goals", [])
         
         widget_list = "\n".join([
             f"  - {w.get('family_identity', {}).get('artifact_type', 'unknown')}: "
@@ -303,7 +323,7 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             
             # Extract what we need from enrichment
             # Use 'or' operator to coerce None values to empty dicts (dict.get() default only applies when key is missing)
-            fingerprint = enrichment.get("project_fingerprint") or {}
+            fingerprint = enrichment.get("assignment_fingerprint") or {}
             cognitive_field = enrichment.get("project_cognitive_field") or {}
             cognitive_layers = cognitive_field.get("layers") or {}
             
@@ -361,6 +381,127 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         
         return constraints
     
+    async def _create_widget_programmatically(
+        self,
+        user_id: str,
+        project_id: str,
+        widget_name: Optional[str],
+        mission: Optional[str],
+        capabilities: Optional[List[str]],
+        orchestrator_vision: Optional[str] = None
+    ) -> Optional[str]:
+        """Create widget programmatically using toolkit function."""
+        if not widget_name or not mission or not capabilities:
+            logger.warning(f"[OrchestratorService] Missing widget creation params - skipping")
+            return None
+            
+        try:
+            from app.convex_toolkit.api.assignment_fingerprint import get_assignment_fingerprint
+            from app.agents.project_widgets.runner import generate_single_widget_family
+            
+            logger.info(f"[OrchestratorService] 🔧 Creating widget: {widget_name}")
+            
+            # Get ASSIGNMENT fingerprint (not just project fingerprint)
+            assignment_response = await get_assignment_fingerprint(project_id, user_id)
+            assignment_fingerprint = {}
+            fingerprint_id = None
+            
+            if assignment_response.success and assignment_response.data:
+                fingerprint_data = assignment_response.data
+                fingerprint_id = fingerprint_data.get("_id")
+                # Extract fingerprint dict (may be nested or flat)
+                assignment_fingerprint = fingerprint_data.get("fingerprint", fingerprint_data)
+                logger.info(f"[OrchestratorService] Using assignment fingerprint: {fingerprint_id}")
+            else:
+                logger.warning(f"[OrchestratorService] No assignment fingerprint - widget will work with available context")
+            
+            # Map capabilities to widget_type
+            widget_type = "task_tracker" if "tracker" in capabilities else (capabilities[0] if capabilities else "analysis")
+            
+            # Build widget need with orchestrator's vision
+            widget_need = {
+                "widget_type": widget_type,
+                "priority": "high",
+                "rationale": mission,
+                "capabilities": capabilities,
+                "config": {},
+                "orchestrator_vision": orchestrator_vision  # Orchestrator drives the vision
+            }
+            
+            # Generate widget with assignment fingerprint
+            result = await asyncio.wait_for(
+                generate_single_widget_family(
+                    widget_need=widget_need,
+                    assignment_fingerprint=assignment_fingerprint,  # Use assignment fingerprint
+                    project_id=project_id,
+                    fingerprint_id=fingerprint_id,
+                    user_id=user_id
+                ),
+                timeout=30.0
+            )
+            
+            if result.success:
+                widgets_id = result.widgets_id  # This is the layout ID from Convex
+                logger.info(f"[OrchestratorService] ✅ Widget created: {widgets_id}")
+                return widgets_id
+            else:
+                error_msg = result.error or "Unknown error"
+                logger.error(f"[OrchestratorService] ❌ Widget creation failed: {error_msg}")
+                return None
+                
+        except asyncio.TimeoutError:
+            logger.error(f"[OrchestratorService] ❌ Widget creation timed out")
+            return None
+        except Exception as e:
+            logger.error(f"[OrchestratorService] ❌ Exception creating widget: {e}", exc_info=True)
+            return None
+    
+    async def _trigger_widget_update_programmatically(
+        self,
+        user_id: str,
+        project_id: str,
+        widget_id: Optional[str],
+        reason: Optional[str]
+    ) -> Optional[str]:
+        """Trigger widget update programmatically using toolkit function."""
+        if not widget_id:
+            logger.warning(f"[OrchestratorService] No widget_id provided - skipping update")
+            return None
+            
+        try:
+            from app.background_jobs.types.job_types import JobType, WidgetExecutionPayload
+            from app.background_jobs.job_trigger import trigger_background_job
+            
+            logger.info(f"[OrchestratorService] 🔧 Triggering widget update: {widget_id}")
+            
+            # Create payload for widget execution
+            payload = WidgetExecutionPayload(
+                widget_id=widget_id,
+                project_id=project_id,
+                user_id=user_id,
+                scheduled=False,
+                execution_prompt=f"Orchestrator trigger: {reason or 'Check for updates'}",
+                metadata={"trigger_source": "orchestrator", "trigger_reason": reason}
+            )
+            
+            # Enqueue background job
+            job_id = await trigger_background_job(
+                job_type=JobType.WIDGET_EXECUTION,
+                user_id=user_id,
+                payload=payload.model_dump()
+            )
+            
+            if job_id:
+                logger.info(f"[OrchestratorService] ✅ Widget update triggered: {widget_id} (job: {job_id})")
+                return widget_id
+            else:
+                logger.error(f"[OrchestratorService] ❌ Widget update failed: {widget_id}")
+                return None
+                
+        except Exception as e:
+            logger.error(f"[OrchestratorService] ❌ Exception triggering update: {e}", exc_info=True)
+            return None
+
     def _format_input(
         self,
         chat_output: str,

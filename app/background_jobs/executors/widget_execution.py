@@ -11,8 +11,7 @@ from app.background_jobs.types import JobType, WidgetExecutionPayload, JobResult
 from app.background_jobs.executors import register_executor
 from app.agents.widget_agents.widget_executor import execute_widget  # Updated import
 from app.agents.widget_agents.widget_question import (
-    NeedsUserInputException,
-    store_widget_question
+    NeedsUserInputException
 )
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.convex_toolkit.api.widget_outputs_convex import get_widget_output_by_id, mutate_widget_output_data
@@ -145,18 +144,9 @@ async def execute_widget_background(
             
         except NeedsUserInputException as e:
             # Widget proactively asked for user input - this is NOT an error
+            # Question already posted to chat by request_user_input()
             logger.info(
                 f"[WIDGET_EXEC] Widget {typed_payload.widget_id} needs user input: {e.question}"
-            )
-            
-            # Store question for user (add user_id to context for Convex)
-            context_with_user = {**e.context, "user_id": typed_payload.user_id}
-            question_id = store_widget_question(
-                widget_id=typed_payload.widget_id,
-                project_id=typed_payload.project_id,
-                question=e.question,
-                context=context_with_user,
-                suggested_answers=e.suggested_answers
             )
             
             # Return waiting status (NOT failure - graceful pause)
@@ -166,7 +156,6 @@ async def execute_widget_background(
                     "widget_id": typed_payload.widget_id,
                     "status": "waiting_for_input",
                     "question": e.question,
-                    "question_id": question_id,
                     "context": e.context,
                     "suggested_answers": e.suggested_answers
                 },

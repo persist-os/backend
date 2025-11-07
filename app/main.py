@@ -10,7 +10,7 @@ import asyncio
 from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
-from app.routes import smart_notes_inline, project_discovery, user
+from app.routes import smart_notes_inline, user
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.file_upload import router as file_upload_router
 from app.routes.embeddings import router as embeddings_router
@@ -335,11 +335,11 @@ async def add_security_headers(request: Request, call_next):
         response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; script-src 'self';"
     return response
 
-# --- Debug logging for project fingerprint payloads (captures even on 422) ---
+# --- Debug logging for assignment fingerprint payloads (captures even on 422) ---
 @app.middleware("http")
-async def log_project_fingerprint_payload(request: Request, call_next):
+async def log_assignment_fingerprint_payload(request: Request, call_next):
     try:
-        if request.url.path == "/api/v1/project-fingerprint/generate" and request.method == "POST":
+        if request.url.path == "/api/v1/assignment-fingerprint/generate" and request.method == "POST":
             raw = await request.body()
             try:
                 import json
@@ -356,9 +356,9 @@ async def log_project_fingerprint_payload(request: Request, call_next):
                     "contents_ok": (all(isinstance(m.get("content"), str) for m in transcript) if isinstance(transcript, list) else None),
                     "timestamps_ok": (all((m.get("timestamp") is None) or isinstance(m.get("timestamp"), (int, float)) for m in transcript) if isinstance(transcript, list) else None),
                 }
-                logging.getLogger("app.routes.project_fingerprint").info(f"[generate:payload] {preview}")
+                logging.getLogger("app.routes.assignment_fingerprint").info(f"[generate:payload] {preview}")
             except Exception as e:
-                logging.getLogger("app.routes.project_fingerprint").warning(f"[generate:payload] parse error: {e}; raw_len={len(raw)}")
+                logging.getLogger("app.routes.assignment_fingerprint").warning(f"[generate:payload] parse error: {e}; raw_len={len(raw)}")
 
             async def receive():
                 return {"type": "http.request", "body": raw, "more_body": False}
@@ -416,10 +416,6 @@ app.include_router(ambient_insights.router, prefix="/api/v1")
                    
 # --- Feedback System ---
 app.include_router(feedback.router, prefix="/api/v1/feedback", tags=["Feedback"])
-
-# Project Discovery routes (unified live fingerprint discovery system)
-app.include_router(project_discovery.router, tags=["Project Discovery"])
-
 # Project Widgets routes
 from app.routes.project_widgets import router as project_widgets_router
 app.include_router(project_widgets_router, tags=["Project Widgets"])

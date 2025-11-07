@@ -591,9 +591,9 @@ class ContextFormatter:
         return "\n".join(context_parts)
     
     @staticmethod
-    def format_project_fingerprint_context(fingerprint: Dict[str, Any]) -> str:
+    def format_assignment_fingerprint_context(fingerprint: Dict[str, Any]) -> str:
         """
-        Format project fingerprint into readable context for agents.
+        Format assignment fingerprint into readable context for agents.
         
         Provides the agent with rich understanding of project characteristics,
         user preferences, and evolution patterns.
@@ -731,10 +731,10 @@ class ContextFormatter:
         # PRIORITY 2: Project fingerprint + items (HIGH PRIORITY - project context)
         priority_2_parts = []
         
-        # Add project fingerprint first (if available)
-        if enrichment_result.get("project_fingerprint"):
-            fingerprint_context = ContextFormatter.format_project_fingerprint_context(
-                enrichment_result["project_fingerprint"]
+        # Add assignment fingerprint first (if available)
+        if enrichment_result.get("assignment_fingerprint"):
+            fingerprint_context = ContextFormatter.format_assignment_fingerprint_context(
+                enrichment_result["assignment_fingerprint"]
             )
             if fingerprint_context:
                 priority_2_parts.append(fingerprint_context)

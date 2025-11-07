@@ -11,16 +11,16 @@ logger = logging.getLogger(__name__)
 
 
 def prepare_fingerprint_context(
-    project_fingerprint: Dict[str, Any],
+    assignment_fingerprint: Dict[str, Any],
     project_id: str,
     fingerprint_id: str,
     user_preferences: Optional[Dict[str, Any]] = None
 ) -> str:
     """
-    Prepare structured context from project fingerprint.
+    Prepare structured context from assignment fingerprint.
     
     Args:
-        project_fingerprint: Complete fingerprint data
+        assignment_fingerprint: Complete fingerprint data
         project_id: Project ID
         fingerprint_id: Fingerprint ID
         user_preferences: Optional user preferences
@@ -31,16 +31,16 @@ def prepare_fingerprint_context(
     logger.info(f"[ContextBuilder] Building context for project {project_id}")
     
     context_parts = [
-        _build_header(project_id, fingerprint_id, project_fingerprint),
-        _build_characteristics(project_fingerprint),
-        _build_working_style(project_fingerprint),
-        _build_intentions(project_fingerprint),
-        _build_growth_areas(project_fingerprint),
-        _build_timeline(project_fingerprint),
-        _build_deliverables(project_fingerprint),
-        _build_interface_prefs(project_fingerprint),
-        _build_constraints(project_fingerprint),
-        _build_dimensions(project_fingerprint),
+        _build_header(project_id, fingerprint_id, assignment_fingerprint),
+        _build_characteristics(assignment_fingerprint),
+        _build_working_style(assignment_fingerprint),
+        _build_intentions(assignment_fingerprint),
+        _build_growth_areas(assignment_fingerprint),
+        _build_timeline(assignment_fingerprint),
+        _build_deliverables(assignment_fingerprint),
+        _build_interface_prefs(assignment_fingerprint),
+        _build_constraints(assignment_fingerprint),
+        _build_dimensions(assignment_fingerprint),
         _build_user_prefs(user_preferences)
     ]
     

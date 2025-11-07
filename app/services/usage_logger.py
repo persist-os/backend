@@ -30,6 +30,7 @@ async def log_agent_usage(
     model_id: str,
     session_id: Optional[str] = None,
     project_id: Optional[str] = None,
+    run_id: Optional[str] = None,
 ) -> bool:
     """
     Log LLM usage from an agent run to Convex AND sync with Stripe.
@@ -58,8 +59,9 @@ async def log_agent_usage(
         bool: True if logged successfully, False otherwise
     """
     # ✅ DEDUPLICATION: Create unique key for this usage event
+    # Use run_id (stable) instead of token count (varies slightly on retries)
     # This prevents exponential tracking when agents call each other or stream internally
-    dedup_key = f"{user_id}:{agent_type}:{session_id or 'none'}:{metrics.get('total_tokens', 0)}:{int(time.time())}"
+    dedup_key = f"{user_id}:{agent_type}:{session_id or 'none'}:{run_id or 'unknown'}"
     
     async with _usage_log_lock:
         now = time.time()
@@ -68,9 +70,10 @@ async def log_agent_usage(
         if dedup_key in _recent_usage_logs:
             last_log_time = _recent_usage_logs[dedup_key]
             if now - last_log_time < _DEDUP_WINDOW_SECONDS:
-                logger.debug(
-                    f"[ORACLE] ⏭️  Skipping duplicate usage log (within {_DEDUP_WINDOW_SECONDS}s window): "
-                    f"{user_id}/{agent_type}/{metrics.get('total_tokens', 0)} tokens"
+                logger.warning(
+                    f"[ORACLE] ⏭️  DEDUPED: Skipping duplicate usage log (within {_DEDUP_WINDOW_SECONDS}s window): "
+                    f"{user_id}/{agent_type}/{metrics.get('total_tokens', 0)} tokens | "
+                    f"Time since last: {now - last_log_time:.2f}s"
                 )
                 return False
         
@@ -128,11 +131,12 @@ async def log_agent_usage(
             # Non-blocking: Log but don't fail if Stripe reporting fails
             logger.warning(f"[ORACLE] Stripe reporting failed (non-fatal): {stripe_error}")
         
-        # Log success
+        # Log success with dedup key for debugging
         logger.info(
-            f"[ORACLE] Logged usage: {metrics['input_tokens']} in, "
-            f"{metrics['output_tokens']} out ({total_tokens} total) "
-            f"for {user_id}/{agent_type}"
+            f"[ORACLE] ✅ LOGGED USAGE: {metrics['input_tokens']} in, "
+            f"{metrics['output_tokens']} out ({total_tokens} total) | "
+            f"user: {user_id} | agent: {agent_type} | session: {session_id or 'none'} | "
+            f"dedup_key: {dedup_key}"
         )
         return True
     

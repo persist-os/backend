@@ -79,7 +79,7 @@ class ContextEnrichmentService:
             - vector_search_results: List of relevant content items including messages (empty list if not used)
             - a2a_notes: List of agent-to-agent communication notes (empty list if not requested)
             - project_items: List of project items (empty list if not used)
-            - project_fingerprint: Full project fingerprint dict (None if not available)
+            - assignment_fingerprint: Full assignment fingerprint dict (None if not available)
             - project_cognitive_field: Project-specific cognitive field (None if not requested)
             - existing_widgets: List of widget families (empty list if not requested)
             - existing_artifacts: List of artifacts (empty list if not requested)
@@ -93,7 +93,7 @@ class ContextEnrichmentService:
             "shard_results": [],
             "cognitive_field_results": [],
             "project_items": [],
-            "project_fingerprint": None,
+            "assignment_fingerprint": None,
             "project_cognitive_field": None,
             "existing_widgets": [],
             "existing_artifacts": [],
@@ -104,7 +104,7 @@ class ContextEnrichmentService:
                 "a2a_notes_fetched": False,
                 "shard_search_performed": False,
                 "project_items_fetched": False,
-                "project_fingerprint_fetched": False,
+                "assignment_fingerprint_fetched": False,
                 "project_cognitive_field_fetched": False,
                 "widgets_fetched": False,
                 "artifacts_fetched": False,
@@ -317,11 +317,11 @@ class ContextEnrichmentService:
         if project_id:
             # Fetch all project data in parallel for speed
             async def fetch_fingerprint():
-                """Fetch project fingerprint"""
+                """Fetch assignment fingerprint"""
                 try:
-                    logger.debug(f"[ContextEnrichment] Fetching project fingerprint - project: {project_id}")
-                    from app.convex_toolkit.api.project_fingerprint import get_fingerprint_by_project
-                    return await get_fingerprint_by_project(project_id)
+                    logger.debug(f"[ContextEnrichment] Fetching assignment fingerprint - project: {project_id}")
+                    from app.convex_toolkit.api.assignment_fingerprint import get_assignment_fingerprint
+                    return await get_assignment_fingerprint(project_id, user_id)
                 except Exception as e:
                     logger.error(f"[ContextEnrichment] Fingerprint fetch failed: {str(e)}", exc_info=True)
                     return None
@@ -382,17 +382,26 @@ class ContextEnrichmentService:
                 return_exceptions=True
             )
             
-            fingerprint, project_items, widgets_result, artifacts_result, cognitive_field_result = fetch_results
+            fingerprint_response, project_items, widgets_result, artifacts_result, cognitive_field_result = fetch_results
             
-            # Process fingerprint
-            if isinstance(fingerprint, Exception):
-                logger.error(f"[ContextEnrichment] Fingerprint task failed: {str(fingerprint)}", exc_info=fingerprint)
-                fingerprint = None
+            # Process fingerprint - UNWRAP ConvexResponse
+            if isinstance(fingerprint_response, Exception):
+                logger.error(f"[ContextEnrichment] Fingerprint task failed: {str(fingerprint_response)}", exc_info=fingerprint_response)
+                fingerprint_response = None
             
-            if fingerprint:
-                result["project_fingerprint"] = fingerprint
-                result["enrichment_metadata"]["project_fingerprint_fetched"] = True
-                logger.debug(f"[ContextEnrichment] Project fingerprint fetched - project: {project_id}")
+            if fingerprint_response:
+                # ✅ CORRECT - Unwrap ConvexResponse to get actual data
+                if hasattr(fingerprint_response, 'success') and fingerprint_response.success:
+                    fingerprint_data = fingerprint_response.data  # Extract .data
+                    if fingerprint_data:
+                        result["assignment_fingerprint"] = fingerprint_data  # ✅ Store dict, not response
+                        result["enrichment_metadata"]["assignment_fingerprint_fetched"] = True
+                        logger.debug(f"[ContextEnrichment] Assignment fingerprint fetched - project: {project_id}")
+                elif hasattr(fingerprint_response, 'success') and not fingerprint_response.success:
+                    logger.warning(
+                        f"[ContextEnrichment] Fingerprint fetch failed gracefully - project: {project_id} | "
+                        f"Error: {getattr(fingerprint_response, 'error', 'Unknown error')}"
+                    )
             
             # Process project items
             if isinstance(project_items, Exception):

@@ -528,9 +528,9 @@ class EnqueueBackgroundTasksAction(PostAction):
             logger.error(f"[EnqueueBackgroundTasksAction] Error: {str(e)}", exc_info=True)
 
 
-class UpdateProjectFingerprintAction(PostAction):
+class UpdateAssignmentFingerprintAction(PostAction):
     """
-    Smart fingerprint management - CREATE or UPDATE automatically.
+    Smart assignment fingerprint management - CREATE or UPDATE automatically.
     
     ONLY runs for project conversations (project_id present).
     - After message 5: Try UPDATE, if fails → CREATE
@@ -550,7 +550,7 @@ class UpdateProjectFingerprintAction(PostAction):
             
             # Only run for project conversations
             if not project_id:
-                logger.debug("[UpdateProjectFingerprintAction] ⏭️ No project_id in context")
+                logger.debug("[UpdateAssignmentFingerprintAction] ⏭️ No project_id in context")
                 return
             
             user_id = context.get("user_id")
@@ -558,15 +558,15 @@ class UpdateProjectFingerprintAction(PostAction):
             session_id = context.get("session_id")
             
             if not user_id:
-                logger.debug(f"[UpdateProjectFingerprintAction] ⏭️ No user_id (project: {project_id})")
+                logger.debug(f"[UpdateAssignmentFingerprintAction] ⏭️ No user_id (project: {project_id})")
                 return
             
             if not user_message:
-                logger.debug(f"[UpdateProjectFingerprintAction] ⏭️ No user_message (project: {project_id})")
+                logger.debug(f"[UpdateAssignmentFingerprintAction] ⏭️ No user_message (project: {project_id})")
                 return
             
             if not session_id:
-                logger.debug(f"[UpdateProjectFingerprintAction] ⏭️ No session_id (project: {project_id})")
+                logger.debug(f"[UpdateAssignmentFingerprintAction] ⏭️ No session_id (project: {project_id})")
                 return
             
             # Get actual message count from conversation
@@ -574,12 +574,12 @@ class UpdateProjectFingerprintAction(PostAction):
             
             conv_result = await get_conversation_by_id(user_id, session_id)
             if not conv_result.get("success"):
-                logger.warning(f"[UpdateProjectFingerprintAction] ⚠️ Could not fetch conversation {session_id}: {conv_result.get('error')}")
+                logger.warning(f"[UpdateAssignmentFingerprintAction] ⚠️ Could not fetch conversation {session_id}: {conv_result.get('error')}")
                 return
             
             message_count = conv_result.get("conversation", {}).get("messageCount", 0)
             
-            logger.debug(f"[UpdateProjectFingerprintAction] Conversation has {message_count} messages (project: {project_id})")
+            logger.debug(f"[UpdateAssignmentFingerprintAction] Conversation has {message_count} messages (project: {project_id})")
 
             # Use dedicated agent for all fingerprint logic
             from app.agents.project_fingerprint.fingerprint_updater_agent import fingerprint_updater_agent
@@ -592,10 +592,10 @@ class UpdateProjectFingerprintAction(PostAction):
             )
             
             if not success:
-                logger.warning(f"[UpdateProjectFingerprintAction] ⚠️ Fingerprint update failed")
+                logger.warning(f"[UpdateAssignmentFingerprintAction] ⚠️ Fingerprint update failed")
                 
         except Exception as e:
-            logger.error(f"[UpdateProjectFingerprintAction] Error: {str(e)}", exc_info=True)
+            logger.error(f"[UpdateAssignmentFingerprintAction] Error: {str(e)}", exc_info=True)
 
 
 class EmbedMessagesAction(PostAction):
@@ -952,7 +952,7 @@ ACTION_REGISTRY = {
     "GenerateConversationTitle": GenerateConversationTitleAction,
     "TrackContextUsage": TrackContextUsageAction,
     "EnqueueBackgroundTasks": EnqueueBackgroundTasksAction,
-    "UpdateProjectFingerprint": UpdateProjectFingerprintAction,
+    "UpdateAssignmentFingerprint": UpdateAssignmentFingerprintAction,
     "EmbedMessages": EmbedMessagesAction,
     "OrchestratorAnalysis": OrchestratorAnalysisAction,  # Lyra Track 1: Dual-agent chat orchestration
     "EnqueueContextEnrichmentFeedback": EnqueueContextEnrichmentFeedbackAction,

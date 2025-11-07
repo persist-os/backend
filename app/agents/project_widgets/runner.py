@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 async def generate_single_widget_family(
     widget_need: Dict[str, Any],
-    project_fingerprint: Dict[str, Any],
+    assignment_fingerprint: Dict[str, Any],
     project_id: str,
     fingerprint_id: str,
     user_id: str
@@ -31,9 +31,13 @@ async def generate_single_widget_family(
     """
     Generate ONE widget family based on identified need.
     
+    Orchestrator → Widget Generator communication:
+    - Orchestrator drives the VISION (via widget_need and orchestrator_vision)
+    - Widget generator figures out the DETAILS (agent roster, config, structure)
+    
     Args:
-        widget_need: Need assessment from orchestrator (type, priority, rationale)
-        project_fingerprint: Project context
+        widget_need: Need assessment from orchestrator (type, priority, rationale, orchestrator_vision)
+        assignment_fingerprint: Assignment context (not just project)
         project_id: Project ID
         fingerprint_id: Fingerprint ID
         user_id: User ID
@@ -47,22 +51,29 @@ async def generate_single_widget_family(
             f"for project {project_id}"
         )
         
-        # Build agent input with ONLY what's needed for this widget
+        # Build agent input with assignment context and orchestrator's vision
         agent_input = _format_single_widget_input(
             widget_need=widget_need,
-            project_fingerprint=project_fingerprint,
+            assignment_fingerprint=assignment_fingerprint,
             project_id=project_id,
             fingerprint_id=fingerprint_id
         )
         
         # Generate single widget family with STRUCTURED OUTPUT SCHEMA
+        # ✅ PROPER agent_factory.py usage: run_agent with all context
         result = await run_agent(
             user_id=user_id,
             input=agent_input,
             agent_type="project_widgets",
             project_id=project_id,
             output_schema=WidgetFamily,  # ✅ ENFORCE CORRECT JSON FORMAT
-            stream=False
+            stream=False,
+            # Pass additional context for telemetry and tracking
+            widget_config={"widget_type": widget_need.get("widget_type")},
+            template_context={
+                "orchestrator_vision": widget_need.get("orchestrator_vision"),
+                "capabilities": widget_need.get("capabilities", [])
+            }
         )
         
         # Parse single widget family
@@ -87,14 +98,15 @@ async def generate_single_widget_family(
         
         return ProjectWidgetsResponse(
             success=True,
-            widgets_id=widgets_id,
+            widgets_id=widgets_id,  # Layout ID from Convex
             metadata={
                 "generated_at": datetime.now().isoformat(),
                 "project_id": project_id,
                 "fingerprint_id": fingerprint_id,
                 "user_id": user_id,
                 "widget_type": widget_family.get("family_type"),
-                "single_widget_mode": True
+                "single_widget_mode": True,
+                "orchestrator_driven": bool(widget_need.get("orchestrator_vision"))
             }
         )
         
@@ -113,33 +125,56 @@ async def generate_single_widget_family(
 
 def _format_single_widget_input(
     widget_need: Dict[str, Any],
-    project_fingerprint: Dict[str, Any],
+    assignment_fingerprint: Dict[str, Any],
     project_id: str,
     fingerprint_id: Optional[str]
 ) -> str:
-    """Format agent input for single widget generation."""
+    """
+    Format agent input for single widget generation.
     
+    Orchestrator → Widget Generator Communication:
+    - Orchestrator provides VISION (what and why)
+    - Widget generator provides DETAILS (how and structure)
+    """
+    
+    # Use assignment fingerprint
     context = prepare_fingerprint_context(
-        project_fingerprint=project_fingerprint,
+        assignment_fingerprint=assignment_fingerprint,
         project_id=project_id,
         fingerprint_id=fingerprint_id or "unknown"
     )
+    
+    orchestrator_vision = widget_need.get('orchestrator_vision', '')
+    orchestrator_section = f"""
+
+ORCHESTRATOR'S VISION:
+{orchestrator_vision}
+
+The orchestrator analyzed the conversation and determined this widget is needed.
+Your job: Design the widget family structure to fulfill this vision.
+""" if orchestrator_vision else ""
     
     return f"""Generate ONE widget family to address this specific need:
 
 WIDGET NEED:
 - Type: {widget_need.get('widget_type')}
 - Priority: {widget_need.get('priority')}
-- Rationale: {widget_need.get('rationale')}
-
-PROJECT CONTEXT:
+- Mission: {widget_need.get('rationale')}
+- Capabilities: {', '.join(widget_need.get('capabilities', []))}
+{orchestrator_section}
+ASSIGNMENT CONTEXT:
 {context}
 
 INSTRUCTIONS:
 1. Generate ONLY the requested widget type
-2. Include complete config with all required fields
-3. NO artifacts (widgets will create those themselves)
-4. Focus on addressing the specific need identified
+2. Design agent roster (roles, personalities, responsibilities)
+3. Configure family identity (mission, collaboration style, quality standards)
+4. Include complete config with all required fields
+5. NO artifacts (widgets will create those themselves during execution)
+6. Focus on fulfilling the orchestrator's vision with intelligent design
+
+The orchestrator drives WHAT and WHY.
+You design HOW (structure, agents, coordination).
 
 Return a single widget family configuration."""
 
@@ -231,7 +266,7 @@ async def _save_single_widget(
 # ============================================================================
 
 async def generate_and_save_project_widgets(
-    project_fingerprint: Dict[str, Any],
+    assignment_fingerprint: Dict[str, Any],
     project_id: str,
     fingerprint_id: str,
     user_id: str,
@@ -253,9 +288,10 @@ async def generate_and_save_project_widgets(
         widget_need={
             "widget_type": "task_tracker",
             "priority": "medium",
-            "rationale": "Default widget for manual testing"
+            "rationale": "Default widget for manual testing",
+            "capabilities": ["tracker", "structured_list"]
         },
-        project_fingerprint=project_fingerprint,
+        assignment_fingerprint=assignment_fingerprint,
         project_id=project_id,
         fingerprint_id=fingerprint_id,
         user_id=user_id

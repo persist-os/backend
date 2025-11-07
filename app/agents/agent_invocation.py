@@ -117,8 +117,9 @@ class AgentInvocation:
             
             # 🔥 USAGE TRACKING: Tool-based agents bypass run_agent_with_events(), so we track here
             # This is NOT a duplicate - this is the ONLY tracking point for tool-based execution
-            from app.agents.shared.run_event_logger import _log_usage_async
-            _log_usage_async(run_output, telemetry_context)
+            # NOTE: Using BLOCKING version to prevent task storm
+            from app.agents.shared.run_event_logger import _log_usage_blocking
+            await _log_usage_blocking(run_output, telemetry_context)
             
             # Extract tool call information from run_output for tracking
             events = []
@@ -143,6 +144,10 @@ class AgentInvocation:
                 input=enriched_input,
                 **run_kwargs,
             )
+            
+            # 🔥 USAGE TRACKING: Track after run_agent_with_events completes (BLOCKING)
+            from app.agents.shared.run_event_logger import _log_usage_blocking
+            await _log_usage_blocking(run_output, telemetry_context)
         
         # Step 3: Execute Post Actions
         if self._invocation_config.post_actions:
@@ -207,9 +212,10 @@ class AgentInvocation:
             yield "data: [DONE]\n\n"
             
             # ✅ USAGE TRACKING: For streaming, manually log since we bypass run_agent_with_events()
+            # NOTE: Using BLOCKING version to prevent task storm
             if final_run_output:
-                from app.agents.shared.run_event_logger import _log_usage_async
-                _log_usage_async(final_run_output, telemetry_context)
+                from app.agents.shared.run_event_logger import _log_usage_blocking
+                await _log_usage_blocking(final_run_output, telemetry_context)
             else:
                 logger.warning("[AgentInvocation:Stream] No final RunOutput captured for usage tracking")
             

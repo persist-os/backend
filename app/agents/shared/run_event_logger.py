@@ -127,7 +127,7 @@ def run_agent_with_events(
             _append_event_if_valid(events, final_event_payload)
 
     # 🔮 ORACLE PHASE 2: Log LLM usage for Stripe billing
-    _log_usage_async(final_output, telemetry_context)
+    # NOTE: Tracking moved to caller (agent_invocation) for proper async/await control
 
     # 🔮 ORACLE PHASE 5: Log tool calls for analytics
     _log_tool_calls_async(final_output, telemetry_context)
@@ -214,67 +214,55 @@ def _append_event_if_valid(events: List[AgnoRunEvent], payload: Dict[str, Any]) 
         logger.warning("Failed to serialise Agno event %s: %s", payload.get("eventType"), exc, exc_info=True)
 
 
-def _log_usage_async(run_output: RunOutput, telemetry_context: Optional[Dict[str, Any]]) -> None:
+async def _log_usage_blocking(run_output: RunOutput, telemetry_context: Optional[Dict[str, Any]]) -> None:
     """
-    Log LLM usage from agent run to Convex for Stripe billing.
+    Log LLM usage SYNCHRONOUSLY (waits for completion).
     
-    🔮 ORACLE PHASE 2: Non-blocking usage logging called after every agent run.
-    ✅ CONCURRENCY CONTROL: Uses semaphore to prevent resource exhaustion.
+    🚨 EMERGENCY FIX: Fire-and-forget was causing task storms (70K+ logs per message).
+    This version WAITS for logging to complete, ensuring exactly one log per agent run.
     
-    This function extracts metrics and schedules usage logging without blocking the agent response.
+    Trade-off: Adds ~50-100ms latency but guarantees correctness.
     """
     from app.utils.runoutput_utils import extract_metrics_from_runoutput
     from app.services.usage_logger import log_agent_usage
     
     # Extract metrics
     metrics = extract_metrics_from_runoutput(run_output)
-    
     if not metrics:
-        logger.debug("[ORACLE] No metrics available for usage logging")
         return
     
     # Extract required context
     if not telemetry_context:
-        logger.debug("[ORACLE] No telemetry context for usage logging")
         return
     
     user_id = telemetry_context.get("userId")
     agent_type = telemetry_context.get("agentType")
-    
     if not user_id or not agent_type:
-        logger.debug(f"[ORACLE] Missing user_id or agent_type for usage logging: {user_id}/{agent_type}")
         return
     
-    # Extract model info from run_output
+    # Extract model info + run_id for dedup
     provider = getattr(run_output, "model_provider", "unknown")
     model_id = getattr(run_output, "model", "unknown")
+    run_id = getattr(run_output, "run_id", None)  # ← CRITICAL for dedup
     session_id = telemetry_context.get("sessionId")
     project_id = telemetry_context.get("projectId")
     
-    # ✅ Schedule logging task with semaphore limit (prevent resource exhaustion)
-    async def _log_with_semaphore():
-        """Inner async function to handle semaphore-controlled logging."""
-        async with _usage_logging_semaphore:
-            try:
-                await log_agent_usage(
-                    user_id=user_id,
-                    agent_type=agent_type,
-                    metrics=metrics,
-                    provider=provider,
-                    model_id=model_id,
-                    session_id=session_id,
-                    project_id=project_id,
-                )
-                logger.debug(f"[ORACLE] ✅ Usage logged: {user_id}/{agent_type}")
-            except Exception as e:
-                logger.warning(f"[ORACLE] ❌ Usage logging failed: {e}")
-    
+    # ✅ WAIT for logging to complete (blocking but correct)
     try:
-        asyncio.create_task(_log_with_semaphore())
-        logger.debug(f"[ORACLE] 📊 Scheduled usage logging for {user_id}/{agent_type}")
+        async with _usage_logging_semaphore:
+            await log_agent_usage(
+                user_id=user_id,
+                agent_type=agent_type,
+                metrics=metrics,
+                provider=provider,
+                model_id=model_id,
+                session_id=session_id,
+                project_id=project_id,
+                run_id=run_id,  # ← Pass run_id for stable dedup
+            )
+        logger.info(f"[ORACLE] ✅ Usage logged (blocking): {user_id}/{agent_type}/{run_id}")
     except Exception as e:
-        # Non-blocking: Don't fail if logging can't be scheduled
-        logger.warning(f"[ORACLE] Failed to schedule usage logging: {e}")
+        logger.error(f"[ORACLE] ❌ Usage logging failed: {e}", exc_info=True)
 
 
 def _log_tool_calls_async(run_output: RunOutput, telemetry_context: Optional[Dict[str, Any]]) -> None:

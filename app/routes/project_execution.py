@@ -23,12 +23,6 @@ class StartAssignmentRequest(BaseModel):
     assignment_goal: Optional[str] = Field(None, description="User's goal for assignment")
 
 
-class AnswerWidgetQuestionRequest(BaseModel):
-    """Request to answer widget question."""
-    answer: str = Field(..., description="User's answer to widget question")
-    project_id: str = Field(..., description="Project ID (assignment) for the widget")
-
-
 @router.post("/{project_id}/start")
 async def start_assignment(
     project_id: str,
@@ -236,80 +230,4 @@ async def wake_project(
         logger.error(f"[PROJECT_EXECUTION] Wake failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
-
-@router.post("/widgets/{widget_id}/answer")
-async def answer_widget_question(
-    widget_id: str,
-    request: AnswerWidgetQuestionRequest,
-    http_request: Request
-):
-    """
-    Answer widget question.
-    
-    Widget resumes automatically after receiving answer.
-    Requires project_id in request body to identify assignment.
-    
-    Also decrements Redis pending questions counter for backend state tracking.
-    """
-    try:
-        logger.info(f"[ANSWER_QUESTION] Received answer for widget {widget_id}")
-        
-        # Auth
-        auth_result = await auth_service.authenticate_request(http_request)
-        user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
-        
-        if not user_id:
-            raise HTTPException(status_code=401, detail="User not authenticated")
-        
-        # Get project_id from request body
-        project_id = request.dict().get("project_id")
-        if not project_id:
-            raise HTTPException(
-                status_code=400,
-                detail="project_id required in request body"
-            )
-        
-        logger.info(f"[ANSWER_QUESTION] Answering for project {project_id}, widget {widget_id}")
-        
-        orchestrator = get_assignment_orchestrator()
-        result = await orchestrator.handle_widget_question(
-            widget_id=widget_id,
-            answer=request.answer,
-            user_id=user_id,
-            project_id=project_id
-        )
-        
-        if not result.get("success"):
-            raise HTTPException(
-                status_code=404,
-                detail=result.get("error", "Failed to handle answer")
-            )
-        
-        # ✅ Decrement Redis pending questions counter
-        try:
-            from app.rate_limiter.redis_client import execute_with_retry
-            
-            pending_questions_key = f"assignment:pending_questions:{project_id}"
-            current_count = await execute_with_retry(
-                lambda redis_client: redis_client.get(pending_questions_key)
-            )
-            
-            if current_count:
-                count = int(current_count.decode('utf-8') if isinstance(current_count, bytes) else current_count)
-                if count > 0:
-                    await execute_with_retry(
-                        lambda redis_client: redis_client.decr(pending_questions_key)
-                    )
-                    logger.info(f"[ANSWER_QUESTION] Decremented Redis counter for project {project_id}")
-        except Exception as redis_error:
-            logger.warning(f"[ANSWER_QUESTION] Failed to decrement Redis counter: {redis_error}")
-            # Don't fail the request if Redis update fails
-        
-        return {"success": True, "data": result}
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"[PROJECT_EXECUTION] Answer failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
 

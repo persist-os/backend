@@ -3,24 +3,15 @@ Widget Question Mechanism
 
 Enables widgets to proactively pause and ask users for clarification.
 Implements graceful pause/resume pattern for async-first execution.
-Uses Convex for persistent question storage.
+Questions are posted as normal chat messages - no special storage needed.
 """
 
 import asyncio
 import logging
+import time
 from typing import Dict, Any, Optional
-from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
-
-
-class WidgetQuestion(BaseModel):
-    """Question from widget to user."""
-    question: str = Field(..., description="Question text")
-    context: Dict[str, Any] = Field(default_factory=dict, description="Execution context")
-    widget_id: str = Field(..., description="Widget asking question")
-    project_id: str = Field(..., description="Project ID (assignment)")
-    suggested_answers: Optional[list] = Field(None, description="Suggested answer options")
 
 
 class NeedsUserInputException(Exception):
@@ -65,7 +56,8 @@ def request_user_input(
     suggested_answers: Optional[list] = None
 ) -> None:
     """
-    Request user input from within widget execution.
+    Request user input by posting question as normal chat message.
+    No special storage - just a chat message.
     
     Raises NeedsUserInputException which is caught by background job executor.
     Widget execution pauses gracefully, user is notified, and widget resumes
@@ -91,293 +83,47 @@ def request_user_input(
         NeedsUserInputException: Always raises to pause execution
     """
     logger.info(f"[WIDGET_QUESTION] Requesting user input: {question}")
+    
+    # Extract context
+    widget_id = context.get("widget_id") if context else None
+    widget_id = widget_id or (context.get("family_id") if context else None)
+    project_id = context.get("project_id") if context else None
+    user_id = context.get("user_id") if context else None
+    family_name = context.get("family_name", "Widget") if context else "Widget"
+    
+    # Post question as normal chat message if we have required context
+    if widget_id and project_id and user_id:
+        try:
+            from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
+            
+            factory = get_conversational_factory()
+            question_message = {
+                "content": f"💭 **{family_name}** {question}",
+                "role": "assistant",
+                "timestamp": int(time.time() * 1000),
+                # NO special contentType - just normal message
+            }
+            
+            loop = asyncio.get_event_loop()
+            post_result = loop.run_until_complete(
+                factory._post_to_conversation(project_id, user_id, question_message)
+            )
+            
+            if post_result.success:
+                logger.info(f"[WIDGET_QUESTION] Posted question to conversation")
+            else:
+                logger.warning(f"[WIDGET_QUESTION] Failed to post: {post_result.error}")
+        except Exception as e:
+            logger.warning(
+                f"[WIDGET_QUESTION] Failed to post question to conversation: {e}",
+                exc_info=True
+            )
+            # Don't fail the entire operation if conversation posting fails
+    else:
+        logger.warning(
+            f"[WIDGET_QUESTION] Missing context (widget_id, project_id, or user_id): {context}"
+        )
+    
+    # Always raise exception to pause execution
     raise NeedsUserInputException(question, context, suggested_answers)
-
-
-def store_widget_question(
-    widget_id: str,
-    project_id: str,
-    question: str,
-    context: Dict[str, Any],
-    suggested_answers: Optional[list] = None
-) -> str:
-    """
-    Store widget question in Convex (persistent storage).
-    
-    NEW: Also posts question to project-scoped conversation for transparent communication.
-    
-    Args:
-        widget_id: Widget ID
-        project_id: Project ID (assignment)
-        question: Question text
-        context: Execution context
-        suggested_answers: Optional suggested answers
-    
-    Returns:
-        Question ID
-    """
-    try:
-        from app.convex_toolkit.api.widget_questions_convex import create_widget_question
-        from app.convex_toolkit.api.chat_convex import (
-            get_or_create_project_conversation,
-            add_message_to_conversation
-        )
-        
-        user_id = context.get("user_id", "unknown")
-        
-        # Get event loop and run coroutine
-        loop = asyncio.get_event_loop()
-        result = loop.run_until_complete(
-            create_widget_question(
-                widget_id=widget_id,
-                project_id=project_id,
-                user_id=user_id,
-                question=question,
-                context=context,
-                suggested_answers=suggested_answers
-            )
-        )
-        
-        if result.success and result.data:
-            question_id = str(result.data)
-            logger.info(
-                f"[WIDGET_QUESTION] Stored question {question_id} "
-                f"for widget {widget_id} in Convex"
-            )
-            
-            # NEW: Post question to project conversation using existing infrastructure
-            try:
-                from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
-                
-                # Get family name from context or use fallback
-                family_name = context.get("family_name", context.get("widget_name", "Widget"))
-                context_info = " ".join(context.get("missing_info", [])) if "missing_info" in context else None
-                
-                # Use factory's core method with custom question message
-                factory = get_conversational_factory()
-                
-                # Build question message (keeping special contentType for questions)
-                question_message = {
-                    "content": f"💭 **{family_name}** {question}",
-                    "role": "assistant",
-                    "timestamp": int(__import__('time').time() * 1000),
-                    "contentType": "family_question",  # Keep special type
-                    "familyMetadata": {
-                        "familyId": widget_id,
-                        "familyName": family_name,
-                        "questionId": question_id,
-                        "context": context_info
-                    }
-                }
-                
-                # Use factory's core method (async, so run in event loop)
-                post_result = loop.run_until_complete(
-                    factory._post_to_conversation(project_id, user_id, question_message)
-                )
-                
-                if post_result.success:
-                    logger.info(f"[WIDGET_QUESTION] Posted question to conversation")
-                else:
-                    logger.warning(f"[WIDGET_QUESTION] Failed to post question: {post_result.error}")
-                    
-            except Exception as conv_error:
-                logger.warning(
-                    f"[WIDGET_QUESTION] Failed to post question to conversation: {conv_error}"
-                )
-                # Don't fail the entire operation if conversation posting fails
-            
-            
-            # ✅ Increment Redis counter for pending questions (backend state tracking)
-            try:
-                from app.rate_limiter.redis_client import get_redis_client, execute_with_retry
-                
-                pending_questions_key = f"assignment:pending_questions:{project_id}"
-                loop.run_until_complete(
-                    execute_with_retry(
-                        lambda redis_client: redis_client.incr(pending_questions_key)
-                    )
-                )
-                # Set expiry (24 hours)
-                loop.run_until_complete(
-                    execute_with_retry(
-                        lambda redis_client: redis_client.expire(pending_questions_key, 86400)
-                    )
-                )
-                logger.info(f"[WIDGET_QUESTION] Incremented Redis counter for project {project_id}")
-            except Exception as redis_error:
-                logger.warning(f"[WIDGET_QUESTION] Failed to update Redis counter: {redis_error}")
-                # Don't fail the entire operation if Redis update fails
-            
-            return question_id
-        else:
-            logger.error(
-                f"[WIDGET_QUESTION] Failed to store question in Convex: "
-                f"{result.error}"
-            )
-            # Fallback to generated ID
-            return f"question_{widget_id}_{int(asyncio.get_event_loop().time())}"
-            
-    except Exception as e:
-        logger.error(
-            f"[WIDGET_QUESTION] Error storing question in Convex: {e}",
-            exc_info=True
-        )
-        # Fallback to generated ID
-        return f"question_{widget_id}_{int(asyncio.get_event_loop().time())}"
-
-
-def get_widget_question(project_id: str, widget_id: str) -> Optional[WidgetQuestion]:
-    """
-    Retrieve pending question for widget from Convex.
-    
-    Args:
-        project_id: Project ID (assignment)
-        widget_id: Widget ID
-    
-    Returns:
-        WidgetQuestion if exists, None otherwise
-    """
-    try:
-        from app.convex_toolkit.api.widget_questions_convex import get_widget_questions
-        
-        loop = asyncio.get_event_loop()
-        result = loop.run_until_complete(
-            get_widget_questions(widget_id=widget_id)
-        )
-        
-        if result.success and result.data:
-            questions = result.data
-            # Filter for pending questions in this project
-            for q in questions:
-                if q.get("projectId") == project_id and q.get("status") == "pending":
-                    return WidgetQuestion(
-                        question=q["question"],
-                        context=q.get("context", {}),
-                        widget_id=q["widgetId"],
-                        project_id=q["projectId"],
-                        suggested_answers=q.get("suggestedAnswers")
-                    )
-        
-        return None
-        
-    except Exception as e:
-        logger.error(f"[WIDGET_QUESTION] Error retrieving question: {e}", exc_info=True)
-        return None
-
-
-def answer_widget_question(
-    project_id: str,
-    widget_id: str,
-    answer: str
-) -> bool:
-    """
-    Store answer to widget question in Convex and mark for resume.
-    
-    Args:
-        project_id: Project ID (assignment)
-        widget_id: Widget ID
-        answer: User's answer
-    
-    Returns:
-        True if question found and answered, False otherwise
-    """
-    try:
-        from app.convex_toolkit.api.widget_questions_convex import (
-            answer_widget_question as answer_convex,
-            get_widget_questions
-        )
-        
-        loop = asyncio.get_event_loop()
-        
-        # Get pending questions for this widget
-        questions_result = loop.run_until_complete(
-            get_widget_questions(widget_id=widget_id)
-        )
-        
-        if not questions_result.success or not questions_result.data:
-            logger.error(
-                f"[WIDGET_QUESTION] No pending questions found for {widget_id}"
-            )
-            return False
-        
-        # Find pending question for this project
-        question_id = None
-        for q in questions_result.data:
-            if q.get("projectId") == project_id and q.get("status") == "pending":
-                question_id = q.get("_id")
-                break
-        
-        if not question_id:
-            logger.error(
-                f"[WIDGET_QUESTION] No pending question found for widget {widget_id} "
-                f"in project {project_id}"
-            )
-            return False
-        
-        # Answer the question
-        answer_result = loop.run_until_complete(
-            answer_convex(question_id, answer)
-        )
-        
-        if answer_result.success:
-            logger.info(
-                f"[WIDGET_QUESTION] Answered question {question_id} "
-                f"for widget {widget_id}"
-            )
-            return True
-        else:
-            logger.error(
-                f"[WIDGET_QUESTION] Failed to answer question: "
-                f"{answer_result.error}"
-            )
-            return False
-            
-    except Exception as e:
-        logger.error(
-            f"[WIDGET_QUESTION] Error answering question: {e}",
-            exc_info=True
-        )
-        return False
-
-
-def get_all_questions_for_project(project_id: str) -> list[WidgetQuestion]:
-    """
-    Get all pending questions for a project from Convex.
-    
-    Useful for assignment status display.
-    
-    Args:
-        project_id: Project ID (assignment)
-    
-    Returns:
-        List of pending WidgetQuestion objects
-    """
-    try:
-        from app.convex_toolkit.api.widget_questions_convex import get_pending_questions
-        
-        loop = asyncio.get_event_loop()
-        result = loop.run_until_complete(
-            get_pending_questions(project_id=project_id)
-        )
-        
-        if result.success and result.data:
-            return [
-                WidgetQuestion(
-                    question=q["question"],
-                    context=q.get("context", {}),
-                    widget_id=q["widgetId"],
-                    project_id=q["projectId"],
-                    suggested_answers=q.get("suggestedAnswers")
-                )
-                for q in result.data
-            ]
-        
-        return []
-        
-    except Exception as e:
-        logger.error(
-            f"[WIDGET_QUESTION] Error retrieving project questions: {e}",
-            exc_info=True
-        )
-        return []
 

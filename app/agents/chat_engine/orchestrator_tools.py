@@ -91,7 +91,7 @@ async def create_widget(
         else:
             _recent_tool_calls[call_key] = (current_time, 1)
         
-        from app.convex_toolkit.api.project_fingerprint import get_fingerprint_by_project
+        from app.convex_toolkit.api.assignment_fingerprint import get_assignment_fingerprint
         from app.agents.project_widgets.runner import generate_single_widget_family
         
         # Validate required context
@@ -110,19 +110,19 @@ async def create_widget(
             f"project: {project_id}"
         )
         
-        # Get project fingerprint for context (optional - widget can work without it)
-        fingerprint_response = await get_fingerprint_by_project(project_id)
-        project_fingerprint = {}
+        # Get assignment fingerprint for context (optional - widget can work without it)
+        fingerprint_response = await get_assignment_fingerprint(project_id, user_id)
+        assignment_fingerprint = {}
         fingerprint_id = None
         
         if fingerprint_response and fingerprint_response.get("data"):
             fingerprint_data = fingerprint_response["data"]
             fingerprint_id = fingerprint_data.get("_id")
-            project_fingerprint = fingerprint_data.get("fingerprint", {})
+            assignment_fingerprint = fingerprint_data.get("fingerprint", {})
             logger.info(
-                f"[Orchestrator Tool] Using project fingerprint (id: {fingerprint_id}) | "
-                f"goals: {len(project_fingerprint.get('goals', []))}, "
-                f"constraints: {len(project_fingerprint.get('constraints', []))}"
+                f"[Orchestrator Tool] Using assignment fingerprint (id: {fingerprint_id}) | "
+                f"goals: {len(assignment_fingerprint.get('goals', []))}, "
+                f"constraints: {len(assignment_fingerprint.get('constraints', []))}"
             )
         else:
             logger.warning(
@@ -149,7 +149,7 @@ async def create_widget(
             result = await asyncio.wait_for(
                 generate_single_widget_family(
                     widget_need=widget_need,
-                    project_fingerprint=project_fingerprint,
+                    assignment_fingerprint=assignment_fingerprint,
                     project_id=project_id,
                     fingerprint_id=fingerprint_id,
                     user_id=user_id
