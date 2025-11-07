@@ -1,4 +1,5 @@
 import logging
+import asyncio
 from dataclasses import asdict, is_dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -8,6 +9,10 @@ from agno.run.agent import RunOutput, RunOutputEvent
 from app.models.agno_run_event_model import AgnoRunEvent
 
 logger = logging.getLogger(__name__)
+
+# ✅ CONCURRENCY CONTROL: Limit concurrent usage logging to prevent resource exhaustion
+_usage_logging_semaphore = asyncio.Semaphore(20)  # Max 20 concurrent usage logs
+_event_persistence_semaphore = asyncio.Semaphore(10)  # Max 10 concurrent event batches
 
 DEFAULT_CAPTURE_EVENTS = {
     "RunStarted",
@@ -214,10 +219,10 @@ def _log_usage_async(run_output: RunOutput, telemetry_context: Optional[Dict[str
     Log LLM usage from agent run to Convex for Stripe billing.
     
     🔮 ORACLE PHASE 2: Non-blocking usage logging called after every agent run.
+    ✅ CONCURRENCY CONTROL: Uses semaphore to prevent resource exhaustion.
     
     This function extracts metrics and schedules usage logging without blocking the agent response.
     """
-    import asyncio
     from app.utils.runoutput_utils import extract_metrics_from_runoutput
     from app.services.usage_logger import log_agent_usage
     
@@ -246,20 +251,27 @@ def _log_usage_async(run_output: RunOutput, telemetry_context: Optional[Dict[str
     session_id = telemetry_context.get("sessionId")
     project_id = telemetry_context.get("projectId")
     
-    # Schedule logging task (fire-and-forget, non-blocking)
+    # ✅ Schedule logging task with semaphore limit (prevent resource exhaustion)
+    async def _log_with_semaphore():
+        """Inner async function to handle semaphore-controlled logging."""
+        async with _usage_logging_semaphore:
+            try:
+                await log_agent_usage(
+                    user_id=user_id,
+                    agent_type=agent_type,
+                    metrics=metrics,
+                    provider=provider,
+                    model_id=model_id,
+                    session_id=session_id,
+                    project_id=project_id,
+                )
+                logger.debug(f"[ORACLE] ✅ Usage logged: {user_id}/{agent_type}")
+            except Exception as e:
+                logger.warning(f"[ORACLE] ❌ Usage logging failed: {e}")
+    
     try:
-        asyncio.create_task(
-            log_agent_usage(
-                user_id=user_id,
-                agent_type=agent_type,
-                metrics=metrics,
-                provider=provider,
-                model_id=model_id,
-                session_id=session_id,
-                project_id=project_id,
-            )
-        )
-        logger.debug(f"[ORACLE] Scheduled usage logging for {user_id}/{agent_type}")
+        asyncio.create_task(_log_with_semaphore())
+        logger.debug(f"[ORACLE] 📊 Scheduled usage logging for {user_id}/{agent_type}")
     except Exception as e:
         # Non-blocking: Don't fail if logging can't be scheduled
         logger.warning(f"[ORACLE] Failed to schedule usage logging: {e}")
@@ -319,19 +331,28 @@ def _persist_events_async(events: List[AgnoRunEvent]) -> None:
     Persist AgnoRunEvents to Convex agnoRunEvents table.
     
     🔮 ORACLE PHASE 4: Non-blocking event persistence for telemetry.
+    ✅ CONCURRENCY CONTROL: Uses semaphore to prevent resource exhaustion.
     
     This function schedules event persistence without blocking the agent response.
     """
-    import asyncio
     from app.convex_toolkit.api.agno_run_events_convex import record_agno_run_events
     
     if not events:
         return
     
-    # Schedule persistence task (fire-and-forget, non-blocking)
+    # ✅ Schedule persistence task with semaphore limit
+    async def _persist_with_semaphore():
+        """Inner async function to handle semaphore-controlled persistence."""
+        async with _event_persistence_semaphore:
+            try:
+                await record_agno_run_events(events)
+                logger.debug(f"[ORACLE] ✅ Persisted {len(events)} AgnoRunEvents")
+            except Exception as e:
+                logger.warning(f"[ORACLE] ❌ Event persistence failed: {e}")
+    
     try:
-        asyncio.create_task(record_agno_run_events(events))
-        logger.debug(f"[ORACLE] Scheduled persistence of {len(events)} AgnoRunEvents")
+        asyncio.create_task(_persist_with_semaphore())
+        logger.debug(f"[ORACLE] 📝 Scheduled persistence of {len(events)} AgnoRunEvents")
     except Exception as e:
         # Non-blocking: Don't fail if persistence can't be scheduled
         logger.warning(f"[ORACLE] Failed to schedule event persistence: {e}")

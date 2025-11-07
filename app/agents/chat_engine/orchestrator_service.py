@@ -67,11 +67,6 @@ class OrchestratorService:
         
         try:
             from app.agents.agent_factory import run_agent
-            from app.agents.chat_engine.orchestrator_tools import (
-                create_widget,
-                trigger_widget_update
-            )
-            from agno.tools import tool
             
             # Get enriched context from Nexus
             logger.info(f"[OrchestratorService] 📊 Fetching enriched context...")
@@ -95,52 +90,20 @@ class OrchestratorService:
             
             logger.debug(f"[OrchestratorService] Input formatted ({len(orchestrator_input)} chars)")
             
-            # Run orchestrator with tools (including A2A reporting)
-            logger.info(f"[OrchestratorService] 🤖 Running orchestrator agent with tools...")
-            logger.debug(f"[OrchestratorService] Available tools: create_widget, trigger_widget_update, report_to_agents")
+            # Run orchestrator WITHOUT tools (outputs structured analysis)
+            logger.info(f"[OrchestratorService] 🤖 Running orchestrator agent...")
             
-            # Get conversation_id for project (uses toolkit, not direct API)
+            # Get conversation_id for project
             conversation_id = await self._get_project_conversation_id(
                 project_id, user_id, conversation_id
             )
             
-            # Create context-injected tool wrappers
-            # Capture user_id and project_id in closure so tools don't need to extract from context
-            
-            @tool
-            async def create_widget_injected(
-                mission: str,
-                capabilities: List[str],
-                initial_config: Optional[Dict[str, Any]] = None
-            ) -> Dict[str, Any]:
-                """Create a new widget family for the project (context auto-injected)."""
-                return await create_widget(
-                    mission=mission,
-                    capabilities=capabilities,
-                    initial_config=initial_config,
-                    user_id=user_id,
-                    project_id=project_id
-                )
-            
-            @tool
-            async def trigger_widget_update_injected(
-                widget_id: str,
-                reason: Optional[str] = None
-            ) -> bool:
-                """Trigger an existing widget to check for updates (context auto-injected)."""
-                return await trigger_widget_update(
-                    widget_id=widget_id,
-                    reason=reason,
-                    user_id=user_id,
-                    project_id=project_id
-                )
-            
-            # Use agent_factory with context-injected tools
+            # Run orchestrator with NO tools - just structured output
             result = await run_agent(
                 user_id=user_id,
                 input=orchestrator_input,
                 agent_type="orchestrator",
-                tools=[create_widget_injected, trigger_widget_update_injected],  # Context pre-injected via closure
+                tools=[],  # NO TOOLS - orchestrator outputs text only
                 project_id=project_id,
                 session_id=conversation_id,
                 stream=False
@@ -148,87 +111,63 @@ class OrchestratorService:
             
             logger.info(f"[OrchestratorService] ✅ Orchestrator agent completed")
             
-            # Parse tool results and track widget creation
-            successful_widgets = []
-            failed_widgets = []
-            tools_called = 0
-            suggested_title = None
-            
-            # Log tool usage if available
-            if hasattr(result, 'tool_calls') and result.tool_calls:
-                tools_called = len(result.tool_calls)
-                logger.info(f"[OrchestratorService] 🔧 Tools called: {tools_called}")
-                
-                for i, tool_call in enumerate(result.tool_calls, 1):
-                    tool_name = getattr(tool_call, 'name', 'unknown')
-                    tool_result = getattr(tool_call, 'result', None)
-                    tool_args = getattr(tool_call, 'arguments', {})
-                    
-                    logger.info(f"[OrchestratorService] Tool {i}: {tool_name}")
-                    
-                    # Track widget creation results
-                    if tool_name == "create_widget" and isinstance(tool_result, dict):
-                        if tool_result.get("success"):
-                            widget_id = tool_result.get("widget_id")
-                            successful_widgets.append(widget_id)
-                            logger.info(f"[OrchestratorService] ✅ Widget created: {widget_id}")
-                        else:
-                            error = tool_result.get("error", "Unknown error")
-                            failed_widgets.append(error)
-                            logger.error(f"[OrchestratorService] ❌ Widget creation failed: {error}")
-                    elif tool_name == "create_widget":
-                        # Old format (string) - still support for backward compatibility
-                        if tool_result and isinstance(tool_result, str) and tool_result.strip():
-                            successful_widgets.append(tool_result)
-                            logger.info(f"[OrchestratorService] ✅ Widget created (legacy format): {tool_result}")
-                        else:
-                            failed_widgets.append("Unknown error (empty result)")
-                            logger.error(f"[OrchestratorService] ❌ Widget creation failed (empty result)")
-                    
-                    # Extract suggested title from report_to_agents tool call
-                    elif tool_name == "report_to_agents" and isinstance(tool_args, dict):
-                        title = tool_args.get("suggested_title")
-                        if title:
-                            suggested_title = title
-                            logger.info(f"[OrchestratorService] 📝 Suggested title: {suggested_title}")
+            # Extract orchestrator output - handle AgentInvocationResult or RunOutput
+            if hasattr(result, 'output_data'):
+                # AgentInvocationResult - use convenience property
+                output = result.output_data
+            elif hasattr(result, 'run_output'):
+                # AgentInvocationResult - direct access
+                output = result.run_output.content if result.run_output else ""
+            elif hasattr(result, 'content'):
+                # RunOutput directly
+                output = result.content
+            elif hasattr(result, 'messages') and result.messages:
+                # Get last assistant message content
+                last_msg = result.messages[-1]
+                output = last_msg.content if hasattr(last_msg, 'content') else ""
             else:
-                logger.info(f"[OrchestratorService] ℹ️ No tools called by orchestrator")
+                # Fallback
+                logger.error(f"[OrchestratorService] Unexpected result type: {type(result)}, fields: {dir(result)}")
+                output = ""
             
-            # Orchestrator called report_to_agents tool to announce what it did
-            logger.info(f"[OrchestratorService] ✅ Analysis complete for project {project_id}")
+            if not output:
+                logger.warning(f"[OrchestratorService] Empty output extracted from result type: {type(result)}")
             
-            # Create summary of actions
-            actions_summary = []
-            if successful_widgets:
-                actions_summary.append(f"Created {len(successful_widgets)} widget(s)")
-            if failed_widgets:
-                actions_summary.append(f"{len(failed_widgets)} widget(s) failed")
+            logger.debug(f"[OrchestratorService] Output length: {len(output) if output else 0} chars")
+            logger.debug(f"[OrchestratorService] Output preview: {output[:200] if output else 'EMPTY'}")
             
-            announcement = " | ".join(actions_summary) if actions_summary else "Analysis complete (see A2A notes for details)"
-            
-            # Apply suggested title if provided
-            if suggested_title and conversation_id:
+            # Post entire output as orchestrator progress message
+            if conversation_id and output.strip():
+                from app.convex_toolkit.api.chat_convex import add_message_to_conversation
+                import time
+                
                 try:
-                    from app.convex_toolkit.api.chat_convex import update_conversation_title
-                    await update_conversation_title(
+                    message = {
+                        "content": output.strip(),
+                        "role": "assistant",
+                        "timestamp": int(time.time() * 1000),
+                        "contentType": "orchestrator_progress"
+                    }
+                    
+                    await add_message_to_conversation(
                         user_id=user_id,
                         conversation_id=conversation_id,
-                        title=suggested_title
+                        message=message
                     )
-                    logger.info(f"[OrchestratorService] ✅ Updated conversation title: '{suggested_title}'")
+                    
+                    logger.info(f"[OrchestratorService] ✅ Posted orchestrator progress message")
+                    
                 except Exception as e:
-                    logger.error(f"[OrchestratorService] Failed to update title: {e}")
+                    logger.error(f"[OrchestratorService] ❌ Failed to post message: {e}")
+            
+            logger.info(f"[OrchestratorService] ✅ Analysis complete for project {project_id}")
             
             return A2ANote(
                 agent_id="orchestrator",
-                announcement=announcement,
-                completed_actions=successful_widgets,
-                suggested_title=suggested_title,
+                announcement="Posted orchestrator progress update",
+                completed_actions=[],
                 metadata={
-                    "tool_based_a2a": True,
-                    "tools_called": tools_called,
-                    "widgets_created": successful_widgets,
-                    "widgets_failed": failed_widgets,
+                    "output_posted": bool(output.strip()),
                     "existing_widgets": existing_widget_count,
                     "project_id": project_id
                 }
@@ -478,31 +417,18 @@ Constraints: {', '.join(user_constraints) if user_constraints else 'None'}
 {chr(10).join(artifact_info) if artifact_info else "  None"}
 
 **YOUR TASK:**
-Analyze this conversation. Decide:
-1. Do we need a NEW widget? (create_widget)
-2. Should an EXISTING widget update its artifacts? (trigger_widget_update)
-3. Or is everything covered?
+Narrate what you're doing naturally (3-5 sentences):
+- What assignment you detected
+- Existing infrastructure status  
+- What widget/tool you're using (if any)
+- Execution status and time estimate
 
-**PRIORITIZE UPDATES OVER NEW WIDGETS:**
-- If artifacts already exist, prefer triggering updates
-- Only create new widgets for genuinely new capabilities
-- Avoid duplication
+Example: "Analyzing finance/trading assignment. No existing infrastructure. Creating Trading System Coordinator to generate market reports and strategies. Widget activated - autonomous execution beginning, estimated 20 minutes."
 
 **AVAILABLE ARTIFACT TYPES:**
-- timeline: Chronological event sequences
-- tracker: Progress/metric tracking  
-- report: Detailed analysis reports
-- analysis: Deep analytical insights
-- summary: Condensed overviews
-- structured_list: Organized categorized lists
+- report, analysis, structured_list, timeline, tracker, summary
 
-**TOOLS AVAILABLE:**
-1. create_widget(mission, capabilities) - Create a new widget family
-2. trigger_widget_update(widget_id, reason) - Update existing widget
-3. report_to_agents(...) - Announce your decision
-
-Be selective. Only create widgets that will work autonomously with available context.
-Prefer updates to existing widgets over creating new ones.
+Your entire output is posted to chat as your progress update.
 """
 
 

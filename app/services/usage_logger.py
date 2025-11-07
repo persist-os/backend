@@ -5,12 +5,21 @@ Usage Logger Service - Log LLM usage to Convex for Stripe billing.
 
 This service bridges agent execution metrics to Stripe billing by logging
 all LLM usage to the Convex `usageEvents` table.
+
+✅ DEDUPLICATION: Prevents exponential tracking via time-windowed dedup cache.
 """
 import logging
+import time
+import asyncio
 from typing import Optional, Dict, Any
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
+
+# Deduplication tracking (prevent exponential usage logs)
+_recent_usage_logs: Dict[str, float] = {}
+_usage_log_lock = asyncio.Lock()
+_DEDUP_WINDOW_SECONDS = 2.0  # Dedupe identical logs within 2 seconds
 
 
 async def log_agent_usage(
@@ -48,6 +57,35 @@ async def log_agent_usage(
     Returns:
         bool: True if logged successfully, False otherwise
     """
+    # ✅ DEDUPLICATION: Create unique key for this usage event
+    # This prevents exponential tracking when agents call each other or stream internally
+    dedup_key = f"{user_id}:{agent_type}:{session_id or 'none'}:{metrics.get('total_tokens', 0)}:{int(time.time())}"
+    
+    async with _usage_log_lock:
+        now = time.time()
+        
+        # Check if we recently logged identical usage (within dedup window)
+        if dedup_key in _recent_usage_logs:
+            last_log_time = _recent_usage_logs[dedup_key]
+            if now - last_log_time < _DEDUP_WINDOW_SECONDS:
+                logger.debug(
+                    f"[ORACLE] ⏭️  Skipping duplicate usage log (within {_DEDUP_WINDOW_SECONDS}s window): "
+                    f"{user_id}/{agent_type}/{metrics.get('total_tokens', 0)} tokens"
+                )
+                return False
+        
+        # Update dedup tracking
+        _recent_usage_logs[dedup_key] = now
+        
+        # Cleanup old entries (keep memory bounded)
+        cutoff = now - (_DEDUP_WINDOW_SECONDS * 2)  # Keep 2x window for safety
+        expired_keys = [k for k, v in _recent_usage_logs.items() if v < cutoff]
+        for key in expired_keys:
+            del _recent_usage_logs[key]
+        
+        if expired_keys:
+            logger.debug(f"[ORACLE] 🧹 Cleaned {len(expired_keys)} expired dedup entries")
+    
     try:
         # Import here to avoid circular dependency
         from app.convex_toolkit.api.stripe_convex_usage import log_usage_event

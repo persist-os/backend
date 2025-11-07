@@ -115,7 +115,8 @@ class AgentInvocation:
                 **run_kwargs
             )
             
-            # 🔥 USAGE TRACKING: Log usage for tool-based agents
+            # 🔥 USAGE TRACKING: Tool-based agents bypass run_agent_with_events(), so we track here
+            # This is NOT a duplicate - this is the ONLY tracking point for tool-based execution
             from app.agents.shared.run_event_logger import _log_usage_async
             _log_usage_async(run_output, telemetry_context)
             
@@ -205,7 +206,7 @@ class AgentInvocation:
             # Final DONE marker
             yield "data: [DONE]\n\n"
             
-            # 🔥 USAGE TRACKING: Log usage for streaming agents
+            # ✅ USAGE TRACKING: For streaming, manually log since we bypass run_agent_with_events()
             if final_run_output:
                 from app.agents.shared.run_event_logger import _log_usage_async
                 _log_usage_async(final_run_output, telemetry_context)
