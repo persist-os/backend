@@ -67,20 +67,22 @@ async def log_agent_usage(
         from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
         from app.subscription.usage.stripe_usage import report_usage
         
-        # Calculate total tokens for qty
-        total_tokens = metrics.get("total_tokens", 0)
-        
-        # Format model string for tracking (includes provider + model_id + agent_type)
+        # Format model identifier for tracking: "provider/model_id/agent_type"
+        # Example: "azure/llama-4-scout-17b-16e/orchestrator"
         model_string = f"{provider}/{model_id}/{agent_type}"
+        
+        # 🔥 BRUTAL FIX: Track REQUESTS, not tokens
+        # Quota is in requests (50, 100, 1000), so we count each LLM call as 1 request
         
         # STEP 1: Log usage event to Convex (for tracking and analytics)
         # 🔥 BRUTAL: Pass run_id as request_id for idempotency
-        response = await log_usage_event(
+        # qty=1 because each LLM call = 1 request (quota is in requests, not tokens)
+        convex_response = await log_usage_event(
             user_id=user_id,
             timestamp=int(datetime.utcnow().timestamp()),
-            model=model_string,  # Format: "azure/llama-4-scout-17b-16e/chat"
+            model=model_string,  # Model identifier for analytics
             status="success",  # Agent completed successfully
-            qty=total_tokens,  # Total token count for billing
+            qty=1,  # 🔥 CRITICAL: Each LLM call = 1 request (quota is in requests)
             request_id=run_id,  # 🔥 CRITICAL: Use run_id for idempotency
             # Optional tracking fields
             endpoint=f"agent/{agent_type}",
@@ -88,29 +90,39 @@ async def log_agent_usage(
             path=session_id or project_id or "unknown",
         )
         
-        # STEP 2: Report usage to Stripe (for billing - overage only)
-        # This checks if user has exceeded their included quota and reports the delta
-        try:
-            stripe_result = await report_usage(
-                user_id=user_id,
-                meter_name="api_requests",  # Standard meter for AI requests
-                quantity=1,  # Each agent run counts as 1 request
-                timestamp=int(datetime.utcnow().timestamp())
+        # Verify Convex logging succeeded
+        if not convex_response.get("success", True):
+            logger.error(
+                f"[UsageLogger] ❌ Convex logging failed: {convex_response.get('error', 'Unknown error')} | "
+                f"user: {user_id} | agent: {agent_type} | run_id: {run_id}"
             )
-            if not stripe_result.get("success", False):
-                logger.warning(
-                    f"[ORACLE] Stripe reporting returned non-success: {stripe_result.get('error')} "
-                    f"(user may have no subscription or no overage)"
-                )
-        except Exception as stripe_error:
-            # Non-blocking: Log but don't fail if Stripe reporting fails
-            logger.warning(f"[ORACLE] Stripe reporting failed (non-fatal): {stripe_error}")
+            return False
+        
+        # # STEP 2: Report usage to Stripe (for billing - overage only)
+        # # This checks if user has exceeded their included quota and reports the delta
+        # # Note: Stripe reporting uses Convex's request count sum, not this quantity parameter
+        # try:
+        #     stripe_result = await report_usage(
+        #         user_id=user_id,
+        #         meter_name="api_requests",  # Standard meter for AI requests
+        #         quantity=1,  # Each agent run counts as 1 request (for Stripe meter event)
+        #         timestamp=int(datetime.utcnow().timestamp())
+        #     )
+        #     if not stripe_result.get("success", False):
+        #         logger.warning(
+        #             f"[ORACLE] Stripe reporting returned non-success: {stripe_result.get('error')} "
+        #             f"(user may have no subscription or no overage)"
+        #         )
+        # except Exception as stripe_error:
+        #     # Non-blocking: Log but don't fail if Stripe reporting fails
+        #     logger.warning(f"[ORACLE] Stripe reporting failed (non-fatal): {stripe_error}")
         
         # Log success
+        total_tokens = metrics.get("total_tokens", 0)
         logger.info(
-            f"[ORACLE] ✅ LOGGED USAGE: {metrics['input_tokens']} in, "
-            f"{metrics['output_tokens']} out ({total_tokens} total) | "
-            f"user: {user_id} | agent: {agent_type} | session: {session_id or 'none'}"
+            f"[ORACLE] ✅ LOGGED USAGE: 1 request | "
+            f"{metrics.get('input_tokens', 0)} in, {metrics.get('output_tokens', 0)} out ({total_tokens} tokens) | "
+            f"user: {user_id} | agent: {agent_type} | session: {session_id or 'none'} | run_id: {run_id}"
         )
         return True
     

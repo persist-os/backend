@@ -105,15 +105,15 @@ async def log_usage_event(
     if client is None:
         async with managed_http_client("stripe_convex_usage", timeout=5.0) as managed_client:
             client = managed_client
-            try:
-                response = await client.post(url, json=payload)
-                logger.debug(f"[log_usage_event] Response status: {response.status_code}, body: {response.text}")
-                response.raise_for_status()
-                result = response.json()
-                if not result.get("success", True):
-                    logger.error(f"Convex usage log failed: {result}")
-                return result
-            except Exception as e:
+    try:
+        response = await client.post(url, json=payload)
+        logger.debug(f"[log_usage_event] Response status: {response.status_code}, body: {response.text}")
+        response.raise_for_status()
+        result = response.json()
+        if not result.get("success", True):
+            logger.error(f"Convex usage log failed: {result}")
+        return result
+    except Exception as e:
                 # 🔥 BRUTAL: Log but don't retry - fail fast
                 logger.warning(f"[log_usage_event] Failed (non-retry): {e}. Payload: {payload}")
                 # Return failure dict instead of raising - non-blocking
