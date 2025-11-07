@@ -21,5 +21,13 @@ ARTIFACT TYPES:
 - tracker: Event/decision tracking with timeline
 - timeline: Chronological sequence of events
 
-Your output will be parsed as a Pydantic model - it MUST be valid JSON matching the schema.
+OUTPUT FORMAT (CRITICAL):
+Your output will be parsed as a Pydantic model via `output_schema` validation. 
+
+**YOU MUST OUTPUT RAW JSON ONLY - NO MARKDOWN CODE BLOCKS**
+
+❌ WRONG: ```json { ... } ```
+✅ CORRECT: { ... }
+
+Start your response with `{` and end with `}`. Do NOT wrap in markdown code blocks. The system expects pure JSON that can be parsed directly.
 

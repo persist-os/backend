@@ -114,13 +114,33 @@ class OrchestratorService:
             logger.info(f"[OrchestratorService] ✅ Orchestrator agent completed")
             
             # Extract structured decision
-            if hasattr(result, 'output_data'):
-                decision = result.output_data  # Should be OrchestratorDecision object
+            decision = None
+            if hasattr(result, 'output_data') and result.output_data:
+                # ✅ output_schema was used - output_data is already validated Pydantic model
+                decision = result.output_data
+                logger.info(f"[OrchestratorService] ✅ Using output_data (Pydantic model)")
             elif hasattr(result, 'run_output') and result.run_output:
-                decision = result.run_output.content
+                # Fallback: parse from run_output.content (should be JSON string)
+                import json
+                try:
+                    content = result.run_output.content if hasattr(result.run_output, 'content') else str(result.run_output)
+                    if isinstance(content, str):
+                        # Parse JSON string to dict, then create Pydantic model
+                        decision_dict = json.loads(content)
+                        decision = OrchestratorDecision(**decision_dict)
+                        logger.info(f"[OrchestratorService] ✅ Parsed decision from run_output.content")
+                    elif isinstance(content, dict):
+                        # Already a dict, create Pydantic model
+                        decision = OrchestratorDecision(**content)
+                        logger.info(f"[OrchestratorService] ✅ Created decision from dict")
+                    else:
+                        logger.error(f"[OrchestratorService] Unexpected content type: {type(content)}")
+                except (json.JSONDecodeError, ValueError, TypeError) as e:
+                    logger.error(f"[OrchestratorService] Failed to parse decision: {e}")
+                    logger.error(f"[OrchestratorService] Content: {content[:500] if isinstance(content, str) else content}")
             else:
                 logger.error(f"[OrchestratorService] Failed to extract decision from result type: {type(result)}")
-                decision = None
+                logger.error(f"[OrchestratorService] Result attributes: {dir(result)}")
             
             if not decision:
                 logger.error(f"[OrchestratorService] No decision extracted - skipping orchestration")
@@ -129,6 +149,16 @@ class OrchestratorService:
                     announcement="Orchestration failed - no decision",
                     completed_actions=[],
                     metadata={"error": "No decision extracted", "project_id": project_id}
+                )
+            
+            # Validate decision is OrchestratorDecision instance
+            if not isinstance(decision, OrchestratorDecision):
+                logger.error(f"[OrchestratorService] Decision is not OrchestratorDecision: {type(decision)}")
+                return A2ANote(
+                    agent_id="orchestrator",
+                    announcement="Orchestration failed - invalid decision type",
+                    completed_actions=[],
+                    metadata={"error": f"Invalid decision type: {type(decision)}", "project_id": project_id}
                 )
             
             logger.info(f"[OrchestratorService] 📋 Decision action: {decision.widget_action.action}")
@@ -143,12 +173,16 @@ class OrchestratorService:
             # Update fingerprint directly if orchestrator provided insights
             fingerprint_update_result = None
             if decision.fingerprint_insights:
+                logger.info(f"[OrchestratorService] 🔄 Found {len(decision.fingerprint_insights)} insights to save")
+                logger.debug(f"[OrchestratorService] Insights: {decision.fingerprint_insights}")
                 fingerprint_update_result = await self._update_fingerprint_directly(
                     project_id=project_id,
                     user_id=user_id,
                     conversation_id=conversation_id,
                     insights=decision.fingerprint_insights
                 )
+            else:
+                logger.info(f"[OrchestratorService] ⚠️ No fingerprint_insights provided - skipping fingerprint update")
             
             # Trigger cognitive field layer update if orchestrator decided
             cognitive_field_update_result = None
@@ -794,11 +828,16 @@ Your entire output is posted to chat as your progress update.
                 "insights": formatted_insights  # Will be appended by mutation
             }
             
+            logger.info(f"[OrchestratorService] 📤 Sending {len(formatted_insights)} insights to Convex")
+            logger.debug(f"[OrchestratorService] Update data: {update_data}")
+            
             response = await update_assignment_fingerprint(
                 project_id=project_id,
                 user_id=user_id,
                 updates=update_data
             )
+            
+            logger.info(f"[OrchestratorService] 📥 Convex response: success={response.success}, error={response.error if not response.success else None}")
             
             if response.success:
                 logger.info(f"[OrchestratorService] ✅ Fingerprint updated successfully with {len(formatted_insights)} insights")

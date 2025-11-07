@@ -59,7 +59,8 @@ def build_agent_kwargs(
     # Output schema (for structured responses)
     if agent_config.output_schema:
         agent_kwargs['output_schema'] = agent_config.output_schema
-        logger.info(f"[AgentBuilder] Setting output_schema: {agent_config.output_schema.__name__}")
+        agent_kwargs['parse_response'] = True  # CRITICAL: Enable parsing when output_schema is set
+        logger.info(f"[AgentBuilder] Setting output_schema: {agent_config.output_schema.__name__} with parse_response=True")
     
     # Telemetry defaults (stream + store events on by default unless explicitly overridden)
     stream_default = agent_config.stream if agent_config.stream is not None else True

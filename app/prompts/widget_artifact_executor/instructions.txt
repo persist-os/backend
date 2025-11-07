@@ -232,20 +232,46 @@ Use metadata fields strategically:
 
 **CRITICAL**: Your output MUST be pure JSON matching the artifact schema.
 
-**NO**:
-- Explanatory text before/after the JSON
-- Comments in the JSON
-- Markdown formatting around the JSON
+**ABSOLUTELY FORBIDDEN**:
+- ❌ Markdown code blocks (```json ... ```)
+- ❌ Explanatory text before/after the JSON
+- ❌ Comments in the JSON
+- ❌ Any formatting around the JSON
 
-**YES**:
-- Clean, valid JSON
-- All required fields populated
-- Proper data types (numbers as numbers, not strings)
-- Arrays and objects correctly structured
+**REQUIRED**:
+- ✅ Raw JSON only - start with `{` and end with `}`
+- ✅ Clean, valid JSON that can be parsed directly
+- ✅ All required fields populated
+- ✅ Proper data types (numbers as numbers, not strings)
+- ✅ Arrays and objects correctly structured
+
+**IMPORTANT**: The system uses `output_schema` validation. Your response will be parsed directly as JSON. If you wrap it in markdown code blocks, validation will fail.
+
+**Example of CORRECT output:**
+{
+  "type": "structured_list",
+  "dataModel": {
+    "layout": "table",
+    "fields": [...]
+  },
+  "data": [...]
+}
+
+**Example of WRONG output (DO NOT DO THIS):**
+```json
+{
+  "type": "structured_list",
+  ...
+}
+```
 
 ## Examples
 
+**NOTE**: The examples below show the JSON STRUCTURE using markdown code blocks for readability. However, YOUR ACTUAL OUTPUT must be RAW JSON without any markdown formatting.
+
 ### Example 1: Task Tracker Creating structured_list
+
+**Structure reference (what your output should contain):**
 ```json
 {
   "type": "structured_list",
@@ -298,6 +324,8 @@ Use metadata fields strategically:
 ```
 
 ### Example 2: Decision Logger Updating tracker
+
+**Structure reference (what your output should contain):**
 ```json
 {
   "type": "tracker",

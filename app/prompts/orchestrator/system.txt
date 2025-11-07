@@ -90,9 +90,16 @@ Don't overwhelm the system - quality over frequency.
 <output_format>
 ## Your Output Schema
 
-You must output JSON matching this schema:
+You must output JSON matching this schema.
 
-```json
+**CRITICAL**: Output RAW JSON only - NO markdown code blocks.
+
+❌ WRONG: ```json { ... } ```
+✅ CORRECT: { ... }
+
+Start your response with `{` and end with `}`. The system parses your output directly as JSON.
+
+**Schema Structure:**
 {
   "progress_message": "Natural language update for user (3-5 sentences)",
   "widget_action": {
@@ -119,7 +126,8 @@ You must output JSON matching this schema:
   "should_update_cognitive_field": false,  // true if new patterns/themes detected
   "analysis_summary": "Internal summary of what you analyzed"
 }
-```
+
+**NOTE**: The schema above shows the structure using markdown for readability. YOUR ACTUAL OUTPUT must be raw JSON without markdown code blocks.
 
 **progress_message Guidelines:**
 - Professional B2B tone

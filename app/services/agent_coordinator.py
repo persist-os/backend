@@ -471,15 +471,16 @@ class AgentCoordinator:
                 artifact_type = "structured_list"
             
             # Validate artifact type
+            # CRITICAL: Use get_ai_model() for output_schema - LLM generates BaseArtifactAIGenerated, not BaseArtifact
             try:
-                artifact_model = ArtifactRegistry.get_model(artifact_type)
+                artifact_model = ArtifactRegistry.get_ai_model(artifact_type)
             except KeyError:
                 logger.error(
                     f"[AGENT_COORD] Invalid artifact type '{artifact_type}' for agent {step.agent_id}, "
                     f"falling back to structured_list"
                 )
                 artifact_type = "structured_list"
-                artifact_model = ArtifactRegistry.get_model(artifact_type)
+                artifact_model = ArtifactRegistry.get_ai_model(artifact_type)
             
             logger.info(
                 f"[AGENT_COORD] Using artifact type '{artifact_type}' for agent {step.agent_id}"
@@ -552,7 +553,34 @@ class AgentCoordinator:
             if hasattr(result, 'run_output') and hasattr(result.run_output, 'session_summary'):
                 session_summary_value = result.run_output.session_summary
             
-            # Step 3: Validate output matches artifact schema (double-check validation for fallback case)
+            # Step 3: Handle markdown-wrapped JSON (LLM sometimes returns JSON in markdown code blocks)
+            # Check if output_data is a dict with 'content' key containing markdown-wrapped JSON
+            if isinstance(output_data, dict) and "content" in output_data and isinstance(output_data["content"], str):
+                content_str = output_data["content"]
+                # Check if content looks like markdown-wrapped JSON
+                if "```json" in content_str or (content_str.strip().startswith("{") and "```" in content_str):
+                    from app.utility.json_repair import repair_and_parse_json
+                    parsed_json, error = repair_and_parse_json(content_str, context=f"agent_{step.agent_id}")
+                    if parsed_json:
+                        logger.info(f"[AGENT_COORD] Extracted JSON from markdown-wrapped content")
+                        output_data = parsed_json
+                    else:
+                        logger.error(f"[AGENT_COORD] Failed to extract JSON from markdown content: {error}")
+                        # Try to continue with original output_data, validation will catch issues
+            # Also handle case where output_data is directly a string with markdown-wrapped JSON
+            elif isinstance(output_data, str):
+                if "```json" in output_data or (output_data.strip().startswith("{") and "```" in output_data):
+                    from app.utility.json_repair import repair_and_parse_json
+                    parsed_json, error = repair_and_parse_json(output_data, context=f"agent_{step.agent_id}")
+                    if parsed_json:
+                        logger.info(f"[AGENT_COORD] Extracted JSON from markdown-wrapped string")
+                        output_data = parsed_json
+                    else:
+                        logger.error(f"[AGENT_COORD] Failed to extract JSON from markdown string: {error}")
+                        # Wrap in dict for fallback handling
+                        output_data = {"content": output_data}
+            
+            # Step 4: Validate output matches artifact schema (double-check validation for fallback case)
             if artifact_model and output_data and not (result.output_data and hasattr(result.output_data, 'model_dump')):
                 # Only validate if output_schema wasn't used (fallback case)
                 try:
@@ -613,21 +641,40 @@ class AgentCoordinator:
             widget_type = widget_config.get("widget_type", "unknown")
             
             # Use agent output as artifact data (agent already generated the content)
-            # Build ArtifactCreate model following artifacts_convex.py pattern
-            from app.models.artifacts import ArtifactCreate, ArtifactMetadataCreate
+            # Convert output_data (BaseArtifactAIGenerated) to BaseArtifactCreate using helper method
+            from app.models.artifacts import BaseArtifactAIGenerated, BaseArtifactCreate
             
-            artifact_create = ArtifactCreate(
-                type=artifact_type,
-                data_model=output_data.get("dataModel", output_data.get("data_model", {})),
-                data=output_data.get("data", output_data),  # Use agent output as data
-                tags=output_data.get("tags", []),
-                metadata=ArtifactMetadataCreate(
-                    last_updated_by=widget_id,
-                    version=1
-                ),
+            # Convert output_data to BaseArtifactAIGenerated if needed
+            if hasattr(output_data, 'model_dump'):
+                # Already a Pydantic model - convert to dict then validate
+                ai_artifact_dict = output_data.model_dump(by_alias=True)
+                ai_artifact = BaseArtifactAIGenerated.model_validate(ai_artifact_dict)
+            else:
+                # Already a dict - validate to ensure structure matches
+                ai_artifact = BaseArtifactAIGenerated.model_validate(output_data)
+            
+            # Validate structured_list artifact has proper dataModel structure
+            if artifact_type == "structured_list":
+                data_model = ai_artifact.data_model
+                if not isinstance(data_model, dict):
+                    logger.error(f"[AGENT_COORD] Invalid dataModel for structured_list: expected dict, got {type(data_model)}")
+                    raise ValueError(f"dataModel must be a dict with 'layout' and 'fields'")
+                if "layout" not in data_model:
+                    logger.error(f"[AGENT_COORD] Missing 'layout' in dataModel for structured_list")
+                    raise ValueError("dataModel must include 'layout' field")
+                if "fields" not in data_model or not isinstance(data_model.get("fields"), list):
+                    logger.error(f"[AGENT_COORD] Missing or invalid 'fields' array in dataModel for structured_list")
+                    raise ValueError("dataModel must include 'fields' array with at least one field definition")
+                if len(data_model.get("fields", [])) == 0:
+                    logger.error(f"[AGENT_COORD] Empty 'fields' array in dataModel for structured_list")
+                    raise ValueError("dataModel.fields must have at least one field definition")
+            
+            # Use helper method to convert AI-generated artifact to Create model
+            artifact_create = BaseArtifactCreate.from_ai_generated(
+                ai_artifact=ai_artifact,
                 project_id=project_id,
-                widget_id=widget_id,
-                user_id=user_id
+                user_id=user_id,
+                widget_id=widget_id
             )
             
             # Save to Convex using artifacts API (CORRECT: api/artifacts/create, not api/widgetOutputs/create)

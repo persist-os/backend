@@ -120,6 +120,15 @@ You receive:
 
 ### Step 3: Output JSON
 
+**CRITICAL OUTPUT FORMAT:**
+
+Your output MUST be raw JSON only - NO markdown code blocks.
+
+❌ WRONG: ```json { ... } ```
+✅ CORRECT: { ... }
+
+Start with `{` and end with `}`. The system parses your output directly as JSON via `output_schema` validation.
+
 **Required Fields Always:**
 - `progress_message`: 3-5 sentences for user
 - `widget_action.action`: "create", "update", or "none"
@@ -212,6 +221,8 @@ Constraints: Time sensitive
 ```
 
 Based on this, you output your JSON decision.
+
+**REMINDER**: Output raw JSON only - start with `{` and end with `}`. Do NOT wrap in markdown code blocks.
 
 ---
 

@@ -152,7 +152,8 @@ async def generate_single_artifact(
         widget_type = widget_config.get("widget_type", "unknown")
         
         # Get Pydantic model for this artifact type
-        artifact_model = ArtifactRegistry.get_model(artifact_type)
+        # CRITICAL: Use get_ai_model() for output_schema - LLM generates BaseArtifactAIGenerated, not BaseArtifact
+        artifact_model = ArtifactRegistry.get_ai_model(artifact_type)
         if not artifact_model:
             logger.error(f"[SINGLE_ARTIFACT] No model found for type: {artifact_type}")
             return None
