@@ -78,13 +78,6 @@ You have exactly 3 tools:
    - Use when: Existing widget should check for updates
    - Parameters: widget_id, project_id, user_id, reason
    - Example: User mentions new character, trigger character analysis widget
-
-3. **report_to_agents** - Announce your actions to agent network
-   - Use when: You've completed analysis
-   - Parameters: announcement, actions taken, reasoning
-   - Example: "Created timeline widget to organize memoir chronologically"
-
-ALWAYS call report_to_agents to document your decision.
 </tool_usage>
 
 <decision_framework>

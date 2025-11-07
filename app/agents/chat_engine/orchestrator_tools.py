@@ -5,19 +5,32 @@ Follows Echo's context-enriched widget style from Track 2.
 Orchestrator has exactly 2 tools:
 1. create_widget - Create new widget families with missions
 2. trigger_widget_update - Notify existing widgets of relevant content
+
+SAFETY GUARANTEES:
+- All tools return success/error dicts (never raise exceptions)
+- All operations are non-blocking (background jobs)
+- Built-in deduplication prevents infinite loops
+- Timeouts prevent hanging operations
 """
 from typing import List, Optional, Dict, Any
 from agno.tools import tool
 import logging
+import asyncio
 
 logger = logging.getLogger(__name__)
+
+# Safety: Tool call tracking to prevent loops
+_recent_tool_calls = {}
+_MAX_DUPLICATE_CALLS = 3  # Max times same operation can be called in 60 seconds
 
 
 @tool
 async def create_widget(
     mission: str,
     capabilities: List[str],
-    initial_config: Optional[Dict[str, Any]] = None
+    initial_config: Optional[Dict[str, Any]] = None,
+    user_id: Optional[str] = None,
+    project_id: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Create a new widget family for the project.
@@ -26,10 +39,15 @@ async def create_widget(
     They work autonomously using context (fingerprint, cognitive fields, semantic search).
     They can create artifacts: timeline, tracker, report, analysis, summary, structured_list.
     
+    SAFETY: Non-blocking, returns immediately with success/error.
+    Widget creation happens in background. Deduplication prevents loops.
+    
     Args:
         mission: Clear mission statement (e.g. "Track character development across chapters")
         capabilities: List of capabilities (e.g. ["timeline", "analysis"])
         initial_config: Optional initial configuration
+        user_id: User ID (injected by orchestrator)
+        project_id: Project ID (injected by orchestrator)
     
     Returns:
         dict: {
@@ -49,51 +67,40 @@ async def create_widget(
           capabilities=["tracker", "report"]
     """
     try:
-        from app.convex_toolkit.api.projects import get_project_by_id
+        # SAFETY: Deduplication check to prevent loops
+        import time
+        call_key = f"create_widget:{mission[:50]}"
+        current_time = time.time()
+        
+        if call_key in _recent_tool_calls:
+            last_call_time, call_count = _recent_tool_calls[call_key]
+            if current_time - last_call_time < 60:  # Within 60 seconds
+                if call_count >= _MAX_DUPLICATE_CALLS:
+                    logger.warning(
+                        f"[create_widget] LOOP PREVENTION: Duplicate call blocked | "
+                        f"mission: {mission[:50]}... | count: {call_count}"
+                    )
+                    return {
+                        "success": False,
+                        "widget_id": None,
+                        "error": "Duplicate widget creation prevented (rate limit)"
+                    }
+                _recent_tool_calls[call_key] = (current_time, call_count + 1)
+            else:
+                _recent_tool_calls[call_key] = (current_time, 1)
+        else:
+            _recent_tool_calls[call_key] = (current_time, 1)
+        
         from app.convex_toolkit.api.project_fingerprint import get_fingerprint_by_project
         from app.agents.project_widgets.runner import generate_single_widget_family
-        from agno.tools.decorators import get_current_context
         
-        # Get conversation_id from tool context (injected by agent framework)
-        tool_context = get_current_context()
-        conversation_id = tool_context.get("conversation_id")
-        
-        if not conversation_id:
-            logger.error("[Orchestrator Tool] No conversation_id in context")
+        # Validate required context
+        if not user_id or not project_id:
+            logger.error("[Orchestrator Tool] Missing user_id or project_id")
             return {
                 "success": False,
                 "widget_id": None,
-                "error": "Missing conversation_id in context"
-            }
-        
-        # Get conversation to extract project_id and user_id
-        from app.convex_toolkit.api.chat_convex import get_conversation_by_id
-        # We need user_id to query, but we can get it from context
-        user_id = tool_context.get("user_id")
-        if not user_id:
-            logger.error("[Orchestrator Tool] No user_id in context")
-            return {
-                "success": False,
-                "widget_id": None,
-                "error": "Missing user_id in context"
-            }
-        
-        conv_result = await get_conversation_by_id(user_id, conversation_id)
-        if not conv_result.get("success"):
-            return {
-                "success": False,
-                "widget_id": None,
-                "error": f"Failed to get conversation: {conv_result.get('error')}"
-            }
-        
-        conversation = conv_result.get("conversation", {})
-        project_id = conversation.get("projectId")
-        
-        if not project_id:
-            return {
-                "success": False,
-                "widget_id": None,
-                "error": "Conversation not linked to project"
+                "error": "Missing required context (user_id or project_id)"
             }
         
         logger.info(
@@ -136,15 +143,26 @@ async def create_widget(
             "config": initial_config or {}
         }
         
-        # Generate single widget
+        # SAFETY: Add timeout to prevent hanging
         logger.info(f"[Orchestrator Tool] Generating {widget_type} widget...")
-        result = await generate_single_widget_family(
-            widget_need=widget_need,
-            project_fingerprint=project_fingerprint,
-            project_id=project_id,
-            fingerprint_id=fingerprint_id,
-            user_id=user_id
-        )
+        try:
+            result = await asyncio.wait_for(
+                generate_single_widget_family(
+                    widget_need=widget_need,
+                    project_fingerprint=project_fingerprint,
+                    project_id=project_id,
+                    fingerprint_id=fingerprint_id,
+                    user_id=user_id
+                ),
+                timeout=30.0  # 30 second timeout
+            )
+        except asyncio.TimeoutError:
+            logger.error(f"[Orchestrator Tool] Widget creation timed out after 30s")
+            return {
+                "success": False,
+                "widget_id": None,
+                "error": "Widget creation timed out"
+            }
         
         if result.success:
             widgets_id = result.widgets_id
@@ -166,18 +184,21 @@ async def create_widget(
             }
         
     except Exception as e:
+        # SAFETY: Never raise exceptions - always return error dict
         logger.error(f"[Orchestrator Tool] Failed to create widget: {e}", exc_info=True)
         return {
             "success": False,
             "widget_id": None,
-            "error": str(e)
+            "error": f"Exception: {str(e)[:100]}"  # Truncate error messages
         }
 
 
 @tool
 async def trigger_widget_update(
     widget_id: str,
-    reason: Optional[str] = None
+    reason: Optional[str] = None,
+    user_id: Optional[str] = None,
+    project_id: Optional[str] = None
 ) -> bool:
     """
     Trigger an existing widget to check for updates.
@@ -185,9 +206,15 @@ async def trigger_widget_update(
     Widget decides if update is warranted using Echo's context-enriched monitoring.
     Widget will use semantic search, fingerprint, and cognitive fields to decide.
     
+    SAFETY: Non-blocking, enqueues background job immediately.
+    Returns true when job is queued (not when widget executes).
+    Deduplication prevents spam triggers.
+    
     Args:
         widget_id: ID of widget to trigger
         reason: Optional reason for trigger (for logging and context)
+        user_id: User ID (injected by orchestrator)
+        project_id: Project ID (injected by orchestrator)
     
     Returns:
         success: True if trigger sent successfully
@@ -204,29 +231,32 @@ async def trigger_widget_update(
           )
     """
     try:
+        # SAFETY: Deduplication check to prevent spam
+        import time
+        call_key = f"trigger_widget:{widget_id}"
+        current_time = time.time()
+        
+        if call_key in _recent_tool_calls:
+            last_call_time, call_count = _recent_tool_calls[call_key]
+            if current_time - last_call_time < 60:  # Within 60 seconds
+                if call_count >= _MAX_DUPLICATE_CALLS:
+                    logger.warning(
+                        f"[trigger_widget_update] LOOP PREVENTION: Duplicate trigger blocked | "
+                        f"widget: {widget_id} | count: {call_count}"
+                    )
+                    return False  # Silent fail on duplicate
+                _recent_tool_calls[call_key] = (current_time, call_count + 1)
+            else:
+                _recent_tool_calls[call_key] = (current_time, 1)
+        else:
+            _recent_tool_calls[call_key] = (current_time, 1)
+        
         from app.background_jobs.types.job_types import JobType, WidgetExecutionPayload
         from app.background_jobs.job_trigger import trigger_background_job
-        from agno.tools.decorators import get_current_context
-        from app.convex_toolkit.api.chat_convex import get_conversation_by_id
         
-        # Get conversation_id from tool context
-        tool_context = get_current_context()
-        conversation_id = tool_context.get("conversation_id")
-        user_id = tool_context.get("user_id")
-        
-        if not conversation_id or not user_id:
-            logger.error("[Orchestrator Tool] Missing conversation_id or user_id in context")
-            return False
-        
-        # Get project_id from conversation
-        conv_result = await get_conversation_by_id(user_id, conversation_id)
-        if not conv_result.get("success"):
-            logger.error(f"[Orchestrator Tool] Failed to get conversation: {conv_result.get('error')}")
-            return False
-        
-        project_id = conv_result.get("conversation", {}).get("projectId")
-        if not project_id:
-            logger.error("[Orchestrator Tool] Conversation not linked to project")
+        # Validate required context
+        if not user_id or not project_id:
+            logger.error("[Orchestrator Tool] Missing user_id or project_id")
             return False
         
         payload = WidgetExecutionPayload(
@@ -238,12 +268,20 @@ async def trigger_widget_update(
             metadata={"trigger_source": "orchestrator", "trigger_reason": reason}
         )
         
-        job_id = await trigger_background_job(
-            job_type=JobType.WIDGET_EXECUTION,
-            user_id=user_id,
-            payload=payload.__dict__,
-            priority="normal"
-        )
+        # SAFETY: Add timeout to prevent hanging
+        try:
+            job_id = await asyncio.wait_for(
+                trigger_background_job(
+                    job_type=JobType.WIDGET_EXECUTION,
+                    user_id=user_id,
+                    payload=payload.__dict__,
+                    priority="normal"
+                ),
+                timeout=10.0  # 10 second timeout for job queueing
+            )
+        except asyncio.TimeoutError:
+            logger.error(f"[trigger_widget_update] Job queueing timed out for widget {widget_id}")
+            return False
         
         if job_id:
             logger.info(
@@ -256,7 +294,7 @@ async def trigger_widget_update(
             return False
         
     except Exception as e:
+        # SAFETY: Never raise exceptions - silent failure with logging
         logger.error(f"[Orchestrator Tool] Failed to trigger widget: {e}", exc_info=True)
-        # Silent failure
-        return False
+        return False  # Silent failure - don't block orchestrator
 

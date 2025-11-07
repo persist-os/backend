@@ -30,7 +30,7 @@ Constraints: Time sensitive, must finish by June
   - structured_list: Character List
 ```
 
-**Note:** You don't need to pass project_id or user_id to tools - the framework handles that automatically from the conversation context.
+**Note:** You don't need to pass `project_id` or `user_id` to tools - these are automatically injected by the orchestrator service. Only pass the business logic parameters (`mission`, `capabilities`, `widget_id`, `reason`, etc.).
 
 ## Decision Process
 
@@ -91,8 +91,8 @@ Look for signals in:
 |-----------|--------|------|
 | Genuine need + No existing widget | CREATE ONE | create_widget |
 | Existing widget + New relevant content | UPDATE | trigger_widget_update |
-| Casual conversation / No clear need | DO NOTHING | report_to_agents only |
-| Existing widget covers need | DO NOTHING | report_to_agents only |
+| Casual conversation / No clear need | DO NOTHING | (no tool needed) |
+| Existing widget covers need | DO NOTHING | (no tool needed) |
 
 **ONE WIDGET RULE:** Create at most ONE widget per orchestration.
 
@@ -142,28 +142,12 @@ trigger_widget_update(
 
 ---
 
-#### Always Report:
-
-```
-report_to_agents(
-  announcement="Analyzed conversation. Created timeline widget to organize memoir events.",
-  user_intent="Organize memoir chronologically",
-  chat_promised=["Timeline organization", "Event tracking"],
-  widget_families_mentioned=["timeline"],
-  conversation_stage="planning",
-  needs_immediate_action=True
-)
-```
-
----
-
 ## Output Format
 
 You should:
 1. Analyze the context (internal reasoning)
 2. Make decision (create/update/nothing)
-3. Call appropriate tool(s)
-4. Call report_to_agents to document decision
+3. Call appropriate tool(s) if needed
 
 **Example Output:**
 
@@ -175,7 +159,6 @@ Based on analysis:
 - Decision: Create timeline widget
 
 [Calls create_widget tool]
-[Calls report_to_agents tool]
 ```
 
 ---
@@ -187,14 +170,12 @@ Based on analysis:
 - Only create when genuine need identified
 - Use specific, helpful mission statements
 - Match capabilities to actual need
-- Document decisions via report_to_agents
 
 ❌ **DON'T:**
 - Create widgets "just in case"
 - Duplicate existing widget capabilities
 - Use vague mission statements
 - Create multiple widgets in one call
-- Skip report_to_agents
 
 ---
 
@@ -227,13 +208,7 @@ existing_widgets: [{widget_type: "timeline", family_name: "Timeline Coordinator"
 
 **Decision:** DO NOTHING (already covered)
 
-**Action:**
-```
-report_to_agents(
-  announcement="No action needed. Timeline widget already exists.",
-  ...
-)
-```
+**Action:** No tool calls needed - timeline already exists.
 
 ---
 
@@ -264,42 +239,9 @@ conversation_context: "User asked general question about writing tips"
 
 **Decision:** DO NOTHING
 
-**Action:**
-```
-report_to_agents(
-  announcement="Analyzed conversation. No widget action needed - casual discussion.",
-  needs_immediate_action=False
-)
-```
+**Action:** No tool calls needed - casual discussion requires no widget action.
 
 ---
-
-## Title Generation
-
-**IMPORTANT:** After your first analysis of a new project, suggest a concise title using `report_to_agents`:
-
-```python
-report_to_agents(
-  announcement="Your analysis here",
-  suggested_title="[3-5 word descriptive title]",
-  needs_immediate_action=True/False
-)
-```
-
-**Title Guidelines:**
-- 3-5 words maximum
-- Capture project essence from conversation
-- Use natural language (not generic "Project 1")
-- Examples:
-  - "Travel Memoir: Europe 2023"
-  - "Product Launch Dashboard"
-  - "Learning Python Fundamentals"
-  - "Budget Tracker for Family"
-
-**When to suggest title:**
-- First message of a new conversation (when title is generic like "New Chat")
-- When project focus becomes clear from conversation
-- DON'T suggest if title is already descriptive
 
 ---
 

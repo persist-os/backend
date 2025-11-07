@@ -71,7 +71,7 @@ class OrchestratorService:
                 create_widget,
                 trigger_widget_update
             )
-            from app.agents.chat_engine.chat_tools import report_to_agents
+            from agno.tools import tool
             
             # Get enriched context from Nexus
             logger.info(f"[OrchestratorService] 📊 Fetching enriched context...")
@@ -99,43 +99,50 @@ class OrchestratorService:
             logger.info(f"[OrchestratorService] 🤖 Running orchestrator agent with tools...")
             logger.debug(f"[OrchestratorService] Available tools: create_widget, trigger_widget_update, report_to_agents")
             
-            # Get conversation_id if not provided (fallback to project-scoped conversation query)
-            if not conversation_id:
-                logger.debug(f"[OrchestratorService] No conversation_id provided, querying project-scoped conversation...")
-                try:
-                    from app.convex_toolkit.api.base import call_convex_api
-                    from app.convex_toolkit.convex_response_handler import unwrap_convex_response
-                    
-                    response = await call_convex_api(
-                        path="api/conversations/getProjectScoped",
-                        method="POST",
-                        args={
-                            "projectId": project_id,
-                            "userId": user_id
-                        }
-                    )
-                    
-                    result = unwrap_convex_response(response, context="get_project_scoped_conversation")
-                    if result.success and result.data:
-                        conversation_data = result.data
-                        conversation_id = conversation_data.get("_id") or conversation_data.get("id")
-                        if conversation_id:
-                            logger.info(f"[OrchestratorService] Found project-scoped conversation: {conversation_id}")
-                except Exception as e:
-                    logger.warning(f"[OrchestratorService] Failed to get project-scoped conversation: {e}")
+            # Get conversation_id for project (uses toolkit, not direct API)
+            conversation_id = await self._get_project_conversation_id(
+                project_id, user_id, conversation_id
+            )
             
-            if not conversation_id:
-                logger.warning(f"[OrchestratorService] No conversation_id available for project {project_id} - will skip A2A reporting")
-                # Continue without conversation_id - tools will handle gracefully
+            # Create context-injected tool wrappers
+            # Capture user_id and project_id in closure so tools don't need to extract from context
             
-            # Use agent_factory with proper invocation (not raw run_agent)
+            @tool
+            async def create_widget_injected(
+                mission: str,
+                capabilities: List[str],
+                initial_config: Optional[Dict[str, Any]] = None
+            ) -> Dict[str, Any]:
+                """Create a new widget family for the project (context auto-injected)."""
+                return await create_widget(
+                    mission=mission,
+                    capabilities=capabilities,
+                    initial_config=initial_config,
+                    user_id=user_id,
+                    project_id=project_id
+                )
+            
+            @tool
+            async def trigger_widget_update_injected(
+                widget_id: str,
+                reason: Optional[str] = None
+            ) -> bool:
+                """Trigger an existing widget to check for updates (context auto-injected)."""
+                return await trigger_widget_update(
+                    widget_id=widget_id,
+                    reason=reason,
+                    user_id=user_id,
+                    project_id=project_id
+                )
+            
+            # Use agent_factory with context-injected tools
             result = await run_agent(
                 user_id=user_id,
                 input=orchestrator_input,
                 agent_type="orchestrator",
-                tools=[create_widget, trigger_widget_update, report_to_agents],
+                tools=[create_widget_injected, trigger_widget_update_injected],  # Context pre-injected via closure
                 project_id=project_id,
-                session_id=conversation_id,  # Provides conversation_id to tools
+                session_id=conversation_id,
                 stream=False
             )
             
@@ -244,6 +251,86 @@ class OrchestratorService:
                     "project_id": project_id
                 }
             )
+    
+    async def _get_project_conversation_id(
+        self,
+        project_id: str,
+        user_id: str,
+        conversation_id: Optional[str]
+    ) -> Optional[str]:
+        """Get conversation_id for project using toolkit (not direct API calls)."""
+        if conversation_id:
+            return conversation_id
+        
+        try:
+            from app.convex_toolkit.api.chat_convex import get_or_create_project_conversation
+            
+            result = await get_or_create_project_conversation(
+                project_id=project_id,
+                user_id=user_id
+            )
+            
+            if result.get("success"):
+                found_id = result.get("data")
+                if found_id:
+                    logger.info(f"[OrchestratorService] Found project conversation: {found_id}")
+                    return found_id
+            
+            logger.warning(f"[OrchestratorService] No conversation found for project {project_id}")
+            return None
+            
+        except Exception as e:
+            logger.error(f"[OrchestratorService] Failed to get conversation: {e}")
+            return None
+    
+    async def _load_enriched_context(
+        self,
+        user_id: str,
+        project_id: str
+    ) -> Dict[str, Any]:
+        """Load enriched context from Nexus."""
+        logger.info(f"[OrchestratorService] 📊 Fetching enriched context...")
+        context = await self.get_enriched_context(user_id, project_id)
+        
+        existing_widgets = context.get("existing_widgets", [])
+        project_goals = context.get("project_fingerprint", {}).get("goals", [])
+        project_constraints = context.get("project_fingerprint", {}).get("constraints", [])
+        
+        logger.info(
+            f"[OrchestratorService] Context loaded: {len(existing_widgets)} widgets, "
+            f"{len(project_goals)} goals, {len(project_constraints)} constraints"
+        )
+        
+        return context
+    
+    def _build_orchestrator_prompt(
+        self,
+        chat_output: str,
+        enriched_context: Dict[str, Any]
+    ) -> str:
+        """Build orchestrator input prompt from chat output and context."""
+        existing_widgets = enriched_context.get("existing_widgets", [])
+        project_goals = enriched_context.get("project_fingerprint", {}).get("goals", [])
+        
+        widget_list = "\n".join([
+            f"  - {w.get('family_identity', {}).get('artifact_type', 'unknown')}: "
+            f"{w.get('family_identity', {}).get('mission', 'No mission')}"
+            for w in existing_widgets
+        ]) if existing_widgets else "  (none)"
+        
+        return f"""
+CHAT OUTPUT:
+{chat_output}
+
+PROJECT CONTEXT:
+**EXISTING ARTIFACTS ({len(existing_widgets)}):**
+{widget_list}
+
+**PROJECT GOALS ({len(project_goals)}):**
+{chr(10).join(f"  - {g}" for g in project_goals[:5])}
+
+Analyze this chat exchange and decide what widgets to create or trigger.
+"""
     
     async def get_enriched_context(
         self,

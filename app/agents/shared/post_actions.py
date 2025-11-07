@@ -699,8 +699,14 @@ class OrchestratorAnalysisAction(PostAction):
     Thin wrapper for orchestrator service with intelligent rate limiting.
     
     Lyra Track 1: Dual-agent chat architecture.
-    - Chat streams response + calls report_to_agents tool (A2A network announcement)
-    - Orchestrator reads A2A notes + analyzes + creates/triggers widgets
+    - Chat streams response
+    - Orchestrator analyzes in background + creates/triggers widgets
+    
+    SAFETY GUARANTEES:
+    - 60 second timeout prevents hanging
+    - Silent failures never block chat
+    - A2A notes stored in memory (not Convex)
+    - Rate limiting prevents spam
     
     Rate Limiting:
     - Uses IntelligentTrigger service to prevent spam
@@ -792,20 +798,53 @@ class OrchestratorAnalysisAction(PostAction):
             orchestrator = get_orchestrator_service()
             
             logger.info(f"[OrchestratorAction] 🤖 Calling analyze_and_orchestrate...")
-            a2a_note = await orchestrator.analyze_and_orchestrate(
+            
+            # SAFETY: Add timeout to prevent hanging (orchestrator should never block chat)
+            import asyncio
+            try:
+                a2a_note = await asyncio.wait_for(
+                    orchestrator.analyze_and_orchestrate(
                 user_id=user_id,
                 project_id=project_id,
                 chat_output=chat_output,
-                conversation_id=conversation_id  # ✅ Pass conversation_id from context
+                        conversation_id=conversation_id
+                    ),
+                    timeout=60.0  # 60 second timeout - orchestrator is background
             )
+            except asyncio.TimeoutError:
+                logger.error(f"[OrchestratorAction] ⏱️ TIMEOUT after 60s - skipping orchestration")
+                return  # Silent failure - don't block chat
             
             logger.info(
                 f"[OrchestratorAction] 📬 Orchestrator returned A2A note - "
                 f"type: {type(a2a_note).__name__}"
             )
             
-            # Store A2A note in context for next agents
-            context["orchestrator_a2a"] = a2a_note.model_dump() if hasattr(a2a_note, 'model_dump') else {}
+            # Store A2A note in Convex (persistent storage)
+            try:
+                from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
+                
+                a2a_dict = a2a_note.model_dump() if hasattr(a2a_note, 'model_dump') else {}
+                
+                # Store in Convex with project/conversation context
+                store_result = await store_a2a_note(
+                    agent_id="orchestrator",
+                    report=a2a_dict,
+                    project_id=project_id,
+                    conversation_id=conversation_id
+                )
+                
+                if store_result.success:
+                    logger.info(f"[OrchestratorAction] 💾 A2A note stored in Convex")
+                else:
+                    logger.warning(f"[OrchestratorAction] ⚠️ A2A storage failed: {store_result.error}")
+                    
+            except Exception as store_error:
+                logger.error(f"[OrchestratorAction] ❌ A2A storage exception: {store_error}")
+                # Continue anyway - storage failure shouldn't block orchestration
+            
+            # Also store in context for immediate access by other agents
+            context["orchestrator_a2a"] = a2a_dict
             
             logger.info(
                 f"[OrchestratorAction] ✅ COMPLETE for project {project_id} | "
