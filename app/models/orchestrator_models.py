@@ -2,7 +2,7 @@
 Orchestrator Models - Structured output for widget orchestration decisions
 """
 from pydantic import BaseModel, Field
-from typing import Optional, List, Literal
+from typing import Optional, List, Literal, Dict, Any
 
 
 class WidgetAction(BaseModel):
@@ -56,10 +56,10 @@ class OrchestratorDecision(BaseModel):
         description="Decision about widget creation, update, or no action"
     )
     
-    # Intelligence update decisions (orchestrator as liaison)
-    should_update_fingerprint: bool = Field(
-        default=False,
-        description="Whether to trigger fingerprint update based on new insights in conversation"
+    # Fingerprint insights (always provide if you detect new project insights)
+    fingerprint_insights: Optional[List[Dict[str, Any]]] = Field(
+        default=None,
+        description="New insights to append to fingerprint. Provide whenever you detect new goals, constraints, timeline, requirements, or context. Each insight must have: insight (text), category (goals/constraints/timeline/requirements/context/people), and optionally tags (array of strings). Omit if no new insights detected."
     )
     
     should_update_cognitive_field: bool = Field(

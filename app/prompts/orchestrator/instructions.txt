@@ -14,9 +14,9 @@ Analyze the conversation and decide:
 
 ## Decision Examples
 
-### Example 1: Create New Widget
+### Example 1: Create New Widget with Fingerprint Update
 
-**Scenario:** User wants day trading system, no existing widgets.
+**Scenario:** User wants day trading system, no existing widgets. User mentioned deadline "by end of month".
 
 **Your JSON Output:**
 ```json
@@ -29,7 +29,14 @@ Analyze the conversation and decide:
     "capabilities": ["report", "analysis", "tracker"],
     "estimated_completion_minutes": 20
   },
-  "analysis_summary": "New trading project, no widgets exist, chat promised trading system deliverables"
+  "fingerprint_insights": [
+    {
+      "insight": "User wants day trading system operational by end of month",
+      "category": "timeline",
+      "tags": ["deadline", "trading"]
+    }
+  ],
+  "analysis_summary": "New trading project, no widgets exist, chat promised trading system deliverables, deadline detected"
 }
 ```
 
@@ -66,6 +73,7 @@ Analyze the conversation and decide:
   "widget_action": {
     "action": "none"
   },
+  "should_update_cognitive_field": false,
   "analysis_summary": "Simple Q&A, no deliverables promised, no widgets needed"
 }
 ```
@@ -115,9 +123,19 @@ You receive:
 **Required Fields Always:**
 - `progress_message`: 3-5 sentences for user
 - `widget_action.action`: "create", "update", or "none"
-- `should_update_fingerprint`: true/false (true if new project insights detected)
+- `fingerprint_insights`: Array of insight objects (provide whenever you detect new insights, omit if none)
 - `should_update_cognitive_field`: true/false (true if new patterns/themes detected)
 - `analysis_summary`: Your internal notes
+
+**fingerprint_insights - When to provide:**
+- ALWAYS provide when you detect new project insights (goals, constraints, timeline, requirements, context, people)
+- Each insight object must have:
+  - `insight`: The insight text (what you learned from conversation)
+  - `category`: One of: "goals", "constraints", "timeline", "requirements", "context", "people"
+  - `tags`: Optional array of strings (e.g., ["deadline", "urgent"])
+- Example: `[{"insight": "User wants mobile app launch by Q2", "category": "timeline", "tags": ["deadline"]}]`
+- Only include NEW insights not already captured in the fingerprint
+- Omit this field entirely if no new insights detected
 
 **Required if action="create":**
 - `widget_name`: Descriptive name

@@ -132,7 +132,7 @@ class OrchestratorService:
                 )
             
             logger.info(f"[OrchestratorService] 📋 Decision action: {decision.widget_action.action}")
-            logger.info(f"[OrchestratorService] 📋 Intelligence updates: fingerprint={decision.should_update_fingerprint}, cognitive_field={decision.should_update_cognitive_field}")
+            logger.info(f"[OrchestratorService] 📋 Intelligence updates: fingerprint_insights={len(decision.fingerprint_insights) if decision.fingerprint_insights else 0}, cognitive_field={decision.should_update_cognitive_field}")
             
             # IDs are required - no lookups needed
             logger.info(
@@ -140,14 +140,14 @@ class OrchestratorService:
                 f"conversation={conversation_id}, fingerprint={fingerprint_id}, cognitive_field={cognitive_field_id}"
             )
             
-            # Trigger fingerprint update if orchestrator decided
+            # Update fingerprint directly if orchestrator provided insights
             fingerprint_update_result = None
-            if decision.should_update_fingerprint and conversation_id:
-                fingerprint_update_result = await self._trigger_fingerprint_update(
+            if decision.fingerprint_insights:
+                fingerprint_update_result = await self._update_fingerprint_directly(
                     project_id=project_id,
                     user_id=user_id,
                     conversation_id=conversation_id,
-                    fingerprint_id=fingerprint_id
+                    insights=decision.fingerprint_insights
                 )
             
             # Trigger cognitive field layer update if orchestrator decided
@@ -721,71 +721,96 @@ Your entire output is posted to chat as your progress update.
         
         return result
     
-    async def _trigger_fingerprint_update(
+    async def _update_fingerprint_directly(
         self,
         project_id: str,
         user_id: str,
         conversation_id: str,
-        fingerprint_id: Optional[str]
+        insights: List[Dict[str, Any]]
     ) -> Optional[Dict[str, Any]]:
         """
-        Trigger fingerprint update using fingerprint_updater_agent.
+        Update fingerprint directly with insights from orchestrator decision.
         
-        Uses the existing fingerprint_updater_agent pattern from post-actions.
-        Orchestrator acts as liaison - decides when to trigger, agent does the work.
+        SIMPLIFIED: Orchestrator generates insights, we format and save them.
+        No need for separate agent - orchestrator already analyzed the conversation.
         
         Args:
             project_id: Project ID
             user_id: User ID
-            conversation_id: Conversation ID to get user message from
-            fingerprint_id: Optional fingerprint ID (agent will fetch if needed)
+            conversation_id: Conversation ID (for insight metadata)
+            insights: List of insight dicts from orchestrator (with insight, category, tags)
         
         Returns:
             Dict with update result or None on failure
         """
         try:
-            logger.info(f"[OrchestratorService] 🔄 Triggering fingerprint update for project {project_id}")
+            logger.info(f"[OrchestratorService] 🔄 Updating fingerprint directly with {len(insights)} insights")
             
-            # Get latest user message from conversation
+            # Get message count for insight metadata
             from app.convex_toolkit.api.chat_convex import get_conversation_by_id
             conv_result = await get_conversation_by_id(user_id, conversation_id)
+            message_count = 0
+            if conv_result.success and conv_result.data:
+                # ✅ CONVEX_SAVE_ABSOLUTE_LAW: Use attribute access, not .get()
+                conversation = conv_result.data
+                if isinstance(conversation, dict):
+                    messages = conversation.get("messages", [])  # Safe - dict access
+                    message_count = len(messages) if isinstance(messages, list) else 0
             
-            if not conv_result.get("success"):
-                logger.warning(f"[OrchestratorService] Could not fetch conversation for fingerprint update")
-                return None
+            # Format insights for Convex (add required metadata)
+            import uuid
+            import time
             
-            messages = conv_result.get("conversation", {}).get("messages", [])
-            if not messages:
-                logger.warning(f"[OrchestratorService] No messages in conversation for fingerprint update")
-                return None
+            formatted_insights = []
+            for insight in insights:
+                if not isinstance(insight, dict):
+                    logger.warning(f"[OrchestratorService] Skipping invalid insight: {insight}")
+                    continue
+                
+                # Validate required fields
+                if "insight" not in insight or "category" not in insight:
+                    logger.warning(f"[OrchestratorService] Skipping insight missing required fields: {insight}")
+                    continue
+                
+                formatted_insights.append({
+                    "id": str(uuid.uuid4()),
+                    "insight": insight["insight"],
+                    "timestamp": int(time.time() * 1000),
+                    "conversationId": conversation_id,
+                    "messageCount": message_count,
+                    "category": insight["category"],
+                    "tags": insight.get("tags", []),  # Optional
+                    "confidence": insight.get("confidence", 0.7)  # Default confidence
+                })
             
-            # Get latest user message
-            user_messages = [m for m in messages if m.get("role") == "user"]
-            if not user_messages:
-                logger.warning(f"[OrchestratorService] No user messages found")
-                return None
+            if not formatted_insights:
+                logger.warning(f"[OrchestratorService] No valid insights to save")
+                return {"success": False, "reason": "no_valid_insights"}
             
-            user_message = user_messages[-1].get("content", "")
-            if not user_message:
-                logger.warning(f"[OrchestratorService] Empty user message")
-                return None
+            # Update fingerprint using toolkit function
+            from app.convex_toolkit.api.assignment_fingerprint import update_assignment_fingerprint
             
-            # Use fingerprint_updater_agent (same pattern as post-action)
-            from app.agents.project_fingerprint.fingerprint_updater_agent import fingerprint_updater_agent
+            update_data = {
+                "insights": formatted_insights  # Will be appended by mutation
+            }
             
-            success = await fingerprint_updater_agent.update_or_create_fingerprint(
+            response = await update_assignment_fingerprint(
                 project_id=project_id,
                 user_id=user_id,
-                user_message=user_message,
-                session_id=conversation_id
+                updates=update_data
             )
             
-            if success:
-                logger.info(f"[OrchestratorService] ✅ Fingerprint update triggered successfully")
-                return {"success": True, "project_id": project_id}
+            if response.success:
+                logger.info(f"[OrchestratorService] ✅ Fingerprint updated successfully with {len(formatted_insights)} insights")
+                return {
+                    "success": True,
+                    "project_id": project_id,
+                    "insights_added": len(formatted_insights)
+                }
             else:
-                logger.warning(f"[OrchestratorService] ⚠️ Fingerprint update returned False")
-                return {"success": False, "project_id": project_id}
+                error_msg = response.error or "Unknown error"
+                logger.warning(f"[OrchestratorService] ⚠️ Fingerprint update failed: {error_msg}")
+                return {"success": False, "error": error_msg}
                 
         except Exception as e:
             logger.error(f"[OrchestratorService] ❌ Fingerprint update failed: {e}", exc_info=True)
