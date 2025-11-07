@@ -930,6 +930,32 @@ class OrchestratorAnalysisAction(PostAction):
                 
                 if store_result.success:
                     logger.info(f"[OrchestratorAction] 💾 A2A note stored in Convex")
+                    
+                    # Post announcement as conversation message
+                    try:
+                        from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
+                        factory = get_conversational_factory()
+                        
+                        # Extract announcement text
+                        announcement_text = a2a_note.announcement if hasattr(a2a_note, 'announcement') else a2a_dict.get('announcement', 'Orchestration complete')
+                        
+                        # Post A2A announcement as message
+                        announcement_result = await factory.post_a2a_announcement(
+                            project_id=project_id,
+                            user_id=user_id,
+                            agent_id="orchestrator",
+                            announcement=announcement_text,
+                            a2a_metadata=a2a_dict,
+                            conversation_id=conversation_id
+                        )
+                        
+                        if announcement_result.success:
+                            logger.info(f"[OrchestratorAction] ✅ Posted A2A announcement to conversation")
+                        else:
+                            logger.warning(f"[OrchestratorAction] ⚠️ Failed to post A2A announcement: {announcement_result.error}")
+                    except Exception as announcement_error:
+                        logger.error(f"[OrchestratorAction] ❌ Failed to post A2A announcement: {announcement_error}", exc_info=True)
+                        # Continue anyway - announcement failure shouldn't block orchestration
                 else:
                     logger.warning(f"[OrchestratorAction] ⚠️ A2A storage failed: {store_result.error}")
                     
@@ -939,6 +965,42 @@ class OrchestratorAnalysisAction(PostAction):
             
             # Also store in context for immediate access by other agents
             context["orchestrator_a2a"] = a2a_dict
+            
+            # Post orchestrator completion message to conversation (for frontend input enable)
+            try:
+                from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
+                import time
+                
+                # Check if widgets were created
+                widget_action_result = a2a_note.metadata.get("widget_action_result") if hasattr(a2a_note, 'metadata') else {}
+                has_widgets = bool(widget_action_result)
+                
+                message = {
+                    "content": "Orchestration complete" + (" - widgets created" if has_widgets else ""),
+                    "role": "assistant",
+                    "timestamp": int(time.time() * 1000),
+                    "contentType": "orchestrator_complete",
+                    "metadata": {
+                        "has_widgets": has_widgets,
+                        "widget_action_result": widget_action_result
+                    }
+                }
+                
+                factory = get_conversational_factory()
+                result = await factory._post_to_conversation(
+                    project_id=project_id,
+                    user_id=user_id,
+                    message=message,
+                    conversation_id=conversation_id
+                )
+                
+                if result.success:
+                    logger.info(f"[OrchestratorAction] ✅ Posted completion message to conversation")
+                else:
+                    logger.warning(f"[OrchestratorAction] ⚠️ Failed to post completion message: {result.error}")
+            except Exception as completion_error:
+                logger.error(f"[OrchestratorAction] ❌ Failed to post completion message: {completion_error}", exc_info=True)
+                # Continue anyway - completion message failure shouldn't block orchestration
             
             logger.info(
                 f"[OrchestratorAction] ✅ COMPLETE for project {project_id} | "

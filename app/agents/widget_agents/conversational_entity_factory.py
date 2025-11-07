@@ -177,6 +177,51 @@ class ConversationalEntityFactory:
         }
         
         return await self._post_to_conversation(project_id, user_id, message, conversation_id)
+    
+    async def post_a2a_announcement(
+        self,
+        project_id: str,
+        user_id: str,
+        agent_id: str,  # "orchestrator" or "chat"
+        announcement: str,
+        a2a_metadata: Dict[str, Any],
+        conversation_id: str  # REQUIRED: Chat always provides conversation_id
+    ) -> ConversationalEntityResult:
+        """Post A2A announcement as conversation message."""
+        # Format announcement content
+        agent_emoji = "🎯" if agent_id == "orchestrator" else "💬"
+        agent_name = "Orchestrator" if agent_id == "orchestrator" else "Chat Agent"
+        
+        # Build content with announcement and promised actions
+        content_parts = [f"{agent_emoji} **{agent_name}**: {announcement}"]
+        
+        promised_actions = a2a_metadata.get("promised_actions", []) or a2a_metadata.get("chat_promised", [])
+        if promised_actions:
+            content_parts.append(f"\n**Promised:** {', '.join(promised_actions)}")
+        
+        conversation_stage = a2a_metadata.get("conversation_stage")
+        if conversation_stage:
+            content_parts.append(f"\n**Stage:** {conversation_stage}")
+        
+        # Include suggested title if available
+        suggested_title = a2a_metadata.get("suggested_title")
+        if not suggested_title and a2a_metadata.get("metadata", {}).get("suggested_title"):
+            suggested_title = a2a_metadata["metadata"]["suggested_title"]
+        if suggested_title:
+            content_parts.append(f"\n**Suggested Title:** {suggested_title}")
+        
+        message = {
+            "content": "\n".join(content_parts),
+            "role": "assistant",
+            "timestamp": int(__import__('time').time() * 1000),
+            "contentType": "a2a_announcement",
+            "a2aMetadata": {
+                "agentId": agent_id,
+                "report": a2a_metadata
+            }
+        }
+        
+        return await self._post_to_conversation(project_id, user_id, message, conversation_id)
 
 
 # Singleton instance

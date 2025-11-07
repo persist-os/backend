@@ -427,9 +427,21 @@ class ContextEnrichmentService:
             if widgets_result:
                 widgets = []
                 if hasattr(widgets_result, 'success') and widgets_result.success:
-                    widgets = widgets_result.data or []
+                    # Extract widgets array from response structure
+                    data = widgets_result.data or {}
+                    if isinstance(data, dict) and "widgets" in data:
+                        widgets = data["widgets"]  # Extract widgets array from {layout, widgets} structure
+                    elif isinstance(data, list):
+                        widgets = data  # Already a list
                 elif isinstance(widgets_result, dict) and widgets_result.get("success"):
-                    widgets = widgets_result.get("data", [])
+                    data = widgets_result.get("data", {})
+                    if isinstance(data, dict) and "widgets" in data:
+                        widgets = data["widgets"]  # Extract widgets array
+                    elif isinstance(data, list):
+                        widgets = data
+                elif isinstance(widgets_result, dict) and "widgets" in widgets_result:
+                    # Direct dict with widgets key
+                    widgets = widgets_result["widgets"]
                 elif isinstance(widgets_result, list):
                     widgets = widgets_result
                 

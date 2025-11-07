@@ -99,6 +99,18 @@ def repair_and_parse_json(
             # Fix single quotes to double quotes
             cleaned = cleaned.replace("'", '"')
         
+        # Step 5.5: Fix malformed property names like ":description:" -> "description":
+        # This handles cases where LLM puts colon before property name (common Azure OpenAI error)
+        # Pattern matches: :property: followed by a value
+        # Example: :description: "text" -> "description": "text"
+        # Example: :description: text -> "description": "text"
+        malformed_pattern = r':\s*(\w+)\s*:\s*'
+        if re.search(malformed_pattern, cleaned):
+            repairs_applied.append("fixed_malformed_property_names")
+            # Fix pattern :property: -> "property":
+            # This is simpler - just fix the property name part, leave the value as-is
+            cleaned = re.sub(malformed_pattern, r'"\1": ', cleaned)
+        
         # Try parsing again
         try:
             result = json.loads(cleaned)

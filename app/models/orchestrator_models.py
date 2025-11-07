@@ -27,9 +27,9 @@ class WidgetAction(BaseModel):
     )
     
     # For UPDATE action
-    widget_id: Optional[str] = Field(
+    widget_name: Optional[str] = Field(
         default=None,
-        description="ID of existing widget to update (if action=update)"
+        description="EXACT name of existing widget to update (if action=update). Use the EXACT widget name from the context exactly as shown (e.g., if context shows \"Timeline Widget\", use \"Timeline Widget\" exactly). The system matches this programmatically."
     )
     update_reason: Optional[str] = Field(
         default=None,
@@ -56,12 +56,6 @@ class OrchestratorDecision(BaseModel):
         description="Decision about widget creation, update, or no action"
     )
     
-    # Fingerprint insights (always provide if you detect new project insights)
-    fingerprint_insights: Optional[List[Dict[str, Any]]] = Field(
-        default=None,
-        description="New insights to append to fingerprint. Provide whenever you detect new goals, constraints, timeline, requirements, or context. Each insight must have: insight (text), category (goals/constraints/timeline/requirements/context/people), and optionally tags (array of strings). Omit if no new insights detected."
-    )
-    
     should_update_cognitive_field: bool = Field(
         default=False,
         description="Whether to trigger cognitive field layer update based on new patterns detected"
@@ -70,5 +64,35 @@ class OrchestratorDecision(BaseModel):
     # Internal metadata
     analysis_summary: str = Field(
         description="Brief internal summary of what was analyzed"
+    )
+    
+    # A2A Note Fields - Rich announcement for agent network
+    announcement: str = Field(
+        description="Detailed conversational announcement for other agents. Should include analysis, action taken, and context. Example: 'Analyzed conversation. No widget action needed - user is in exploratory phase. Suggested title: \"HeyContext Idea Exploration\".'"
+    )
+    
+    conversation_stage: Optional[str] = Field(
+        default=None,
+        description="Current conversation stage: 'brainstorming', 'initialization', 'expansion', 'refinement', 'maintenance', or 'active'"
+    )
+    
+    user_intent: Optional[str] = Field(
+        default=None,
+        description="What the user is trying to accomplish (e.g., 'Explore ideas in HeyContext', 'Build trading system', 'Organize memoir')"
+    )
+    
+    chat_promised: List[str] = Field(
+        default_factory=list,
+        description="What chat promised to deliver (e.g., ['sketch', 'example', 'prompt', 'timeline', 'report', 'tracker'])"
+    )
+    
+    suggested_title: Optional[str] = Field(
+        default=None,
+        description="Suggested conversation or project title based on analysis"
+    )
+    
+    needs_immediate_action: bool = Field(
+        default=False,
+        description="Whether immediate widget action is needed (true if action='create' or action='update', false if action='none')"
     )
 

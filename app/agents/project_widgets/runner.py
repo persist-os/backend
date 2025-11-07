@@ -255,7 +255,7 @@ async def _save_single_widget(
         "fingerprintId": fingerprint_id,
         "userId": user_id,
         "widgets": [widget_family],  # ✅ Convex expects "widgets", not "widgetFamilies"
-        "generated_at": datetime.now().isoformat()
+        # Note: No timestamps - Convex sets createdAt/updatedAt programmatically
     }
     
     # create_project_widgets returns dict with layoutId, widgetIds, and widgetId

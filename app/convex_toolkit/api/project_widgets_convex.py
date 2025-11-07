@@ -12,7 +12,10 @@ logger = logging.getLogger(__name__)
 
 async def create_project_widgets(widgets_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Create or update project widgets in Convex using the clean upsert endpoint.
+    Create or update project widgets in Convex.
+    
+    For single widget creation (orchestrator), uses append endpoint to preserve existing widgets.
+    For batch creation (initial generation), uses upsert endpoint to replace all widgets.
     
     Args:
         widgets_data: The widgets data for the project
@@ -21,11 +24,22 @@ async def create_project_widgets(widgets_data: Dict[str, Any]) -> Dict[str, Any]
         The widgets ID (creates new or updates existing)
     """
     try:
-        logger.info(f"[create_project_widgets] Upserting widgets for project {widgets_data.get('projectId')}")
+        project_id = widgets_data.get('projectId')
+        widgets = widgets_data.get('widgets', [])
+        is_single_widget = len(widgets) == 1
+        
+        if is_single_widget:
+            # ✅ Single widget creation - use append to preserve existing widgets
+            logger.info(f"[create_project_widgets] Appending single widget to project {project_id}")
+            endpoint = "api/project-widgets/append"
+        else:
+            # Batch creation - use upsert to replace all widgets
+            logger.info(f"[create_project_widgets] Upserting {len(widgets)} widgets for project {project_id}")
+            endpoint = "api/project-widgets/upsert"
 
-        # Call the clean upsert endpoint
+        # Call the appropriate endpoint
         result = await call_convex_api(
-            path="api/project-widgets/upsert",
+            path=endpoint,
             method="POST",
             args=widgets_data
         )
@@ -45,7 +59,7 @@ async def create_project_widgets(widgets_data: Dict[str, Any]) -> Dict[str, Any]
             if isinstance(convex_result, dict) and "layoutId" in convex_result:
                 widgets_id = convex_result["layoutId"]
                 widget_ids = convex_result.get("widgetIds", [])
-                logger.info(f"[create_project_widgets] Upserted widgets with layout ID: {widgets_id}, widget count: {convex_result.get('widgetCount', 0)}, widget IDs: {widget_ids}")
+                logger.info(f"[create_project_widgets] {'Appended' if is_single_widget else 'Upserted'} widgets with layout ID: {widgets_id}, widget count: {len(widget_ids)}, widget IDs: {widget_ids}")
                 # Return dict with both layoutId and widgetIds for single widget creation
                 if widget_ids:
                     return {"layoutId": widgets_id, "widgetIds": widget_ids, "widgetId": widget_ids[0]}
@@ -53,16 +67,17 @@ async def create_project_widgets(widgets_data: Dict[str, Any]) -> Dict[str, Any]
             else:
                 # Legacy: single string ID
                 widgets_id = convex_result
-                logger.info(f"[create_project_widgets] Upserted widgets with ID: {widgets_id}")
+                logger.info(f"[create_project_widgets] {'Appended' if is_single_widget else 'Upserted'} widgets with ID: {widgets_id}")
                 return {"layoutId": widgets_id, "widgetIds": [], "widgetId": widgets_id}
         else:
             error_msg = result.get("error", "Unknown error") if result else "Empty response from Convex"
-            logger.error(f"[create_project_widgets] Failed to upsert widgets: {error_msg}")
-            raise Exception(f"Failed to upsert widgets: {error_msg}")
+            logger.error(f"[create_project_widgets] Failed to {'append' if is_single_widget else 'upsert'} widgets: {error_msg}")
+            raise Exception(f"Failed to {'append' if is_single_widget else 'upsert'} widgets: {error_msg}")
 
     except Exception as e:
-        logger.error(f"[create_project_widgets] Exception during widgets upsert: {str(e)}")
-        raise Exception(f"Failed to upsert widgets: {str(e)}")
+        is_single_widget = len(widgets_data.get('widgets', [])) == 1
+        logger.error(f"[create_project_widgets] Exception during widgets {'append' if is_single_widget else 'upsert'}: {str(e)}")
+        raise Exception(f"Failed to {'append' if is_single_widget else 'upsert'} widgets: {str(e)}")
 
 
 async def get_project_widgets(widgets_id: str) -> Optional[Dict[str, Any]]:

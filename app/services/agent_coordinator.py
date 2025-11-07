@@ -501,12 +501,13 @@ class AgentCoordinator:
             # Step 2: Execute agent via unified run_agent with session tracking
             # Pass operation to trigger Universal Prompt System prompt composition
             # Pass context_profile for vector search enrichment (handled internally by agent_factory)
+            # CRITICAL: Use Google Gemini for artifact generation - much better at structured JSON output
             result = await run_agent(
                 user_id=user_id,
                 input=prompt,
                 agent_type=f"widget_agent_{step.agent_id}",
-                provider="azure",
-                model_id="llama-4-scout-17b-16e",
+                provider="google",  # Changed from azure - Gemini is better at structured output
+                model_id="gemini-2.0-flash-exp",  # Changed from llama - better JSON generation
                 project_id=project_id,
                 widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
                 session_id=session_id,
@@ -566,7 +567,13 @@ class AgentCoordinator:
                         output_data = parsed_json
                     else:
                         logger.error(f"[AGENT_COORD] Failed to extract JSON from markdown content: {error}")
-                        # Try to continue with original output_data, validation will catch issues
+                        # CRITICAL: If JSON extraction fails, we can't proceed - raise error
+                        raise ValueError(
+                            f"Failed to extract valid JSON from agent output. "
+                            f"This indicates the LLM returned malformed JSON that couldn't be repaired. "
+                            f"Error: {error}. "
+                            f"Content preview: {content_str[:500]}"
+                        )
             # Also handle case where output_data is directly a string with markdown-wrapped JSON
             elif isinstance(output_data, str):
                 if "```json" in output_data or (output_data.strip().startswith("{") and "```" in output_data):
@@ -577,8 +584,13 @@ class AgentCoordinator:
                         output_data = parsed_json
                     else:
                         logger.error(f"[AGENT_COORD] Failed to extract JSON from markdown string: {error}")
-                        # Wrap in dict for fallback handling
-                        output_data = {"content": output_data}
+                        # CRITICAL: If JSON extraction fails, we can't proceed - raise error
+                        raise ValueError(
+                            f"Failed to extract valid JSON from agent output. "
+                            f"This indicates the LLM returned malformed JSON that couldn't be repaired. "
+                            f"Error: {error}. "
+                            f"Content preview: {output_data[:500]}"
+                        )
             
             # Step 4: Validate output matches artifact schema (double-check validation for fallback case)
             if artifact_model and output_data and not (result.output_data and hasattr(result.output_data, 'model_dump')):

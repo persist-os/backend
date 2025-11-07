@@ -159,12 +159,13 @@ async def generate_single_artifact(
             return None
         
         # Execute generation using Universal Prompt System with Convex prompts
+        # CRITICAL: Use Google Gemini for artifact generation - much better at structured JSON output
         result = await run_agent(
             user_id=user_id,
             input="",  # Prompt composed from Convex blocks
             agent_type=f"artifact_generator_{widget_type}",
-            provider="azure",  # Azure Llama 4 Scout
-            model_id="llama-4-scout-17b-16e",
+            provider="google",  # Changed from azure - Gemini is better at structured output
+            model_id="gemini-2.0-flash-exp",  # Changed from llama - better JSON generation
             project_id=project_id,
             widget_config=widget_config,
             widget_id=widget_id,

@@ -696,6 +696,17 @@ class ChatAgent:
             })
             yield f"data: {complete_data}\n\n"
             
+            # Yield orchestrator start event (only for project conversations)
+            if self.project_id:
+                orchestrator_start_data = json.dumps({
+                    "type": "orchestrator_start",
+                    "data": {
+                        "message": "Analyzing conversation and creating widgets...",
+                        "project_id": self.project_id
+                    }
+                })
+                yield f"data: {orchestrator_start_data}\n\n"
+            
             # ✅ Post-actions are now handled automatically by run_agent()
             # They execute in background after streaming completes (see agent_invocation.py)
             logger.debug(f"[ChatAgent:Stream] Post-actions executing in background via run_agent()")

@@ -259,11 +259,6 @@ def config_to_convex_format(config: ProjectWidgetsConfig) -> Dict[str, Any]:
         "confidence": config.confidence,
     }
     
-    # Only include timestamp fields if they have valid values
-    # Convex mutation sets its own timestamps, so these are optional
-    if config.generated_at is not None:
-        payload["generated_at"] = config.generated_at
-    if config.updated_at is not None:
-        payload["updated_at"] = config.updated_at
+    # Note: No timestamp fields - Convex sets createdAt/updatedAt programmatically
     
     return payload

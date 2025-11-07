@@ -128,17 +128,21 @@ async def post_preflight_questions(
         factory = get_conversational_factory()
         
         # Format questions as a single message
-        question_lines = [f"💭 **{family_name}** needs some information before starting:"]
-        question_lines.append("")
-        
-        for idx, question in enumerate(questions.questions, 1):
-            question_lines.append(f"{idx}. {question}")
+        if questions.questions:
+            question_lines = [f"💭 **{family_name}** needs some information before starting:"]
+            question_lines.append("")
             
-            # Add suggested answers if available
-            if questions.suggested_answers and idx <= len(questions.suggested_answers):
-                suggestions = questions.suggested_answers[idx - 1]
-                if suggestions:
-                    question_lines.append(f"   *Suggested: {', '.join(suggestions)}*")
+            for idx, question in enumerate(questions.questions, 1):
+                question_lines.append(f"{idx}. {question}")
+                
+                # Add suggested answers if available
+                if questions.suggested_answers and idx <= len(questions.suggested_answers):
+                    suggestions = questions.suggested_answers[idx - 1]
+                    if suggestions:
+                        question_lines.append(f"   *Suggested: {', '.join(suggestions)}*")
+        else:
+            # Empty questions - widget has sufficient context
+            question_lines = [f"✅ **{family_name}** is ready to start - no additional information needed."]
         
         if questions.reasoning:
             question_lines.append("")

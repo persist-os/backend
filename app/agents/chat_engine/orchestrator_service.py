@@ -31,6 +31,10 @@ class A2ANote(BaseModel):
     completed_actions: List[str] = []  # What this agent did
     widget_families_suggested: List[str] = []  # Widget types to use
     suggested_title: Optional[str] = None  # Suggested conversation/project title
+    conversation_stage: Optional[str] = None  # Stage: brainstorming, initialization, expansion, refinement, maintenance
+    user_intent: Optional[str] = None  # What user is trying to accomplish
+    needs_immediate_action: bool = False  # Whether immediate action is needed
+    chat_promised: List[str] = []  # What chat promised to deliver
     metadata: Dict[str, Any] = {}  # Additional structured data
 
 
@@ -162,27 +166,13 @@ class OrchestratorService:
                 )
             
             logger.info(f"[OrchestratorService] 📋 Decision action: {decision.widget_action.action}")
-            logger.info(f"[OrchestratorService] 📋 Intelligence updates: fingerprint_insights={len(decision.fingerprint_insights) if decision.fingerprint_insights else 0}, cognitive_field={decision.should_update_cognitive_field}")
+            logger.info(f"[OrchestratorService] 📋 Intelligence updates: cognitive_field={decision.should_update_cognitive_field}")
             
             # IDs are required - no lookups needed
             logger.info(
                 f"[OrchestratorService] ✅ Using provided IDs (no lookups): "
                 f"conversation={conversation_id}, fingerprint={fingerprint_id}, cognitive_field={cognitive_field_id}"
             )
-            
-            # Update fingerprint directly if orchestrator provided insights
-            fingerprint_update_result = None
-            if decision.fingerprint_insights:
-                logger.info(f"[OrchestratorService] 🔄 Found {len(decision.fingerprint_insights)} insights to save")
-                logger.debug(f"[OrchestratorService] Insights: {decision.fingerprint_insights}")
-                fingerprint_update_result = await self._update_fingerprint_directly(
-                    project_id=project_id,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    insights=decision.fingerprint_insights
-                )
-            else:
-                logger.info(f"[OrchestratorService] ⚠️ No fingerprint_insights provided - skipping fingerprint update")
             
             # Trigger cognitive field layer update if orchestrator decided
             cognitive_field_update_result = None
@@ -236,27 +226,47 @@ class OrchestratorService:
                     conversation_id=conversation_id  # Pass conversation_id from chat
                 )
             elif decision.widget_action.action == "update":
-                widget_action_result = await self._trigger_widget_update_programmatically(
-                    user_id=user_id,
-                    project_id=project_id,
-                    widget_id=decision.widget_action.widget_id,
-                    reason=decision.widget_action.update_reason,
-                    conversation_id=conversation_id  # Pass conversation_id from chat
+                # Resolve widget name to ID programmatically using enriched context
+                widget_id = self._resolve_widget_name_to_id(
+                    enriched_context=enriched_context,
+                    widget_name=decision.widget_action.widget_name
                 )
+                if not widget_id:
+                    logger.warning(
+                        f"[OrchestratorService] Could not resolve widget name '{decision.widget_action.widget_name}' "
+                        f"to ID - skipping update"
+                    )
+                    widget_action_result = None
+                else:
+                    widget_action_result = await self._trigger_widget_update_programmatically(
+                        user_id=user_id,
+                        project_id=project_id,
+                        widget_id=widget_id,  # Now using programmatically resolved ID
+                        reason=decision.widget_action.update_reason,
+                        conversation_id=conversation_id  # Pass conversation_id from chat
+                    )
             
             logger.info(f"[OrchestratorService] ✅ Analysis complete for project {project_id}")
             
+            # Use A2A fields directly from decision (orchestrator generates them)
             return A2ANote(
                 agent_id="orchestrator",
-                announcement=f"Action: {decision.widget_action.action}",
+                announcement=decision.announcement,
+                promised_actions=decision.chat_promised,
                 completed_actions=[widget_action_result] if widget_action_result else [],
+                widget_families_suggested=decision.widget_action.capabilities or [],
+                suggested_title=decision.suggested_title,
+                conversation_stage=decision.conversation_stage,
+                user_intent=decision.user_intent,
+                needs_immediate_action=decision.needs_immediate_action,
+                chat_promised=decision.chat_promised,
                 metadata={
                     "action": decision.widget_action.action,
                     "widget_action_result": widget_action_result,
                     "existing_widgets": existing_widget_count,
                     "project_id": project_id,
-                    "fingerprint_update": fingerprint_update_result,
-                    "cognitive_field_update": cognitive_field_update_result
+                    "cognitive_field_update": cognitive_field_update_result,
+                    "analysis_summary": decision.analysis_summary
                 }
             )
                 
@@ -576,11 +586,19 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         self,
         user_id: str,
         project_id: str,
-        widget_id: Optional[str],
+        widget_id: str,  # Now expects resolved Convex ID (not optional)
         reason: Optional[str],
         conversation_id: Optional[str] = None
     ) -> Optional[str]:
-        """Trigger widget update programmatically using toolkit function."""
+        """Trigger widget update programmatically using toolkit function.
+        
+        Args:
+            user_id: User ID
+            project_id: Project ID
+            widget_id: Convex widget ID (already resolved programmatically)
+            reason: Update reason
+            conversation_id: Optional conversation ID
+        """
         if not widget_id:
             logger.warning(f"[OrchestratorService] No widget_id provided - skipping update")
             return None
@@ -595,12 +613,12 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             from dataclasses import asdict
             
             payload = WidgetExecutionPayload(
-                widget_id=widget_id,
+                widget_id=widget_id,  # Already resolved Convex ID
                 project_id=project_id,
                 user_id=user_id,
                 scheduled=False,
                 execution_prompt=f"Orchestrator trigger: {reason or 'Check for updates'}",
-                conversation_id=conversation_id,  # Pass conversation_id from chat
+                conversation_id=conversation_id,
                 metadata={"trigger_source": "orchestrator", "trigger_reason": reason}
             )
             
@@ -620,6 +638,136 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                 
         except Exception as e:
             logger.error(f"[OrchestratorService] ❌ Exception triggering update: {e}", exc_info=True)
+            return None
+    
+    def _resolve_widget_name_to_id(
+        self,
+        enriched_context: Dict[str, Any],
+        widget_name: Optional[str]
+    ) -> Optional[str]:
+        """
+        Resolve widget name to Convex widget ID using enriched context.
+        
+        This is programmatic - no LLM involved, no API calls.
+        Uses the widgets already loaded in enriched_context.
+        
+        CRITICAL: Matches exactly what's shown in the prompt (normalized).
+        
+        Args:
+            enriched_context: Context dict containing existing_widgets
+            widget_name: Widget name/title to resolve (should match prompt exactly)
+            
+        Returns:
+            Convex widget ID (_id) if found, None otherwise
+        """
+        if not widget_name:
+            return None
+        
+        try:
+            widgets = enriched_context.get("existing_widgets") or []
+            if not isinstance(widgets, list):
+                widgets = []
+            
+            # Normalize input: strip whitespace, remove quotes if present, lowercase for comparison
+            widget_name_normalized = widget_name.strip().strip('"').strip("'").lower()
+            
+            # Search for matching widget by title (primary) or name (fallback)
+            for w in widgets:
+                # Use title as primary field (matches Convex schema)
+                widget_title = (w.get("title") or w.get("name") or "").strip()
+                widget_title_normalized = widget_title.lower()
+                
+                # Exact match (case-insensitive, whitespace-normalized)
+                if widget_name_normalized == widget_title_normalized:
+                    # Return Convex _id (preferred) or widget_id
+                    widget_id = w.get("_id") or w.get("widget_id")
+                    if widget_id:
+                        logger.info(
+                            f"[OrchestratorService] ✅ Resolved widget name '{widget_name}' "
+                            f"(normalized: '{widget_name_normalized}') to ID '{widget_id}' programmatically"
+                        )
+                        return widget_id
+            
+            # Log available widgets for debugging
+            available_titles = [
+                (w.get("title") or w.get("name") or "Unnamed").strip() 
+                for w in widgets
+            ]
+            logger.warning(
+                f"[OrchestratorService] Widget name '{widget_name}' (normalized: '{widget_name_normalized}') "
+                f"not found in enriched context. Available widgets: {available_titles}"
+            )
+            return None
+            
+        except Exception as e:
+            logger.error(
+                f"[OrchestratorService] Error resolving widget name '{widget_name}': {e}",
+                exc_info=True
+            )
+            return None
+    
+    async def _resolve_widget_id(
+        self,
+        project_id: str,
+        user_id: str,
+        widget_identifier: str
+    ) -> Optional[str]:
+        """
+        Resolve widget identifier (name, title, or ID) to Convex widget ID.
+        
+        Args:
+            project_id: Project ID
+            user_id: User ID
+            widget_identifier: Widget name, title, widget_id, or Convex _id
+            
+        Returns:
+            Convex widget ID (_id) if found, None otherwise
+        """
+        try:
+            # If it looks like a Convex ID (starts with letter, contains alphanumeric), try direct lookup
+            if len(widget_identifier) > 10 and widget_identifier[0].isalpha():
+                from app.convex_toolkit.api.project_widgets_convex import get_widget_by_id
+                widget = await get_widget_by_id(project_id, widget_identifier, user_id)
+                if widget:
+                    # Return the Convex _id
+                    return widget.get("_id") or widget.get("widget_id") or widget_identifier
+            
+            # Otherwise, search widgets by name/title
+            from app.convex_toolkit.api.project_widgets_convex import get_project_widgets_by_project
+            widgets_result = await get_project_widgets_by_project(project_id, user_id)
+            
+            if not widgets_result:
+                return None
+            
+            # Extract widgets array
+            widgets = []
+            if isinstance(widgets_result, dict):
+                if "widgets" in widgets_result:
+                    widgets = widgets_result["widgets"]
+                elif "data" in widgets_result and isinstance(widgets_result["data"], dict) and "widgets" in widgets_result["data"]:
+                    widgets = widgets_result["data"]["widgets"]
+            
+            if not widgets:
+                return None
+            
+            # Search for matching widget by name, title, widget_id, or _id
+            widget_identifier_lower = widget_identifier.lower()
+            for w in widgets:
+                widget_name = (w.get("name") or w.get("title") or "").lower()
+                widget_id = (w.get("widget_id") or "").lower()
+                widget_convex_id = (w.get("_id") or "").lower()
+                
+                if (widget_identifier_lower == widget_name or 
+                    widget_identifier_lower == widget_id or 
+                    widget_identifier_lower == widget_convex_id):
+                    # Return Convex _id (preferred) or widget_id
+                    return w.get("_id") or w.get("widget_id")
+            
+            logger.warning(f"[OrchestratorService] Widget '{widget_identifier}' not found in project {project_id}")
+            return None
+            
+        except Exception as e:
+            logger.error(f"[OrchestratorService] Error resolving widget ID '{widget_identifier}': {e}", exc_info=True)
             return None
 
     def _format_input(
@@ -642,8 +790,11 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         
         widget_info = []
         for w in widgets:
+            # Use title field (primary field from Convex) - normalize whitespace
+            widget_title = (w.get("title") or w.get("name") or "Unnamed").strip()
             mission = w.get("familyIdentity", {}).get("mission", "No mission")
-            widget_info.append(f"  - {w.get('name', 'Unnamed')}: {mission}")
+            # Show exact widget title in quotes for clarity - LLM must use this exact name
+            widget_info.append(f"  - \"{widget_title}\": {mission}")
         
         # Format existing artifacts
         # CRITICAL: Pattern 12 (Type Validation) - Validate type before list slicing
@@ -754,106 +905,6 @@ Your entire output is posted to chat as your progress update.
             logger.error(f"[OrchestratorService] Failed to get IDs: {e}", exc_info=True)
         
         return result
-    
-    async def _update_fingerprint_directly(
-        self,
-        project_id: str,
-        user_id: str,
-        conversation_id: str,
-        insights: List[Dict[str, Any]]
-    ) -> Optional[Dict[str, Any]]:
-        """
-        Update fingerprint directly with insights from orchestrator decision.
-        
-        SIMPLIFIED: Orchestrator generates insights, we format and save them.
-        No need for separate agent - orchestrator already analyzed the conversation.
-        
-        Args:
-            project_id: Project ID
-            user_id: User ID
-            conversation_id: Conversation ID (for insight metadata)
-            insights: List of insight dicts from orchestrator (with insight, category, tags)
-        
-        Returns:
-            Dict with update result or None on failure
-        """
-        try:
-            logger.info(f"[OrchestratorService] 🔄 Updating fingerprint directly with {len(insights)} insights")
-            
-            # Get message count for insight metadata
-            from app.convex_toolkit.api.chat_convex import get_conversation_by_id
-            conv_result = await get_conversation_by_id(user_id, conversation_id)
-            message_count = 0
-            if conv_result.success and conv_result.data:
-                # ✅ CONVEX_SAVE_ABSOLUTE_LAW: Use attribute access, not .get()
-                conversation = conv_result.data
-                if isinstance(conversation, dict):
-                    messages = conversation.get("messages", [])  # Safe - dict access
-                    message_count = len(messages) if isinstance(messages, list) else 0
-            
-            # Format insights for Convex (add required metadata)
-            import uuid
-            import time
-            
-            formatted_insights = []
-            for insight in insights:
-                if not isinstance(insight, dict):
-                    logger.warning(f"[OrchestratorService] Skipping invalid insight: {insight}")
-                    continue
-                
-                # Validate required fields
-                if "insight" not in insight or "category" not in insight:
-                    logger.warning(f"[OrchestratorService] Skipping insight missing required fields: {insight}")
-                    continue
-                
-                formatted_insights.append({
-                    "id": str(uuid.uuid4()),
-                    "insight": insight["insight"],
-                    "timestamp": int(time.time() * 1000),
-                    "conversationId": conversation_id,
-                    "messageCount": message_count,
-                    "category": insight["category"],
-                    "tags": insight.get("tags", []),  # Optional
-                    "confidence": insight.get("confidence", 0.7)  # Default confidence
-                })
-            
-            if not formatted_insights:
-                logger.warning(f"[OrchestratorService] No valid insights to save")
-                return {"success": False, "reason": "no_valid_insights"}
-            
-            # Update fingerprint using toolkit function
-            from app.convex_toolkit.api.assignment_fingerprint import update_assignment_fingerprint
-            
-            update_data = {
-                "insights": formatted_insights  # Will be appended by mutation
-            }
-            
-            logger.info(f"[OrchestratorService] 📤 Sending {len(formatted_insights)} insights to Convex")
-            logger.debug(f"[OrchestratorService] Update data: {update_data}")
-            
-            response = await update_assignment_fingerprint(
-                project_id=project_id,
-                user_id=user_id,
-                updates=update_data
-            )
-            
-            logger.info(f"[OrchestratorService] 📥 Convex response: success={response.success}, error={response.error if not response.success else None}")
-            
-            if response.success:
-                logger.info(f"[OrchestratorService] ✅ Fingerprint updated successfully with {len(formatted_insights)} insights")
-                return {
-                    "success": True,
-                    "project_id": project_id,
-                    "insights_added": len(formatted_insights)
-                }
-            else:
-                error_msg = response.error or "Unknown error"
-                logger.warning(f"[OrchestratorService] ⚠️ Fingerprint update failed: {error_msg}")
-                return {"success": False, "error": error_msg}
-                
-        except Exception as e:
-            logger.error(f"[OrchestratorService] ❌ Fingerprint update failed: {e}", exc_info=True)
-            return {"success": False, "error": str(e)}
     
     async def _trigger_cognitive_field_update(
         self,

@@ -113,21 +113,27 @@ async def execute_widget(
         )
         
         # Post questions to conversation (non-blocking, informational)
+        # ALWAYS post preflight questions (even if empty) - ensures input enable logic works correctly
         if preflight_questions.questions:
             logger.info(
                 f"[WIDGET_EXEC] Generated {len(preflight_questions.questions)} preflight questions. "
                 f"Posting to conversation."
             )
-            await post_preflight_questions(
-                project_id=project_id,
-                user_id=user_id,
-                widget_id=widget_id,
-                family_name=family_name,
-                questions=preflight_questions,
-                conversation_id=conversation_id  # REQUIRED: Chat always provides conversation_id
-            )
         else:
-            logger.info("[WIDGET_EXEC] No preflight questions needed - widget has sufficient context")
+            logger.info("[WIDGET_EXEC] No preflight questions needed - posting empty message to enable input")
+            # Create empty questions object with informative message
+            preflight_questions.questions = []
+            preflight_questions.reasoning = "Widget has sufficient context - no additional information needed"
+        
+        # Always post (removed conditional - ensures input enable works correctly)
+        await post_preflight_questions(
+            project_id=project_id,
+            user_id=user_id,
+            widget_id=widget_id,
+            family_name=family_name,
+            questions=preflight_questions,
+            conversation_id=conversation_id  # REQUIRED: Chat always provides conversation_id
+        )
         
         # ====================================================================
         # STEP 3: ARTIFACT GENERATION (widget has enough info)

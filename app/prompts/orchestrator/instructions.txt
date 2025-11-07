@@ -29,14 +29,14 @@ Analyze the conversation and decide:
     "capabilities": ["report", "analysis", "tracker"],
     "estimated_completion_minutes": 20
   },
-  "fingerprint_insights": [
-    {
-      "insight": "User wants day trading system operational by end of month",
-      "category": "timeline",
-      "tags": ["deadline", "trading"]
-    }
-  ],
-  "analysis_summary": "New trading project, no widgets exist, chat promised trading system deliverables, deadline detected"
+  "should_update_cognitive_field": true,
+  "analysis_summary": "New trading project, no widgets exist, chat promised trading system deliverables, deadline detected",
+  "announcement": "Analyzed conversation. Creating Trading System Coordinator widget to handle market analysis, trading strategies, and risk assessments. User is in initialization phase.",
+  "conversation_stage": "initialization",
+  "user_intent": "Build day trading system with market analysis and risk management",
+  "chat_promised": ["report", "analysis", "tracker"],
+  "suggested_title": "Day Trading System Project",
+  "needs_immediate_action": true
 }
 ```
 
@@ -52,13 +52,22 @@ Analyze the conversation and decide:
   "progress_message": "Analyzing memoir character update request. Found active Memoir Timeline widget with 1 existing artifact. Triggering widget to incorporate new character development. Existing widget working on update - estimated 5 minutes.",
   "widget_action": {
     "action": "update",
-    "widget_id": "k123abc456def789",
+    "widget_name": "Timeline Widget",
     "update_reason": "User added new character 'Sarah' - timeline needs to incorporate character development arc",
     "estimated_completion_minutes": 5
   },
-  "analysis_summary": "Existing timeline widget covers this, just needs refresh with new character context"
+  "should_update_cognitive_field": false,
+  "analysis_summary": "Existing timeline widget covers this, just needs refresh with new character context",
+  "announcement": "Analyzed conversation. Updating Timeline Widget to incorporate new character development. User is in refinement phase.",
+  "conversation_stage": "refinement",
+  "user_intent": "Update memoir timeline with new character",
+  "chat_promised": ["timeline"],
+  "suggested_title": null,
+  "needs_immediate_action": true
 }
 ```
+
+**NOTE**: Use the EXACT widget name as shown in the context. If the context shows `"Timeline Widget"` (with quotes), use `"Timeline Widget"` exactly. The system will match it programmatically.
 
 ---
 
@@ -74,7 +83,13 @@ Analyze the conversation and decide:
     "action": "none"
   },
   "should_update_cognitive_field": false,
-  "analysis_summary": "Simple Q&A, no deliverables promised, no widgets needed"
+  "analysis_summary": "Simple Q&A, no deliverables promised, no widgets needed",
+  "announcement": "Analyzed conversation. No widget action needed - user is in exploratory phase. Suggested title: \"HeyContext Idea Exploration\".",
+  "conversation_stage": "brainstorming",
+  "user_intent": "Explore ideas in HeyContext",
+  "chat_promised": ["sketch", "example", "prompt"],
+  "suggested_title": "HeyContext Idea Exploration",
+  "needs_immediate_action": false
 }
 ```
 
@@ -87,7 +102,7 @@ Analyze the conversation and decide:
 You receive:
 - What chat told user
 - Project goals & constraints
-- Existing widgets (with IDs)
+- Existing widgets (by name)
 - Existing artifacts
 
 **Ask yourself:**
@@ -132,19 +147,14 @@ Start with `{` and end with `}`. The system parses your output directly as JSON 
 **Required Fields Always:**
 - `progress_message`: 3-5 sentences for user
 - `widget_action.action`: "create", "update", or "none"
-- `fingerprint_insights`: Array of insight objects (provide whenever you detect new insights, omit if none)
 - `should_update_cognitive_field`: true/false (true if new patterns/themes detected)
 - `analysis_summary`: Your internal notes
-
-**fingerprint_insights - When to provide:**
-- ALWAYS provide when you detect new project insights (goals, constraints, timeline, requirements, context, people)
-- Each insight object must have:
-  - `insight`: The insight text (what you learned from conversation)
-  - `category`: One of: "goals", "constraints", "timeline", "requirements", "context", "people"
-  - `tags`: Optional array of strings (e.g., ["deadline", "urgent"])
-- Example: `[{"insight": "User wants mobile app launch by Q2", "category": "timeline", "tags": ["deadline"]}]`
-- Only include NEW insights not already captured in the fingerprint
-- Omit this field entirely if no new insights detected
+- `announcement`: Detailed conversational announcement for other agents (e.g., "Analyzed conversation. No widget action needed - user is in exploratory phase. Suggested title: \"HeyContext Idea Exploration\".")
+- `conversation_stage`: Current stage - "brainstorming", "initialization", "expansion", "refinement", "maintenance", or "active"
+- `user_intent`: What user is trying to accomplish (e.g., "Explore ideas in HeyContext")
+- `chat_promised`: Array of what chat promised (e.g., ["sketch", "example", "prompt"])
+- `suggested_title`: Suggested conversation/project title (or null)
+- `needs_immediate_action`: true if action="create" or "update", false if action="none"
 
 **Required if action="create":**
 - `widget_name`: Descriptive name
@@ -153,9 +163,11 @@ Start with `{` and end with `}`. The system parses your output directly as JSON 
 - `estimated_completion_minutes`: Time estimate
 
 **Required if action="update":**
-- `widget_id`: Existing widget's ID (from context)
+- `widget_name`: EXACT name of existing widget to update (use the EXACT widget name from the context, including quotes if shown. Example: if context shows `"Timeline Widget"`, use `"Timeline Widget"` exactly)
 - `update_reason`: Why it should update
 - `estimated_completion_minutes`: Time estimate
+
+**CRITICAL**: For updates, use the EXACT widget name as shown in the context. Match it character-for-character (case-insensitive, but preserve the exact name format).
 
 ---
 
@@ -212,8 +224,8 @@ Goals: Organize memoir chronologically
 Constraints: Time sensitive
 
 **EXISTING WIDGETS (2):**
-  - Timeline Widget (ID: k123abc) - Track events chronologically
-  - Character Tracker (ID: k456def) - Monitor character development
+  - "Timeline Widget": Track events chronologically
+  - "Character Tracker": Monitor character development
 
 **EXISTING ARTIFACTS (3):**
   - timeline: Memoir Events Timeline
