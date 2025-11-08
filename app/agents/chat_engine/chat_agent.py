@@ -321,6 +321,7 @@ class ChatAgent:
                     "TrackContextUsage",         # Track context usage for analytics
                     "GenerateConversationTitle",  # Generate title after first exchange (messageCount == 2)
                     "OrchestratorAnalysis",      # Lyra Track 1: Analyze chat + create/trigger widgets
+                    "UpdateAssignmentFingerprint",   # Extract structured insights from conversation (runs on every message)
                 ],
                 # Pass chat-specific context to post-actions
                 telemetry_context=telemetry_context
@@ -664,29 +665,15 @@ class ChatAgent:
             # Add AI response to memory
             await self.memory.append(memory_key, "Assistant", full_response, safe_user_id)
             
-            # Persist conversation to Convex (fast - returns immediately)
-            # Pass enrichment_metadata from context_result for MAB feedback tracking
-            final_session_id = await persist_conversation(
-                user_id=safe_user_id,
-                session_id=safe_session_id,
-                is_first_message=is_first_message,
-                user_message=input_text,
-                ai_response=full_response,
-                conversation_title="New Conversation",
-                file_attachments=file_attachments,
-                enrichment_metadata=context_result.enrichment_metadata if context_result else None,
-                user_info=user_info,
-                project_id=self.project_id,
-                widget_id=self.widget_id,
-                widget_output_id=self.widget_output_id,
-                conversation_type=self.conversation_type
-            )
+            # ✅ FIX: Persistence is handled by PersistConversationAction post-action (line 634)
+            # Removed duplicate persist_conversation() call to prevent message duplication
+            # Streaming path now matches non-streaming path: both use post-actions only
             
             # Yield completion event IMMEDIATELY (user gets response)
             complete_data = json.dumps({
                 "type": "complete",
                 "data": {
-                    "session_id": final_session_id,
+                    "session_id": safe_session_id,  # Use session_id from context (persisted by post-action)
                     "metadata": {
                         "is_first_message": is_first_message,
                         "has_notepad_context": bool(notepad_context),

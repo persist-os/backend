@@ -200,6 +200,11 @@ async def generate_single_artifact(
             # Extract raw text - EXACT same pattern as intelligence_agent.py:199-267
             raw_output = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
             
+            # 🔍 DEBUG: Log raw LLM output to diagnose empty artifacts
+            raw_output_preview = str(raw_output)[:500] if isinstance(raw_output, str) else str(raw_output)[:200]
+            logger.info(f"[SINGLE_ARTIFACT] 🔍 Raw LLM output preview: {raw_output_preview}...")
+            logger.info(f"[SINGLE_ARTIFACT] 🔍 Raw output type: {type(raw_output)}, length: {len(str(raw_output)) if isinstance(raw_output, str) else 'N/A'}")
+            
             if isinstance(raw_output, str):
                 # Parse manually using Gold Standard pattern
                 parsed_artifact = parse_response_model_str(raw_output, artifact_model)
@@ -211,9 +216,15 @@ async def generate_single_artifact(
                         artifact_data = parsed_artifact
                     else:
                         artifact_data = artifact_model.model_validate(parsed_artifact).model_dump(by_alias=True)
-                    logger.info(f"[SINGLE_ARTIFACT] Successfully parsed artifact output manually")
+                    
+                    # 🔍 DEBUG: Log parsed artifact structure
+                    logger.info(f"[SINGLE_ARTIFACT] ✅ Successfully parsed artifact output manually")
+                    logger.info(f"[SINGLE_ARTIFACT] 🔍 Parsed artifact keys: {list(artifact_data.keys()) if isinstance(artifact_data, dict) else 'N/A'}")
+                    logger.info(f"[SINGLE_ARTIFACT] 🔍 Parsed artifact['data'] type: {type(artifact_data.get('data'))}, value preview: {str(artifact_data.get('data'))[:200] if artifact_data.get('data') else 'None'}")
+                    logger.info(f"[SINGLE_ARTIFACT] 🔍 Parsed artifact['dataModel'] type: {type(artifact_data.get('dataModel'))}, value preview: {str(artifact_data.get('dataModel'))[:200] if artifact_data.get('dataModel') else 'None'}")
                 else:
-                    logger.warning("[SINGLE_ARTIFACT] Failed to parse artifact output - will use raw output with lenient validation")
+                    logger.warning("[SINGLE_ARTIFACT] ❌ Failed to parse artifact output - will use raw output with lenient validation")
+                    logger.warning(f"[SINGLE_ARTIFACT] 🔍 Parse failure - raw_output length: {len(raw_output)}, preview: {raw_output[:300]}")
                     # LENIENT MODE: Wrap raw output instead of failing
                     artifact_data = {"raw_content": raw_output}
             elif isinstance(raw_output, artifact_model):
@@ -263,13 +274,84 @@ async def generate_single_artifact(
             except Exception as e:
                 logger.warning(f"[SINGLE_ARTIFACT] Failed to post announcement: {e}")
         
-        # Build artifact dict for Convex
+        # ✅ FIX: Extract flat structure from parsed artifact_data
+        # artifact_data from LLM parsing (BaseArtifactAIGenerated.model_dump(by_alias=True)) has:
+        #   - type: str
+        #   - dataModel: Dict[str, Any] (camelCase alias)
+        #   - data: Any
+        #   - tags: Optional[List[str]]
+        # save_artifacts_batch expects flat structure with top-level keys: type, dataModel, data, tags
+        # Previous code nested everything under "artifactData", causing dataModel lookup to fail
+        
+        # Extract fields from parsed artifact (BaseArtifactAIGenerated uses camelCase aliases)
+        artifact_type_from_data = artifact_data.get("type") or artifact_type
+        
+        # 🔍 DEBUG: Log artifact_data structure before extraction
+        logger.info(f"[SINGLE_ARTIFACT] 🔍 artifact_data structure check - type: {type(artifact_data)}, is_dict: {isinstance(artifact_data, dict)}")
+        if isinstance(artifact_data, dict):
+            logger.info(f"[SINGLE_ARTIFACT] 🔍 artifact_data keys: {list(artifact_data.keys())}")
+            logger.info(f"[SINGLE_ARTIFACT] 🔍 artifact_data has 'data': {'data' in artifact_data}, has 'artifactData': {'artifactData' in artifact_data}")
+            logger.info(f"[SINGLE_ARTIFACT] 🔍 artifact_data['data'] value: {artifact_data.get('data')}")
+            logger.info(f"[SINGLE_ARTIFACT] 🔍 artifact_data['dataModel'] value: {artifact_data.get('dataModel')}")
+        
+        # Handle both successful parsing (flat structure) and fallback cases
+        if isinstance(artifact_data, dict) and "data" in artifact_data:
+            # Normal case: artifact_data is already flat (from BaseArtifactAIGenerated)
+            artifact_data_content = artifact_data.get("data", {})
+            artifact_data_model = artifact_data.get("dataModel") or artifact_data.get("data_model", {})
+            artifact_tags = artifact_data.get("tags") or []
+            
+            # 🔍 DEBUG: Log extracted values
+            logger.info(f"[SINGLE_ARTIFACT] 🔍 Extracted (normal case): data type={type(artifact_data_content)}, dataModel type={type(artifact_data_model)}")
+            
+            # Check if data is empty (empty dict, empty list, or None)
+            data_is_empty = (
+                not artifact_data_content or 
+                (isinstance(artifact_data_content, dict) and len(artifact_data_content) == 0) or
+                (isinstance(artifact_data_content, list) and len(artifact_data_content) == 0) or
+                artifact_data_content is None
+            )
+            
+            # Check if dataModel is empty (empty dict or None)
+            dataModel_is_empty = (
+                not artifact_data_model or 
+                (isinstance(artifact_data_model, dict) and len(artifact_data_model) == 0) or
+                artifact_data_model is None
+            )
+            
+            logger.info(f"[SINGLE_ARTIFACT] 🔍 Extracted data empty: {data_is_empty}")
+            logger.info(f"[SINGLE_ARTIFACT] 🔍 Extracted dataModel empty: {dataModel_is_empty}")
+            
+            # ⚠️ WARNING: If both are empty, LLM likely didn't generate proper content
+            if data_is_empty and dataModel_is_empty:
+                logger.error(f"[SINGLE_ARTIFACT] ❌ CRITICAL: Both data and dataModel are empty! LLM may not have generated content.")
+                logger.error(f"[SINGLE_ARTIFACT] ❌ This will result in an empty artifact. Check LLM output and prompts.")
+                # Don't fail - allow empty artifact to be saved (better than crashing)
+            
+        elif isinstance(artifact_data, dict) and "artifactData" in artifact_data:
+            # Fallback case: nested structure (shouldn't happen, but handle gracefully)
+            logger.warning(f"[SINGLE_ARTIFACT] ⚠️ Using nested structure fallback")
+            nested = artifact_data.get("artifactData", {})
+            artifact_data_content = nested.get("data", {})
+            artifact_data_model = nested.get("dataModel") or nested.get("data_model", {})
+            artifact_tags = nested.get("tags") or []
+        else:
+            # Edge case: malformed data (e.g., {"raw_content": "..."})
+            logger.warning(f"[SINGLE_ARTIFACT] ❌ Unexpected artifact_data structure: {type(artifact_data)}")
+            logger.warning(f"[SINGLE_ARTIFACT] 🔍 artifact_data value: {artifact_data}")
+            artifact_data_content = {}
+            artifact_data_model = {}
+            artifact_tags = []
+        
+        # Build artifact dict for Convex with FLAT structure (matches save_artifacts_batch expectations)
         artifact_dict = {
             "projectId": project_id,
             "widgetId": widget_id,
             "userId": user_id,
-            "artifactType": artifact_type,
-            "artifactData": artifact_data,  # Already a dict from manual parsing
+            "type": artifact_type_from_data,  # Use "type" not "artifactType" (matches save_artifacts_batch)
+            "data": artifact_data_content,  # Top-level, not nested
+            "dataModel": artifact_data_model,  # Top-level, not nested - CRITICAL FIX
+            "tags": artifact_tags,  # Top-level, not nested
             "metadata": {
                 "generatedAt": datetime.now().isoformat(),
                 "widgetTitle": widget_title,
@@ -277,6 +359,12 @@ async def generate_single_artifact(
                 "action": "update" if existing_artifact_id else "create"
             }
         }
+        
+        # 🔍 DEBUG: Log final artifact_dict before saving
+        logger.info(f"[SINGLE_ARTIFACT] 🔍 Final artifact_dict keys: {list(artifact_dict.keys())}")
+        logger.info(f"[SINGLE_ARTIFACT] 🔍 Final artifact_dict['data']: {artifact_dict.get('data')}")
+        logger.info(f"[SINGLE_ARTIFACT] 🔍 Final artifact_dict['dataModel']: {artifact_dict.get('dataModel')}")
+        logger.info(f"[SINGLE_ARTIFACT] 🔍 Final data is empty: {not artifact_dict.get('data') or (isinstance(artifact_dict.get('data'), dict) and len(artifact_dict.get('data')) == 0)}")
         
         if existing_artifact_id:
             artifact_dict["_id"] = existing_artifact_id
@@ -289,10 +377,11 @@ async def generate_single_artifact(
         
         if existing_artifact_id:
             # Use collaboration update
+            # Pass the extracted data content (not the full nested artifact_data)
             success = await update_artifact_collaboration(
                 artifact_id=existing_artifact_id,
                 widget_id=widget_id,
-                artifact_data=artifact_data,  # Already a dict from manual parsing
+                artifact_data=artifact_data_content,  # Use extracted data content
                 user_id=user_id
             )
             

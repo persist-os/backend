@@ -545,20 +545,194 @@ class AgentCoordinator:
                 raw_output = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
                 
                 if isinstance(raw_output, str):
-                    # Parse manually using Gold Standard pattern
-                    parsed_artifact = parse_response_model_str(raw_output, artifact_model)
-                    if parsed_artifact:
-                        # Convert to dict for downstream processing
-                        if hasattr(parsed_artifact, 'model_dump'):
-                            output_data = parsed_artifact.model_dump(by_alias=True)
-                        elif isinstance(parsed_artifact, dict):
-                            output_data = parsed_artifact
+                    # 🔍 DEBUG: Log raw LLM output to diagnose empty artifacts
+                    raw_output_preview = raw_output[:500] if len(raw_output) > 500 else raw_output
+                    logger.info(f"[AGENT_COORD] 🔍 Raw LLM output preview: {raw_output_preview}...")
+                    logger.info(f"[AGENT_COORD] 🔍 Raw output length: {len(raw_output)} chars")
+                    
+                    # ✅ CRITICAL FIX: Extract raw JSON FIRST (before Pydantic validation strips content)
+                    # This handles markdown code blocks and extracts the actual JSON structure
+                    raw_json_dict = None
+                    from app.utility.json_repair import repair_and_parse_json
+                    import json
+                    
+                    # Try to extract JSON from markdown-wrapped content (handles prose + JSON)
+                    if "```json" in raw_output or "```" in raw_output:
+                        parsed_json, error = repair_and_parse_json(raw_output, context=f"agent_{step.agent_id}")
+                        if parsed_json:
+                            raw_json_dict = parsed_json
+                            logger.info(f"[AGENT_COORD] ✅ Extracted raw JSON from markdown-wrapped output")
                         else:
-                            output_data = artifact_model.model_validate(parsed_artifact).model_dump(by_alias=True)
-                        logger.info(f"[AGENT_COORD] Successfully parsed artifact output manually")
+                            logger.warning(f"[AGENT_COORD] ⚠️ Failed to extract JSON from markdown: {error}")
+                    # Try to find JSON object in text (handles prose before JSON)
+                    elif "{" in raw_output and "}" in raw_output:
+                        # Extract first JSON object from text
+                        start_idx = raw_output.find("{")
+                        if start_idx >= 0:
+                            # Find matching closing brace
+                            brace_count = 0
+                            end_idx = start_idx
+                            for i in range(start_idx, len(raw_output)):
+                                if raw_output[i] == "{":
+                                    brace_count += 1
+                                elif raw_output[i] == "}":
+                                    brace_count -= 1
+                                    if brace_count == 0:
+                                        end_idx = i + 1
+                                        break
+                            
+                            if end_idx > start_idx:
+                                json_str = raw_output[start_idx:end_idx]
+                                try:
+                                    raw_json_dict = json.loads(json_str)
+                                    logger.info(f"[AGENT_COORD] ✅ Extracted JSON object from text (prose + JSON)")
+                                except json.JSONDecodeError:
+                                    # Try repair
+                                    parsed_json, error = repair_and_parse_json(json_str, context=f"agent_{step.agent_id}")
+                                    if parsed_json:
+                                        raw_json_dict = parsed_json
+                                        logger.info(f"[AGENT_COORD] ✅ Extracted and repaired JSON from text")
+                                    else:
+                                        logger.warning(f"[AGENT_COORD] ⚠️ Failed to parse extracted JSON: {error}")
                     else:
-                        logger.warning(f"[AGENT_COORD] Failed to parse artifact output - will use raw output with lenient validation")
-                        # LENIENT MODE: Wrap raw output instead of failing
+                        # Try parsing as direct JSON
+                        try:
+                            raw_json_dict = json.loads(raw_output.strip())
+                            logger.info(f"[AGENT_COORD] ✅ Parsed raw JSON directly")
+                        except json.JSONDecodeError:
+                            logger.warning(f"[AGENT_COORD] ⚠️ Failed to parse as direct JSON, will try parse_response_model_str")
+                    
+                    # ✅ TRANSFORM: If we got raw JSON, check if it needs transformation
+                    output_data = None  # Initialize output_data
+                    transformation_applied = False
+                    
+                    if raw_json_dict and isinstance(raw_json_dict, dict):
+                        # Check if LLM generated the "wrong" structure (title, categories) instead of (type, dataModel, data)
+                        if "title" in raw_json_dict and "categories" in raw_json_dict and artifact_type == "structured_list":
+                            logger.info(f"[AGENT_COORD] 🔄 Detected LLM legacy structure (title, categories) - transforming to (type, dataModel, data)")
+                            transformation_applied = True
+                            
+                            # Extract items from categories
+                            data_items = []
+                            all_field_keys = set()
+                            
+                            for category in raw_json_dict.get("categories", []):
+                                category_name = category.get("name", "")
+                                items = category.get("items", [])
+                                for item in items:
+                                    # Flatten item - handle nested metadata objects
+                                    flat_item = {}
+                                    for key, value in item.items():
+                                        if key == "metadata" and isinstance(value, dict):
+                                            # Flatten metadata fields into top level
+                                            for meta_key, meta_value in value.items():
+                                                flat_item[f"metadata_{meta_key}"] = meta_value
+                                                all_field_keys.add(f"metadata_{meta_key}")
+                                        else:
+                                            flat_item[key] = value
+                                            all_field_keys.add(key)
+                                    
+                                    # Add category as field
+                                    flat_item["category"] = category_name
+                                    all_field_keys.add("category")
+                                    
+                                    data_items.append(flat_item)
+                            
+                            # Infer dataModel fields from item structure
+                            fields = []
+                            for key in sorted(all_field_keys):
+                                # Skip internal keys
+                                if key in ["_id", "_creationTime", "id"]:
+                                    continue
+                                
+                                # Infer field type from first item's value
+                                field_type = "string"  # default
+                                if data_items:
+                                    sample_value = data_items[0].get(key)
+                                    if isinstance(sample_value, bool):
+                                        field_type = "boolean"
+                                    elif isinstance(sample_value, (int, float)):
+                                        field_type = "number"
+                                    elif isinstance(sample_value, dict):
+                                        field_type = "object"
+                                    elif isinstance(sample_value, list):
+                                        field_type = "array"
+                                
+                                fields.append({
+                                    "key": key,
+                                    "label": key.replace("_", " ").title(),
+                                    "type": field_type,
+                                    "editable": True
+                                })
+                            
+                            # Transform to correct structure
+                            transformed_output = {
+                                "type": artifact_type,
+                                "dataModel": {
+                                    "layout": "table",
+                                    "fields": fields
+                                },
+                                "data": data_items,
+                                "tags": raw_json_dict.get("tags")
+                            }
+                            
+                            logger.info(f"[AGENT_COORD] ✅ Transformed: {len(data_items)} items, {len(fields)} fields")
+                            logger.info(f"[AGENT_COORD] 🔍 Transformed data preview: {str(data_items[:2])[:200] if data_items else 'empty'}...")
+                            
+                            # Use transformed output for Pydantic validation
+                            raw_output_transformed = json.dumps(transformed_output)
+                            parsed_artifact = parse_response_model_str(raw_output_transformed, artifact_model)
+                            
+                            # ✅ SAFETY CHECK: If transformation succeeded but parsing failed, use transformed data directly
+                            if not parsed_artifact:
+                                logger.warning(f"[AGENT_COORD] ⚠️ Transformation succeeded but parsing failed - using transformed data directly")
+                                output_data = transformed_output
+                            else:
+                                # Normal path: use parsed artifact
+                                if hasattr(parsed_artifact, 'model_dump'):
+                                    output_data = parsed_artifact.model_dump(by_alias=True)
+                                elif isinstance(parsed_artifact, dict):
+                                    output_data = parsed_artifact
+                                else:
+                                    output_data = artifact_model.model_validate(parsed_artifact).model_dump(by_alias=True)
+                                
+                                # ✅ DOUBLE-CHECK: If parsed data is empty but we transformed, use transformed data
+                                if not output_data.get('data') and data_items:
+                                    logger.warning(f"[AGENT_COORD] ⚠️ Parsed data is empty but transformation had {len(data_items)} items - using transformed data")
+                                    output_data = transformed_output
+                                else:
+                                    logger.info(f"[AGENT_COORD] ✅ Used transformed and parsed artifact with {len(output_data.get('data', []))} items")
+                    
+                    # ✅ NORMAL PARSING PATH (if transformation didn't happen)
+                    if not transformation_applied:
+                        parsed_artifact = parse_response_model_str(raw_output, artifact_model)
+                        
+                        if parsed_artifact:
+                            # Convert to dict for downstream processing
+                            if hasattr(parsed_artifact, 'model_dump'):
+                                output_data = parsed_artifact.model_dump(by_alias=True)
+                            elif isinstance(parsed_artifact, dict):
+                                output_data = parsed_artifact
+                            else:
+                                output_data = artifact_model.model_validate(parsed_artifact).model_dump(by_alias=True)
+                            
+                            # 🔍 DEBUG: Log parsed artifact structure
+                            logger.info(f"[AGENT_COORD] ✅ Successfully parsed artifact output manually")
+                            logger.info(f"[AGENT_COORD] 🔍 Parsed output_data keys: {list(output_data.keys()) if isinstance(output_data, dict) else 'N/A'}")
+                            logger.info(f"[AGENT_COORD] 🔍 Parsed output_data['data'] type: {type(output_data.get('data'))}, length: {len(output_data.get('data')) if isinstance(output_data.get('data'), (list, dict)) else 'N/A'}")
+                            logger.info(f"[AGENT_COORD] 🔍 Parsed output_data['dataModel'] type: {type(output_data.get('dataModel'))}, keys: {list(output_data.get('dataModel', {}).keys()) if isinstance(output_data.get('dataModel'), dict) else 'N/A'}")
+                            if isinstance(output_data.get('data'), list) and len(output_data.get('data', [])) > 0:
+                                logger.info(f"[AGENT_COORD] 🔍 First data item keys: {list(output_data.get('data')[0].keys()) if isinstance(output_data.get('data')[0], dict) else 'N/A'}")
+                        else:
+                            # Parsing failed
+                            logger.warning(f"[AGENT_COORD] ❌ Failed to parse artifact output - will use raw output with lenient validation")
+                            logger.warning(f"[AGENT_COORD] 🔍 Parse failure - raw_output length: {len(raw_output)}, preview: {raw_output[:300]}")
+                            # LENIENT MODE: Wrap raw output instead of failing
+                            output_data = {"raw_content": raw_output}
+                    
+                    # ✅ FINAL CHECK: Ensure output_data is set
+                    if not output_data:
+                        logger.error(f"[AGENT_COORD] ❌ CRITICAL: output_data is None after all parsing attempts!")
                         output_data = {"raw_content": raw_output}
                 elif isinstance(raw_output, artifact_model):
                     # Already parsed (shouldn't happen with manual parsing, but handle gracefully)
@@ -588,8 +762,10 @@ class AgentCoordinator:
                 session_summary_value = result.run_output.session_summary
             
             # Step 3: Handle markdown-wrapped JSON (LLM sometimes returns JSON in markdown code blocks)
-            # Check if output_data is a dict with 'content' key containing markdown-wrapped JSON
-            if isinstance(output_data, dict) and "content" in output_data and isinstance(output_data["content"], str):
+            # ✅ SKIP if output_data already has correct structure (from transformation)
+            if isinstance(output_data, dict) and output_data.get("type") and output_data.get("dataModel") and output_data.get("data") is not None:
+                logger.info(f"[AGENT_COORD] ✅ output_data already has correct structure (type, dataModel, data) - skipping redundant extraction")
+            elif isinstance(output_data, dict) and "content" in output_data and isinstance(output_data["content"], str):
                 content_str = output_data["content"]
                 # Check if content looks like markdown-wrapped JSON
                 if "```json" in content_str or (content_str.strip().startswith("{") and "```" in content_str):
@@ -625,19 +801,25 @@ class AgentCoordinator:
                             f"Content preview: {output_data[:500]}"
                         )
             
-            # Step 4: Validate output matches artifact schema (manual parsing already validated, but double-check)
-            if artifact_model and output_data:
-                # Only validate if output_schema wasn't used (fallback case)
-                try:
-                    validated_data = artifact_model.model_validate(output_data)
-                    output_data = validated_data.model_dump(by_alias=True)
-                    logger.info(f"[AGENT_COORD] Output validated against {artifact_type} schema (fallback validation)")
-                except Exception as e:
-                    logger.error(
-                        f"[AGENT_COORD] Output validation failed for {artifact_type}: {e}. "
-                        f"Output: {str(output_data)[:200]}"
-                    )
-                    # Don't fail - use output_data as-is but log warning
+            # Step 4: Validate output matches artifact schema (only if not already validated from transformation)
+            # ✅ SKIP validation if output_data already has correct structure with data
+            if artifact_model and output_data and isinstance(output_data, dict):
+                # Check if already correctly structured (from transformation)
+                if output_data.get("type") and output_data.get("dataModel") and output_data.get("data") is not None:
+                    # Already correctly structured - skip validation to avoid re-stripping data
+                    logger.info(f"[AGENT_COORD] ✅ output_data already correctly structured - skipping redundant validation")
+                else:
+                    # Need to validate
+                    try:
+                        validated_data = artifact_model.model_validate(output_data)
+                        output_data = validated_data.model_dump(by_alias=True)
+                        logger.info(f"[AGENT_COORD] Output validated against {artifact_type} schema (fallback validation)")
+                    except Exception as e:
+                        logger.error(
+                            f"[AGENT_COORD] Output validation failed for {artifact_type}: {e}. "
+                            f"Output: {str(output_data)[:200]}"
+                        )
+                        # Don't fail - use output_data as-is but log warning
             
             # Create AgentOutput
             agent_output = AgentOutput(
@@ -770,21 +952,67 @@ class AgentCoordinator:
                             normalized_data["type"] = "structured_list"  # Safe default
                         
                         # Extract dataModel (try multiple possible keys/locations)
-                        normalized_data["dataModel"] = (
-                            output_data.get("dataModel") or 
-                            output_data.get("data_model") or 
-                            output_data.get("schema") or
-                            output_data.get("model") or
-                            {}
-                        )
+                        # ✅ FIX: Check if key exists explicitly before falling back (empty dict is valid)
+                        if "dataModel" in output_data:
+                            normalized_data["dataModel"] = output_data.get("dataModel")
+                        elif "data_model" in output_data:
+                            normalized_data["dataModel"] = output_data.get("data_model")
+                        elif "schema" in output_data:
+                            normalized_data["dataModel"] = output_data.get("schema")
+                        elif "model" in output_data:
+                            normalized_data["dataModel"] = output_data.get("model")
+                        else:
+                            # No dataModel found - use empty dict (will be fixed by validation below)
+                            logger.warning(f"[AGENT_COORD] No 'dataModel' key found in output_data. Using empty dict as default.")
+                            normalized_data["dataModel"] = {}
                         
                         # Extract data (try multiple possible keys/locations)
-                        normalized_data["data"] = (
-                            output_data.get("data") or
-                            output_data.get("content") or
-                            output_data.get("items") or
-                            output_data  # Fallback: use entire output as data
-                        )
+                        # ✅ FIX: Don't use entire output_data as fallback - that causes nesting
+                        # Check if "data" key exists explicitly (even if empty) before falling back
+                        extracted_data = None
+                        if "data" in output_data:
+                            # Key exists - use it even if empty (empty list/dict is valid)
+                            extracted_data = output_data.get("data")
+                        elif "content" in output_data:
+                            extracted_data = output_data.get("content")
+                        elif "items" in output_data:
+                            extracted_data = output_data.get("items")
+                        
+                        # ✅ FIX: For structured_list, ensure data is a list (not empty dict)
+                        if artifact_type == "structured_list":
+                            if extracted_data is None:
+                                # No data key found - use empty list (correct default)
+                                logger.warning(f"[AGENT_COORD] No 'data' key found in output_data. Using empty list as default for structured_list.")
+                                normalized_data["data"] = []
+                            elif isinstance(extracted_data, list):
+                                # Already a list - use as-is
+                                normalized_data["data"] = extracted_data
+                            elif isinstance(extracted_data, dict):
+                                # Dict - check if it's empty or contains nested structure
+                                if len(extracted_data) == 0:
+                                    # Empty dict - convert to empty list
+                                    logger.warning(f"[AGENT_COORD] Empty dict for 'data' field. Converting to empty list for structured_list.")
+                                    normalized_data["data"] = []
+                                elif "data" in extracted_data and isinstance(extracted_data.get("data"), list):
+                                    # Nested structure: {data: [...]}
+                                    logger.info(f"[AGENT_COORD] Found nested 'data' key in extracted_data. Extracting list.")
+                                    normalized_data["data"] = extracted_data.get("data")
+                                elif "items" in extracted_data and isinstance(extracted_data.get("items"), list):
+                                    # Nested structure: {items: [...]}
+                                    logger.info(f"[AGENT_COORD] Found nested 'items' key in extracted_data. Extracting list.")
+                                    normalized_data["data"] = extracted_data.get("items")
+                                else:
+                                    # Non-empty dict that doesn't contain a list - might be a single row
+                                    # But for structured_list, we need a list of rows
+                                    logger.warning(f"[AGENT_COORD] 'data' is a non-empty dict without nested list. Converting to single-item list for structured_list.")
+                                    normalized_data["data"] = [extracted_data]  # Wrap as single row
+                            else:
+                                # Other type - convert to list
+                                logger.warning(f"[AGENT_COORD] 'data' is {type(extracted_data)}. Converting to list for structured_list.")
+                                normalized_data["data"] = [{"content": str(extracted_data)}]
+                        else:
+                            # Other artifact types - use extracted_data as-is (or empty dict if None)
+                            normalized_data["data"] = extracted_data if extracted_data is not None else {}
                         
                         # Extract tags
                         normalized_data["tags"] = (
@@ -849,11 +1077,29 @@ class AgentCoordinator:
                 data = ai_artifact.data
                 if not isinstance(data, list):
                     logger.warning(f"[AGENT_COORD] Invalid data for structured_list: expected list, got {type(data)}. Converting to list.")
-                    # Convert to list format
+                    # ✅ FIX: Don't wrap dict in list - extract actual data content
+                    # If data is a dict, it might contain the actual list under a key
                     if isinstance(data, dict):
-                        ai_artifact.data = [data]
+                        # Check if dict contains actual data array under common keys
+                        if "data" in data and isinstance(data.get("data"), list):
+                            # Nested structure: {data: [...]}
+                            ai_artifact.data = data.get("data")
+                        elif "items" in data and isinstance(data.get("items"), list):
+                            # Nested structure: {items: [...]}
+                            ai_artifact.data = data.get("items")
+                        elif "content" in data and isinstance(data.get("content"), list):
+                            # Nested structure: {content: [...]}
+                            ai_artifact.data = data.get("content")
+                        else:
+                            # Dict doesn't contain a list - check if it looks like a data row
+                            # If it has keys that match expected fields, treat it as a single row
+                            # Otherwise, log error and use empty list
+                            logger.error(f"[AGENT_COORD] ❌ Data is dict but doesn't contain list. Dict keys: {list(data.keys())}. Using empty list.")
+                            ai_artifact.data = []  # Use empty list instead of wrapping
                     else:
-                        ai_artifact.data = [{"content": str(data)}]
+                        # Not a dict or list - convert to empty list (safer than wrapping)
+                        logger.warning(f"[AGENT_COORD] Data is {type(data)}, converting to empty list")
+                        ai_artifact.data = []
                     data = ai_artifact.data
                 
                 # Get expected field keys from schema (if available)
@@ -900,6 +1146,16 @@ class AgentCoordinator:
                 user_id=user_id,
                 widget_id=widget_id
             )
+            
+            # 🔍 DEBUG: Log final artifact structure before saving
+            artifact_dict = artifact_create.model_dump(by_alias=True, exclude_none=True)
+            logger.info(f"[AGENT_COORD] 🔍 Final artifact_dict keys: {list(artifact_dict.keys())}")
+            logger.info(f"[AGENT_COORD] 🔍 Final artifact_dict['data'] type: {type(artifact_dict.get('data'))}, length: {len(artifact_dict.get('data')) if isinstance(artifact_dict.get('data'), (list, dict)) else 'N/A'}")
+            logger.info(f"[AGENT_COORD] 🔍 Final artifact_dict['dataModel'] type: {type(artifact_dict.get('dataModel'))}, keys: {list(artifact_dict.get('dataModel', {}).keys()) if isinstance(artifact_dict.get('dataModel'), dict) else 'N/A'}")
+            if isinstance(artifact_dict.get('data'), list) and len(artifact_dict.get('data', [])) > 0:
+                logger.info(f"[AGENT_COORD] 🔍 First data item keys: {list(artifact_dict.get('data')[0].keys()) if isinstance(artifact_dict.get('data')[0], dict) else 'N/A'}")
+            elif isinstance(artifact_dict.get('data'), dict):
+                logger.warning(f"[AGENT_COORD] ⚠️ data is still a dict (should be list)! Keys: {list(artifact_dict.get('data').keys())}")
             
             # Save to Convex using artifacts API (CORRECT: api/artifacts/create, not api/widgetOutputs/create)
             from app.convex_toolkit.api.artifacts_convex import (
