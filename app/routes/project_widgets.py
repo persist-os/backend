@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from app.auth.auth_service import auth_service
 from app.agents.project_widgets.runner import generate_single_widget_family
 from app.models.project_widgets import ProjectWidgetsResponse
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,7 @@ async def generate_widgets(
         # Authenticate the request
         auth_result = await auth_service.authenticate_request(http_request)
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
-        logger.info(f"[SPAWN_WIDGET] Manual widget generation for project {request.project_id} by user {user_id}")
+        logger.info(f"[SPAWN_WIDGET] Manual widget generation for project {request.project_id} by user {sanitize_user_id_for_log(user_id)}")
         logger.info(f"[SPAWN_WIDGET] Description: {request.widget_description[:100]}...")
 
         # Get fingerprint data from project (1:1 relationship)

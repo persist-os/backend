@@ -10,6 +10,7 @@ from typing import Dict, Any
 
 from app.background_jobs.executors import register_executor
 from app.background_jobs.types.job_types import JobType
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +36,9 @@ async def execute_stardust_promotion(user_id: str, payload: Dict[str, Any]) -> D
     """
     trigger_source = payload.get("trigger_source", "scheduled")
     force_check = payload.get("force_check", False)
+    user_hash = sanitize_user_id_for_log(user_id)
     
-    logger.info(f"[EXECUTOR:STARDUST_PROMOTION] Starting consolidation + promotion for user {user_id} (trigger: {trigger_source})")
+    logger.info(f"[EXECUTOR:STARDUST_PROMOTION] Starting consolidation + promotion for user {user_hash} (trigger: {trigger_source})")
     
     try:
         # PHASE 1: Consolidate existing stardust BEFORE promotion

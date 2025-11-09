@@ -11,6 +11,7 @@ from typing import Dict, Any, List
 from app.background_jobs.executors import register_executor, register_hook
 from app.background_jobs.types.job_types import JobType
 from app.config import CONVEX_HTTP_URL
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +125,8 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
     use_layered = payload.get("use_layered", True)
     use_minimal = payload.get("use_minimal", False)
     
-    logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Forming cognitive fields for user {user_id} (minimal={use_minimal})")
+    user_hash = sanitize_user_id_for_log(user_id)
+    logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Forming cognitive fields for user {user_hash} (minimal={use_minimal})")
 
     if not _convex_configured():
         return {
@@ -137,7 +139,7 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
     try:
         if use_layered:
             # Use four-layer optimized approach
-            logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Using layered formation for user {user_id}")
+            logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Using layered formation for user {user_hash}")
             
             from app.agents.cognitive_field_layered.layer_executor import layer_executor
             from app.agents.unified_intelligence.entity_factories import CognitiveFieldFactory
@@ -147,7 +149,7 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
             # Fetch shards and stardust
             shards_response = await get_shards(user_id, limit=100)
             if not shards_response:
-                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ get_shards returned None for user {user_id}", exc_info=True)
+                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ get_shards returned None for user {user_hash}", exc_info=True)
                 return {
                     "fields_created": 0,
                     "field_ids": [],
@@ -157,7 +159,7 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
             
             stardust_response = await get_stardust(user_id, limit=50)
             if not stardust_response or not stardust_response.success:
-                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ get_stardust failed for user {user_id}: {stardust_response.error if stardust_response else 'None'}", exc_info=True)
+                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ get_stardust failed for user {user_hash}: {stardust_response.error if stardust_response else 'None'}", exc_info=True)
                 return {
                     "fields_created": 0,
                     "field_ids": [],
@@ -175,7 +177,7 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
                 shards_error = shards_response.error if hasattr(shards_response, 'error') else shards_response.get("error")
                 stardust_error = stardust_response.error if hasattr(stardust_response, 'error') else stardust_response.get("error")
                 error_msg = shards_error or stardust_error or "Failed to fetch data"
-                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ Failed to fetch data for user {user_id}: {error_msg}", exc_info=True)
+                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ Failed to fetch data for user {user_hash}: {error_msg}", exc_info=True)
                 return {
                     "fields_created": 0,
                     "field_ids": [],
@@ -221,7 +223,7 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
                         "formation_time": formation_result.processing_time_seconds
                     }
                 else:
-                    logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ Factory failed for user {user_id}: {factory_result.error}", exc_info=True)
+                    logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ Factory failed for user {user_hash}: {factory_result.error}", exc_info=True)
                     return {
                         "fields_created": 0,
                         "field_ids": [],
@@ -229,7 +231,7 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
                         "error": factory_result.error
                     }
             else:
-                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ Layered formation failed for user {user_id}", exc_info=True)
+                logger.error(f"[EXECUTOR:COGNITIVE_FIELD] ❌ Layered formation failed for user {user_hash}", exc_info=True)
                 return {
                     "fields_created": 0,
                     "field_ids": [],
@@ -278,7 +280,7 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
             fields = results.get("cognitive_field", [])
             field_ids = [field.get("_id") for field in fields if field.get("_id")]
             
-            logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Created {len(field_ids)} cognitive fields for user {user_id}")
+            logger.info(f"[EXECUTOR:COGNITIVE_FIELD] Created {len(field_ids)} cognitive fields for user {user_hash}")
             
             return {
                 "fields_created": len(field_ids),

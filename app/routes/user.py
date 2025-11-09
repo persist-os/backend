@@ -13,6 +13,7 @@ from app.auth.api_keys.jwt_utils import validate_firebase_jwt
 from app.subscription.subscription_service import cancel_subscription
 from app.convex_toolkit.api.stripe_convex import get_user_id_from_customer
 from app.subscription.utility.stripe_client import get_customer_id_from_db
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 import stripe
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,8 @@ async def delete_account(request: DeleteAccountRequest, http_request: Request):
     """
     try:
         user_id = request.userId
-        logger.info(f"[DELETE_ACCOUNT] Starting account deletion for user {user_id}")
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.info(f"[DELETE_ACCOUNT] Starting account deletion for user {user_hash}")
         
         # Authenticate the request
         auth_header = http_request.headers.get("Authorization", "")
@@ -84,7 +86,7 @@ async def delete_account(request: DeleteAccountRequest, http_request: Request):
         
         # Cancel Stripe subscription if exists
         try:
-            logger.info(f"[DELETE_ACCOUNT] Attempting to cancel subscription for user {user_id}")
+            logger.info(f"[DELETE_ACCOUNT] Attempting to cancel subscription for user {user_hash}")
             subscription_result = await cancel_subscription(
                 user_id=user_id,
                 cancel_at_period_end=False,  # Cancel immediately
@@ -92,10 +94,10 @@ async def delete_account(request: DeleteAccountRequest, http_request: Request):
             )
             deletion_details["stripe_subscription_cancelled"] = True
             deletion_details["subscription_id"] = subscription_result.get("subscription_id")
-            logger.info(f"[DELETE_ACCOUNT] Subscription cancelled for user {user_id}")
+            logger.info(f"[DELETE_ACCOUNT] Subscription cancelled for user {user_hash}")
         except HTTPException as e:
             if e.status_code == 404:
-                logger.info(f"[DELETE_ACCOUNT] No active subscription found for user {user_id}")
+                logger.info(f"[DELETE_ACCOUNT] No active subscription found for user {user_hash}")
                 deletion_details["stripe_subscription_cancelled"] = None  # No subscription to cancel
             else:
                 logger.error(f"[DELETE_ACCOUNT] Failed to cancel subscription: {e.detail}")
@@ -106,7 +108,7 @@ async def delete_account(request: DeleteAccountRequest, http_request: Request):
         
         # Delete Stripe customer if exists
         try:
-            logger.info(f"[DELETE_ACCOUNT] Attempting to delete Stripe customer for user {user_id}")
+            logger.info(f"[DELETE_ACCOUNT] Attempting to delete Stripe customer for user {user_hash}")
             customer_id = await get_customer_id_from_db(user_id)
             
             if customer_id:
@@ -114,9 +116,9 @@ async def delete_account(request: DeleteAccountRequest, http_request: Request):
                 stripe.Customer.delete(customer_id)
                 deletion_details["stripe_customer_deleted"] = True
                 deletion_details["customer_id"] = customer_id
-                logger.info(f"[DELETE_ACCOUNT] Stripe customer {customer_id} deleted for user {user_id}")
+                logger.info(f"[DELETE_ACCOUNT] Stripe customer {customer_id} deleted for user {user_hash}")
             else:
-                logger.info(f"[DELETE_ACCOUNT] No Stripe customer found for user {user_id}")
+                logger.info(f"[DELETE_ACCOUNT] No Stripe customer found for user {user_hash}")
                 deletion_details["stripe_customer_deleted"] = None  # No customer to delete
         except Exception as e:
             logger.error(f"[DELETE_ACCOUNT] Error deleting Stripe customer: {str(e)}", exc_info=True)
@@ -128,10 +130,10 @@ async def delete_account(request: DeleteAccountRequest, http_request: Request):
         success = True
         
         if errors:
-            logger.warning(f"[DELETE_ACCOUNT] Account deletion completed with errors for user {user_id}: {errors}")
+            logger.warning(f"[DELETE_ACCOUNT] Account deletion completed with errors for user {user_hash}: {errors}")
             message = "Account deletion initiated with some Stripe cleanup errors"
         else:
-            logger.info(f"[DELETE_ACCOUNT] Account deletion completed successfully for user {user_id}")
+            logger.info(f"[DELETE_ACCOUNT] Account deletion completed successfully for user {user_hash}")
             message = "Account deletion completed successfully"
         
         return DeleteAccountResponse(

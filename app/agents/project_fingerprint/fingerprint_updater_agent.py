@@ -117,11 +117,12 @@ class FingerprintUpdaterAgent:
             from app.convex_toolkit.api.chat_convex import get_conversation_by_id
             
             conv_result = await get_conversation_by_id(user_id, session_id)
-            if not conv_result.get("success"):
+            if not conv_result.success:
                 logger.warning(f"[FingerprintUpdater] Could not fetch conversation")
                 return ""
             
-            messages = conv_result.get("conversation", {}).get("messages", [])
+            conversation = conv_result.data if isinstance(conv_result.data, dict) else {}
+            messages = conversation.get("messages", [])
             if not messages:
                 return ""
             

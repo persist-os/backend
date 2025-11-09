@@ -219,11 +219,11 @@ class OrchestratorService:
                 widget_action_result = await self._create_widget_programmatically(
                     user_id=user_id,
                     project_id=project_id,
+                    conversation_id=conversation_id,  # Pass conversation_id from chat
                     widget_name=decision.widget_action.widget_name,
                     mission=decision.widget_action.mission,
                     capabilities=decision.widget_action.capabilities,
-                    orchestrator_vision=decision.analysis_summary,  # Pass orchestrator's vision
-                    conversation_id=conversation_id  # Pass conversation_id from chat
+                    orchestrator_vision=decision.analysis_summary  # Pass orchestrator's vision
                 )
             elif decision.widget_action.action == "update":
                 # Resolve widget name to ID programmatically using enriched context
@@ -472,13 +472,30 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         self,
         user_id: str,
         project_id: str,
+        conversation_id: str,
         widget_name: Optional[str],
         mission: Optional[str],
         capabilities: Optional[List[str]],
-        orchestrator_vision: Optional[str] = None,
-        conversation_id: Optional[str] = None
+        orchestrator_vision: Optional[str] = None
     ) -> Optional[str]:
-        """Create widget programmatically using toolkit function."""
+        """Create widget programmatically using toolkit function.
+        
+        Args:
+            user_id: User ID
+            project_id: Project ID
+            widget_name: Widget name (optional)
+            mission: Widget mission statement (optional)
+            capabilities: Widget capabilities list (optional)
+            orchestrator_vision: Orchestrator's vision for the widget (optional)
+            conversation_id: Conversation ID (REQUIRED - chat always provides it)
+        
+        Returns:
+            Optional[str]: Widget layout ID if successful, None otherwise
+        """
+        if not conversation_id:
+            logger.error(f"[OrchestratorService] conversation_id required for widget creation - skipping")
+            return None
+        
         if not widget_name or not mission or not capabilities:
             logger.warning(f"[OrchestratorService] Missing widget creation params - skipping")
             return None
@@ -588,7 +605,7 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         project_id: str,
         widget_id: str,  # Now expects resolved Convex ID (not optional)
         reason: Optional[str],
-        conversation_id: Optional[str] = None
+        conversation_id: str
     ) -> Optional[str]:
         """Trigger widget update programmatically using toolkit function.
         
@@ -596,9 +613,16 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             user_id: User ID
             project_id: Project ID
             widget_id: Convex widget ID (already resolved programmatically)
-            reason: Update reason
-            conversation_id: Optional conversation ID
+            reason: Update reason (optional)
+            conversation_id: Conversation ID (REQUIRED - chat always provides it)
+        
+        Returns:
+            Optional[str]: Widget ID if successful, None otherwise
         """
+        if not conversation_id:
+            logger.error(f"[OrchestratorService] conversation_id required for widget update - skipping")
+            return None
+        
         if not widget_id:
             logger.warning(f"[OrchestratorService] No widget_id provided - skipping update")
             return None

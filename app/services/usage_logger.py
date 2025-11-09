@@ -13,6 +13,8 @@ import logging
 from typing import Optional, Dict, Any
 from datetime import datetime
 
+from app.utility.log_sanitizer import sanitize_user_id_for_log
+
 logger = logging.getLogger(__name__)
 
 
@@ -92,9 +94,10 @@ async def log_agent_usage(
         
         # Verify Convex logging succeeded
         if not convex_response.get("success", True):
+            user_hash = sanitize_user_id_for_log(user_id)
             logger.error(
                 f"[UsageLogger] ❌ Convex logging failed: {convex_response.get('error', 'Unknown error')} | "
-                f"user: {user_id} | agent: {agent_type} | run_id: {run_id}"
+                f"user: {user_hash} | agent: {agent_type} | run_id: {run_id}"
             )
             return False
         
@@ -119,10 +122,11 @@ async def log_agent_usage(
         
         # Log success
         total_tokens = metrics.get("total_tokens", 0)
+        user_hash = sanitize_user_id_for_log(user_id)
         logger.info(
             f"[ORACLE] ✅ LOGGED USAGE: 1 request | "
             f"{metrics.get('input_tokens', 0)} in, {metrics.get('output_tokens', 0)} out ({total_tokens} tokens) | "
-            f"user: {user_id} | agent: {agent_type} | session: {session_id or 'none'} | run_id: {run_id}"
+            f"user: {user_hash} | agent: {agent_type} | session: {session_id or 'none'} | run_id: {run_id}"
         )
         return True
     

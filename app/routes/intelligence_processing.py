@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from app.agents.unified_intelligence.intelligence_orchestrator import orchestrate_intelligence_processing
 from app.agents.unified_intelligence.intelligence_configs import get_all_entity_types
 from app.auth.api_keys.validation_utility import validate_api_key_with_cache
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ async def process_intelligence_endpoint(request: IntelligenceRequest) -> Intelli
     Returns:
         Response with triggered job IDs
     """
-    logger.info(f"[API:INTELLIGENCE] Processing request for user {request.user_id}")
+    logger.info(f"[API:INTELLIGENCE] Processing request for user {sanitize_user_id_for_log(request.user_id)}")
     
     try:
         # Validate entity types
@@ -88,7 +89,7 @@ async def process_intelligence_endpoint(request: IntelligenceRequest) -> Intelli
         if result.success:
             logger.info(
                 f"[API:INTELLIGENCE] Successfully triggered {len(result.triggered_jobs)} jobs "
-                f"for user {request.user_id}"
+                f"for user {sanitize_user_id_for_log(request.user_id)}"
             )
             
             return IntelligenceResponse(
@@ -248,7 +249,7 @@ async def admin_generate_cognitive_field_endpoint(
     Returns:
         Response with created field ID
     """
-    logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Generating field for user {request.user_id}")
+    logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Generating field for user {sanitize_user_id_for_log(request.user_id)}")
     
     try:
         # Validate API key
@@ -280,7 +281,7 @@ async def admin_generate_cognitive_field_endpoint(
         from app.agents.unified_intelligence.entity_factories import CognitiveFieldFactory
         
         # Fetch shards for user
-        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Fetching shards for user {request.user_id}")
+        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Fetching shards for user {sanitize_user_id_for_log(request.user_id)}")
         shards_response = await get_shards(request.user_id, limit=50)
         
         if not shards_response.success or not shards_response.data:
@@ -302,7 +303,7 @@ async def admin_generate_cognitive_field_endpoint(
             )
         
         # Fetch stardust for user
-        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Fetching stardust for user {request.user_id}")
+        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Fetching stardust for user {sanitize_user_id_for_log(request.user_id)}")
         stardust_response = await get_stardust(request.user_id)
         
         stardust_ids = []
@@ -313,11 +314,11 @@ async def admin_generate_cognitive_field_endpoint(
         
         logger.info(
             f"[API:COGNITIVE_FIELD:DIRECT] Found {len(shard_ids)} shards, "
-            f"{len(stardust_ids)} stardust for user {request.user_id}"
+            f"{len(stardust_ids)} stardust for user {sanitize_user_id_for_log(request.user_id)}"
         )
         
         # Execute layered formation
-        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Starting layered formation for user {request.user_id}")
+        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Starting layered formation for user {sanitize_user_id_for_log(request.user_id)}")
         executor = LayerExecutor()
         formation_result = await executor.execute_full_formation(
             user_id=request.user_id,
@@ -336,7 +337,7 @@ async def admin_generate_cognitive_field_endpoint(
             )
         
         # Create and save cognitive field
-        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Creating cognitive field for user {request.user_id}")
+        logger.info(f"[API:COGNITIVE_FIELD:DIRECT] Creating cognitive field for user {sanitize_user_id_for_log(request.user_id)}")
         factory_result = await CognitiveFieldFactory.create_from_layered_formation(
             user_id=request.user_id,
             formation_result=formation_result,
@@ -358,7 +359,7 @@ async def admin_generate_cognitive_field_endpoint(
         
         logger.info(
             f"[API:COGNITIVE_FIELD:DIRECT] ✅ Successfully created field {created_field_id} "
-            f"for user {request.user_id}"
+            f"for user {sanitize_user_id_for_log(request.user_id)}"
         )
         
         return DirectCognitiveFieldResponse(

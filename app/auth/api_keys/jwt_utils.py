@@ -29,7 +29,8 @@ async def validate_firebase_jwt(token: str) -> Tuple[bool, Optional[str]]:
         decoded_token = await asyncio.to_thread(auth.verify_id_token, token)
         user_id = decoded_token.get("uid")
         if user_id:
-            logger.debug(f"Firebase JWT validated successfully for user_id: {user_id}")
+            user_hash = sanitize_user_id_for_log(user_id)
+            logger.debug(f"Firebase JWT validated successfully for user_id: {user_hash}")
             return True, user_id
         else:
             # This case should technically not happen if verify_id_token succeeds

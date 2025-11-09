@@ -13,7 +13,7 @@ from app.agents.agent_factory import run_agent
 from app.models.agent_invocation_models import ContextProfile
 from app.models.artifact_registry import ArtifactRegistry
 from app.services.artifact_lock_service import get_artifact_lock_service
-from app.agents.widget_agents.widget_operation_helpers import ArtifactActionPlan
+from app.agents.widget_agents.widget_operation_helpers import ArtifactActionPlan, extract_artifact_title
 
 logger = logging.getLogger(__name__)
 
@@ -291,38 +291,19 @@ async def generate_single_artifact(
         # Extract fields from parsed artifact (BaseArtifactAIGenerated uses camelCase aliases)
         artifact_type_from_data = artifact_data.get("type") or artifact_type
         
-        # Extract title with fallback chain (STRIKE 5: Backward Compatibility)
-        artifact_title = None
-        
-        # Priority 1: Top-level title from parsed data
-        if isinstance(artifact_data, dict):
-            artifact_title = artifact_data.get("title")
-            
-            # Priority 2: Extract from data.title (for nested structures)
-            if not artifact_title and isinstance(artifact_data.get("data"), dict):
-                artifact_title = artifact_data.get("data", {}).get("title")
-            
-            # Priority 3: Extract from markdown first heading (for reports)
-            if not artifact_title and artifact_type == "report":
-                markdown = artifact_data.get("data", {}).get("markdown", "")
-                if markdown:
-                    import re
-                    match = re.search(r'^#\s+(.+)$', markdown, re.MULTILINE)
-                    if match:
-                        artifact_title = match.group(1).strip()
-            
-            # Priority 4: Fallback to widget title
-            if not artifact_title:
-                artifact_title = widget_title
-        
-        # 🔍 DEBUG: Log title extraction
-        logger.info(f"[SINGLE_ARTIFACT] 🔍 Extracted title: {artifact_title}")
-        logger.info(f"[SINGLE_ARTIFACT] 🔍 artifact_data structure check - type: {type(artifact_data)}, is_dict: {isinstance(artifact_data, dict)}")
-        if isinstance(artifact_data, dict):
-            logger.info(f"[SINGLE_ARTIFACT] 🔍 artifact_data keys: {list(artifact_data.keys())}")
-            logger.info(f"[SINGLE_ARTIFACT] 🔍 artifact_data has 'data': {'data' in artifact_data}, has 'artifactData': {'artifactData' in artifact_data}")
-            logger.info(f"[SINGLE_ARTIFACT] 🔍 artifact_data['data'] value: {artifact_data.get('data')}")
-            logger.info(f"[SINGLE_ARTIFACT] 🔍 artifact_data['dataModel'] value: {artifact_data.get('dataModel')}")
+        # Extract title with fallback chain (uses shared utility)
+        # Note: artifact_data is the parsed LLM output, not the final artifact dict
+        # We need to construct a dict-like structure for the utility function
+        artifact_dict_for_title = {
+            "title": artifact_data.get("title") if isinstance(artifact_data, dict) else None,
+            "data": artifact_data.get("data") if isinstance(artifact_data, dict) else {},
+            "type": artifact_type
+        }
+        artifact_title = extract_artifact_title(
+            artifact=artifact_dict_for_title,
+            widget_config=widget_config,
+            artifact_type=artifact_type
+        )
         
         # Handle both successful parsing (flat structure) and fallback cases
         if isinstance(artifact_data, dict) and "data" in artifact_data:

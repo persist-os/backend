@@ -31,8 +31,12 @@ import httpx
 from app.utility.async_resource_manager import get_shutdown_manager
 
 # Configure logging at the start
+# Get log level from environment variable (default: INFO for production)
+LOG_LEVEL_STR = os.getenv("LOG_LEVEL", "INFO").upper()
+LOG_LEVEL = getattr(logging, LOG_LEVEL_STR, logging.INFO)
+
 logging.basicConfig(
-    level=logging.INFO,
+    level=LOG_LEVEL,
     format='%(asctime)s [%(name)s] %(levelname)s: %(message)s',
     datefmt='%Y-%m-%d %H:%M:%S'
 )

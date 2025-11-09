@@ -24,6 +24,7 @@ from app.agents.chat_engine.persistence.conversation_manager import persist_conv
 from app.agents.shared.context_formatter import context_formatter
 from app.models.agent_invocation_models import ContextProfile
 from app.services.adaptive_model_selector import adaptive_model_selector
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -124,8 +125,6 @@ class ChatAgent:
             
             # Enrich context using shared service
             try:
-                logger.debug(f"[ChatAgent] Enriching context - user: {safe_user_id}")
-                
                 # Calculate message_index from conversation history
                 # message_index = sequence of assistant message = total message count in conversation
                 # After user message is appended, transcript has all messages including the new user message
@@ -164,16 +163,10 @@ class ChatAgent:
                         context_result.enrichment_metadata["decision_id"] = strategy.get("decision_id") if strategy else None
                         context_result.enrichment_metadata["arm_id"] = strategy.get("arm_id") if strategy else None
                     
-                    metadata = enrichment_result.get("enrichment_metadata", {})
-                    logger.debug(
-                        f"[ChatAgent] Context: {len(user_info)} chars | "
-                        f"Crystals: {metadata.get('crystal_count', 0)} | "
-                        f"Vector: {metadata.get('relevant_content_count', 0)} | "
-                        f"Shards: {metadata.get('relevant_shard_count', 0)}"
-                    )
+                    # Context enriched successfully
                 else:
                     user_info = ""
-                    logger.warning(f"[ChatAgent] No context available - user: {safe_user_id}")
+                    logger.warning(f"[ChatAgent] No context available - user: {sanitize_user_id_for_log(safe_user_id)}")
             except Exception as e:
                 logger.error(
                     f"[ChatAgent] CONTEXT FAILED - user: {safe_user_id} | Error: {str(e)}",
@@ -265,7 +258,7 @@ class ChatAgent:
             )
             
             # ✨ USE NEW run_agent() API - Everything in one call (non-streaming)
-            logger.debug(f"[ChatAgent] Starting non-streaming with run_agent() - user: {safe_user_id}")
+            logger.debug(f"[ChatAgent] Starting non-streaming with run_agent() - user: {sanitize_user_id_for_log(safe_user_id)}")
             
             # ✅ CONTEXT ENRICHMENT NOW HANDLED BY run_agent() via context_profile
             # Define what context to include (agent_invocation.py handles the enrichment)
@@ -298,6 +291,7 @@ class ChatAgent:
             }
             
             # Use run_agent() with stream=False for non-streaming response
+            # Extract feedback signals automatically (NO NEW LLM CALLS - uses pattern matching)
             response = await run_agent(
                 user_id=safe_user_id,
                 input=agent_input,
@@ -313,6 +307,7 @@ class ChatAgent:
                 max_tokens=2048,
                 project_id=self.project_id,
                 widget_id=self.widget_id,
+                extract_feedback=True,  # NEW: Extract feedback signals from interaction
                 # ✨ CONSOLIDATED POST-ACTIONS: All actions in one place
                 post_actions=[
                     "PersistConversation",       # Persist messages FIRST (required for title generation)
@@ -326,6 +321,23 @@ class ChatAgent:
                 # Pass chat-specific context to post-actions
                 telemetry_context=telemetry_context
             )
+            
+            # Update MAB rewards automatically if feedback signals extracted and decision_id exists
+            if hasattr(response, 'feedback_signals') and response.feedback_signals:
+                model_selection_decision_id = enrichment_metadata.get("model_selection_decision_id") if enrichment_metadata else None
+                if model_selection_decision_id:
+                    from app.services.unified_feedback_service import get_unified_feedback_service
+                    unified_feedback_service = get_unified_feedback_service()
+                    await unified_feedback_service.update_mab_reward(
+                        decision_id=model_selection_decision_id,
+                        feedback_signals=response.feedback_signals,
+                        user_id=safe_user_id,
+                        agent_type="chat"
+                    )
+                    logger.info(
+                        f"[ChatAgent] ✅ MAB reward updated automatically from feedback signals - "
+                        f"decision={model_selection_decision_id}, sentiment={response.feedback_signals.sentiment}"
+                    )
             
             # Extract response content from run_agent result
             from app.utils.runoutput_utils import extract_content_from_runoutput
@@ -441,8 +453,6 @@ class ChatAgent:
             context_result = None
             if not user_info:
                 try:
-                    logger.debug(f"[ChatAgent:Stream] Enriching context - user: {safe_user_id}")
-                    
                     # Calculate message_index from conversation history
                     # message_index = sequence of assistant message = total message count in conversation
                     # Transcript format: "User: ...\nAssistant: ...\nUser: ..."
@@ -480,16 +490,10 @@ class ChatAgent:
                             context_result.enrichment_metadata["decision_id"] = strategy.get("decision_id") if strategy else None
                             context_result.enrichment_metadata["arm_id"] = strategy.get("arm_id") if strategy else None
                         
-                        metadata = enrichment_result.get("enrichment_metadata", {})
-                        logger.debug(
-                            f"[ChatAgent:Stream] Context: {len(user_info)} chars | "
-                            f"Crystals: {metadata.get('crystal_count', 0)} | "
-                            f"Vector: {metadata.get('relevant_content_count', 0)} | "
-                            f"Shards: {metadata.get('relevant_shard_count', 0)}"
-                        )
+                        # Context enriched successfully
                     else:
                         user_info = ""
-                        logger.warning(f"[ChatAgent:Stream] No context available - user: {safe_user_id}")
+                        logger.warning(f"[ChatAgent:Stream] No context available - user: {sanitize_user_id_for_log(safe_user_id)}")
                 except Exception as e:
                     logger.error(
                         f"[ChatAgent:Stream] CONTEXT FAILED - user: {safe_user_id} | Error: {str(e)}",
@@ -581,8 +585,6 @@ class ChatAgent:
             )
             
             # ✨ USE NEW run_agent() API - Everything in one call
-            logger.debug(f"[ChatAgent:Stream] Starting streaming with run_agent() - user: {safe_user_id}")
-            
             # ✅ CONTEXT ENRICHMENT NOW HANDLED BY run_agent() via context_profile
             # Define what context to include (agent_invocation.py handles the enrichment)
             context_profile = ContextProfile(

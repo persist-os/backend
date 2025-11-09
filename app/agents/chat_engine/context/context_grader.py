@@ -5,11 +5,14 @@ Handles the grading of vector search results for relevance to user queries.
 Uses LLM to evaluate and filter content for more targeted chat responses.
 """
 
+import logging
 import asyncio
 from typing import List, Dict, Any, Optional
 from pydantic import BaseModel
 
 from app.agents.agent_factory import run_agent
+
+logger = logging.getLogger(__name__)
 
 
 # ✨ Pydantic Models for Structured Output
@@ -85,8 +88,6 @@ Content:
             
             content_items_text = "\n".join(content_items_formatted)
             
-            print(f"[ContextGrader] Processing {len(items)} items in bulk (total content length: {len(content_items_text)} chars)")
-            
             # ✨ Use run_agent with structured output (Google for reliability)
             result = await run_agent(
                 user_id="context_grader",
@@ -115,11 +116,10 @@ Content:
                     "reason": evaluation.reason
                 })
             
-            print(f"[ContextGrader] Successfully graded {len(processed_results)} items using structured output")
             return processed_results
                     
         except Exception as e:
-            print(f"[ContextGrader] Error in bulk grading: {str(e)}")
+            logger.error(f"[ContextGrader] Error in bulk grading: {str(e)}", exc_info=True)
             # Fallback: create default evaluations for all items
             fallback_results = []
             for i in range(len(items)):
@@ -142,8 +142,6 @@ Content:
                 }
             }
         
-        print(f"[ContextGrader] Starting bulk grading for {len(vector_results)} items")
-        
         # Use bulk grading - now properly async!
         grading_results = await self.grade_bulk_items(query, vector_results)
         
@@ -162,8 +160,6 @@ Content:
         # Calculate confidence score
         total_score = sum(g["relevance_score"] for g in grading_results)
         confidence_score = total_score / len(grading_results) if grading_results else 0.0
-        
-        print(f"[ContextGrader] Bulk grading complete: {len(relevant_items)}/{len(vector_results)} items relevant")
         
         return {
             "relevant_context": relevant_items,
@@ -196,18 +192,12 @@ Content:
         context_was_graded = vector_search_metadata.get("graded", False)
         
         if context_was_graded:
-            print(f"[ContextGrader] Using graded context")
             # Use the pre-graded context directly
             context = vector_search_metadata.get("", "")
             grading_metadata = vector_search_metadata.get("grading_summary", {})
             
-            # Log grading information
-            if grading_metadata:
-                print(f"[ContextGrader] Grading info: {grading_metadata.get('relevant_items', 0)}/{grading_metadata.get('total_items', 0)} items relevant, confidence: {grading_metadata.get('confidence_score', 0):.1%}")
-            
             return context, True, grading_metadata
         else:
-            print(f"[ContextGrader] Using ungraded context (fallback)")
             # Fallback to original context handling
             context = vector_search_metadata.get("", "")
             return context, False, {}

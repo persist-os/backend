@@ -9,6 +9,7 @@ from typing import Dict, Any
 
 from app.background_jobs.executors import register_executor
 from app.background_jobs.types.job_types import JobType
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,8 @@ async def execute_shard_extraction(user_id: str, payload: Dict[str, Any]) -> Dic
         source_type = "note"  # Batch content is typically from notes
         logger.info(f"[EXECUTOR:SHARD] 🔍 Batch content: {len(batch_content)} items")
     
-    logger.info(f"[EXECUTOR:SHARD] Extracting shards for user {user_id}")
+    user_hash = sanitize_user_id_for_log(user_id)
+    logger.info(f"[EXECUTOR:SHARD] Extracting shards for user {user_hash}")
     logger.info(f"[EXECUTOR:SHARD] 🔍 Content received: {content[:200]}...")
     logger.info(f"[EXECUTOR:SHARD] 🔍 Content length: {len(content)} characters")
     logger.info(f"[EXECUTOR:SHARD] 🔍 Source type: {source_type}")
@@ -83,7 +85,7 @@ async def execute_shard_extraction(user_id: str, payload: Dict[str, Any]) -> Dic
         else:
             shard_ids = []
         
-        logger.info(f"[EXECUTOR:SHARD] Created {len(shard_ids)} dual-species entities for user {user_id}")
+        logger.info(f"[EXECUTOR:SHARD] Created {len(shard_ids)} dual-species entities for user {user_hash}")
         
         return {
             "shards_created": len(shard_ids),

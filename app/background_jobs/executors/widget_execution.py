@@ -110,6 +110,8 @@ async def _trigger_cognitive_field_formation_if_needed(
             force_all_layers=True  # Force all 5 layers for first formation
         )
         
+        # formation_result is Optional[Dict[str, Any]] from orchestrator_service
+        # It's not a ConvexResponse, so .get() is OK here
         if formation_result and formation_result.get("success"):
             layers_updated = formation_result.get("layers_updated", 0)
             logger.info(

@@ -498,3 +498,57 @@ def _find_artifact_by_type(artifacts: List[Dict[str, Any]], artifact_type: str) 
     
     return None
 
+
+def extract_artifact_title(
+    artifact: Dict[str, Any],
+    widget_config: Dict[str, Any],
+    artifact_type: Optional[str] = None
+) -> str:
+    """
+    Extract artifact title with comprehensive fallback chain.
+    
+    Priority order:
+    1. artifact.title (top-level)
+    2. artifact.data.title (nested)
+    3. artifact.data.markdown first heading (for reports)
+    4. widget_config.title (widget title)
+    5. "Untitled Artifact" (final fallback)
+    
+    Args:
+        artifact: Artifact dict (may have title, data.title, or data.markdown)
+        widget_config: Widget configuration (for fallback title)
+        artifact_type: Optional artifact type (for report markdown extraction)
+    
+    Returns:
+        Extracted title string
+    """
+    # Priority 1: Top-level title from artifact
+    artifact_title = artifact.get("title")
+    
+    if artifact_title:
+        return artifact_title
+    
+    # Priority 2: Extract from data.title (for nested structures)
+    if isinstance(artifact.get("data"), dict):
+        artifact_title = artifact.get("data", {}).get("title")
+        if artifact_title:
+            return artifact_title
+        
+        # Priority 3: Extract from markdown first heading (for reports)
+        artifact_type_from_data = artifact_type or artifact.get("type") or artifact.get("artifact_type")
+        if artifact_type_from_data == "report":
+            markdown = artifact.get("data", {}).get("markdown", "")
+            if markdown:
+                import re
+                match = re.search(r'^#\s+(.+)$', markdown, re.MULTILINE)
+                if match:
+                    return match.group(1).strip()
+    
+    # Priority 4: Fallback to widget title
+    widget_title = widget_config.get("title") if widget_config else None
+    if widget_title:
+        return widget_title
+    
+    # Priority 5: Final fallback
+    return "Untitled Artifact"
+

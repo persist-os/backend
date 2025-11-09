@@ -20,6 +20,7 @@ from app.convex_toolkit.api.stripe_convex_usage import (
 )
 from app.convex_toolkit.api.stripe_convex import get_subscription_from_db
 from app.subscription.utility.price_config import get_price_info
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 import uuid
 
 logger = logging.getLogger("rate_limiter")
@@ -296,7 +297,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if not is_allowed:
             request_counters["blocked"] += 1
             await self._log_violation_to_redis(normalized_user_id, path, retry_after)
-            logger.warning(f"Rate limit blocked for user {normalized_user_id}, path: {method} {path}. Retry after: {retry_after}s")
+            user_hash = sanitize_user_id_for_log(normalized_user_id)
+            logger.warning(f"Rate limit blocked for user {user_hash}, path: {method} {path}. Retry after: {retry_after}s")
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={"error": f"Rate limit exceeded. Try again in {retry_after} seconds.", "path": path},
@@ -310,7 +312,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # Request allowed, process it first
         request_counters["allowed"] += 1
-        logger.debug(f"Rate limit allowed for user {normalized_user_id}, path: {method} {path}. Remaining: {remaining}")
+        user_hash = sanitize_user_id_for_log(normalized_user_id)
+        logger.debug(f"Rate limit allowed for user {user_hash}, path: {method} {path}. Remaining: {remaining}")
         
         # --- FREE-TIER ENFORCEMENT: Block requests after free quota is exhausted ---
         try:
@@ -326,14 +329,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     subscription_data = await get_subscription_from_db(normalized_user_id)
                 except Exception as sub_e:
                     subscription_data = None
-                    logger.warning(f"Failed to fetch subscription for user {normalized_user_id}: {sub_e}")
+                    user_hash = sanitize_user_id_for_log(normalized_user_id)
+                    logger.warning(f"Failed to fetch subscription for user {user_hash}: {sub_e}")
 
             if subscription_data:
                 # CRITICAL FIX: Use includedRequests from Convex directly
                 # This is the ACTUAL user's quota from their subscription record
                 if "includedRequests" in subscription_data:
                     included_requests = int(subscription_data.get("includedRequests"))
-                    logger.info(f"Using includedRequests from Convex for user {normalized_user_id}: {included_requests}")
+                    user_hash = sanitize_user_id_for_log(normalized_user_id)
+                    logger.info(f"Using includedRequests from Convex for user {user_hash}: {included_requests}")
                 else:
                     # Fallback: Look up in price_config only if field missing
                     plan_id = subscription_data.get("planId") or subscription_data.get("plan")
@@ -353,9 +358,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     try:
                         price_info = get_price_info(plan_key, interval_key)
                         included_requests = int(price_info.get("included_requests", 50))
-                        logger.info(f"Using includedRequests from price_config for user {normalized_user_id}: {included_requests}")
+                        user_hash = sanitize_user_id_for_log(normalized_user_id)
+                        logger.info(f"Using includedRequests from price_config for user {user_hash}: {included_requests}")
                     except Exception as price_e:
-                        logger.warning(f"Price config lookup failed for user {normalized_user_id}: {price_e}. Using default 50.")
+                        user_hash = sanitize_user_id_for_log(normalized_user_id)
+                        logger.warning(f"Price config lookup failed for user {user_hash}: {price_e}. Using default 50.")
                         included_requests = 50
 
             # Only enforce hard cap for free tier users
@@ -374,15 +381,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                             or 0
                         )
                     except Exception as usage_e:
-                        logger.error(f"Failed to load usage summary for user {normalized_user_id}: {usage_e}")
+                        user_hash = sanitize_user_id_for_log(normalized_user_id)
+                        logger.error(f"Failed to load usage summary for user {user_hash}: {usage_e}")
                         current_usage = 0
 
                 # If user already reached free quota, block this request
                 # 50th request is last allowed → block when current_usage >= included_requests
                 if current_usage >= included_requests:
                     request_counters["blocked"] += 1
+                    user_hash = sanitize_user_id_for_log(normalized_user_id)
                     logger.info(
-                        f"Blocking request for user {normalized_user_id}: free tier limit reached ({current_usage}/{included_requests})"
+                        f"Blocking request for user {user_hash}: free tier limit reached ({current_usage}/{included_requests})"
                     )
                     return JSONResponse(
                         status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -399,7 +408,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         },
                     )
         except Exception as gate_e:
-            logger.error(f"Error during free-tier enforcement for user {normalized_user_id}: {gate_e}")
+            user_hash = sanitize_user_id_for_log(normalized_user_id)
+            logger.error(f"Error during free-tier enforcement for user {user_hash}: {gate_e}")
 
         # Process the request and get the response
         response = await call_next(request)

@@ -21,6 +21,7 @@ Best Practices:
 import logging
 from typing import List, Optional, Dict, Any, Tuple
 import numpy as np
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -44,31 +45,33 @@ async def compute_semantic_drift(user_id: str) -> float:
     from app.convex_toolkit.api.intelligence_convex import get_user_intelligence_config
     from app.convex_toolkit.api.cognitive_convex import get_all_cognitive_fields
     
+    user_hash = sanitize_user_id_for_log(user_id)
+    
     # Get last analysis baseline
     config_response = await get_user_intelligence_config(user_id)
     
     if not config_response.get("success"):
-        logger.info(f"[DRIFT] No config for user {user_id}, returning max drift (first analysis)")
+        logger.info(f"[DRIFT] No config for user {user_hash}, returning max drift (first analysis)")
         return 1.0
     
     config = config_response.get("data", {})
     last_snapshot = config.get("last_analysis_snapshot")
     
     if not last_snapshot:
-        logger.info(f"[DRIFT] No baseline for user {user_id}, returning max drift (first analysis)")
+        logger.info(f"[DRIFT] No baseline for user {user_hash}, returning max drift (first analysis)")
         return 1.0
     
     # Get current cognitive fields
     fields_response = await get_all_cognitive_fields(user_id, limit=1000)
     
     if not fields_response.get("success"):
-        logger.warning(f"[DRIFT] Failed to get cognitive fields for user {user_id}")
+        logger.warning(f"[DRIFT] Failed to get cognitive fields for user {user_hash}")
         return 0.5  # Neutral drift on error
     
     current_fields = fields_response.get("data", [])
     
     if not current_fields:
-        logger.info(f"[DRIFT] No cognitive fields for user {user_id}, returning 0 drift")
+        logger.info(f"[DRIFT] No cognitive fields for user {user_hash}, returning 0 drift")
         return 0.0
     
     # Extract snapshot data
@@ -95,7 +98,7 @@ async def compute_semantic_drift(user_id: str) -> float:
     )
     
     logger.info(
-        f"[DRIFT] User {user_id}: comp={composition:.3f}, "
+        f"[DRIFT] User {user_hash}: comp={composition:.3f}, "
         f"cent={centroid:.3f}, topic={topic:.3f}, activity={activity:.3f}, "
         f"total={drift:.3f}"
     )
@@ -315,8 +318,9 @@ async def create_analysis_snapshot(
         "snapshot_timestamp": int(time.time() * 1000),
     }
     
+    user_hash = sanitize_user_id_for_log(user_id)
     logger.info(
-        f"[DRIFT] Created snapshot for user {user_id}: "
+        f"[DRIFT] Created snapshot for user {user_hash}: "
         f"{len(field_ids)} cognitive fields, {len(topics)} topics, "
         f"centroid={'yes' if centroid else 'no'}"
     )

@@ -9,6 +9,7 @@ from typing import Dict, Any, Optional, List
 import logging
 from .base import call_convex_api, format_api_response
 from ..convex_response_handler import unwrap_convex_response, unwrap_convex_list, unwrap_convex_dict
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +114,7 @@ async def get_projects_by_user(user_id: str, limit: Optional[int] = 50) -> List[
         List of user's projects
     """
     try:
-        logger.info(f"[get_projects_by_user] Getting projects for user {user_id}")
+        logger.info(f"[get_projects_by_user] Getting projects for user {sanitize_user_id_for_log(user_id)}")
         
         result = await call_convex_api(
             path="api/projects/getByUser",
@@ -178,7 +179,7 @@ async def get_recent_projects(user_id: str, limit: Optional[int] = 10) -> List[D
         List of recent projects
     """
     try:
-        logger.info(f"[get_recent_projects] Getting recent projects for user {user_id}")
+        logger.info(f"[get_recent_projects] Getting recent projects for user {sanitize_user_id_for_log(user_id)}")
         
         result = await call_convex_api(
             path="api/projects/getRecent",
@@ -397,7 +398,7 @@ async def get_or_create_project_for_discovery(
         Dict with success status and project data
     """
     try:
-        logger.info(f"[get_or_create_project_for_discovery] Getting/creating project '{project_name}' for user {user_id}")
+        logger.info(f"[get_or_create_project_for_discovery] Getting/creating project '{project_name}' for user {sanitize_user_id_for_log(user_id)}")
         
         # Log attached items if provided
         if note_ids or conversation_ids or cognitive_field_ids or shard_ids:
@@ -438,10 +439,10 @@ async def get_or_create_project_for_discovery(
             messages=[]
         )
         
-        if create_result.get('success'):
+        if create_result.success:
             # Extract IDs from atomic initialization result
-            data = create_result.get('data')
-            if not data or not isinstance(data, dict):
+            data = create_result.data if isinstance(create_result.data, dict) else {}
+            if not data:
                 return format_api_response(
                     success=False,
                     error="Invalid response format from conversation creation"
@@ -525,7 +526,10 @@ async def get_or_create_project_for_discovery(
                 }
             )
         else:
-            return create_result
+            return format_api_response(
+                success=False,
+                error=create_result.error or "Failed to create conversation"
+            )
         
     except Exception as e:
         logger.error(f"[get_or_create_project_for_discovery] Exception: {str(e)}")

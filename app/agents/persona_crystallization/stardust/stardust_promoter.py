@@ -20,6 +20,7 @@ from app.convex_toolkit.api.chat_convex import create_conversation
 from app.convex_toolkit.api.projects import add_content_to_project
 from app.convex_toolkit.api.project_fingerprint import update_discovery_progress
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ async def create_project_from_stardust(user_id: str, stardust: Dict[str, Any]) -
     """
     try:
         stardust_name = stardust.get("name", "Unknown Stardust")
-        logger.info(f"🌟→⭐ [STARDUST PROMOTION] Starting promotion of stardust '{stardust_name}' for user {user_id}")
+        logger.info(f"🌟→⭐ [STARDUST PROMOTION] Starting promotion of stardust '{stardust_name}' for user {sanitize_user_id_for_log(user_id)}")
         
         # Extract stardust metadata (with defaults)
         project_name = stardust.get("suggestedProjectName", stardust.get("name", "New Project"))
@@ -65,17 +66,17 @@ async def create_project_from_stardust(user_id: str, stardust: Dict[str, Any]) -
             messages=[]
         )
         
-        if not create_result.get('success'):
-            logger.error(f"❌ [STARDUST PROMOTION] Failed to create project: {create_result.get('error')}")
+        if not create_result.success:
+            logger.error(f"❌ [STARDUST PROMOTION] Failed to create project: {create_result.error}")
             return {
                 "success": False,
-                "error": f"Failed to create project: {create_result.get('error')}"
+                "error": f"Failed to create project: {create_result.error or 'Unknown error'}"
             }
         
         # create_conversation returns { conversationId, projectId, fingerprintId, cognitiveFieldId }
         # Extract IDs from the atomic initialization result
-        data = create_result.get('data')
-        if not data or not isinstance(data, dict):
+        data = create_result.data if isinstance(create_result.data, dict) else {}
+        if not data:
             logger.error(f"❌ [STARDUST PROMOTION] Invalid response format: {create_result}")
             return {
                 "success": False,

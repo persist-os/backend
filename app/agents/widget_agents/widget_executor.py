@@ -26,7 +26,8 @@ from app.agents.widget_agents.widget_operation_helpers import (
     discover_sibling_families,
     plan_artifact_actions,
     track_prompt_effectiveness,
-    extract_family_info
+    extract_family_info,
+    extract_artifact_title
 )
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.agents.widget_agents.artifact_generator import generate_artifacts_from_plan
@@ -65,6 +66,19 @@ async def execute_widget(
             - widget_id: Widget ID
             - status: "completed" or "needs_input"
     """
+    # Validate required parameters (defensive programming)
+    if not conversation_id:
+        raise ValueError(
+            f"conversation_id is required for widget execution "
+            f"(widget={widget_id}, project={project_id})"
+        )
+    if not user_id:
+        raise ValueError(f"user_id is required for widget execution (widget={widget_id})")
+    if not project_id:
+        raise ValueError(f"project_id is required for widget execution (widget={widget_id})")
+    if not widget_id:
+        raise ValueError("widget_id is required for widget execution")
+    
     try:
         family_name, mission = extract_family_info(widget_config)
         agent_roster = widget_config.get("agentRoster", [])
@@ -261,14 +275,12 @@ async def execute_widget(
                 artifact_id = artifact.get("artifact_id") or artifact.get("_id")
                 artifact_type = artifact.get("artifact_type", "unknown")
                 
-                # Extract title with fallback chain (STRIKE 9: Widget Executor Title Extraction)
-                artifact_title = artifact.get("title")
-                if not artifact_title:
-                    # Fallback to data.title
-                    artifact_title = artifact.get("data", {}).get("title")
-                if not artifact_title:
-                    # Fallback to widget title
-                    artifact_title = widget_config.get("title", "Untitled Artifact")
+                # Extract title with fallback chain (uses shared utility)
+                artifact_title = extract_artifact_title(
+                    artifact=artifact,
+                    widget_config=widget_config,
+                    artifact_type=artifact_type
+                )
                 
                 # Post artifact creation to project conversation
                 result = await factory.post_artifact_creation(
@@ -288,19 +300,19 @@ async def execute_widget(
                     logger.warning(f"[WIDGET_EXEC] Failed to post artifact: {result.error}")
         
         # ====================================================================
-        # STEP 5: TRACK EFFECTIVENESS (async, non-blocking)
+        # STEP 5: TRACK EFFECTIVENESS (blocking, lightweight)
         # ====================================================================
         
-        asyncio.create_task(track_prompt_effectiveness(
+        await track_prompt_effectiveness(
             widget_id=widget_id,
             operation="information_check",
             success=True
-        ))
-        asyncio.create_task(track_prompt_effectiveness(
+        )
+        await track_prompt_effectiveness(
             widget_id=widget_id,
             operation="artifact_generation",
             success=len(generated_artifacts) > 0
-        ))
+        )
         
         return {
             "output_id": f"{widget_id}_{int(datetime.now().timestamp())}",
@@ -310,18 +322,40 @@ async def execute_widget(
             "status": "completed"
         }
         
-    except Exception as e:
+    except ValueError as e:
+        # Validation errors - don't track as failures
         logger.error(
-            f"[WIDGET_EXEC] Execution failed for widget {widget_id}: {e}",
+            f"[WIDGET_EXEC] Validation error for widget {widget_id}: {e}",
             exc_info=True
         )
+        raise
+    except Exception as e:
+        # Unexpected errors - track and re-raise
+        # Extract family_name safely (may not be defined if error occurs early)
+        try:
+            family_name, _ = extract_family_info(widget_config)
+        except Exception:
+            family_name = "Unknown Family"
         
-        # Track failure for learning (async, non-blocking)
-        asyncio.create_task(track_prompt_effectiveness(
+        logger.error(
+            f"[WIDGET_EXEC] Execution failed for widget {widget_id} "
+            f"(project={project_id}, user={user_id}, family={family_name}): {e}",
+            exc_info=True,
+            extra={
+                "widget_id": widget_id,
+                "project_id": project_id,
+                "user_id": user_id,
+                "family_name": family_name,
+                "execution_prompt_length": len(execution_prompt) if execution_prompt else 0
+            }
+        )
+        
+        # Blocking tracking (not fire-and-forget)
+        await track_prompt_effectiveness(
             widget_id=widget_id,
             operation="artifact_generation",
             success=False
-        ))
+        )
         
         raise
 

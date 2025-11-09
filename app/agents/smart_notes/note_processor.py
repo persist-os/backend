@@ -8,6 +8,7 @@ from app.models.smart_note_models import NoteMetadataRequest, NoteMetadataRespon
 from app.agents.smart_notes.metadata_agent import NoteMetadataAgent
 from app.convex_toolkit.api.smart_note_convex import update_note, get_notes_by_user, get_note_by_id, get_recent_notes
 from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_note_content
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -84,7 +85,7 @@ class SmartNoteProcessor:
                 logger.error(error_msg)
                 raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Note created but ID not returned")
             
-            logger.info(f"Successfully processed note {returned_note_id} for user {user_id}")
+            logger.info(f"Successfully processed note {returned_note_id} for user {sanitize_user_id_for_log(user_id)}")
             
             # Activity tracking is handled by Convex incrementActivity mutation
             # MAB-based triggering happens after crystal formation (not here)
@@ -128,7 +129,7 @@ class SmartNoteProcessor:
                 logger.info(f"🚀 [NOTE PROCESSOR] Triggering embedding generation for note {returned_note_id}")
                 logger.info(f"   📄 Title: {metadata.title}")
                 logger.info(f"   📝 Content length: {len(request_data.note_content)} chars")
-                logger.info(f"   👤 User: {user_id[:8]}...")
+                logger.info(f"   👤 User: {sanitize_user_id_for_log(user_id)}")
                 
                 # Ensure title is not empty for embedding validation
                 embedding_title = metadata.title if metadata.title and metadata.title.strip() else f"Note: {returned_note_id[:8]}"
@@ -178,13 +179,13 @@ class SmartNoteProcessor:
             HTTPException: If there's an error during retrieval
         """
         try:
-            logger.info(f"Fetching {limit} recent notes for user {user_id}")
+            logger.info(f"Fetching {limit} recent notes for user {sanitize_user_id_for_log(user_id)}")
             
             # Get recent notes from Convex
             result = await get_recent_notes(user_id, limit)
             
             if not result.get("success"):
-                logger.error(f"Failed to fetch notes for user {user_id}: {result.get('error')}")
+                logger.error(f"Failed to fetch notes for user {sanitize_user_id_for_log(user_id)}: {result.get('error')}")
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail=f"Failed to fetch notes: {result.get('error', 'Unknown error')}"
@@ -209,7 +210,7 @@ class SmartNoteProcessor:
                 }
                 formatted_notes.append(formatted_note)
             
-            logger.info(f"Successfully retrieved {len(formatted_notes)} notes for user {user_id}")
+            logger.info(f"Successfully retrieved {len(formatted_notes)} notes for user {sanitize_user_id_for_log(user_id)}")
             
             return {
                 "success": True,
@@ -221,7 +222,7 @@ class SmartNoteProcessor:
         except HTTPException:
             raise
         except Exception as e:
-            logger.error(f"Error fetching recent notes for user {user_id}: {str(e)}")
+            logger.error(f"Error fetching recent notes for user {sanitize_user_id_for_log(user_id)}: {str(e)}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Failed to fetch notes: {str(e)}"
@@ -242,7 +243,7 @@ class SmartNoteProcessor:
             HTTPException: If there's an error during retrieval or note not found
         """
         try:
-            logger.info(f"Fetching note {note_id} for user {user_id}")
+            logger.info(f"Fetching note {note_id} for user {sanitize_user_id_for_log(user_id)}")
             
             # Get note from Convex
             result = await get_note_by_id(note_id, user_id)
@@ -280,7 +281,7 @@ class SmartNoteProcessor:
                 "userId": note.get("userId", user_id)
             }
             
-            logger.info(f"Successfully retrieved note {note_id} for user {user_id}")
+            logger.info(f"Successfully retrieved note {note_id} for user {sanitize_user_id_for_log(user_id)}")
             
             return {
                 "success": True,
@@ -290,7 +291,7 @@ class SmartNoteProcessor:
         except HTTPException:
             raise
         except Exception as e:
-            logger.error(f"Error fetching note {note_id} for user {user_id}: {str(e)}")
+            logger.error(f"Error fetching note {note_id} for user {sanitize_user_id_for_log(user_id)}: {str(e)}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Failed to fetch note: {str(e)}"

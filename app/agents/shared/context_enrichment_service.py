@@ -22,6 +22,7 @@ from app.services.context_cache_service import context_cache_service
 from app.agents.shared.context_formatter import context_formatter
 from app.agents.shared_services import record_cognitive_field_episode
 from app.rate_limiter.redis_client import get_redis_client
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ class ContextEnrichmentService:
             if not include_user_info:
                 return None
             try:
-                logger.debug(f"[ContextEnrichment] Fetching user info - user: {user_id}")
+                logger.debug(f"[ContextEnrichment] Fetching user info - user: {sanitize_user_id_for_log(user_id)}")
                 
                 # Define fetch function for cache
                 async def do_user_info_fetch(cached_user_id):
@@ -169,7 +170,7 @@ class ContextEnrichmentService:
             if not (use_vector_search and user_message and vector_search_limit > 0):
                 return None
             try:
-                logger.debug(f"[ContextEnrichment] Fetching vector search - user: {user_id}")
+                logger.debug(f"[ContextEnrichment] Fetching vector search - user: {sanitize_user_id_for_log(user_id)}")
                 
                 # Use provided content types or default to all searchable types including shards and stardust
                 search_content_types = content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"]
@@ -213,7 +214,7 @@ class ContextEnrichmentService:
             if not include_a2a_notes:
                 return None
             try:
-                logger.debug(f"[ContextEnrichment] Fetching A2A notes - user: {user_id}")
+                logger.debug(f"[ContextEnrichment] Fetching A2A notes - user: {sanitize_user_id_for_log(user_id)}")
                 
                 # Fetch latest A2A notes filtered by conversation and/or project
                 return await get_latest_a2a_notes(
@@ -226,14 +227,14 @@ class ContextEnrichmentService:
                 return None
         
         # Launch all fetches in parallel
-        logger.debug(f"[ContextEnrichment] Starting parallel fetches - user: {user_id}")
+        logger.debug(f"[ContextEnrichment] Starting parallel fetches - user: {sanitize_user_id_for_log(user_id)}")
         user_data, vector_response, a2a_notes_response = await asyncio.gather(
             fetch_user_info(),
             fetch_vector_search(),
             fetch_a2a_notes(),
             return_exceptions=True
         )
-        logger.debug(f"[ContextEnrichment] Parallel fetches complete - user: {user_id}")
+        logger.debug(f"[ContextEnrichment] Parallel fetches complete - user: {sanitize_user_id_for_log(user_id)}")
         
         # Process user info results
         if isinstance(user_data, Exception):
@@ -265,7 +266,7 @@ class ContextEnrichmentService:
                 result["cognitive_field_results"] = active_fields
                 result["enrichment_metadata"]["cognitive_field_count"] = len(active_fields)
             
-            logger.debug(f"[ContextEnrichment] User info processed - user: {user_id}")
+            logger.debug(f"[ContextEnrichment] User info processed - user: {sanitize_user_id_for_log(user_id)}")
         
         # Process vector search results
         if isinstance(vector_response, Exception):
@@ -495,7 +496,7 @@ class ContextEnrichmentService:
             if chaos_insight:
                 result["chaos_insight"] = chaos_insight
                 result["enrichment_metadata"]["chaos_injected"] = True
-                logger.debug(f"[ContextEnrichment] Injected chaos insight for user {user_id}")
+                logger.debug(f"[ContextEnrichment] Injected chaos insight for user {sanitize_user_id_for_log(user_id)}")
             else:
                 result["enrichment_metadata"]["chaos_injected"] = False
         except Exception as e:
@@ -599,8 +600,8 @@ class ContextEnrichmentService:
                     from app.convex_toolkit.api.chat_convex import get_conversation_by_id
                     conversation_result = await get_conversation_by_id(user_id, conversation_id)
                     
-                    if conversation_result.get("success") and conversation_result.get("conversation"):
-                        conv = conversation_result["conversation"]
+                    if conversation_result.success and conversation_result.data:
+                        conv = conversation_result.data if isinstance(conversation_result.data, dict) else {}
                         # Get last 5 messages for context
                         messages = conv.get("messages", [])
                         recent_messages = messages[-5:] if len(messages) > 5 else messages
@@ -801,11 +802,11 @@ async def compute_engagement_score(
         # Get conversation from Convex
         conversation_result = await get_conversation_by_id(user_id, conversation_id)
         
-        if not conversation_result.get("success"):
-            logger.warning(f"[EngagementScore] Failed to get conversation: {conversation_result.get('error')}")
+        if not conversation_result.success:
+            logger.warning(f"[EngagementScore] Failed to get conversation: {conversation_result.error}")
             return 0.5  # Neutral if we can't determine
         
-        conversation = conversation_result.get("conversation", {})
+        conversation = conversation_result.data if isinstance(conversation_result.data, dict) else {}
         messages = conversation.get("messages", [])
         
         # Validate index

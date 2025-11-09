@@ -1,12 +1,15 @@
 from __future__ import annotations  # 🔮 ORACLE: Fix Pydantic forward reference issue
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from agno.agent import RunOutput
 from agno.session.summary import SessionSummary  # Import for Pydantic forward reference resolution
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.agno_run_event_model import AgnoRunEvent
+
+# Import FeedbackSignals at module level for model_rebuild() to resolve forward reference
+from app.models.feedback_models import FeedbackSignals
 
 
 class ContextProfile(BaseModel):
@@ -53,6 +56,7 @@ class AgentInvocationResult(BaseModel):
 
     run_output: RunOutput
     events: List[AgnoRunEvent]
+    feedback_signals: Optional[FeedbackSignals] = None  # Optional feedback signals extracted from interaction
     
     @property
     def output_data(self):

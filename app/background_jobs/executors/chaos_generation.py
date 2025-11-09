@@ -10,6 +10,7 @@ from typing import Dict, Any
 
 from app.background_jobs.executors import register_executor, register_hook
 from app.background_jobs.types.job_types import JobType
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +36,9 @@ async def execute_chaos_generation(user_id: str, payload: Dict[str, Any]) -> Dic
     user_message = payload.get("user_message", "crystal dam overflow")
     trigger_context = payload.get("trigger_context", {})
     arm_count = payload.get("arm_count", 3)
+    user_hash = sanitize_user_id_for_log(user_id)
     
-    logger.info(f"[EXECUTOR:CHAOS] Generating chaos for user {user_id}, arms={arm_count}")
+    logger.info(f"[EXECUTOR:CHAOS] Generating chaos for user {user_hash}, arms={arm_count}")
     
     try:
         # Generate chaos insights
@@ -47,7 +49,7 @@ async def execute_chaos_generation(user_id: str, payload: Dict[str, Any]) -> Dic
         )
         
         if success:
-            logger.info(f"[EXECUTOR:CHAOS] ✅ Successfully generated chaos for user {user_id}")
+            logger.info(f"[EXECUTOR:CHAOS] ✅ Successfully generated chaos for user {user_hash}")
             return {
                 "success": True,
                 "insights_generated": arm_count,
@@ -55,7 +57,7 @@ async def execute_chaos_generation(user_id: str, payload: Dict[str, Any]) -> Dic
                 "trigger_context": trigger_context
             }
         else:
-            logger.warning(f"[EXECUTOR:CHAOS] ⚠️ Chaos generation failed for user {user_id}")
+            logger.warning(f"[EXECUTOR:CHAOS] ⚠️ Chaos generation failed for user {user_hash}")
             return {
                 "success": False,
                 "insights_generated": 0,
@@ -64,7 +66,7 @@ async def execute_chaos_generation(user_id: str, payload: Dict[str, Any]) -> Dic
             }
             
     except Exception as e:
-        logger.error(f"[EXECUTOR:CHAOS] ❌ Chaos generation error for user {user_id}: {e}", exc_info=True)
+        logger.error(f"[EXECUTOR:CHAOS] ❌ Chaos generation error for user {user_hash}: {e}", exc_info=True)
         return {
             "success": False,
             "insights_generated": 0,
@@ -82,9 +84,10 @@ async def chaos_generation_hook(user_id: str, result: Dict[str, Any]):
     """
     success = result.get("success", False)
     insights_generated = result.get("insights_generated", 0)
+    user_hash = sanitize_user_id_for_log(user_id)
     
     if success:
-        logger.info(f"[HOOK:CHAOS] ✅ Chaos generation completed for user {user_id}: {insights_generated} insights")
+        logger.info(f"[HOOK:CHAOS] ✅ Chaos generation completed for user {user_hash}: {insights_generated} insights")
     else:
         error = result.get("error", "Unknown error")
-        logger.warning(f"[HOOK:CHAOS] ⚠️ Chaos generation failed for user {user_id}: {error}")
+        logger.warning(f"[HOOK:CHAOS] ⚠️ Chaos generation failed for user {user_hash}: {error}")

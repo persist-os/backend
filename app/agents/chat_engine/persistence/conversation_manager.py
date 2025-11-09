@@ -69,7 +69,13 @@ async def persist_conversation(
     if enrichment_metadata:
         assistant_msg["enrichment_metadata"] = enrichment_metadata
     
-    await add_message_to_conversation(user_id, session_id, user_msg)
-    await add_message_to_conversation(user_id, session_id, assistant_msg)
+    # Fire-and-forget message persistence with error logging
+    user_msg_result = await add_message_to_conversation(user_id, session_id, user_msg)
+    if not user_msg_result.success:
+        logger.error(f"[persist_conversation] Failed to add user message: {user_msg_result.error}")
+    
+    assistant_msg_result = await add_message_to_conversation(user_id, session_id, assistant_msg)
+    if not assistant_msg_result.success:
+        logger.error(f"[persist_conversation] Failed to add assistant message: {assistant_msg_result.error}")
     
     return session_id

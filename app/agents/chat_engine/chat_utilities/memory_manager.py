@@ -58,11 +58,11 @@ class MemoryManager:
                 """Fetch conversation from Convex (fallback function)"""
                 conversation_result = await get_conversation_by_id(user_id, conversation_id)
                 
-                if not conversation_result.get("success"):
-                    logger.error(f"[MemoryManager] Failed to load conversation {conversation_id}: {conversation_result.get('error')}")
+                if not conversation_result.success:
+                    logger.error(f"[MemoryManager] Failed to load conversation {conversation_id}: {conversation_result.error}")
                     return None
                 
-                return conversation_result.get("conversation")
+                return conversation_result.data if isinstance(conversation_result.data, dict) else None
             
             # Use cache-first approach
             conversation = await context_cache_service.get_conversation_cached(

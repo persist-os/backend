@@ -1,8 +1,11 @@
 import os
 import json
+import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 # --- File Operations ---
@@ -14,9 +17,8 @@ def load_prompts(type: str):
     for prompt_name in required_prompts:
         try:
             prompts[prompt_name] = load_prompt(f"{type}/{prompt_name}")
-            print(f"Loaded prompt: {prompt_name}")
         except FileNotFoundError as e:
-            print(f"Error: Required prompt file '{prompt_name}' not found")
+            logger.error(f"Required prompt file '{prompt_name}' not found")
             raise
     return prompts
 
@@ -38,7 +40,7 @@ def load_prompt(filename: str) -> str:
         with open(prompt_path, "r", encoding="utf-8") as f:
             return f.read().strip()
     except FileNotFoundError:
-        print(f"Error: Prompt file not found: {prompt_path}")
+        logger.error(f"Prompt file not found: {prompt_path}")
         raise
 
 def safe_json_load(file_path: Union[str, Path]) -> Dict[str, Any]:
@@ -55,10 +57,10 @@ def safe_json_load(file_path: Union[str, Path]) -> Dict[str, Any]:
         with open(file_path, 'r') as f:
             return json.load(f)
     except json.JSONDecodeError as e:
-        print(f"Error: Failed to decode JSON from {file_path}: {e}")
+        logger.error(f"Failed to decode JSON from {file_path}: {e}")
         raise
     except FileNotFoundError:
-        print(f"Error: JSON file not found: {file_path}")
+        logger.error(f"JSON file not found: {file_path}")
         raise
 
 def safe_json_save(data: Dict[str, Any], file_path: Union[str, Path]) -> None:
@@ -73,7 +75,7 @@ def safe_json_save(data: Dict[str, Any], file_path: Union[str, Path]) -> None:
         with open(file_path, 'w') as f:
             json.dump(data, f, indent=2)
     except Exception as e:
-        print(f"Error: Failed to save JSON to {file_path}: {e}")
+        logger.error(f"Failed to save JSON to {file_path}: {e}")
         raise
 
 # --- Data Validation ---
@@ -90,17 +92,16 @@ def validate_required_fields(data: Dict[str, Any], required_fields: List[str]) -
     """
     missing_fields = [field for field in required_fields if field not in data]
     if missing_fields:
-        print(f"Warning: Missing required fields: {missing_fields}")
+        logger.warning(f"Missing required fields: {missing_fields}")
         return False
     return True
 
 # --- Error Handling ---
 def safe_operation(func, *args, **kwargs):
     try:
-        print(f"Executing: {func.__name__} with args: {args} and kwargs: {kwargs}")
         return func(*args, **kwargs)
     except Exception as e:
-        print(f"Error in safe_operation for {func.__name__}: {e}")
+        logger.error(f"Error in safe_operation for {func.__name__}: {e}", exc_info=True)
         return None  # Ensure it does NOT retry infinitely
 
 
@@ -131,7 +132,7 @@ def parse_datetime(date_str: str, format_str: str = "%Y-%m-%d %H:%M:%S") -> Opti
     try:
         return datetime.strptime(date_str, format_str)
     except ValueError as e:
-        print(f"Error parsing datetime {date_str}: {e}")
+        logger.error(f"Error parsing datetime {date_str}: {e}")
         return None
 
 def transform_creator_data(response: Union[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -147,7 +148,7 @@ def transform_creator_data(response: Union[str, Dict[str, Any]]) -> Optional[Dic
             
         return response
     except Exception as e:
-        print(f"Error transforming creator data: {str(e)}")
+        logger.error(f"Error transforming creator data: {str(e)}", exc_info=True)
         return None
 
 def extract_agent_output(result):

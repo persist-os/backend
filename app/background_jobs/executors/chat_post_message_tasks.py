@@ -18,6 +18,7 @@ from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.agents.chat_engine.chat_utilities.suggestion_manager import SuggestionManager
 from app.services.context_usage_tracker import context_usage_tracker
 from app.agents.unified_intelligence.unified_intelligence_system import process_intelligence
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -54,9 +55,10 @@ async def execute_chat_post_message_tasks(user_id: str, payload: Dict[str, Any])
         Dict with execution results
     """
     operation_start = time.time()
+    user_hash = sanitize_user_id_for_log(user_id)
 
     try:
-        logger.debug(f"[EXECUTOR:CHAT_POST] Starting post-response ops - user: {user_id}")
+        logger.debug(f"[EXECUTOR:CHAT_POST] Starting post-response ops - user: {user_hash}")
 
         session_id = payload.get("session_id")
         is_first_message = payload.get("is_first_message", False)
@@ -110,9 +112,9 @@ Assistant: {ai_response}"""
             )
             
             if intelligence_result.get("success"):
-                logger.debug(f"[EXECUTOR:CHAT_POST] ✅ Chat content processed by unified intelligence - user: {user_id}")
+                logger.debug(f"[EXECUTOR:CHAT_POST] ✅ Chat content processed by unified intelligence - user: {user_hash}")
             else:
-                logger.warning(f"[EXECUTOR:CHAT_POST] ⚠️ Unified intelligence processing failed - user: {user_id}: {intelligence_result.get('error')}")
+                logger.warning(f"[EXECUTOR:CHAT_POST] ⚠️ Unified intelligence processing failed - user: {user_hash}: {intelligence_result.get('error')}")
                 
         except Exception as intelligence_error:
             logger.error(
@@ -131,13 +133,13 @@ Assistant: {ai_response}"""
                 if session_id:
                     try:
                         conversation_result = await get_conversation_by_id(user_id, session_id)
-                        if conversation_result.get("success"):
-                            conversation = conversation_result.get("conversation", {})
+                        if conversation_result.success:
+                            conversation = conversation_result.data if isinstance(conversation_result.data, dict) else {}
                             messages = conversation.get("messages", [])
                             message_index = len(messages) - 1  # Last message index
                             logger.debug(f"[EXECUTOR:CHAT_POST:MAB] Calculated message_index={message_index} from {len(messages)} messages")
                         else:
-                            logger.warning(f"[EXECUTOR:CHAT_POST:MAB] Failed to get conversation for message index calculation: {conversation_result.get('error')}")
+                            logger.warning(f"[EXECUTOR:CHAT_POST:MAB] Failed to get conversation for message index calculation: {conversation_result.error}")
                     except Exception as conv_error:
                         logger.warning(f"[EXECUTOR:CHAT_POST:MAB] Error calculating message index: {str(conv_error)}")
 
@@ -177,8 +179,8 @@ Assistant: {ai_response}"""
             
             # Get the assistant message ID from the conversation
             conversation_result = await get_conversation_by_id(user_id, session_id)
-            if conversation_result.get("success"):
-                conversation = conversation_result.get("conversation", {})
+            if conversation_result.success:
+                conversation = conversation_result.data if isinstance(conversation_result.data, dict) else {}
                 messages = conversation.get("messages", [])
                 
                 # Find the last assistant message
@@ -207,7 +209,7 @@ Assistant: {ai_response}"""
                 else:
                     logger.warning(f"[EXECUTOR:CHAT_POST] No assistant message found to attach suggestions to")
             else:
-                logger.warning(f"[EXECUTOR:CHAT_POST] Could not fetch conversation to attach suggestions: {conversation_result.get('error')}")
+                logger.warning(f"[EXECUTOR:CHAT_POST] Could not fetch conversation to attach suggestions: {conversation_result.error}")
                 
         except Exception as e:
             logger.error(f"[EXECUTOR:CHAT_POST] Failed to generate and save suggestions: {str(e)}", exc_info=True)
@@ -215,7 +217,7 @@ Assistant: {ai_response}"""
         total_time = time.time() - operation_start
         logger.info(
             f"[EXECUTOR:CHAT_POST] ✅ Post-response ops complete | "
-            f"user: {user_id} | session: {session_id} | elapsed: {total_time:.2f}s"
+            f"user: {user_hash} | session: {session_id[:8] if session_id else 'none'}... | elapsed: {total_time:.2f}s"
         )
 
         return {
@@ -228,7 +230,7 @@ Assistant: {ai_response}"""
 
     except Exception as e:
         logger.error(
-            f"[EXECUTOR:CHAT_POST] ❌ Post-response ops failed - user: {user_id} | "
+            f"[EXECUTOR:CHAT_POST] ❌ Post-response ops failed - user: {user_hash} | "
             f"Error: {str(e)}",
             exc_info=True
         )

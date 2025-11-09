@@ -6,6 +6,7 @@ by the unified intelligence system's natural selection and error handling.
 """
 
 import logging
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +21,8 @@ async def schedule_shard_retry_for_user(user_id: str) -> bool:
     Returns:
         False (deprecated functionality)
     """
-    logger.warning(f"[SHARD_RETRY_SCHEDULER] DEPRECATED: Shard retry for user {user_id} - use unified intelligence system")
+    user_hash = sanitize_user_id_for_log(user_id)
+    logger.warning(f"[SHARD_RETRY_SCHEDULER] DEPRECATED: Shard retry for user {user_hash} - use unified intelligence system")
     return False
 
 

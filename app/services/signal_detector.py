@@ -142,11 +142,12 @@ async def _get_messages_since_last_extraction(
         # Get full conversation
         conv_result = await get_conversation_by_id(user_id, conversation_id)
         
-        if not conv_result.get("success"):
-            logger.warning(f"[SignalDetector] Failed to get conversation: {conv_result.get('error')}")
+        if not conv_result.success:
+            logger.warning(f"[SignalDetector] Failed to get conversation: {conv_result.error}")
             return []
         
-        all_messages = conv_result.get("conversation", {}).get("messages", [])
+        conversation = conv_result.data if isinstance(conv_result.data, dict) else {}
+        all_messages = conversation.get("messages", [])
         
         # Return messages after last processed count
         new_messages = all_messages[last_processed_count:]

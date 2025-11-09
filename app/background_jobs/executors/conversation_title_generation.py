@@ -11,6 +11,7 @@ from app.background_jobs.executors import register_executor
 from app.background_jobs.types.job_types import JobType
 from app.agents.chat_engine.chat_utilities.conversation_title_agent import ConversationTitleAgent
 from app.convex_toolkit.api.chat_convex import update_conversation_title, get_conversation_by_id
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,8 @@ async def execute_conversation_title_generation(user_id: str, payload: Dict[str,
         Dict with generation results
     """
     try:
-        logger.debug(f"[EXECUTOR:TITLE] Generating title - user: {user_id}")
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.debug(f"[EXECUTOR:TITLE] Generating title - user: {user_hash}")
 
         session_id = payload.get("session_id")
         user_message = payload.get("user_message", "")
@@ -49,12 +51,21 @@ async def execute_conversation_title_generation(user_id: str, payload: Dict[str,
         # Fetch conversation to get project_id if not already provided
         # This enables context enrichment with project information
         if not project_id:
-            logger.debug(f"[EXECUTOR:TITLE] Fetching conversation {session_id} to get project context")
+            session_hash = sanitize_user_id_for_log(session_id) if session_id else "none"
+            logger.debug(f"[EXECUTOR:TITLE] Fetching conversation {session_hash[:8]}... to get project context")
             conversation_result = await get_conversation_by_id(user_id, session_id)
             
-            if conversation_result.get("success"):
-                conversation = conversation_result.get("conversation", {})
-                project_id = conversation.get("projectId")  # camelCase from Convex
+            if conversation_result.success and conversation_result.data:
+                # Handle both dict and ConvexResponse (defensive)
+                if isinstance(conversation_result.data, dict):
+                    conversation = conversation_result.data
+                elif hasattr(conversation_result.data, 'data') and isinstance(conversation_result.data.data, dict):
+                    # Double-wrapped case
+                    conversation = conversation_result.data.data
+                else:
+                    conversation = {}
+                
+                project_id = conversation.get("projectId") if conversation else None  # camelCase from Convex
                 if project_id:
                     logger.debug(f"[EXECUTOR:TITLE] Found project_id: {project_id}")
                 else:
@@ -62,7 +73,7 @@ async def execute_conversation_title_generation(user_id: str, payload: Dict[str,
             else:
                 logger.warning(
                     f"[EXECUTOR:TITLE] Failed to fetch conversation for context: "
-                    f"{conversation_result.get('error')}. Continuing without project context."
+                    f"{conversation_result.error if conversation_result else 'Unknown error'}. Continuing without project context."
                 )
 
         # Generate conversation title using title agent with context enrichment
@@ -84,7 +95,7 @@ async def execute_conversation_title_generation(user_id: str, payload: Dict[str,
                 title=title
             )
 
-            if update_result.get("success"):
+            if update_result.success:
                 logger.debug(f"[EXECUTOR:TITLE] Updated conversation title: {title}")
                 return {
                     "success": True,
@@ -92,11 +103,11 @@ async def execute_conversation_title_generation(user_id: str, payload: Dict[str,
                     "updated": True
                 }
             else:
-                logger.error(f"[EXECUTOR:TITLE] Failed to update title: {update_result.get('error')}")
+                logger.error(f"[EXECUTOR:TITLE] Failed to update title: {update_result.error}")
                 return {
                     "success": False,
                     "title": title,
-                    "error": update_result.get("error", "Update failed")
+                    "error": update_result.error or "Update failed"
                 }
         else:
             logger.warning("[EXECUTOR:TITLE] No title generated")

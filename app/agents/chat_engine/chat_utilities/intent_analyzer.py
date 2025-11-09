@@ -5,9 +5,12 @@ Determines whether a user query needs context from their content history
 before proceeding with vector search. This is Stage 0 of the chat pipeline.
 """
 
+import logging
 from typing import Dict, Any
 from pydantic import BaseModel
 from app.agents.agent_factory import run_agent
+
+logger = logging.getLogger(__name__)
 
 
 class IntentAnalysisResponse(BaseModel):
@@ -64,7 +67,7 @@ class IntentAnalyzer:
             }
                     
         except Exception as e:
-            print(f"[IntentAnalyzer] Error analyzing intent: {str(e)}")
+            logger.error(f"[IntentAnalyzer] Error analyzing intent: {str(e)}", exc_info=True)
             # Fallback: default to needs_context=True to be safe
             return {
                 "needs_context": True,

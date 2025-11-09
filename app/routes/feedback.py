@@ -19,6 +19,7 @@ from app.background_jobs.job_triggers import (
 )
 from app.convex_toolkit.api.base import call_convex_api
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -50,8 +51,10 @@ async def submit_feedback(
         # Get user ID from request state (set by auth middleware)
         user_id = getattr(request.state, "user_id", None)
         
-        # Log the feedback submission
-        logger.info(f"Feedback submitted by {userName} ({userEmail}): {type} - {title}")
+        # Log the feedback submission (sanitize PII)
+        user_hash = sanitize_user_id_for_log(user_id) if user_id else "anonymous"
+        email_hash = sanitize_user_id_for_log(userEmail) if userEmail else "no-email"
+        logger.info(f"Feedback submitted by user {user_hash} (email_hash: {email_hash[:8]}...): {type} - {title}")
         
         # Process uploaded screenshots
         screenshot_files = []

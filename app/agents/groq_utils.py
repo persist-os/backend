@@ -1,8 +1,11 @@
 import os
+import logging
 from functools import lru_cache
 from dotenv import load_dotenv
 from agno.agent import Agent
 from agno.models.groq import Groq
+
+logger = logging.getLogger(__name__)
 
 # Load python .env
 load_dotenv()
@@ -63,6 +66,6 @@ def summarize_with_groq(text: str) -> str:
         return result.get_content_as_string() if result else text
         
     except Exception as e:
-        print(f"Error summarizing with Groq: {e}")
+        logger.error(f"Error summarizing with Groq: {e}", exc_info=True)
         # Fallback: return original text if summarization fails
         return text

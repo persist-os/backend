@@ -10,6 +10,7 @@ from typing import Dict, Any
 
 from app.background_jobs.executors import register_executor
 from app.background_jobs.types.job_types import JobType
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +39,9 @@ async def execute_natural_selection_evolution(
     entity_types = payload.get("entity_types", ["crystal", "stardust"])
     time_window_days = payload.get("time_window_days", 7)
     trigger_source = payload.get("trigger_source", "scheduled")
+    user_hash = sanitize_user_id_for_log(user_id)
     
-    logger.info(f"[EXECUTOR:EVOLUTION] Starting natural selection evolution for user {user_id}")
+    logger.info(f"[EXECUTOR:EVOLUTION] Starting natural selection evolution for user {user_hash}")
     
     try:
         # Initialize natural selection engine
@@ -50,7 +52,7 @@ async def execute_natural_selection_evolution(
         
         # Evolve each entity type
         for entity_type in entity_types:
-            logger.info(f"[EXECUTOR:EVOLUTION] Evolving {entity_type} for user {user_id}")
+            logger.info(f"[EXECUTOR:EVOLUTION] Evolving {entity_type} for user {user_hash}")
             
             evolved_entities = await engine.evolve_user_entities(
                 user_id, entity_type, time_window_days

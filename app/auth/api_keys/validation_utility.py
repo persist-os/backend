@@ -4,6 +4,7 @@ import asyncio
 import json
 
 from app.auth.api_keys.generate import hash_api_key
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,8 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
                     try:
                         key_data = json.loads(cached_status)
                         if isinstance(key_data, dict) and key_data.get("user_id"):
-                            logger.info(f"✅ API key validated from Redis cache for user {key_data['user_id']}")
+                            user_hash = sanitize_user_id_for_log(key_data['user_id'])
+                            logger.info(f"✅ API key validated from Redis cache for user {user_hash}")
                             return True, key_data
                         else:
                             logger.warning(f"⚠️ Invalid data format in Redis cache: {cached_status}")
@@ -168,7 +170,8 @@ async def validate_api_key_direct(api_key: str) -> Tuple[bool, Optional[Dict[str
         user_id = await validate_api_key_hash_in_convex(key_hash=hashed_key)
 
         if user_id:
-            logger.info(f"API key validated for user {user_id}")
+            user_hash = sanitize_user_id_for_log(user_id)
+            logger.info(f"API key validated for user {user_hash}")
             # Return format expected by the caching function
             # Note: We don't get key_id or rate_limit from this query.
             # If needed elsewhere, another query or adjustment is required.
@@ -221,7 +224,8 @@ async def validate_api_key_with_convex(key_hash: str) -> Optional[str]:
     try:
         user_id = await validate_api_key(key_hash)
         if user_id:
-            logger.info(f"✅ Convex toolkit validation successful for hash {key_hash[:8]}... User ID: {user_id}")
+            user_hash = sanitize_user_id_for_log(user_id)
+            logger.info(f"✅ Convex toolkit validation successful for hash {key_hash[:8]}... User ID: {user_hash}")
             return user_id
         else:
             logger.warning(f"❌ Convex toolkit validation failed for hash {key_hash[:8]}... (Returned None)")

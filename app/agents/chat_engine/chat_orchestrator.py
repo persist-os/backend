@@ -2,10 +2,13 @@
 Chat orchestrator that handles routing different types of chat requests
 to appropriate processors and agents.
 """
+import logging
 from typing import Dict, Any
 from app.models.chat_models import ChatRequest
 from app.agents.chat_engine.chat_agent import chat_agent
 from app.agents.chat_engine.context.chat_context_processors import MentionsContextProcessor, AIInsightsContextProcessor
+
+logger = logging.getLogger(__name__)
 
 class ChatOrchestrator:
     """Orchestrates chat processing based on context type."""
@@ -27,26 +30,21 @@ class ChatOrchestrator:
         try:
             # Route based on context type
             if request.is_mentions_context:
-                print(f"[ChatOrchestrator] Processing mentions context")
                 result = await self.mentions_processor.process_mentions_context(
                     request, request.user_context
                 )
             elif request.is_ai_insights_context:
-                print(f"[ChatOrchestrator] Processing AI insights context")
                 result = await self.ai_insights_processor.process_ai_insights_context(
                     request, request.user_context
                 )
             else:
-                print(f"[ChatOrchestrator] Processing general chat request")
                 result = await self._process_general_chat(request)
             
             # Post-process the result
             return self._post_process_result(result, request)
             
         except Exception as e:
-            print(f"[ChatOrchestrator] Error processing chat request: {str(e)}")
-            import traceback
-            traceback.print_exc()
+            logger.error(f"[ChatOrchestrator] Error processing chat request: {str(e)}", exc_info=True)
             return {
                 "response": "Something went wrong. Please try again later.",
                 "status": "error",
@@ -56,13 +54,6 @@ class ChatOrchestrator:
     
     async def _process_general_chat(self, request: ChatRequest) -> Dict[str, Any]:
         """Process a general chat request without special context."""
-        print(
-            f"[ChatOrchestrator] General chat config - "
-            f"has_user_context: {bool(request.user_context)}, "
-            f"has_notepad: {bool(request.notepad_context)}, "
-            f"has_files: {bool(request.file_attachments)}"
-        )
-        
         result = await chat_agent.process_message(
             input_text=request.query,
             user_id=request.user_id,
@@ -92,13 +83,6 @@ class ChatOrchestrator:
         import json
         
         try:
-            print(
-                f"[ChatOrchestrator] Streaming chat config - "
-                f"has_user_context: {bool(request.user_context)}, "
-                f"has_notepad: {bool(request.notepad_context)}, "
-                f"has_files: {bool(request.file_attachments)}"
-            )
-            
             # Stream the chat response from the agent
             async for chunk in chat_agent.process_message_stream(
                 input_text=request.query,
@@ -116,9 +100,7 @@ class ChatOrchestrator:
                 yield chunk
             
         except Exception as e:
-            print(f"[ChatOrchestrator] Error processing streaming request: {str(e)}")
-            import traceback
-            traceback.print_exc()
+            logger.error(f"[ChatOrchestrator] Error processing streaming request: {str(e)}", exc_info=True)
             error_data = json.dumps({"type": "error", "data": str(e)})
             yield f"data: {error_data}\n\n"
     
@@ -140,14 +122,7 @@ class ChatOrchestrator:
         if request.context_was_graded and request.grading_metadata:
             result['metadata']['context_graded'] = True
             result['metadata']['grading_summary'] = request.grading_metadata
-            print(f"[ChatOrchestrator] Added grading metadata: {request.grading_metadata.get('relevant_items', 0)}/{request.grading_metadata.get('total_items', 0)} items relevant")
         else:
             result['metadata']['context_graded'] = False
-        
-        # Log session ID changes
-        if result.get("session_id") != request.session_id:
-            print(f"[ChatOrchestrator] Session ID changed from {request.session_id} to {result.get('session_id')}")
-        else:
-            print(f"[ChatOrchestrator] Returning session_id: {result.get('session_id')}")
         
         return result

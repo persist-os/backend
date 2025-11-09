@@ -124,6 +124,10 @@ class PromptQueryService:
     def __init__(self):
         self._last_query_blocks: List[PromptBlock] = []
     
+    def _get_prompt_generation_lock_key(self, widget_id: str, operation: str) -> str:
+        """Generate Redis key for prompt generation lock."""
+        return f"prompt_gen_lock:{widget_id}:{operation}"
+    
     def _load_prompts_from_files(
         self,
         agent_type: Optional[str] = None,
@@ -341,7 +345,7 @@ class PromptQueryService:
                     if project_blocks.success and project_blocks.data:
                         all_blocks.extend(project_blocks.data)
                 
-                # Query widget blocks from CONVEX if applicable (NEW - with lazy generation)
+                # Query widget blocks from CONVEX if applicable (with lazy generation and locking)
                 if context.widget_id and context.operation:
                     widget_blocks = await self._query_widget_prompts_from_convex(
                         widget_id=context.widget_id,
@@ -350,15 +354,73 @@ class PromptQueryService:
                     )
                     
                     if not widget_blocks.success or not widget_blocks.data:
-                        # No prompts found → Trigger lazy generation
-                        logger.info(f"[PromptQuery] No widget prompts found, generating lazily")
-                        await self._lazy_generate_widget_prompts(context)
-                        # Retry query after generation
-                        widget_blocks = await self._query_widget_prompts_from_convex(
-                            widget_id=context.widget_id,
-                            operation=context.operation,
-                            widget_config=context.widget_config
+                        # No prompts found → Try lazy generation with lock
+                        lock_key = self._get_prompt_generation_lock_key(
+                            context.widget_id,
+                            context.operation
                         )
+                        
+                        # Try to acquire lock (non-blocking - if lock exists, another request is generating)
+                        lock_acquired = await execute_with_retry(
+                            lambda redis_client: redis_client.set(
+                                lock_key,
+                                "locked",
+                                nx=True,  # Only set if not exists
+                                ex=30  # 30 second timeout
+                            )
+                        )
+                        
+                        if lock_acquired:
+                            try:
+                                # Double-check: Query again after acquiring lock (another request may have generated it)
+                                widget_blocks = await self._query_widget_prompts_from_convex(
+                                    widget_id=context.widget_id,
+                                    operation=context.operation,
+                                    widget_config=context.widget_config
+                                )
+                                
+                                if not widget_blocks.success or not widget_blocks.data:
+                                    # Still no prompts → Generate lazily
+                                    logger.info(
+                                        f"[PromptQuery] 🎯 Lazy generating widget prompts (lock acquired) - "
+                                        f"widget_id={context.widget_id}, operation={context.operation}"
+                                    )
+                                    
+                                    generation_success = await self._lazy_generate_widget_prompts(context)
+                                    
+                                    if generation_success:
+                                        # Retry query after successful generation
+                                        widget_blocks = await self._query_widget_prompts_from_convex(
+                                            widget_id=context.widget_id,
+                                            operation=context.operation,
+                                            widget_config=context.widget_config
+                                        )
+                                    else:
+                                        logger.warning(
+                                            f"[PromptQuery] Lazy generation failed - "
+                                            f"widget_id={context.widget_id}, operation={context.operation}"
+                                        )
+                                        # Return empty blocks (generation failed)
+                                        widget_blocks = ConvexResponse(success=True, data=[])
+                            finally:
+                                # Always release lock
+                                await execute_with_retry(
+                                    lambda redis_client: redis_client.delete(lock_key)
+                                )
+                        else:
+                            # Lock not acquired - another request is generating, wait briefly and retry query
+                            logger.info(
+                                f"[PromptQuery] Lock already held, waiting for generation - "
+                                f"widget_id={context.widget_id}, operation={context.operation}"
+                            )
+                            await asyncio.sleep(1)  # Wait 1 second for generation to complete
+                            
+                            # Retry query (prompt should be generated by now)
+                            widget_blocks = await self._query_widget_prompts_from_convex(
+                                widget_id=context.widget_id,
+                                operation=context.operation,
+                                widget_config=context.widget_config
+                            )
                     
                     if widget_blocks.success and widget_blocks.data:
                         all_blocks.extend(widget_blocks.data)

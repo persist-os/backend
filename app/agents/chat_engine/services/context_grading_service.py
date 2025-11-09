@@ -4,12 +4,15 @@ Context Grading Service
 Handles the business logic for grading vector search results for relevance.
 Extracted from routes/chat.py to improve separation of concerns.
 """
+import logging
 import time
 import uuid
 from typing import List
 from app.models.chat_models import GradeContextRequest, GradeContextResponse, RelevantContextItem, GradingSummary
 from app.agents.chat_engine.context.context_grader import context_grader
-from app.utility.log_sanitizer import sanitize_query
+from app.utility.log_sanitizer import sanitize_query, sanitize_user_id_for_log
+
+logger = logging.getLogger(__name__)
 
 
 class ContextGradingService:
@@ -29,7 +32,7 @@ class ContextGradingService:
             GradeContextResponse with grading results
         """
         try:
-            print(f"[ContextGradingService] Grading context for user_id={request.user_id}")
+            # Removed verbose user_id logging - not needed
             
             # Handle empty vector search results
             if not request.vector_search_results:
@@ -49,7 +52,7 @@ class ContextGradingService:
             # Record start time
             start_time = time.time()
             
-            print(f"[ContextGradingService] Grading {len(request.vector_search_results)} items for query: {sanitize_query(request.query)}")
+            # Removed verbose query logging - not needed for production
             
             # Grade the context using the context_grader
             vector_results = [item.dict() for item in request.vector_search_results]
@@ -58,7 +61,7 @@ class ContextGradingService:
             # Calculate processing time
             processing_time_ms = int((time.time() - start_time) * 1000)
             
-            print(f"[ContextGradingService] Grading complete: {grading_result['grading_summary']['relevant_items']}/{grading_result['grading_summary']['total_items']} items relevant")
+            # Removed verbose completion logging - not needed for production
             
             # Format response
             relevant_items = [
@@ -76,9 +79,7 @@ class ContextGradingService:
             )
             
         except Exception as e:
-            print(f"[ContextGradingService] Error processing grading request: {str(e)}")
-            import traceback
-            traceback.print_exc()
+            logger.error(f"[ContextGradingService] Error processing grading request: {str(e)}", exc_info=True)
             raise Exception(f"Error grading context: {str(e)}")
 
 

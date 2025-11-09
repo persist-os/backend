@@ -13,6 +13,7 @@ from abc import ABC, abstractmethod
 from agno.run.agent import RunOutput
 from app.background_jobs.types.job_types import JobPriority
 from app.models.agno_run_event_model import AgnoRunEvent
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -273,11 +274,11 @@ class SuggestionTriggerAction(PostAction):
             logger.debug(f"[SuggestionTriggerAction] Fetching conversation {session_id}")
             conversation_result = await get_conversation_by_id(user_id, session_id)
             
-            if not conversation_result.get("success"):
-                logger.warning(f"[SuggestionTriggerAction] ❌ Could not fetch conversation: {conversation_result.get('error')}")
+            if not conversation_result.success:
+                logger.warning(f"[SuggestionTriggerAction] ❌ Could not fetch conversation: {conversation_result.error}")
                 return
             
-            conversation = conversation_result.get("conversation", {})
+            conversation = conversation_result.data if conversation_result.success else {}
             messages = conversation.get("messages", [])
             logger.debug(f"[SuggestionTriggerAction] Found {len(messages)} messages in conversation")
             
@@ -425,7 +426,7 @@ class AddToCrystalDamAction(PostAction):
             )
             
             if success:
-                logger.debug(f"[AddToCrystalDamAction] Content added for user {user_id}")
+                logger.debug(f"[AddToCrystalDamAction] Content added for user {sanitize_user_id_for_log(user_id)}")
             
         except Exception as e:
             logger.error(f"[AddToCrystalDamAction] Error: {str(e)}", exc_info=True)
@@ -468,14 +469,14 @@ class GenerateConversationTitleAction(PostAction):
             
             conversation_result = await get_conversation_by_id(user_id, session_id)
             
-            if not conversation_result.get("success"):
+            if not conversation_result.success:
                 logger.warning(
                     f"[GenerateConversationTitleAction] ⏭️ SKIPPING - Failed to fetch conversation: "
-                    f"{conversation_result.get('error')}"
+                    f"{conversation_result.error}"
                 )
                 return
             
-            conversation = conversation_result.get("conversation", {})
+            conversation = conversation_result.data if conversation_result.success else {}
             message_count = conversation.get("messageCount", 0)
             existing_title = conversation.get("title", "").strip()
             
@@ -642,11 +643,12 @@ class UpdateAssignmentFingerprintAction(PostAction):
             from app.convex_toolkit.api.chat_convex import get_conversation_by_id
             
             conv_result = await get_conversation_by_id(user_id, session_id)
-            if not conv_result.get("success"):
-                logger.warning(f"[UpdateAssignmentFingerprintAction] ⚠️ Could not fetch conversation {session_id}: {conv_result.get('error')}")
+            if not conv_result.success:
+                logger.warning(f"[UpdateAssignmentFingerprintAction] ⚠️ Could not fetch conversation {session_id}: {conv_result.error}")
                 return
             
-            message_count = conv_result.get("conversation", {}).get("messageCount", 0)
+            conversation = conv_result.data if isinstance(conv_result.data, dict) else {}
+            message_count = conversation.get("messageCount", len(conversation.get("messages", [])))
             
             logger.debug(f"[UpdateAssignmentFingerprintAction] Conversation has {message_count} messages (project: {project_id})")
 
@@ -708,11 +710,11 @@ class EmbedMessagesAction(PostAction):
             # Get latest exchange (user + assistant messages)
             messages_result = await get_recent_messages(conversation_id, limit=2)
             
-            if not messages_result.get("success"):
-                logger.error(f"[EmbedMessagesAction] Failed to get messages: {messages_result.get('error')}")
+            if not messages_result.success:
+                logger.error(f"[EmbedMessagesAction] Failed to get messages: {messages_result.error}")
                 return
             
-            messages = messages_result.get("data", [])
+            messages = messages_result.data if isinstance(messages_result.data, list) else []
             
             if not messages or len(messages) < 2:
                 logger.warning(f"[EmbedMessagesAction] No exchange found for conversation {conversation_id}")
@@ -1056,9 +1058,9 @@ class EnqueueContextEnrichmentFeedbackAction(PostAction):
                     message_index = 0  # Default fallback
                     try:
                         conversation_result = await get_conversation_by_id(user_id, session_id)
-                        if conversation_result.get("success"):
-                            conversation = conversation_result.get("conversation", {})
-                            messages = conversation.get("messages", [])
+                        if conversation_result.success:
+                            conversation = conversation_result.data or {}
+                            messages = conversation.get("messages", []) if conversation else []
                             message_index = len(messages) - 1  # Last message index
                     except Exception as conv_error:
                         logger.warning(f"[EnqueueContextEnrichmentFeedback] Error calculating message index: {str(conv_error)}")

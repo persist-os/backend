@@ -16,7 +16,7 @@ from app.models.chat_models import (
     GradeContextRequest, GradeContextResponse
 )
 from app.auth.auth_service import auth_service
-from app.convex_toolkit.api.chat_convex import test_get_conversation_by_id
+from app.convex_toolkit.api.chat_convex import get_conversation_by_id
 from app.agents.chat_engine.services.intent_analysis_service import intent_analysis_service
 from app.agents.chat_engine.services.context_grading_service import context_grading_service
 from app.agents.chat_engine.chat_utilities.chat_request_builder import ChatRequestBuilder
@@ -151,16 +151,6 @@ class ChatAPIService:
             request.user_id = self.get_user_id_str(request)
             await self.authenticate_and_authorize(http_request, request.user_id)
             
-            # Log sanitized request metadata
-            log_entry = log_request_metadata(
-                component="ChatAPIService",
-                event="chat_request",
-                user_id=request.user_id,
-                has_session=bool(getattr(request, 'session_id', None)),
-                query_length=len(request.query) if request.query else 0
-            )
-            print(log_entry)
-            
             # Build and validate the request using the modular approach
             built_request = await self.request_builder.build_chat_request(request, http_request)
             
@@ -179,42 +169,28 @@ class ChatAPIService:
                 from app.agents.shared_services.embedding_service import generate_content_embedding
                 
                 conversation_id = result.get('session_id') or request.session_id
-                user_hash = sanitize_user_id_for_log(request.user_id)
                 
                 # Format the conversation for embedding generation
                 conversation_text = f"""User: {request.query}
 
 Assistant: {result.get('response')}"""
                 
-                logger.info(f"🚀 [CHAT SERVICE] Triggering embedding generation (user_hash: {user_hash})")
-                logger.info(f"   💬 Conversation length: {len(conversation_text)} chars")
-                
                 asyncio.create_task(generate_content_embedding(
                     user_id=request.user_id,
-                    content_id=conversation_id,  # Use raw Convex ID without prefix
+                    content_id=conversation_id,
                     content_type="conversation",
                     title=f"Conversation {conversation_id[:8]}" if conversation_id else "New Conversation",
                     content=conversation_text,
                     store_in_db=True
                 ))
-                logger.info(f"✅ [CHAT SERVICE] Successfully triggered embedding task (user_hash: {user_hash})")
             except Exception as embed_error:
-                logger.warning(f"⚠️  [CHAT SERVICE] Failed to trigger embedding: {embed_error}")
+                logger.warning(f"[ChatAPIService] Failed to trigger embedding: {embed_error}")
                 # Don't fail the request if embedding fails
             
-            # Reduced logging noise; one success marker
-            log_entry = log_request_metadata(
-                component="ChatAPIService",
-                event="chat_processed",
-                user_id=request.user_id
-            )
-            print(log_entry)
             return result
 
         except Exception as e:
-            print(f"[ChatAPIService] Error processing request: {e}")
-            import traceback
-            traceback.print_exc()
+            logger.error(f"[ChatAPIService] Error processing request: {e}", exc_info=True)
             return {
                 "response": "Something went wrong. Please try again later.", 
                 "status": "error",
@@ -240,16 +216,6 @@ Assistant: {result.get('response')}"""
             request.user_id = self.get_user_id_str(request)
             await self.authenticate_and_authorize(http_request, request.user_id)
             
-            # Log sanitized request metadata
-            log_entry = log_request_metadata(
-                component="ChatAPIService",
-                event="chat_request_stream",
-                user_id=request.user_id,
-                has_session=bool(getattr(request, 'session_id', None)),
-                query_length=len(request.query) if request.query else 0
-            )
-            print(log_entry)
-            
             # Build and validate the request using the modular approach
             built_request = await self.request_builder.build_chat_request(request, http_request)
             
@@ -265,19 +231,9 @@ Assistant: {result.get('response')}"""
             # Stream the chat response using the orchestrator
             async for chunk in self.chat_orchestrator.process_chat_request_stream(request):
                 yield chunk
-            
-            # Reduced logging noise; one success marker
-            log_entry = log_request_metadata(
-                component="ChatAPIService",
-                event="chat_stream_processed",
-                user_id=request.user_id
-            )
-            print(log_entry)
 
         except Exception as e:
-            print(f"[ChatAPIService] Error processing streaming request: {e}")
-            import traceback
-            traceback.print_exc()
+            logger.error(f"[ChatAPIService] Error processing streaming request: {e}", exc_info=True)
             error_data = json.dumps({"type": "error", "data": str(e)})
             yield f"data: {error_data}\n\n"
     
@@ -299,13 +255,19 @@ Assistant: {result.get('response')}"""
             else:
                 user_id = await auth_service.authenticate_request(http_request)
             
-            # Test conversation loading
-            debug_info = await test_get_conversation_by_id(user_id, conversation_id)
+            # Get conversation (replaced test function with production function)
+            conversation_response = await get_conversation_by_id(user_id, conversation_id)
             
-            return {
-                "status": "success",
-                "debug_info": debug_info
-            }
+            if conversation_response.success:
+                return {
+                    "status": "success",
+                    "conversation": conversation_response.data
+                }
+            else:
+                return {
+                    "status": "error",
+                    "error": conversation_response.error
+                }
             
         except Exception as e:
             return {

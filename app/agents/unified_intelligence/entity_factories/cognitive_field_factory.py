@@ -31,6 +31,7 @@ from .computational_utils import (
     compute_temporal_vector,
     compute_stability_score
 )
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,8 @@ class CognitiveFieldFactory:
                 )
             
             if not formation_result.success:
-                logger.warning(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Partial formation for user {user_id} - some layers failed but Layer 1 succeeded, proceeding with partial data")
+                user_hash = sanitize_user_id_for_log(user_id)
+                logger.warning(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Partial formation for user {user_hash} - some layers failed but Layer 1 succeeded, proceeding with partial data")
             
             field_id = f"field_{uuid.uuid4().hex[:16]}"
             logger.info(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Creating field {field_id} from layered formation")
@@ -88,7 +90,8 @@ class CognitiveFieldFactory:
             layer_1 = formation_result.layer_1_core
             
             if not layer_1.field_nodes:
-                logger.warning(f"[COGNITIVE_FIELD_FACTORY_LAYERED] No field nodes in Layer 1 for user {user_id}")
+                user_hash = sanitize_user_id_for_log(user_id)
+                logger.warning(f"[COGNITIVE_FIELD_FACTORY_LAYERED] No field nodes in Layer 1 for user {user_hash}")
                 return FactoryResult(success=False, created_ids=[], error="Layer 1 produced no field nodes")
             
             field_nodes_with_embeddings = await generate_field_node_embeddings(
@@ -227,15 +230,18 @@ class CognitiveFieldFactory:
             
             if not response.success:
                 error_msg = response.error or "Unknown Convex error"
-                logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Convex save failed for user {user_id}: {error_msg}", exc_info=True)
+                user_hash = sanitize_user_id_for_log(user_id)
+                logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Convex save failed for user {user_hash}: {error_msg}", exc_info=True)
                 return FactoryResult(success=False, created_ids=[], error=f"Convex save failed: {error_msg}")
             
             created_id = response.data
             if not created_id:
-                logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] No ID returned from Convex for user {user_id}", exc_info=True)
+                user_hash = sanitize_user_id_for_log(user_id)
+                logger.error(f"[COGNITIVE_FIELD_FACTORY_LAYERED] No ID returned from Convex for user {user_hash}", exc_info=True)
                 return FactoryResult(success=False, created_ids=[], error="No ID returned from Convex")
             
-            logger.info(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Created field {created_id} for user {user_id}")
+            user_hash = sanitize_user_id_for_log(user_id)
+            logger.info(f"[COGNITIVE_FIELD_FACTORY_LAYERED] Created field {created_id} for user {user_hash}")
             
             return FactoryResult(success=True, created_ids=[created_id])
             
@@ -269,7 +275,8 @@ class CognitiveFieldFactory:
         """
         try:
             field_id = f"field_{uuid.uuid4().hex[:16]}"
-            logger.info(f"[COGNITIVE_FIELD_FACTORY_MINIMAL] Creating field {field_id} for user {user_id}")
+            user_hash = sanitize_user_id_for_log(user_id)
+            logger.info(f"[COGNITIVE_FIELD_FACTORY_MINIMAL] Creating field {field_id} for user {user_hash}")
             logger.info(f"[COGNITIVE_FIELD_FACTORY_MINIMAL] Sources: {len(source_shard_ids)} shards, {len(source_stardust_ids)} stardust")
             
             field_nodes_with_embeddings = await generate_field_node_embeddings(

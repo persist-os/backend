@@ -2,6 +2,7 @@ from typing import List, Dict, Optional
 from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.agents.chat_engine.chat_utilities.suggestion_agent import SuggestionAgent
 from app.convex_toolkit.api.chat_convex import update_message_suggestions
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 import logging
 
 logger = logging.getLogger(__name__)
@@ -32,7 +33,7 @@ class SuggestionManager:
         Returns:
             List[str]: List of mixed suggestions (questions and responses)
         """
-        logger.info(f"[SuggestionManager] Generating {n} mixed suggestions for key={key}, user_id={user_id}")
+        logger.info(f"[SuggestionManager] Generating {n} mixed suggestions for key={key}, user_id={sanitize_user_id_for_log(user_id)}")
         
         return await self.suggestion_agent.generate_suggestions(
             memory_key=key,
@@ -83,10 +84,10 @@ class SuggestionManager:
                     suggestions=suggestions
                 )
                 
-                if result.get("success"):
+                if result.success:
                     logger.info(f"[SuggestionManager] Successfully saved {len(suggestions)} suggestions to message {message_id}")
                 else:
-                    logger.error(f"[SuggestionManager] Failed to save suggestions to message {message_id}: {result.get('error')}")
+                    logger.error(f"[SuggestionManager] Failed to save suggestions to message {message_id}: {result.error or 'Unknown error'}")
                     
             except Exception as e:
                 logger.error(f"[SuggestionManager] Exception saving suggestions to message {message_id}: {str(e)}", exc_info=True)

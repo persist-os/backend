@@ -42,8 +42,13 @@ class AgentInvocation:
         """
         🔥 BRUTAL SINGLE-TRACKING: Track usage EXACTLY ONCE per LLM call.
         
-        Called ONLY after LLM completes (non-chat, non-streaming).
+        Called from ALL execution paths after LLM completes:
+        - Non-streaming with tools (after agent.arun())
+        - Non-streaming without tools (after run_agent_with_events())
+        - Streaming (after streaming completes)
+        
         Uses run_id for idempotency - prevents duplicates from retries or recursive calls.
+        Only tracks non-chat agents (chat agents are excluded from usage tracking).
         """
         try:
             from app.utils.runoutput_utils import extract_metrics_from_runoutput
@@ -206,6 +211,11 @@ class AgentInvocation:
         Execute agent in streaming mode using Agno's native streaming.
         
         Yields SSE-formatted chunks: data: {json}\n\n
+        
+        Usage Tracking:
+        - Non-chat agents track usage via _track_usage_once() after streaming completes
+        - Uses run_id for idempotency to prevent duplicate logs
+        - Chat agents are excluded from usage tracking
         """
         from agno.run.agent import RunOutput
         from app.models.agno_run_event_model import AgnoRunEvent
@@ -259,7 +269,10 @@ class AgentInvocation:
             # Final DONE marker
             yield "data: [DONE]\n\n"
             
-            # Usage tracking removed - now handled at agent_factory.run_agent() entry point
+            # 🔥 BRUTAL SINGLE-TRACKING: Track usage ONCE after streaming completes (non-chat only)
+            # Uses run_id for idempotency - prevents duplicates from retries or recursive calls
+            if final_run_output and self._agent_config.agent_type != "chat":
+                await self._track_usage_once(final_run_output)
             
             # Track prompt blocks for learning (if used)
             if self._prompt_blocks_used:

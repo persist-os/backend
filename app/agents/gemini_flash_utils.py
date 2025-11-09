@@ -5,9 +5,12 @@ from functools import lru_cache
 from dotenv import load_dotenv
 from agno.agent import Agent
 from agno.models.google import Gemini
+import logging
 
 # Load python .env
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 project = os.getenv("GOOGLE_PROJECT_ID")
 location = os.getenv("GOOGLE_LOCATION")
@@ -60,5 +63,5 @@ def summarize_with_gemini_flash(text: str) -> str:
         )
         return response.get_content_as_string() if response else text
     except Exception as e:
-        print(f"Error summarizing text: {str(e)}")
+        logger.error(f"Error summarizing text: {str(e)}")
         return text

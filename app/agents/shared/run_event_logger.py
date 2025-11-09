@@ -7,6 +7,7 @@ from agno.agent import Agent
 from agno.run.agent import RunOutput, RunOutputEvent
 
 from app.models.agno_run_event_model import AgnoRunEvent
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -260,7 +261,7 @@ async def _log_usage_blocking(run_output: RunOutput, telemetry_context: Optional
                 project_id=project_id,
                 run_id=run_id,  # ← Pass run_id for stable dedup
             )
-        logger.info(f"[ORACLE] ✅ Usage logged (blocking): {user_id}/{agent_type}/{run_id}")
+        logger.info(f"[ORACLE] ✅ Usage logged (blocking): {sanitize_user_id_for_log(user_id)}/{agent_type}/{run_id}")
     except Exception as e:
         logger.error(f"[ORACLE] ❌ Usage logging failed: {e}", exc_info=True)
 
@@ -295,7 +296,8 @@ def _log_tool_calls_async(run_output: RunOutput, telemetry_context: Optional[Dic
     agent_type = telemetry_context.get("agentType")
     
     if not user_id or not agent_type:
-        logger.debug(f"[ORACLE] Missing user_id or agent_type for tool tracking: {user_id}/{agent_type}")
+        user_hash = sanitize_user_id_for_log(user_id) if user_id else "none"
+        logger.debug(f"[ORACLE] Missing user_id or agent_type for tool tracking: {user_hash}/{agent_type}")
         return
     
     # Extract run and session info

@@ -17,6 +17,7 @@ import logging
 from typing import Dict, List, Optional, Union
 from app.agents.persona_crystallization.crystal_dam.crystal_dam_service import crystal_dam, normalize_user_id
 from app.models.crystal_dam_models import ContentSource
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +98,8 @@ async def add_content(
             bulk_import_mode=bulk_import_mode
         )
     except Exception as e:
-        logger.error(f"Error adding content for user {user_id}: {str(e)}")
+        user_hash = sanitize_user_id_for_log(str(user_id)) if user_id else "unknown"
+        logger.error(f"Error adding content for user {user_hash}: {str(e)}")
         raise
 
 
@@ -130,7 +132,8 @@ async def force_process_user(user_id: Union[str, Dict]) -> bool:
         normalized_user_id = normalize_user_id(user_id)
         return await crystal_dam.force_process_user(normalized_user_id)
     except Exception as e:
-        logger.error(f"Error force processing user {user_id}: {str(e)}")
+        user_hash = sanitize_user_id_for_log(str(user_id)) if user_id else "unknown"
+        logger.error(f"Error force processing user {user_hash}: {str(e)}")
         raise
 
 
@@ -166,7 +169,8 @@ async def get_dam_status(user_id: Union[str, Dict]) -> Dict:
         normalized_user_id = normalize_user_id(user_id)
         return await crystal_dam.get_dam_status(normalized_user_id)
     except Exception as e:
-        logger.error(f"Error getting dam status for user {user_id}: {str(e)}")
+        user_hash = sanitize_user_id_for_log(str(user_id)) if user_id else "unknown"
+        logger.error(f"Error getting dam status for user {user_hash}: {str(e)}")
         raise
 
 
@@ -225,7 +229,8 @@ async def clear_user_dam(user_id: Union[str, Dict]) -> Dict:
         normalized_user_id = normalize_user_id(user_id)
         return await crystal_dam.clear_user_dam(normalized_user_id)
     except Exception as e:
-        logger.error(f"Error clearing dam for user {user_id}: {str(e)}")
+        user_hash = sanitize_user_id_for_log(str(user_id)) if user_id else "unknown"
+        logger.error(f"Error clearing dam for user {user_hash}: {str(e)}")
         raise
 
 
@@ -374,27 +379,28 @@ async def debug_dam_status(user_id: Union[str, Dict] = None) -> Dict:
             # Normalize user_id to ensure it's a string
             normalized_user_id = normalize_user_id(user_id)
             status = await crystal_dam.get_dam_status(normalized_user_id)
-            print(f"\n=== CRYSTAL DAM DEBUG STATUS FOR USER {normalized_user_id} ===")
-            print(f"Dam size: {status['dam_size']}")
-            print(f"Processing: {status['processing']}")
+            user_hash = sanitize_user_id_for_log(normalized_user_id)
+            logger.info(f"\n=== CRYSTAL DAM DEBUG STATUS FOR USER {user_hash} ===")
+            logger.info(f"Dam size: {status['dam_size']}")
+            logger.info(f"Processing: {status['processing']}")
             if status['oldest_content_age']:
-                print(f"Oldest content age: {status['oldest_content_age']:.2f} seconds")
+                logger.info(f"Oldest content age: {status['oldest_content_age']:.2f} seconds")
             
             if status.get('dam_items'):
-                print(f"\nDam contents:")
+                logger.info(f"\nDam contents:")
                 for i, item in enumerate(status['dam_items']):
-                    print(f"  {i+1}. [{item['source']}] {item['content_preview']}")
+                    logger.info(f"  {i+1}. [{item['source']}] {item['content_preview']}")
             
             return status
         else:
             # Return system stats for all users
             stats = await crystal_dam.get_system_stats()
-            print(f"\n=== CRYSTAL DAM SYSTEM STATUS ===")
-            print(f"Total added: {stats['total_added']}")
-            print(f"Total processed: {stats['total_processed']}")
-            print(f"Total batches: {stats['total_batches']}")
-            print(f"Active dams: {stats['active_dams']}")
-            print(f"Config: {stats['config']}")
+            logger.info(f"\n=== CRYSTAL DAM SYSTEM STATUS ===")
+            logger.info(f"Total added: {stats['total_added']}")
+            logger.info(f"Total processed: {stats['total_processed']}")
+            logger.info(f"Total batches: {stats['total_batches']}")
+            logger.info(f"Active dams: {stats['active_dams']}")
+            logger.info(f"Config: {stats['config']}")
             return stats
             
     except Exception as e:
@@ -422,7 +428,8 @@ def log_dam_status(user_id: Union[str, Dict], context: str = "MANUAL_CHECK") -> 
         normalized_user_id = normalize_user_id(user_id)
         crystal_dam.log_dam_status(normalized_user_id, context)
     except Exception as e:
-        logger.error(f"Error logging dam status for user {user_id}: {str(e)}")
+        user_hash = sanitize_user_id_for_log(str(user_id)) if user_id else "unknown"
+        logger.error(f"Error logging dam status for user {user_hash}: {str(e)}")
         raise
 
 

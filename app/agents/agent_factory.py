@@ -39,8 +39,8 @@ from app.agents.agent_utils import (
     build_provider_config,
     create_model_from_provider_config,
 )
-from app.agents.agent_builder import build_agent_kwargs, attach_telemetry_wrapper
-from app.models.agent_invocation_models import AgentInvocationConfig, ContextProfile
+from app.agents.agent_builder import build_agent_kwargs
+from app.models.agent_invocation_models import AgentInvocationConfig, AgentInvocationResult, ContextProfile
 from app.agents.model_providers import ProviderConfig
 
 logger = logging.getLogger(__name__)
@@ -166,16 +166,8 @@ def create_agent(
     # Create agent
     agent = Agent(**agent_kwargs)
     
-    # Attach telemetry wrapper with project/widget context
-    # 🔮 ORACLE PHASE 4: Pass project_id/widget_id for usage tracking
-    attach_telemetry_wrapper(
-        agent, 
-        agent_config, 
-        user_id, 
-        session_id,
-        project_id=kwargs.get('project_id'),  # Extract from kwargs if available
-        widget_id=kwargs.get('widget_id')     # Extract from kwargs if available
-    )
+    # Telemetry is handled by AgentInvocation.execute() for all execution paths
+    # No wrapper needed - usage tracking happens after agent execution completes
     
     return agent
 
@@ -202,6 +194,7 @@ async def run_agent(
     context_profile: Optional[ContextProfile] = None,
     post_actions: Optional[list[str]] = None,
     tools: Optional[list] = None,
+    extract_feedback: bool = False,  # NEW: Extract feedback signals from interaction
     **kwargs: Any,
 ):
     """
@@ -221,7 +214,7 @@ async def run_agent(
             user_id="user123",
             input="Tell me a joke"
         )
-        print(result.run_output.content)
+        logger.info(f"[AgentFactory] Result: {result.run_output.content}")
         
         # Streaming chat
         async for chunk in run_agent(
@@ -229,7 +222,7 @@ async def run_agent(
             input="Tell me a story",
             stream=True
         ):
-            print(chunk)  # SSE chunks
+            logger.debug(f"[AgentFactory] SSE chunk: {chunk}")
         
         # Widget with Universal Prompt System
         result = await run_agent(
@@ -351,6 +344,20 @@ async def run_agent(
     
     # Execute agent
     result = await invocation.execute(input=input, stream=stream)
+    
+    # Extract feedback signals if requested (NO NEW LLM CALLS - uses pattern matching)
+    if extract_feedback and not stream and isinstance(result, AgentInvocationResult):
+        from app.services.unified_feedback_service import get_unified_feedback_service
+        
+        unified_feedback_service = get_unified_feedback_service()
+        feedback_signals = await unified_feedback_service.extract_feedback_signals(
+            user_input=input,
+            llm_response=result.run_output.content if hasattr(result.run_output, 'content') else None,
+            explicit_rating=None,  # Will be provided separately if available
+            user_actions=None  # Will be tracked separately
+        )
+        # Attach feedback signals to result
+        result.feedback_signals = feedback_signals
     
     # Usage tracking removed - now handled directly in agent_invocation for non-streaming, non-chat agents only
     return result

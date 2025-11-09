@@ -94,15 +94,15 @@ def attach_telemetry_wrapper(
     """
     Attach a run_with_events wrapper to the agent for convenient telemetry.
     
-    ⚠️ DEPRECATED: This method is currently UNUSED and may be removed in future versions.
+    ⚠️ DEPRECATED: This method is no longer called from agent_factory.py.
     
     Usage tracking is now handled automatically in AgentInvocation for ALL execution paths:
-    - Streaming agents (via agent.arun(stream=True))
-    - Tool-based agents (via agent.arun() with tools)
-    - Non-streaming agents (via run_agent_with_events())
+    - Streaming agents (via _track_usage_once() after streaming completes)
+    - Tool-based agents (via _track_usage_once() after agent.arun())
+    - Non-streaming agents (via _track_usage_once() after run_agent_with_events())
     
-    This wrapper was designed to provide a convenient telemetry-enabled run method,
-    but AgentInvocation now handles all telemetry automatically, making this redundant.
+    This function is kept for backward compatibility but is not actively used.
+    The run_with_events method it creates is never called in the codebase.
     
     🔮 ORACLE PHASE 4: Enhanced to include projectId/widgetId for usage tracking.
     

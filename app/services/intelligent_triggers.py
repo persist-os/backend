@@ -232,13 +232,13 @@ class IntelligentTrigger:
             from app.convex_toolkit.api.chat_convex import get_conversation_by_id
             conversation_result = await get_conversation_by_id(user_id, conversation_id)
             
-            if not conversation_result.get("success"):
+            if not conversation_result.success:
                 logger.debug(
                     f"[IntelligentTrigger] Could not fetch conversation - project: {project_id}"
                 )
                 return 0
             
-            conversation = conversation_result.get("conversation", {})
+            conversation = conversation_result.data if isinstance(conversation_result.data, dict) else {}
             messages = conversation.get("messages", [])
             
             # Count messages created after last orchestration

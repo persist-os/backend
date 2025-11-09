@@ -9,10 +9,12 @@ Generates specialized prompts for widget operations based on:
 Uses Azure Llama 4 Scout for fast, powerful structured output generation.
 """
 
+import asyncio
 import logging
 from typing import Dict, Any, List, Optional
 
 from app.agents.agent_factory import run_agent
+from app.models.agent_invocation_models import AgentInvocationResult
 
 logger = logging.getLogger(__name__)
 
@@ -85,14 +87,48 @@ class WidgetPromptGenerator:
             Prompt ID if successful, None if failed
         """
         try:
-            # Extract family identity and agent roster
-            family_identity = widget_config.get("familyIdentity", {})
-            agent_roster = widget_config.get("agentRoster", [])
+            # Validate widget_config structure
+            if not isinstance(widget_config, dict):
+                logger.error(
+                    f"[PromptGen] Invalid widget_config type: {type(widget_config)} - "
+                    f"operation={operation}, user_id={user_id}"
+                )
+                return None
             
-            family_name = family_identity.get("familyName", "Widget")
+            # Extract and validate family identity
+            family_identity = widget_config.get("familyIdentity", {})
+            if not isinstance(family_identity, dict) or not family_identity:
+                logger.error(
+                    f"[PromptGen] Missing or invalid familyIdentity in widget_config - "
+                    f"operation={operation}, user_id={user_id}"
+                )
+                return None
+            
+            family_name = family_identity.get("familyName")
+            if not family_name or not isinstance(family_name, str):
+                logger.error(
+                    f"[PromptGen] Missing or invalid familyName in familyIdentity - "
+                    f"operation={operation}, user_id={user_id}, "
+                    f"family_identity_keys={list(family_identity.keys())}"
+                )
+                return None
+            
+            # Extract agent roster (allow empty list)
+            agent_roster = widget_config.get("agentRoster", [])
+            if not isinstance(agent_roster, list):
+                logger.error(
+                    f"[PromptGen] Invalid agentRoster type: {type(agent_roster)} - "
+                    f"operation={operation}, user_id={user_id}"
+                )
+                return None
+            
+            # Extract remaining fields with defaults (already validated above)
             mission = family_identity.get("mission", "Execute tasks")
             collaboration_style = family_identity.get("collaborationStyle", "Independent")
             quality_standard = family_identity.get("qualityStandard", "High quality")
+            
+            # Get widget_id early for error logging
+            widget_id = widget_config.get("_id") or widget_config.get("widget_id")
             
             # Select agent for operation
             selected_agent = self.select_agent_for_operation(agent_roster, operation)
@@ -145,19 +181,69 @@ Context variables available (use these in your prompt):
 
 Return ONLY the prompt text, no explanation."""
             
-            # Generate using LLM (Llama 4 Scout - fast, powerful for structured output)
-            result = await run_agent(
-                user_id=user_id,
-                input=generation_prompt,
-                agent_type="prompt_generator",
-                provider="azure",
-                model_id="llama-4-scout-17b-16e"
-            )
+            # Generate using LLM with timeout protection
+            try:
+                result = await asyncio.wait_for(
+                    run_agent(
+                        user_id=user_id,
+                        input=generation_prompt,
+                        agent_type="prompt_generator",
+                        provider="azure",
+                        model_id="llama-4-scout-17b-16e"
+                    ),
+                    timeout=60.0  # 60 second timeout
+                )
+            except asyncio.TimeoutError:
+                logger.error(
+                    f"[PromptGen] LLM call timed out after 60s - "
+                    f"widget_id={widget_id}, operation={operation}, user_id={user_id}"
+                )
+                return None
+            except Exception as e:
+                logger.error(
+                    f"[PromptGen] run_agent exception - "
+                    f"widget_id={widget_id}, operation={operation}, user_id={user_id}: {e}",
+                    exc_info=True
+                )
+                return None
+            
+            # Validate result structure
+            if not result:
+                logger.error(
+                    f"[PromptGen] run_agent returned None - "
+                    f"widget_id={widget_id}, operation={operation}, user_id={user_id}"
+                )
+                return None
+            
+            if not isinstance(result, AgentInvocationResult):
+                logger.error(
+                    f"[PromptGen] Invalid result type: {type(result)} - "
+                    f"widget_id={widget_id}, operation={operation}, user_id={user_id}"
+                )
+                return None
+            
+            if not hasattr(result, 'run_output') or not result.run_output:
+                logger.error(
+                    f"[PromptGen] Missing run_output in result - "
+                    f"widget_id={widget_id}, operation={operation}, user_id={user_id}"
+                )
+                return None
             
             generated_prompt = result.run_output.content
             
+            if not isinstance(generated_prompt, str):
+                logger.error(
+                    f"[PromptGen] Invalid content type: {type(generated_prompt)} - "
+                    f"widget_id={widget_id}, operation={operation}, user_id={user_id}"
+                )
+                return None
+            
             if not generated_prompt or len(generated_prompt) < 50:
-                logger.error(f"[PromptGen] Generated prompt too short or empty")
+                logger.error(
+                    f"[PromptGen] Generated prompt too short or empty - "
+                    f"widget_id={widget_id}, operation={operation}, user_id={user_id}, "
+                    f"length={len(generated_prompt) if generated_prompt else 0}"
+                )
                 return None
             
             logger.info(f"[PromptGen] Generated prompt: {len(generated_prompt)} chars")
@@ -165,10 +251,11 @@ Return ONLY the prompt text, no explanation."""
             # Save to Convex
             from app.convex_toolkit.api.prompts_convex import create_widget_prompt
             
-            widget_id = widget_config.get("_id") or widget_config.get("widget_id")
-            
             if not widget_id:
-                logger.error(f"[PromptGen] No widget_id found in config")
+                logger.error(
+                    f"[PromptGen] No widget_id found in config - "
+                    f"operation={operation}, user_id={user_id}"
+                )
                 return None
             
             # Build tags for discovery
@@ -220,11 +307,20 @@ Return ONLY the prompt text, no explanation."""
                 
                 return prompt_id
             else:
-                logger.error(f"[PromptGen] Failed to save prompt: {prompt_id_response.error}")
+                logger.error(
+                    f"[PromptGen] Failed to save prompt - "
+                    f"widget_id={widget_id}, operation={operation}, user_id={user_id}, "
+                    f"error={prompt_id_response.error}, "
+                    f"prompt_length={len(generated_prompt) if generated_prompt else 0}"
+                )
                 return None
                 
         except Exception as e:
-            logger.error(f"[PromptGen] Exception generating widget prompt: {e}", exc_info=True)
+            logger.error(
+                f"[PromptGen] Exception generating widget prompt - "
+                f"operation={operation}, user_id={user_id}: {e}",
+                exc_info=True
+            )
             return None
 
 
