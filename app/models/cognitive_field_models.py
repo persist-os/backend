@@ -434,6 +434,8 @@ class CognitiveFieldCreate(BaseModel):
     """Request model for creating a new cognitive field"""
     user_id: Optional[str] = Field(default="user_default", alias="userId", description="User ID")
     field_id: Optional[str] = Field(default="field_default", alias="fieldId", description="Field ID")
+    conversation_id: Optional[str] = Field(None, alias="conversationId", description="Optional. Required for conversation-level fields, omitted for project-level fields.")
+    project_id: Optional[str] = Field(None, alias="projectId", description="Required by Convex validator. Must be provided for field creation.")
     source_shard_ids: Optional[List[str]] = Field(default_factory=list, alias="sourceShardIds", description="Source shard IDs")
     source_stardust_ids: Optional[List[str]] = Field(default_factory=list, alias="sourceStardustIds", description="Source stardust IDs")
     core_field: Optional[CoreField] = Field(default_factory=lambda: CoreField(), alias="coreField", description="Core field data")

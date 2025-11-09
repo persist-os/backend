@@ -213,6 +213,8 @@ class CognitiveFieldFactory:
             create_model = CognitiveFieldCreate(
                 user_id=user_id,
                 field_id=field_id,
+                conversation_id=conversation_id,  # Now safe - field exists in model
+                project_id=project_id,  # Now safe - field exists in model
                 source_shard_ids=source_shard_ids,
                 source_stardust_ids=source_stardust_ids,
                 core_field=core_field,
@@ -221,9 +223,7 @@ class CognitiveFieldFactory:
                 cross_domain_layer=cross_domain_layer,
                 user_preferences=cognitive_field.user_preferences,
                 mab_arms=cognitive_field.mab_arms,
-                optimization_strategy=cognitive_field.optimization_strategy,
-                **({"conversationId": conversation_id} if conversation_id else {}),
-                **({"projectId": project_id} if project_id else {})
+                optimization_strategy=cognitive_field.optimization_strategy
             )
             
             response = await create_cognitive_field(create_model)
