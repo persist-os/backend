@@ -5,6 +5,7 @@ import asyncio # Import asyncio for running sync code in async context
 logger = logging.getLogger(__name__)
 
 from app.auth.firebase_admin_singleton import get_auth, get_admin_app
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 # --- Authentication Dependencies ---
 
