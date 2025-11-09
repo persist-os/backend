@@ -338,6 +338,14 @@ class ChatAgent:
                         f"[ChatAgent] ✅ MAB reward updated automatically from feedback signals - "
                         f"decision={model_selection_decision_id}, sentiment={response.feedback_signals.sentiment}"
                     )
+                
+                # Update cognitive field preferences (non-blocking)
+                if safe_session_id:  # conversation_id available
+                    await unified_feedback_service.update_cognitive_field_preferences(
+                        user_id=safe_user_id,
+                        conversation_id=safe_session_id,
+                        feedback_signals=response.feedback_signals
+            )
             
             # Extract response content from run_agent result
             from app.utils.runoutput_utils import extract_content_from_runoutput

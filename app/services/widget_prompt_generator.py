@@ -130,6 +130,15 @@ class WidgetPromptGenerator:
             # Get widget_id early for error logging
             widget_id = widget_config.get("_id") or widget_config.get("widget_id")
             
+            # Query feedback signals for this widget + operation (for prompt learning)
+            from app.services.unified_feedback_service import get_unified_feedback_service
+            unified_feedback_service = get_unified_feedback_service()
+            
+            feedback_data = await unified_feedback_service.get_prompt_feedback(
+                widget_id=widget_id,
+                operation=operation
+            )
+            
             # Select agent for operation
             selected_agent = self.select_agent_for_operation(agent_roster, operation)
             
@@ -149,6 +158,42 @@ class WidgetPromptGenerator:
                 f"[PromptGen] Generating prompt for {family_name} - "
                 f"Operation: {operation}, Agent: {agent_role}"
             )
+            
+            # Build learning context from feedback signals
+            learning_context = ""
+            if feedback_data:
+                # Aggregate feedback signals into learning patterns
+                positive_patterns = []
+                negative_patterns = []
+                user_preferences = []
+                
+                # Process feedback data (could be list of signals or aggregated dict)
+                if isinstance(feedback_data, list):
+                    for signal in feedback_data:
+                        sentiment = signal.get("sentiment", "neutral")
+                        if sentiment == "positive":
+                            positive_patterns.append("Previous executions were well-received")
+                        elif sentiment == "negative":
+                            negative_patterns.append("Previous executions had negative feedback")
+                        # Extract user preferences from learning_signals
+                        learning_signals = signal.get("learningSignals", {})
+                        if learning_signals.get("user_input_length"):
+                            user_preferences.append("User provides detailed input")
+                elif isinstance(feedback_data, dict):
+                    # Already aggregated
+                    positive_patterns = feedback_data.get("positive_patterns", [])
+                    negative_patterns = feedback_data.get("negative_patterns", [])
+                    user_preferences = feedback_data.get("user_preferences", [])
+                
+                if positive_patterns or negative_patterns or user_preferences:
+                    learning_context = f"""
+
+LEARNING FROM PREVIOUS EXECUTIONS:
+- What worked: {', '.join(positive_patterns) if positive_patterns else 'No positive patterns yet'}
+- What didn't: {', '.join(negative_patterns) if negative_patterns else 'No negative patterns yet'}
+- User preferences: {', '.join(user_preferences) if user_preferences else 'No preferences yet'}
+
+Generate a prompt that AVOIDS previous failures and LEVERAGES what worked."""
             
             # Build generation prompt
             generation_prompt = f"""Generate a specialized prompt for this widget family agent:
@@ -179,7 +224,7 @@ Context variables available (use these in your prompt):
 - {{{{siblings}}}} - Other widget families in project
 - {{{{execution_context}}}} - User's execution prompt
 
-Return ONLY the prompt text, no explanation."""
+Return ONLY the prompt text, no explanation.{learning_context}"""
             
             # Generate using LLM with timeout protection
             try:

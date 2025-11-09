@@ -163,8 +163,10 @@ async def check_information_completeness(
     """
     try:
         from app.services.prompt_formatters import PromptFormatters
+        from app.models.agent_invocation_models import ContextProfile
         
         # Execute check using unified run_agent() API with Universal Prompt System
+        # CRITICAL: Include full context profile for information checks (vector search, project items, A2A notes)
         result = await run_agent(
             user_id=user_id,
             input="",  # Prompt composed from Convex blocks
@@ -180,6 +182,18 @@ async def check_information_completeness(
                 "siblings": PromptFormatters.format_siblings(sibling_families),
                 "execution_context": PromptFormatters.format_execution_context(execution_prompt)
             },
+            context_profile=ContextProfile(
+                include_user_info=True,
+                include_shards=True,  # Vector search enabled
+                include_project_items=True,  # Project items prioritized
+                include_a2a_notes=True,  # Already default, but explicit
+                manual_overrides={
+                    "project_id": project_id,
+                    "conversation_id": widget_config.get("conversation_id"),
+                    "content_types": ["message", "note", "shard"],
+                    "vector_search_limit": 10
+                }
+            ),
             output_schema=InformationCheck  # Pydantic-native structured output
         )
         

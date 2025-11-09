@@ -191,3 +191,100 @@ class CognitiveFieldService:
             logger.error(f"Error formatting cognitive field context: {str(e)}")
             return f"[Cognitive Field Context: Error processing cognitive field data]\n\n{input_text}"
 
+    @staticmethod
+    async def ingest_feedback_to_field(
+        user_id: str,
+        conversation_id: Optional[str],
+        feedback_signals: Dict[str, Any]
+    ) -> bool:
+        """
+        Ingest feedback signals into cognitive field userPreferences layer.
+        
+        Extracts user preferences from feedback signals and updates cognitive field.
+        Non-blocking - updates happen asynchronously.
+        
+        Args:
+            user_id: User ID
+            conversation_id: Optional conversation ID to identify cognitive field
+            feedback_signals: Feedback signals dict with sentiment, implicit_reward, learning_signals
+        
+        Returns:
+            True if update successful, False otherwise
+        """
+        try:
+            from app.convex_toolkit.api.cognitive_convex import (
+                get_cognitive_field_by_conversation,
+                update_cognitive_field_layer
+            )
+            
+            # Get cognitive field for this conversation
+            if not conversation_id:
+                logger.debug("[CognitiveField] No conversation_id provided, skipping feedback ingestion")
+                return False
+            
+            field_response = await get_cognitive_field_by_conversation(conversation_id, user_id)
+            if not field_response.success or not field_response.data:
+                logger.debug(f"[CognitiveField] No cognitive field found for conversation {conversation_id}")
+                return False
+            
+            # Extract preferences from feedback signals
+            sentiment = feedback_signals.get("sentiment", "neutral")
+            implicit_reward = feedback_signals.get("implicit_reward", 0.5)
+            learning_signals = feedback_signals.get("learning_signals", {})
+            
+            # Build user preferences update
+            # Get existing preferences or create new
+            existing_field = field_response.data
+            existing_preferences = existing_field.get("userPreferences") or {}
+            
+            # Extract preferences from learning signals
+            new_preferences = {}
+            
+            # Preference: Detail level (from user_input_length)
+            if learning_signals.get("user_input_length", 0) > 100:
+                new_preferences["prefers_detailed_input"] = True
+            elif learning_signals.get("user_input_length", 0) < 50:
+                new_preferences["prefers_concise_input"] = True
+            
+            # Preference: Explicit feedback (from has_explicit_rating)
+            if learning_signals.get("has_explicit_rating"):
+                new_preferences["provides_explicit_feedback"] = True
+            
+            # Preference: Quality threshold (from implicit_reward)
+            if implicit_reward > 0.7:
+                new_preferences["high_quality_threshold"] = True
+            elif implicit_reward < 0.3:
+                new_preferences["low_quality_threshold"] = True
+            
+            # Merge with existing preferences
+            updated_preferences = {**existing_preferences, **new_preferences}
+            
+            # Update layer 5 (userPreferences)
+            update_response = await update_cognitive_field_layer(
+                conversation_id=conversation_id,
+                user_id=user_id,
+                layer_number=5,  # userPreferences layer
+                layer_data=updated_preferences
+            )
+            
+            if update_response.success:
+                logger.info(
+                    f"[CognitiveField] ✅ Updated userPreferences from feedback - "
+                    f"conversation={conversation_id}, sentiment={sentiment}"
+                )
+                return True
+            else:
+                logger.warning(
+                    f"[CognitiveField] ⚠️ Failed to update userPreferences - "
+                    f"conversation={conversation_id}, error={update_response.error}"
+                )
+                return False
+                
+        except Exception as e:
+            logger.error(
+                f"[CognitiveField] Error ingesting feedback to field - "
+                f"conversation={conversation_id}: {e}",
+                exc_info=True
+            )
+            return False
+

@@ -52,7 +52,8 @@ class OrchestratorService:
         chat_output: str,
         conversation_id: str,
         fingerprint_id: str,
-        cognitive_field_id: str
+        cognitive_field_id: str,
+        user_input: Optional[str] = None  # NEW: User's original message for feedback extraction
     ) -> A2ANote:
         """
         Run orchestrator analysis and return A2A notes.
@@ -60,17 +61,47 @@ class OrchestratorService:
         Gets chat's A2A report from Convex, enriched context from Nexus,
         then decides what widgets to create/trigger.
         
+        Also extracts feedback signals from user input and chat output.
+        
         Args:
             user_id: User ID
             project_id: Project context
             chat_output: What chat said to user
             conversation_id: Optional conversation ID (from context if available)
+            fingerprint_id: Fingerprint ID
+            cognitive_field_id: Cognitive field ID
+            user_input: Optional user's original message (for feedback extraction)
         
         Returns:
             A2ANote: Orchestrator's announcement to agent network
         """
         logger.info(f"[OrchestratorService] 🎯 START orchestration for project {project_id}")
         logger.debug(f"[OrchestratorService] Chat output length: {len(chat_output)} chars")
+        
+        # Extract feedback signals from user input and chat output
+        feedback_signals = None
+        if user_input:
+            try:
+                from app.services.unified_feedback_service import get_unified_feedback_service
+                unified_feedback_service = get_unified_feedback_service()
+                
+                feedback_signals = await unified_feedback_service.extract_feedback_signals(
+                    user_input=user_input,
+                    llm_response=chat_output,
+                    explicit_rating=None,  # No explicit rating in orchestrator context
+                    user_actions=None
+                )
+                
+                logger.info(
+                    f"[OrchestratorService] ✅ Extracted feedback signals - "
+                    f"sentiment={feedback_signals.sentiment}, implicit_reward={feedback_signals.implicit_reward:.3f}"
+                )
+                
+                # Store feedback signals for prompt learning (if widget context available)
+                # Note: This happens before widget creation, so we'll store after widgets are created
+                
+            except Exception as e:
+                logger.error(f"[OrchestratorService] Failed to extract feedback signals: {e}", exc_info=True)
         
         try:
             from app.agents.agent_factory import run_agent
@@ -249,6 +280,32 @@ class OrchestratorService:
             logger.info(f"[OrchestratorService] ✅ Analysis complete for project {project_id}")
             
             # Use A2A fields directly from decision (orchestrator generates them)
+            # Include feedback signals in metadata for agent network
+            a2a_metadata = {
+                "action": decision.widget_action.action,
+                "widget_action_result": widget_action_result,
+                "existing_widgets": existing_widget_count,
+                "project_id": project_id,
+                "cognitive_field_update": cognitive_field_update_result,
+                "analysis_summary": decision.analysis_summary
+            }
+            
+            # Add feedback signals to metadata if available
+            if feedback_signals:
+                a2a_metadata["feedback_signals"] = feedback_signals.model_dump(by_alias=True)
+                # Update cognitive field preferences (non-blocking)
+                if conversation_id:
+                    try:
+                        from app.services.unified_feedback_service import get_unified_feedback_service
+                        unified_feedback_service = get_unified_feedback_service()
+                        await unified_feedback_service.update_cognitive_field_preferences(
+                            user_id=user_id,
+                            conversation_id=conversation_id,
+                            feedback_signals=feedback_signals
+                        )
+                    except Exception as e:
+                        logger.error(f"[OrchestratorService] Failed to update cognitive field: {e}", exc_info=True)
+            
             return A2ANote(
                 agent_id="orchestrator",
                 announcement=decision.announcement,
@@ -260,14 +317,7 @@ class OrchestratorService:
                 user_intent=decision.user_intent,
                 needs_immediate_action=decision.needs_immediate_action,
                 chat_promised=decision.chat_promised,
-                metadata={
-                    "action": decision.widget_action.action,
-                    "widget_action_result": widget_action_result,
-                    "existing_widgets": existing_widget_count,
-                    "project_id": project_id,
-                    "cognitive_field_update": cognitive_field_update_result,
-                    "analysis_summary": decision.analysis_summary
-                }
+                metadata=a2a_metadata
             )
                 
         except Exception as e:

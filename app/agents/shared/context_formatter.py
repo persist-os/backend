@@ -424,8 +424,8 @@ class ContextFormatter:
         effective_max_items = max_items if max_items is not None else len(project_items)
         effective_max_length = max_length_per_item if max_length_per_item is not None else 2000
         
-        context_parts = ["=== 📁 PROJECT ITEMS (Attached Content) ==="]
-        context_parts.append("These are items attached to this project:\n")
+        # Note: Header is added by format_enriched_context() - this method just formats the items
+        context_parts = []
         
         for idx, item in enumerate(project_items[:effective_max_items], 1):
             item_type = item.get("type", "unknown")
@@ -436,7 +436,7 @@ class ContextFormatter:
             if len(content) > effective_max_length:
                 content = content[:effective_max_length] + "... [truncated]"
             
-            # Format based on type
+            # Format based on type with clear labels
             if item_type == "note":
                 context_parts.append(f"{idx}. 📝 [NOTE] {title}")
             elif item_type == "conversation":
@@ -449,7 +449,7 @@ class ContextFormatter:
                 context_parts.append(f"{idx}. 📄 [{item_type.upper()}] {title}")
             
             if content:
-                context_parts.append(f"   {content}")
+                context_parts.append(f"   Content: {content}")
             
             context_parts.append("")  # Spacing between items
         
@@ -708,65 +708,101 @@ class ContextFormatter:
         # Default to 500k chars (~125k tokens) - leaves plenty of room for everything else
         effective_max_chars = max_total_chars if max_total_chars is not None else 500000
         
-        # PRIORITY 1: User info and crystals (ALWAYS included, typically ~10-50k chars)
+        # PRIORITY 1: PROJECT ITEMS (HIGHEST PRIORITY - Directly attached to this project)
+        # These are items directly attached to this project (notes, conversations, shards).
+        # Use these FIRST when making decisions - they are most relevant to this project.
         priority_1_parts = []
-        if enrichment_result.get("user_info_formatted"):
-            priority_1_parts.append(enrichment_result["user_info_formatted"])
-        
-        priority_1_text = "\n\n".join(priority_1_parts)
-        priority_1_size = len(priority_1_text)
-        
-        # PRIORITY 1.5: A2A Notes (HIGH PRIORITY - inter-agent communication)
-        priority_1_5_parts = []
-        if enrichment_result.get("a2a_notes"):
-            a2a_context = ContextFormatter.format_a2a_notes_context(
-                enrichment_result["a2a_notes"]
-            )
-            if a2a_context:
-                priority_1_5_parts.append(a2a_context)
-        
-        priority_1_5_text = "\n\n".join(priority_1_5_parts)
-        priority_1_5_size = len(priority_1_5_text)
-        
-        # PRIORITY 2: Project fingerprint + items (HIGH PRIORITY - project context)
-        priority_2_parts = []
-        
-        # Add assignment fingerprint first (if available)
-        if enrichment_result.get("assignment_fingerprint"):
-            fingerprint_context = ContextFormatter.format_assignment_fingerprint_context(
-                enrichment_result["assignment_fingerprint"]
-            )
-            if fingerprint_context:
-                priority_2_parts.append(fingerprint_context)
-        
-        # Then add project items
         if include_project_items and enrichment_result.get("project_items"):
+            project_items_count = len(enrichment_result.get("project_items", []))
+            logger.info(
+                f"[ContextFormatter] 📋 Including {project_items_count} project items (HIGHEST PRIORITY) - "
+                f"directly attached to project"
+            )
+            priority_1_parts.append("=== 📋 PROJECT ITEMS (HIGHEST PRIORITY - Directly attached to this project) ===")
+            priority_1_parts.append("These are items directly attached to this project (notes, conversations, shards).")
+            priority_1_parts.append("Use these FIRST when making decisions - they are most relevant to this project.\n")
             project_items_context = ContextFormatter.format_project_items_context(
                 enrichment_result["project_items"]
             )
             if project_items_context:
-                priority_2_parts.append(project_items_context)
+                priority_1_parts.append(project_items_context)
+        elif include_project_items:
+            logger.debug("[ContextFormatter] 📋 No project items found (include_project_items=True but no items)")
+        
+        priority_1_text = "\n\n".join(priority_1_parts)
+        priority_1_size = len(priority_1_text)
+        
+        # PRIORITY 1.5: User info and crystals (ALWAYS included, typically ~10-50k chars)
+        priority_1_5_parts = []
+        if enrichment_result.get("user_info_formatted"):
+            logger.debug("[ContextFormatter] 👤 Including user context (user profile and cognitive patterns)")
+            priority_1_5_parts.append("=== 👤 USER CONTEXT (User profile and cognitive patterns) ===")
+            priority_1_5_parts.append("This section contains the user's profile information and established cognitive patterns.")
+            priority_1_5_parts.append("Use this to understand the user's thinking style and preferences.\n")
+            priority_1_5_parts.append(enrichment_result["user_info_formatted"])
+        
+        priority_1_5_text = "\n\n".join(priority_1_5_parts)
+        priority_1_5_size = len(priority_1_5_text)
+        
+        # PRIORITY 2: A2A Notes (HIGH PRIORITY - inter-agent communication)
+        priority_2_parts = []
+        if enrichment_result.get("a2a_notes"):
+            a2a_count = len(enrichment_result.get("a2a_notes", []))
+            logger.info(
+                f"[ContextFormatter] 🤖 Including {a2a_count} A2A notes (inter-agent communication)"
+            )
+            priority_2_parts.append("=== 🤖 AGENT NETWORK NOTES (Inter-Agent Communication) ===")
+            priority_2_parts.append("These are notes from other agents in the network (chat, orchestrator, etc.).")
+            priority_2_parts.append("Use these to understand what other agents have done and coordinate your work.\n")
+            a2a_context = ContextFormatter.format_a2a_notes_context(
+                enrichment_result["a2a_notes"]
+            )
+            if a2a_context:
+                priority_2_parts.append(a2a_context)
         
         priority_2_text = "\n\n".join(priority_2_parts)
         priority_2_size = len(priority_2_text)
         
-        # PRIORITY 3: Shard search results (HIGH PRIORITY - preserve full shard details)
+        # PRIORITY 3: Project fingerprint (HIGH PRIORITY - project understanding)
         priority_3_parts = []
-        if include_shard_context and enrichment_result.get("shard_results"):
-            shard_context = ContextFormatter.format_shard_context(
-                enrichment_result["shard_results"]
+        
+        # Add assignment fingerprint first (if available)
+        if enrichment_result.get("assignment_fingerprint"):
+            logger.debug("[ContextFormatter] 🎯 Including project fingerprint (project goals, constraints, insights)")
+            priority_3_parts.append("=== 🎯 PROJECT FINGERPRINT (Project goals, constraints, insights) ===")
+            priority_3_parts.append("This section contains the project's goals, constraints, and key insights.")
+            priority_3_parts.append("Use this to understand what the project is trying to accomplish.\n")
+            fingerprint_context = ContextFormatter.format_assignment_fingerprint_context(
+                enrichment_result["assignment_fingerprint"]
             )
-            if shard_context:
-                priority_3_parts.append(shard_context)
+            if fingerprint_context:
+                priority_3_parts.append(fingerprint_context)
         
         priority_3_text = "\n\n".join(priority_3_parts)
         priority_3_size = len(priority_3_text)
         
+        # PRIORITY 4: Shard search results (HIGH PRIORITY - preserve full shard details)
+        priority_4_parts = []
+        if include_shard_context and enrichment_result.get("shard_results"):
+            shard_count = len(enrichment_result.get("shard_results", []))
+            logger.debug(f"[ContextFormatter] 💎 Including {shard_count} shards (fresh insights with raw quotes)")
+            priority_4_parts.append("=== 💎 SHARDS (Fresh insights with raw quotes) ===")
+            priority_4_parts.append("These are shards - fresh insights extracted from user interactions.")
+            priority_4_parts.append("Use these to understand recent patterns and user behavior.\n")
+            shard_context = ContextFormatter.format_shard_context(
+                enrichment_result["shard_results"]
+            )
+            if shard_context:
+                priority_4_parts.append(shard_context)
+        
+        priority_4_text = "\n\n".join(priority_4_parts)
+        priority_4_size = len(priority_4_text)
+        
         # Calculate remaining budget for vector search results
-        used_budget = priority_1_size + priority_1_5_size + priority_2_size + priority_3_size
+        used_budget = priority_1_size + priority_1_5_size + priority_2_size + priority_3_size + priority_4_size
         remaining_budget = max(0, effective_max_chars - used_budget)
         
-        # PRIORITY 3-5: Vector search results (notes, conversations, crystals)
+        # PRIORITY 5-7: Vector search results (notes, conversations, crystals)
         # Apply intelligent truncation if budget is tight
         vector_context = ""
         if include_vector_context and enrichment_result.get("vector_search_results"):
@@ -779,31 +815,64 @@ class ContextFormatter:
             notes_from_search = [r for r in vector_results if r.get("contentType") == "note"]
             convos_from_search = [r for r in vector_results if r.get("contentType") == "conversation"]
             
+            vector_total = len(vector_results)
+            logger.info(
+                f"[ContextFormatter] 🔍 Including {vector_total} vector search results "
+                f"(shards={len(shards_from_search)}, stardust={len(stardust_from_search)}, "
+                f"crystals={len(crystals_from_search)}, notes={len(notes_from_search)}, "
+                f"conversations={len(convos_from_search)})"
+            )
+            
             # Format each category
             formatted_parts = []
             
-            # Priority 3: Shards and Stardust from vector search (HIGH priority - fresh insights)
+            # Priority 5: Shards and Stardust from vector search (HIGH priority - fresh insights)
             if shards_from_search:
+                priority_5_parts = []
+                priority_5_parts.append("=== 🔍 SEMANTIC SEARCH: SHARDS (Relevant shards from user's history) ===")
+                priority_5_parts.append("These are shards found via semantic search across the user's history.")
+                priority_5_parts.append("Use these to find relevant patterns and insights.\n")
                 shard_context = ContextFormatter.format_vector_search_context(shards_from_search)
-                formatted_parts.append(("shard", shard_context))
+                priority_5_parts.append(shard_context)
+                formatted_parts.append(("shard", "\n\n".join(priority_5_parts)))
             
             if stardust_from_search:
+                priority_5_parts = []
+                priority_5_parts.append("=== 🔍 SEMANTIC SEARCH: STARDUST (Relevant stardust from user's history) ===")
+                priority_5_parts.append("These are stardust items found via semantic search.")
+                priority_5_parts.append("Use these to find relevant insights.\n")
                 stardust_context = ContextFormatter.format_vector_search_context(stardust_from_search)
-                formatted_parts.append(("stardust", stardust_context))
+                priority_5_parts.append(stardust_context)
+                formatted_parts.append(("stardust", "\n\n".join(priority_5_parts)))
             
-            # Priority 4: Crystals from vector search (medium priority)
+            # Priority 6: Crystals from vector search (medium priority)
             if crystals_from_search:
+                priority_6_parts = []
+                priority_6_parts.append("=== 🔍 SEMANTIC SEARCH: CRYSTALS (Relevant crystals from user's history) ===")
+                priority_6_parts.append("These are crystals found via semantic search.")
+                priority_6_parts.append("Use these to understand established patterns.\n")
                 crystal_context = ContextFormatter.format_vector_search_context(crystals_from_search)
-                formatted_parts.append(("crystal", crystal_context))
+                priority_6_parts.append(crystal_context)
+                formatted_parts.append(("crystal", "\n\n".join(priority_6_parts)))
             
-            # Priority 5-6: Notes and conversations (low priority - may truncate)
+            # Priority 7-8: Notes and conversations (low priority - may truncate)
             if notes_from_search:
+                priority_7_parts = []
+                priority_7_parts.append("=== 🔍 SEMANTIC SEARCH: NOTES (Relevant notes from user's history) ===")
+                priority_7_parts.append("These are notes found via semantic search.")
+                priority_7_parts.append("Use these to find relevant information.\n")
                 note_context = ContextFormatter.format_vector_search_context(notes_from_search)
-                formatted_parts.append(("note", note_context))
+                priority_7_parts.append(note_context)
+                formatted_parts.append(("note", "\n\n".join(priority_7_parts)))
             
             if convos_from_search:
+                priority_8_parts = []
+                priority_8_parts.append("=== 🔍 SEMANTIC SEARCH: CONVERSATIONS (Relevant conversations from user's history) ===")
+                priority_8_parts.append("These are conversations found via semantic search.")
+                priority_8_parts.append("Use these to find relevant context.\n")
                 convo_context = ContextFormatter.format_vector_search_context(convos_from_search)
-                formatted_parts.append(("conversation", convo_context))
+                priority_8_parts.append(convo_context)
+                formatted_parts.append(("conversation", "\n\n".join(priority_8_parts)))
             
             # Assemble vector context with budget awareness
             vector_parts = []
@@ -847,38 +916,54 @@ class ContextFormatter:
             
             vector_context = "\n\n".join(vector_parts)
         
-        # PRIORITY 1.5: Chaos insights (HIGH PRIORITY - serendipitous content)
+        # PRIORITY 1.6: Chaos insights (HIGH PRIORITY - serendipitous content)
         chaos_context = ""
         if enrichment_result.get("chaos_insight"):
-            chaos_context = enrichment_result["chaos_insight"]
+            chaos_context = "=== 🎲 CHAOS INSIGHTS (Serendipitous content) ===\n"
+            chaos_context += "This section contains serendipitous insights that may be relevant.\n"
+            chaos_context += "Use these to discover unexpected connections.\n\n"
+            chaos_context += enrichment_result["chaos_insight"]
         
         # Assemble final context in priority order
         final_parts = []
-        if priority_1_text:
+        included_sections = []
+        
+        if priority_1_text:  # Project items FIRST (highest priority)
             final_parts.append(priority_1_text)
-        if priority_1_5_text:
+            included_sections.append("Project Items")
+        if priority_1_5_text:  # User context
             final_parts.append(priority_1_5_text)
-        if chaos_context:
-            final_parts.append(chaos_context)
-        if priority_2_text:
+            included_sections.append("User Context")
+        if priority_2_text:  # A2A notes
             final_parts.append(priority_2_text)
-        if priority_3_text:
+            included_sections.append("A2A Notes")
+        if chaos_context:  # Chaos insights
+            final_parts.append(chaos_context)
+            included_sections.append("Chaos Insights")
+        if priority_3_text:  # Project fingerprint
             final_parts.append(priority_3_text)
-        if vector_context:
+            included_sections.append("Project Fingerprint")
+        if priority_4_text:  # Shards
+            final_parts.append(priority_4_text)
+            included_sections.append("Shards")
+        if vector_context:  # Vector search results
             final_parts.append(vector_context)
+            included_sections.append("Vector Search")
         
         full_context = "\n\n".join(final_parts)
         
-        # Log context breakdown
+        # Log context breakdown with section list
         logger.info(
-            f"[ContextFormatter] Context assembly complete | "
+            f"[ContextFormatter] ✅ Context assembly complete | "
             f"Total: {len(full_context)} chars | "
-            f"User+Crystals: {priority_1_size} chars | "
-            f"A2A Notes: {priority_1_5_size} chars | "
-            f"Chaos: {len(chaos_context)} chars | "
-            f"Project Items: {priority_2_size} chars | "
-            f"Shards: {priority_3_size} chars | "
+            f"Sections included: {', '.join(included_sections)} | "
+            f"Project Items: {priority_1_size} chars (PRIORITY 1) | "
+            f"User Context: {priority_1_5_size} chars | "
+            f"A2A Notes: {priority_2_size} chars | "
+            f"Project Fingerprint: {priority_3_size} chars | "
+            f"Shards: {priority_4_size} chars | "
             f"Vector: {len(vector_context)} chars | "
+            f"Chaos: {len(chaos_context)} chars | "
             f"Budget: {effective_max_chars} chars"
         )
         

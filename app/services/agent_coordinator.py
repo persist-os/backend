@@ -232,6 +232,12 @@ class AgentCoordinator:
             )
             
             # Execute agent via unified run_agent with session tracking
+            # Extract feedback signals automatically (NO NEW LLM CALLS - uses pattern matching)
+            # CRITICAL: Include full context profile for widget execution (vector search, project items, A2A notes)
+            logger.info(
+                f"[AGENT_COORD] 🎯 Executing widget agent {step.agent_id} ({step.role_name}) "
+                f"with full context profile - project={project_id}, conversation={widget_config.get('conversation_id')}"
+            )
             result = await run_agent(
                 user_id=user_id,
                 input=prompt,
@@ -240,10 +246,60 @@ class AgentCoordinator:
                 model_id="llama-4-scout-17b-16e",
                 project_id=project_id,
                 widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
-                session_id=session_id  # Pass session ID for continuity
+                session_id=session_id,  # Pass session ID for continuity
+                context_profile=ContextProfile(
+                    include_user_info=True,
+                    include_shards=True,  # Vector search enabled
+                    include_project_items=True,  # Project items prioritized
+                    include_a2a_notes=True,  # Already default, but explicit
+                    manual_overrides={
+                        "project_id": project_id,
+                        "conversation_id": widget_config.get("conversation_id"),  # Get from widget_config
+                        "content_types": ["message", "note", "shard"],
+                        "vector_search_limit": 10
+                    }
+                ),
+                extract_feedback=True  # NEW: Extract feedback signals from widget execution
             )
             
             execution_time = (datetime.now() - start_time).total_seconds()
+            
+            # Store feedback signals for prompt learning if available
+            if hasattr(result, 'feedback_signals') and result.feedback_signals:
+                widget_id = widget_config.get("_id") or widget_config.get("widget_id")
+                
+                # Infer operation from step responsibilities/role_name
+                operation = "widget_execution"  # Default
+                role_lower = step.role_name.lower()
+                responsibilities_lower = " ".join(step.responsibilities).lower()
+                
+                if "plan" in role_lower or "plan" in responsibilities_lower:
+                    operation = "planning"
+                elif "generate" in role_lower or "generate" in responsibilities_lower or "create" in responsibilities_lower:
+                    operation = "artifact_generation"
+                elif "validate" in role_lower or "review" in role_lower or "check" in responsibilities_lower:
+                    operation = "validation"
+                elif "information" in role_lower or "check" in role_lower:
+                    operation = "information_check"
+                
+                from app.services.unified_feedback_service import get_unified_feedback_service
+                unified_feedback_service = get_unified_feedback_service()
+                
+                # Store general feedback (for any entity tracking)
+                # Note: Widget execution doesn't have a specific entity_id, so we skip general feedback
+                # General feedback is stored for artifacts/widgets with specific IDs
+                
+                # Store prompt learning feedback (widget-specific for prompt improvement)
+                await unified_feedback_service.store_prompt_feedback(
+                    widget_id=widget_id,
+                    operation=operation,
+                    feedback_signals=result.feedback_signals,
+                    user_id=user_id
+                )
+                logger.info(
+                    f"[AGENT_COORD] ✅ Stored feedback signals for prompt learning - "
+                    f"widget={widget_id}, operation={operation}, sentiment={result.feedback_signals.sentiment}"
+                )
             
             # Parse output
             output_data = result.run_output.content if hasattr(result.run_output, 'content') else {}

@@ -14,6 +14,8 @@ from typing import Optional, Dict, Any, List
 from app.models.feedback_models import FeedbackSignals
 from app.services.model_reward_calculator import normalize_rating
 from app.services.adaptive_model_selector import adaptive_model_selector
+from app.convex_toolkit.api.base import call_convex_api
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +213,240 @@ class UnifiedFeedbackService:
         except Exception as e:
             logger.error(
                 f"[UnifiedFeedback] Error updating MAB reward - decision={decision_id}: {e}",
+                exc_info=True
+            )
+            return False
+    
+    async def store_general_feedback(
+        self,
+        entity_type: str,
+        entity_id: str,
+        feedback_signals: FeedbackSignals,
+        user_id: str,
+        project_id: Optional[str] = None,
+        widget_id: Optional[str] = None,
+        content_snapshot: Optional[Dict[str, Any]] = None
+    ) -> bool:
+        """
+        Store general feedback for any entity (chat, artifact, widget) in the feedback table.
+        
+        This is separate from prompt_feedback - this is for general feedback tracking.
+        
+        Args:
+            entity_type: Entity type ("chat_message", "widget_output", "artifact")
+            entity_id: Entity ID
+            feedback_signals: Extracted feedback signals
+            user_id: User ID
+            project_id: Optional project ID
+            widget_id: Optional widget ID
+            content_snapshot: Optional content snapshot for context
+        
+        Returns:
+            True if storage successful, False otherwise
+        """
+        try:
+            # Build feedback args for createContentFeedback
+            feedback_args = {
+                "entityType": entity_type,
+                "entityId": entity_id,
+                "userId": user_id,
+                "contentSnapshot": content_snapshot or {},
+            }
+            
+            # Add explicit rating if available
+            if feedback_signals.explicit_rating:
+                feedback_args["rating"] = feedback_signals.explicit_rating
+            
+            # Add optional fields
+            if project_id:
+                feedback_args["projectId"] = project_id
+            if widget_id:
+                feedback_args["widgetId"] = widget_id
+            
+            # Store in general feedback table via createContentFeedback
+            response = await call_convex_api(
+                path="api/feedback/content",
+                method="POST",
+                args=feedback_args
+            )
+            
+            result = unwrap_convex_response(response, context="createContentFeedback")
+            
+            if result.success:
+                logger.info(
+                    f"[UnifiedFeedback] ✅ Stored general feedback - "
+                    f"entity_type={entity_type}, entity_id={entity_id}, sentiment={feedback_signals.sentiment}"
+                )
+                return True
+            else:
+                logger.warning(
+                    f"[UnifiedFeedback] ⚠️ Failed to store general feedback - "
+                    f"entity_type={entity_type}, entity_id={entity_id}, error={result.error}"
+                )
+                return False
+                
+        except Exception as e:
+            logger.error(
+                f"[UnifiedFeedback] Error storing general feedback - "
+                f"entity_type={entity_type}, entity_id={entity_id}: {e}",
+                exc_info=True
+            )
+            return False
+    
+    async def store_prompt_feedback(
+        self,
+        widget_id: str,
+        operation: str,
+        feedback_signals: FeedbackSignals,
+        user_id: str
+    ) -> bool:
+        """
+        Store feedback signals linked to widget_id + operation for prompt learning.
+        
+        Args:
+            widget_id: Widget ID
+            operation: Operation type (e.g., "information_check", "artifact_generation")
+            feedback_signals: Extracted feedback signals
+            user_id: User ID
+        
+        Returns:
+            True if storage successful, False otherwise
+        """
+        try:
+            # Store feedback signals in Convex via mutation
+            response = await call_convex_api(
+                path="api/feedback/storePromptFeedback",
+                method="POST",
+                args={
+                    "widgetId": widget_id,
+                    "operation": operation,
+                    "feedbackSignals": feedback_signals.model_dump(by_alias=True),
+                    "userId": user_id
+                }
+            )
+            
+            result = unwrap_convex_response(response, context="storePromptFeedback")
+            
+            if result.success:
+                logger.info(
+                    f"[UnifiedFeedback] ✅ Stored prompt feedback - "
+                    f"widget={widget_id}, operation={operation}, sentiment={feedback_signals.sentiment}"
+                )
+                return True
+            else:
+                logger.warning(
+                    f"[UnifiedFeedback] ⚠️ Failed to store prompt feedback - "
+                    f"widget={widget_id}, operation={operation}, error={result.error}"
+                )
+                return False
+                
+        except Exception as e:
+            logger.error(
+                f"[UnifiedFeedback] Error storing prompt feedback - "
+                f"widget={widget_id}, operation={operation}: {e}",
+                exc_info=True
+            )
+            return False
+    
+    async def get_prompt_feedback(
+        self,
+        widget_id: str,
+        operation: str
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Query feedback signals for widget_id + operation combination.
+        
+        Args:
+            widget_id: Widget ID
+            operation: Operation type
+        
+        Returns:
+            Dict with aggregated feedback signals (positive_patterns, negative_patterns, user_preferences)
+            or None if no feedback found
+        """
+        try:
+            # Query feedback signals from Convex
+            response = await call_convex_api(
+                path="api/feedback/getPromptFeedback",
+                method="POST",
+                args={
+                    "widgetId": widget_id,
+                    "operation": operation
+                }
+            )
+            
+            result = unwrap_convex_response(response, context="getPromptFeedback")
+            
+            if result.success and result.data:
+                logger.info(
+                    f"[UnifiedFeedback] ✅ Retrieved prompt feedback - "
+                    f"widget={widget_id}, operation={operation}, signals_count={len(result.data) if isinstance(result.data, list) else 1}"
+                )
+                return result.data
+            else:
+                logger.debug(
+                    f"[UnifiedFeedback] No prompt feedback found - "
+                    f"widget={widget_id}, operation={operation}"
+                )
+                return None
+                
+        except Exception as e:
+            logger.error(
+                f"[UnifiedFeedback] Error querying prompt feedback - "
+                f"widget={widget_id}, operation={operation}: {e}",
+                exc_info=True
+            )
+            return None
+    
+    async def update_cognitive_field_preferences(
+        self,
+        user_id: str,
+        conversation_id: Optional[str],
+        feedback_signals: FeedbackSignals
+    ) -> bool:
+        """
+        Update cognitive field userPreferences from feedback signals.
+        
+        Non-blocking - updates happen asynchronously per LAW IV (Atomicity).
+        
+        Args:
+            user_id: User ID
+            conversation_id: Optional conversation ID to identify cognitive field
+            feedback_signals: Extracted feedback signals
+        
+        Returns:
+            True if update successful, False otherwise
+        """
+        try:
+            from app.user_persona_toolkit.cognitive_field_service import CognitiveFieldService
+            
+            # Convert FeedbackSignals to dict for cognitive field service
+            feedback_dict = feedback_signals.model_dump(by_alias=True)
+            
+            # Ingest feedback into cognitive field (non-blocking)
+            success = await CognitiveFieldService.ingest_feedback_to_field(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                feedback_signals=feedback_dict
+            )
+            
+            if success:
+                logger.info(
+                    f"[UnifiedFeedback] ✅ Updated cognitive field preferences - "
+                    f"conversation={conversation_id}, sentiment={feedback_signals.sentiment}"
+                )
+            else:
+                logger.debug(
+                    f"[UnifiedFeedback] Cognitive field update skipped - "
+                    f"conversation={conversation_id} (no field found or no conversation_id)"
+                )
+            
+            return success
+            
+        except Exception as e:
+            logger.error(
+                f"[UnifiedFeedback] Error updating cognitive field preferences - "
+                f"conversation={conversation_id}: {e}",
                 exc_info=True
             )
             return False

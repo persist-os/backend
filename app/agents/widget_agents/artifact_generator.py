@@ -167,6 +167,7 @@ async def generate_single_artifact(
         
         # Execute generation using Universal Prompt System with Convex prompts
         # CRITICAL: Use Google Gemini for artifact generation - much better at structured JSON output
+        # Extract feedback signals automatically (NO NEW LLM CALLS - uses pattern matching)
         result = await run_agent(
             user_id=user_id,
             input="",  # Prompt composed from Convex blocks
@@ -195,7 +196,51 @@ async def generate_single_artifact(
                     "vector_search_limit": 10
                 }
             ),
+            extract_feedback=True,  # NEW: Extract feedback signals from artifact generation
             # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
+        )
+        
+        # Store feedback signals for prompt learning if available
+        if hasattr(result, 'feedback_signals') and result.feedback_signals:
+            from app.services.unified_feedback_service import get_unified_feedback_service
+            unified_feedback_service = get_unified_feedback_service()
+            
+            # Store general feedback (for any entity tracking)
+            artifact_id = artifact_dict.get("_id") or artifact_dict.get("artifact_id")
+            if artifact_id:
+                await unified_feedback_service.store_general_feedback(
+                    entity_type="artifact",
+                    entity_id=artifact_id,
+                    feedback_signals=result.feedback_signals,
+                    user_id=user_id,
+                    project_id=project_id,
+                    widget_id=widget_id,
+                    content_snapshot={
+                        "artifactType": artifact_type,
+                        "widgetTitle": widget_title,
+                        "action": "update" if existing_artifact_id else "create"
+                    }
+                )
+            
+            # Store prompt learning feedback (widget-specific for prompt improvement)
+            await unified_feedback_service.store_prompt_feedback(
+                widget_id=widget_id,
+                operation="artifact_generation",
+                feedback_signals=result.feedback_signals,
+                user_id=user_id
+            )
+            
+            # Update cognitive field preferences (non-blocking, if conversation_id available)
+            if conversation_id:
+                await unified_feedback_service.update_cognitive_field_preferences(
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    feedback_signals=result.feedback_signals
+                )
+            
+            logger.info(
+                f"[SINGLE_ARTIFACT] ✅ Stored feedback signals (general + prompt learning + cognitive field) - "
+                f"widget={widget_id}, operation=artifact_generation, sentiment={result.feedback_signals.sentiment}"
         )
         
         # Parse output manually (Agno auto-parsing is broken per PARSING_FIX_COMPLETE.md)

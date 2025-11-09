@@ -865,6 +865,9 @@ class OrchestratorAnalysisAction(PostAction):
                 f"length: {len(chat_output)} chars | preview: {chat_output_preview}"
             )
             
+            # Get user input for feedback extraction
+            user_input = context.get("user_message", "")
+            
             # Get IDs from context - these MUST be set by PersistConversationAction
             # PersistConversationAction should extract them from project when available
             fingerprint_id = context.get("fingerprint_id")
@@ -903,7 +906,8 @@ class OrchestratorAnalysisAction(PostAction):
                         chat_output=chat_output,
                         conversation_id=conversation_id,
                         fingerprint_id=fingerprint_id,
-                        cognitive_field_id=cognitive_field_id
+                        cognitive_field_id=cognitive_field_id,
+                        user_input=user_input  # NEW: Pass user input for feedback extraction
                     ),
                     timeout=60.0  # 60 second timeout - orchestrator is background
             )
@@ -932,6 +936,40 @@ class OrchestratorAnalysisAction(PostAction):
                 
                 if store_result.success:
                     logger.info(f"[OrchestratorAction] 💾 A2A note stored in Convex")
+                    
+                    # Extract feedback signals from A2A note metadata and store for prompt learning
+                    if "feedback_signals" in a2a_dict.get("metadata", {}):
+                        try:
+                            from app.services.unified_feedback_service import get_unified_feedback_service
+                            from app.models.feedback_models import FeedbackSignals
+                            
+                            unified_feedback_service = get_unified_feedback_service()
+                            feedback_signals_dict = a2a_dict["metadata"]["feedback_signals"]
+                            
+                            # Convert dict back to FeedbackSignals model
+                            feedback_signals = FeedbackSignals(**feedback_signals_dict)
+                            
+                            # Store feedback signals for any widgets created/updated
+                            widget_action_result = a2a_dict.get("metadata", {}).get("widget_action_result")
+                            if widget_action_result:
+                                # Extract widget_id from result
+                                widget_id_for_feedback = widget_action_result
+                                if isinstance(widget_action_result, dict):
+                                    widget_id_for_feedback = widget_action_result.get("widget_id") or widget_action_result.get("_id")
+                                
+                                if widget_id_for_feedback:
+                                    await unified_feedback_service.store_prompt_feedback(
+                                        widget_id=str(widget_id_for_feedback),
+                                        operation="widget_execution",
+                                        feedback_signals=feedback_signals,
+                                        user_id=user_id
+                                    )
+                                    logger.info(
+                                        f"[OrchestratorAction] ✅ Stored feedback signals from A2A note - "
+                                        f"widget={widget_id_for_feedback}, sentiment={feedback_signals.sentiment}"
+                                    )
+                        except Exception as e:
+                            logger.error(f"[OrchestratorAction] Failed to process feedback signals from A2A note: {e}", exc_info=True)
                     
                     # Post announcement as conversation message
                     try:

@@ -126,9 +126,15 @@ class AgentInvocation:
         else:
             logger.warning(f"[AgentInvocation] No prompt blocks found for agent '{self._agent_config.agent_type}'")
         
-        # Step 1: Context Enrichment (if profile specified)
+        # Step 1: Context Enrichment (ALWAYS include A2A notes, even if no profile)
+        # A2A notes are critical for agent coordination - always fetch them
         if self._invocation_config.context_profile:
             enriched_context = await self._enrich_context(enriched_input)
+            enriched_input = self._build_enriched_input(enriched_input, enriched_context)
+            self._context_cache = enriched_context
+        else:
+            # No context profile - but still fetch A2A notes for agent coordination
+            enriched_context = await self._enrich_context_minimal(enriched_input)
             enriched_input = self._build_enriched_input(enriched_input, enriched_context)
             self._context_cache = enriched_context
         
@@ -324,12 +330,58 @@ class AgentInvocation:
             if v is not None
         }
     
+    async def _enrich_context_minimal(self, user_message: str) -> Dict[str, Any]:
+        """Minimal context enrichment - ONLY A2A notes (for agents without context_profile)."""
+        from app.agents.shared.context_enrichment_service import context_enrichment_service
+        
+        # Extract project_id and conversation_id from invocation_config if available
+        project_id = self._invocation_config.project_id
+        conversation_id = self._invocation_config.session_id
+        
+        logger.info(
+            f"[AgentInvocation] 🔍 Minimal context enrichment (A2A notes only) - "
+            f"agent_type={self._agent_config.agent_type}, project={project_id}, conversation={conversation_id}"
+        )
+        
+        # Fetch ONLY A2A notes (10 most recent) - critical for agent coordination
+        enrichment_result = await context_enrichment_service.enrich_context(
+            user_id=self._invocation_config.user_id,
+            user_message=user_message,
+            use_vector_search=False,  # Skip vector search
+            include_user_info=False,  # Skip user info
+            project_id=project_id,
+            conversation_id=conversation_id,
+            include_widgets=False,
+            include_artifacts=False,
+            include_cognitive_field=False,
+            include_a2a_notes=True,  # ✅ ALWAYS include A2A notes
+            a2a_notes_limit=10  # ✅ Get 10 most recent (user requested)
+        )
+        
+        a2a_count = len(enrichment_result.get("a2a_notes", []))
+        logger.info(
+            f"[AgentInvocation] ✅ Minimal context enriched - "
+            f"A2A notes: {a2a_count}"
+        )
+        
+        return enrichment_result
+    
     async def _enrich_context(self, user_message: str) -> Dict[str, Any]:
         """Enrich context based on the profile configuration."""
         from app.agents.shared.context_enrichment_service import context_enrichment_service
         
         profile = self._invocation_config.context_profile
         overrides = profile.manual_overrides or {}
+        
+        project_id = overrides.get("project_id") or self._invocation_config.project_id
+        conversation_id = overrides.get("conversation_id") or self._invocation_config.session_id
+        
+        logger.info(
+            f"[AgentInvocation] 🔍 Full context enrichment - "
+            f"agent_type={self._agent_config.agent_type}, project={project_id}, conversation={conversation_id} | "
+            f"include_user_info={profile.include_user_info}, include_shards={profile.include_shards}, "
+            f"include_project_items={profile.include_project_items}, include_a2a_notes=True"
+        )
         
         # Call enrichment service with profile settings + manual overrides
         enrichment_result = await context_enrichment_service.enrich_context(
@@ -340,13 +392,23 @@ class AgentInvocation:
             vector_search_threshold=overrides.get("vector_search_threshold", 0.35),
             content_types=overrides.get("content_types"),
             include_user_info=profile.include_user_info,
-            project_id=overrides.get("project_id"),
-            conversation_id=overrides.get("conversation_id"),
+            project_id=project_id,
+            conversation_id=conversation_id,
             include_widgets=overrides.get("include_widgets", False),
             include_artifacts=overrides.get("include_artifacts", False),
             include_cognitive_field=overrides.get("include_cognitive_field", True),
             include_a2a_notes=overrides.get("include_a2a_notes", True),  # A2A notes enabled by default
-            a2a_notes_limit=overrides.get("a2a_notes_limit", 5)
+            a2a_notes_limit=overrides.get("a2a_notes_limit", 10)  # ✅ Increased to 10 most recent (user requested)
+        )
+        
+        # Log what was enriched
+        metadata = enrichment_result.get("enrichment_metadata", {})
+        logger.info(
+            f"[AgentInvocation] ✅ Context enriched - "
+            f"user_info: {metadata.get('user_info_fetched', False)}, "
+            f"vector_search: {metadata.get('vector_search_performed', False)} ({metadata.get('relevant_content_count', 0)} results), "
+            f"project_items: {metadata.get('project_items_fetched', False)} ({metadata.get('project_items_count', 0)} items), "
+            f"a2a_notes: {metadata.get('a2a_notes_fetched', False)} ({metadata.get('a2a_notes_count', 0)} notes)"
         )
         
         return enrichment_result
@@ -355,12 +417,22 @@ class AgentInvocation:
         """Build the final input with enriched context."""
         from app.agents.shared.context_enrichment_service import ContextEnrichmentService
         
+        # Handle case when context_profile is None (minimal enrichment)
+        include_vector_context = False
+        include_shard_context = False
+        include_project_items = False
+        
+        if self._invocation_config.context_profile:
+            include_vector_context = self._invocation_config.context_profile.include_shards
+            include_shard_context = self._invocation_config.context_profile.include_shards
+            include_project_items = self._invocation_config.context_profile.include_project_items
+        
         return ContextEnrichmentService.build_enriched_agent_input(
             user_message=original_input,
             enrichment_result=enriched_context,
-            include_vector_context=self._invocation_config.context_profile.include_shards,
-            include_shard_context=self._invocation_config.context_profile.include_shards,
-            include_project_items=self._invocation_config.context_profile.include_project_items
+            include_vector_context=include_vector_context,
+            include_shard_context=include_shard_context,
+            include_project_items=include_project_items
         )
     
     async def _execute_post_actions(self, run_output: Any, events: List[Any]) -> None:
