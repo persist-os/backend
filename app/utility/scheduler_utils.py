@@ -14,7 +14,7 @@ def calculate_next_run(
     Calculate the next run time based on frequency.
     
     Args:
-        frequency: One of 'hourly', 'daily', 'weekly', 'monthly'
+        frequency: One of 'hourly', 'daily', 'weekly', 'monthly', '5min', '15min'
         current_time: Current timestamp (defaults to now)
         last_run: Timestamp of last run (defaults to now)
         
@@ -27,7 +27,13 @@ def calculate_next_run(
     # Convert to datetime for easier manipulation
     dt = datetime.fromtimestamp(last_run)
     
-    if frequency == "hourly":
+    if frequency == "5min":
+        # Admin-only: Every 5 minutes
+        next_run = dt + timedelta(minutes=5)
+    elif frequency == "15min":
+        # Admin-only: Every 15 minutes
+        next_run = dt + timedelta(minutes=15)
+    elif frequency == "hourly":
         # Next hour, at the same minute/second as last run
         next_run = dt + timedelta(hours=1)
     elif frequency == "daily":
@@ -109,23 +115,41 @@ def format_next_run(timestamp: int) -> str:
 def validate_schedule(
     frequency: str, 
     start_time: Optional[int] = None,
-    timezone: str = "UTC"
+    timezone: str = "UTC",
+    is_admin: bool = False
 ) -> Dict[str, Any]:
     """
     Validate a schedule configuration.
     
     Args:
-        frequency: One of 'hourly', 'daily', 'weekly', 'monthly'
+        frequency: One of 'hourly', 'daily', 'weekly', 'monthly', '5min', '15min'
         start_time: Optional start time (Unix timestamp)
         timezone: Timezone for the schedule
+        is_admin: Whether the user is an admin (required for admin-only frequencies)
         
     Returns:
         Dictionary with validation results
     """
-    if frequency not in ["hourly", "daily", "weekly", "monthly"]:
+    # Admin-only frequencies for testing
+    ADMIN_ONLY_FREQUENCIES = ["5min", "15min"]
+    
+    # Standard frequencies available to all users
+    STANDARD_FREQUENCIES = ["hourly", "daily", "weekly", "monthly"]
+    
+    # Check if frequency is admin-only
+    if frequency in ADMIN_ONLY_FREQUENCIES:
+        if not is_admin:
+            return {
+                "valid": False,
+                "error": f"Frequency '{frequency}' requires admin privileges. Admin-only frequencies: {', '.join(ADMIN_ONLY_FREQUENCIES)}"
+            }
+    
+    # Validate frequency is in allowed list
+    all_frequencies = STANDARD_FREQUENCIES + ADMIN_ONLY_FREQUENCIES
+    if frequency not in all_frequencies:
         return {
             "valid": False,
-            "error": f"Invalid frequency: {frequency}. Must be one of: hourly, daily, weekly, monthly"
+            "error": f"Invalid frequency: {frequency}. Must be one of: {', '.join(STANDARD_FREQUENCIES)}"
         }
     
     if start_time and start_time < time.time():

@@ -10,9 +10,14 @@ from typing import Dict, Any, Optional
 import logging
 from app.auth.auth_service import auth_service
 from app.services.widget_scheduler import WidgetScheduler
+from app.convex_toolkit.api.base import call_convex_api
 
 router = APIRouter(prefix="/widgets", tags=["widget_scheduling"])
 logger = logging.getLogger(__name__)
+
+# Admin-only frequencies for testing purposes
+ADMIN_ONLY_FREQUENCIES = ["5min", "15min"]
+STANDARD_FREQUENCIES = ["hourly", "daily", "weekly", "monthly"]
 
 
 class ScheduleWidgetRequest(BaseModel):
@@ -45,12 +50,37 @@ async def schedule_widget(
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentication required")
     
+    # Check if user is admin (required for admin-only frequencies)
+    is_admin = False
+    if request.frequency in ADMIN_ONLY_FREQUENCIES:
+        try:
+            # Query Convex to get user role
+            role_response = await call_convex_api(
+                path="api/auth/getUserRole",
+                method="GET",
+                args={"userId": user_id}
+            )
+            if role_response.get("success") and role_response.get("data"):
+                user_role = role_response["data"].get("role", "user")
+                is_admin = user_role in ["admin", "super_admin"]
+        except Exception as e:
+            logger.warning(f"[WIDGET_SCHEDULING] Failed to check admin status: {e}")
+            # Fail securely - assume not admin if check fails
+            is_admin = False
+        
+        # CRITICAL: Block non-admin users from using admin frequencies
+        if not is_admin:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Frequency '{request.frequency}' requires admin privileges. Admin-only frequencies: {', '.join(ADMIN_ONLY_FREQUENCIES)}"
+            )
+    
     # Validate frequency
-    valid_frequencies = ["hourly", "daily", "weekly", "monthly"]
-    if request.frequency not in valid_frequencies:
+    all_frequencies = STANDARD_FREQUENCIES + ADMIN_ONLY_FREQUENCIES
+    if request.frequency not in all_frequencies:
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid frequency: {request.frequency}. Must be one of: {', '.join(valid_frequencies)}"
+            detail=f"Invalid frequency: {request.frequency}. Must be one of: {', '.join(STANDARD_FREQUENCIES)}"
         )
     
     try:
