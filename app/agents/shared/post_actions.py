@@ -600,12 +600,10 @@ class EnqueueBackgroundTasksAction(PostAction):
 
 class UpdateAssignmentFingerprintAction(PostAction):
     """
-    Smart assignment fingerprint management - CREATE or UPDATE automatically.
+    Update assignment fingerprint on every user message.
     
-    ONLY runs for project conversations (project_id present).
-    - After message 5: Try UPDATE, if fails → CREATE
-    - Every 2 messages after 5: UPDATE (messages 7, 9, 11...)
-    - No complex counters - just check conversation message count
+    Runs for project conversations (project_id present).
+    Extracts structured insights from user messages and updates the fingerprint.
     """
     
     async def execute(
@@ -614,7 +612,7 @@ class UpdateAssignmentFingerprintAction(PostAction):
         events: List[AgnoRunEvent],
         context: Dict[str, Any]
     ) -> None:
-        """Smart fingerprint create/update."""
+        """Update assignment fingerprint on every user message."""
         try:
             project_id = context.get("project_id")
             
@@ -639,20 +637,7 @@ class UpdateAssignmentFingerprintAction(PostAction):
                 logger.debug(f"[UpdateAssignmentFingerprintAction] ⏭️ No session_id (project: {project_id})")
                 return
             
-            # Get actual message count from conversation
-            from app.convex_toolkit.api.chat_convex import get_conversation_by_id
-            
-            conv_result = await get_conversation_by_id(user_id, session_id)
-            if not conv_result.success:
-                logger.warning(f"[UpdateAssignmentFingerprintAction] ⚠️ Could not fetch conversation {session_id}: {conv_result.error}")
-                return
-            
-            conversation = conv_result.data if isinstance(conv_result.data, dict) else {}
-            message_count = conversation.get("messageCount", len(conversation.get("messages", [])))
-            
-            logger.debug(f"[UpdateAssignmentFingerprintAction] Conversation has {message_count} messages (project: {project_id})")
-
-            # Use dedicated agent for all fingerprint logic
+            # Update fingerprint on every message
             from app.agents.project_fingerprint.fingerprint_updater_agent import fingerprint_updater_agent
             
             success = await fingerprint_updater_agent.update_or_create_fingerprint(
@@ -663,7 +648,9 @@ class UpdateAssignmentFingerprintAction(PostAction):
             )
             
             if not success:
-                logger.warning(f"[UpdateAssignmentFingerprintAction] ⚠️ Fingerprint update failed")
+                logger.warning(f"[UpdateAssignmentFingerprintAction] ⚠️ Fingerprint update failed (project: {project_id})")
+            else:
+                logger.debug(f"[UpdateAssignmentFingerprintAction] ✅ Fingerprint updated (project: {project_id})")
                 
         except Exception as e:
             logger.error(f"[UpdateAssignmentFingerprintAction] Error: {str(e)}", exc_info=True)

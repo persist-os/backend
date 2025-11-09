@@ -168,8 +168,8 @@ class FingerprintUpdaterAgent:
                 user_id=user_id,
                 input=agent_input,
                 agent_type="fingerprint_updater",
-                provider="azure",
-                model_id="llama-4-scout-17b-16e",
+                provider="google",
+                model_id="gemini-2.0-flash-exp",
                 project_id=project_id,
                 output_schema=FingerprintUpdate,
                 temperature=0.3

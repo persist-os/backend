@@ -647,6 +647,7 @@ class ChatAgent:
                     "TrackContextUsage",         # Track context usage for analytics
                     "GenerateConversationTitle",  # Generate title after first exchange (messageCount == 2)
                     "OrchestratorAnalysis",      # Lyra Track 1: Analyze chat + create/trigger widgets
+                    "UpdateAssignmentFingerprint",   # Extract structured insights from conversation (runs on every message)
                 ],
                 # Pass chat-specific context to post-actions
                 telemetry_context=telemetry_context
