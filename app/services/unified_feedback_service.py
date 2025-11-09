@@ -41,6 +41,7 @@ class UnifiedFeedbackService:
         "right", "works", "helpful", "useful", "thanks", "thank you"
     ]
     
+    # Todo: Remove this, handled in a2a notes now
     def _extract_sentiment(self, user_input: str) -> str:
         """
         Extract sentiment from user input using pattern matching.

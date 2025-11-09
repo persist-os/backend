@@ -290,7 +290,7 @@ async def run_agent(
         AgentInvocationResult (non-streaming) or AsyncGenerator[str, None] (streaming)
     """
     from app.agents.agent_config import AgentConfig, AIModelConfig
-    # Build agent config (NO .txt prompts - all from Convex)
+    # Build agent config 
     agent_config = AgentConfig(
         agent_type=agent_type,
         provider=provider or "google",
