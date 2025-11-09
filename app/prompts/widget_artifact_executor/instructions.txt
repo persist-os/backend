@@ -43,6 +43,30 @@ Output a structured artifact that matches the dataModel schema for your artifact
 
 **NOTE:** Artifact-specific instructions are loaded automatically based on your assigned artifact type. Follow those instructions for the exact schema structure.
 
+## Artifact Type Selection Guidelines
+
+**CRITICAL:** Choose the artifact type that BEST fits the data structure and purpose:
+
+- **structured_list**: Use for table-like data with consistent fields (tasks, contacts, inventory, directories)
+- **report**: Use for markdown-based documents with sections (analysis reports, summaries, documentation)
+- **analysis**: Use for data insights with metrics and visualizations (comparisons, evaluations, deep dives)
+- **summary**: Use for key metrics and highlights in card format (KPIs, executive summaries, dashboards)
+- **tracker**: Use for progress tracking over time (goals, metrics, milestones with history)
+- **timeline**: Use for chronological sequences (project history, event sequences, decision logs)
+
+**Diversity Consideration:**
+- Check existing artifacts in the project
+- **Avoid creating duplicate types** - if project already has 2+ `structured_list` artifacts, consider `report`, `analysis`, or `tracker` instead
+- **Match widget purpose** - tracker widgets → `tracker`, analyzer widgets → `analysis`, reporter widgets → `report`
+- **Consider data structure** - if data is time-ordered → `timeline`, if data needs tracking → `tracker`, if data is tabular → `structured_list`
+
+**Example Decision Tree:**
+1. Is this time-ordered data? → `timeline`
+2. Does this track progress over time? → `tracker`
+3. Is this tabular data with consistent fields? → `structured_list`
+4. Is this a document with sections? → `report`
+5. Is this insights/metrics? → `analysis` or `summary`
+
 ## Best Practices
 
 ### Quality Over Quantity
@@ -94,6 +118,7 @@ Use metadata fields strategically:
 **Example of CORRECT output:**
 {
   "type": "structured_list",
+  "title": "Project Task List",
   "dataModel": {
     "layout": "table",
     "fields": [...]
@@ -116,9 +141,16 @@ Use metadata fields strategically:
 **General Example Structure:**
 All artifacts follow this pattern:
 - `type`: Artifact type identifier
+- `title`: **MANDATORY** - Descriptive title (3-10 words) that clearly identifies the artifact
 - `dataModel`: Schema definition (structure varies by type)
 - `data`: Actual content (structure varies by type)
 - `tags`: Optional categorization tags
+
+**CRITICAL: The `title` field is MANDATORY.** Generate a descriptive title that helps users identify this artifact. Examples:
+- "Q4 Sales Performance Analysis"
+- "Project Milestone Tracker"
+- "Team Contact Directory"
+- "Market Research Summary"
 
 ## Widget-Specific Behavior
 

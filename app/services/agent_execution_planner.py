@@ -86,7 +86,8 @@ class AgentExecutionPlanner:
             artifact_assignments = self._assign_existing_artifacts(
                 agent_roster=agent_roster,
                 existing_artifacts=existing_artifacts,
-                spawn_decisions=spawn_decisions
+                spawn_decisions=spawn_decisions,
+                widget_config=widget_config
             )
             
             # Step 5: Generate execution steps
@@ -517,7 +518,8 @@ class AgentExecutionPlanner:
         self,
         agent_roster: List[Dict[str, Any]],
         existing_artifacts: List[Dict[str, Any]],
-        spawn_decisions: Dict[str, bool]
+        spawn_decisions: Dict[str, bool],
+        widget_config: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Dict[str, str]]:
         """
         Assign existing artifacts to agents during planning.
@@ -573,9 +575,29 @@ class AgentExecutionPlanner:
                 continue
             
             # Get artifact type from agent config
-            artifact_type = agent.get("artifactType")
+            artifact_type = agent.get("artifactType") or agent.get("artifact_type")
             if not artifact_type:
                 artifact_type = agent.get("widget_config", {}).get("defaultArtifactType")
+            
+            # NEW: Use intelligent default based on widget type
+            if not artifact_type:
+                if widget_config:
+                    widget_type = widget_config.get("widget_type") or widget_config.get("widgetType")
+                    if widget_type:
+                        from app.agents.widget_agents.widget_operation_helpers import get_default_artifact_type
+                        artifact_type = get_default_artifact_type(widget_type)
+                        logger.info(
+                            f"[EXEC_PLANNER] Assigned intelligent artifact type '{artifact_type}' "
+                            f"to agent {agent_id} based on widget type '{widget_type}'"
+                        )
+            
+            # Final fallback (should be rare)
+            if not artifact_type:
+                artifact_type = "structured_list"
+                logger.warning(
+                    f"[EXEC_PLANNER] No artifact type found for agent {agent_id}, "
+                    f"using fallback 'structured_list'"
+                )
             
             # Get artifact name from agent config (NEW: name-based matching)
             artifact_name = agent.get("artifactName") or agent.get("artifactTitle")

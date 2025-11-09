@@ -260,7 +260,15 @@ async def execute_widget(
             for artifact in generated_artifacts:
                 artifact_id = artifact.get("artifact_id") or artifact.get("_id")
                 artifact_type = artifact.get("artifact_type", "unknown")
-                artifact_title = artifact.get("title", "Untitled Artifact")
+                
+                # Extract title with fallback chain (STRIKE 9: Widget Executor Title Extraction)
+                artifact_title = artifact.get("title")
+                if not artifact_title:
+                    # Fallback to data.title
+                    artifact_title = artifact.get("data", {}).get("title")
+                if not artifact_title:
+                    # Fallback to widget title
+                    artifact_title = widget_config.get("title", "Untitled Artifact")
                 
                 # Post artifact creation to project conversation
                 result = await factory.post_artifact_creation(

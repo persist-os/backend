@@ -38,6 +38,7 @@ class BaseArtifactAIGenerated(BaseModel):
     
     CRITICAL: LLM just needs to provide:
     - type: artifact type string
+    - title: human-readable artifact title (3-10 words)
     - dataModel: any JSON structure defining the artifact's schema
     - data: any JSON structure with the artifact's actual data (usually empty template)
     - tags: optional categorization
@@ -48,6 +49,7 @@ class BaseArtifactAIGenerated(BaseModel):
     Priority is saving to Convex even if format is wrong.
     """
     type: str = Field(default="structured_list", description="Artifact type: structured_list, report, analysis, summary, tracker, timeline")
+    title: Optional[str] = Field(default=None, description="Human-readable artifact title (3-10 words)")
     data_model: Dict[str, Any] = Field(default_factory=dict, alias="dataModel", description="Any structure defining artifact schema")
     data: Any = Field(default_factory=dict, description="Any structure with artifact data (list, dict, whatever)")
     tags: Optional[List[str]] = Field(default=None, description="Optional tags")
@@ -60,6 +62,7 @@ class BaseArtifactCreate(BaseModel):
     What backend sends to Convex (AI output + backend metadata).
     """
     type: str
+    title: Optional[str] = Field(None, alias="title", description="Human-readable artifact title")
     data_model: Dict[str, Any] = Field(..., alias="dataModel")
     data: Any
     tags: Optional[List[str]] = None
@@ -83,6 +86,7 @@ class BaseArtifactCreate(BaseModel):
         """Convert AI-generated artifact to Create model by adding backend metadata."""
         return cls(
             type=ai_artifact.type,
+            title=ai_artifact.title,  # Pass through title
             data_model=ai_artifact.data_model,
             data=ai_artifact.data,
             tags=ai_artifact.tags,
@@ -99,6 +103,7 @@ class BaseArtifact(BaseModel):
     """
     id: str = Field(..., alias="_id")
     type: str
+    title: Optional[str] = Field(None, alias="title", description="Human-readable artifact title")
     data_model: Dict[str, Any] = Field(..., alias="dataModel")
     data: Any
     tags: Optional[List[str]] = None
@@ -128,6 +133,7 @@ class ArtifactGenerationItem(BaseModel):
     Just plain dicts, no complex nested models.
     """
     type: str = Field(..., description="Artifact type: structured_list, report, analysis, summary, tracker, or timeline")
+    title: Optional[str] = Field(default=None, description="Human-readable artifact title (3-10 words)")
     data_model: Dict[str, Any] = Field(..., alias="dataModel", description="Schema defining artifact structure")
     data: Any = Field(..., description="Actual artifact data (empty template)")
     tags: Optional[List[str]] = Field(default=None, description="Optional categorization tags")

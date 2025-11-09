@@ -249,6 +249,19 @@ async def _save_single_widget(
     widget_type = widget_family.get('widget_type') or widget_family.get('widgetType') or widget_family.get('family_type')
     logger.info(f"[SingleWidget] Saving {widget_type} to Convex...")
     
+    # Enrich widget config with default artifact type
+    from app.agents.widget_agents.widget_operation_helpers import get_default_artifact_type
+    
+    default_artifact_type = get_default_artifact_type(widget_type)
+    widget_family['defaultArtifactType'] = default_artifact_type
+    
+    # Also enrich agents that don't have artifactType assigned
+    agent_roster = widget_family.get('agentRoster', []) or widget_family.get('agent_roster', [])
+    for agent in agent_roster:
+        if not agent.get('artifactType') and not agent.get('artifact_type'):
+            agent['artifactType'] = default_artifact_type
+            logger.info(f"[SingleWidget] Assigned default artifact type '{default_artifact_type}' to agent {agent.get('agentId')}")
+    
     # Build widgets_data dict in the format create_project_widgets expects
     widgets_data = {
         "projectId": project_id,

@@ -29,6 +29,7 @@ class AgentRole(BaseModel):
     personality: str = Field(..., description="How this agent works")
     responsibilities: List[str] = Field(..., description="What this agent does")
     spawn_condition: str = Field(..., alias="spawnCondition", description="When to spawn this agent")
+    artifact_type: Optional[str] = Field(None, alias="artifactType", description="Artifact type this agent generates")
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 

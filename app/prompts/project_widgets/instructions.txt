@@ -70,6 +70,51 @@ Generate JSON with this structure (SINGLE widget family):
 
 **IMPORTANT:** Return ONLY ONE widget family object, NOT an array of families.
 
+## Artifact Type Assignment
+
+**CRITICAL:** Each agent in the roster MUST have an `artifactType` field specifying what type of artifact they generate.
+
+**Available artifact types:**
+- `structured_list`: Table-like data with editable fields (tasks, contacts, inventory)
+- `report`: Markdown-based reports with structured sections (analysis reports, summaries)
+- `analysis`: Data insights with optional visualizations (deep analysis, comparisons)
+- `summary`: Key metrics and highlights (KPI cards, executive summaries)
+- `tracker`: Progress tracking over time (goals, metrics, milestones)
+- `timeline`: Chronological events (project milestones, history)
+
+**Selection Guidelines:**
+- **Task/List widgets** → `structured_list` or `tracker`
+- **Research/Analysis widgets** → `report` or `analysis`
+- **Progress/Monitoring widgets** → `tracker` or `summary`
+- **Historical widgets** → `timeline`
+- **Multi-agent families** → **DIVERSE TYPES** - different agents should generate different artifact types
+
+**Example with artifact types:**
+```json
+{
+  "agent_roster": [
+    {
+      "agent_id": "data_gatherer",
+      "role_name": "Data Gatherer",
+      "personality": "Meticulous researcher",
+      "responsibilities": ["Gather vendor information"],
+      "spawn_condition": "Always spawns",
+      "artifact_type": "structured_list"  // ← REQUIRED
+    },
+    {
+      "agent_id": "analyst",
+      "role_name": "Analyst",
+      "personality": "Strategic thinker",
+      "responsibilities": ["Analyze gathered data"],
+      "spawn_condition": "Always spawns",
+      "artifact_type": "analysis"  // ← REQUIRED - Different type for diversity
+    }
+  ]
+}
+```
+
+**CRITICAL:** For multi-agent families, ensure **DIVERSITY** - different agents should generate different artifact types to avoid all agents creating `structured_list`.
+
 ## Family Structure Guidelines
 
 ### Core Family Members (2-3 agents)

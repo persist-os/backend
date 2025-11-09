@@ -15,6 +15,7 @@
 ```json
 {
   "type": "structured_list",
+  "title": "Descriptive Title Here",  // MANDATORY: 3-10 words describing the artifact
   "dataModel": {
     "layout": "table" | "cards",
     "fields": [
@@ -34,6 +35,12 @@
   "tags": ["optional", "categorization", "tags"]
 }
 ```
+
+**CRITICAL: The `title` field is MANDATORY.** Generate a descriptive title that helps users identify this artifact. Examples:
+- "Project Task List"
+- "Team Contact Directory"
+- "Resource Inventory"
+- "Action Items Tracker"
 
 ## CRITICAL: FLAT STRUCTURE ONLY
 

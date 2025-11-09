@@ -342,17 +342,17 @@ class AgentCoordinator:
         
         # Add artifact type-specific structure guidance
         if artifact_type == "structured_list":
-            prompt_parts.append("\nStructure: {title, categories: [{name, items: [{id, title, description, metadata}]}]}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, fields}, data: [{...}], tags}")
         elif artifact_type == "report":
-            prompt_parts.append("\nStructure: {title, executive_summary, sections: [{title, content, insights}], recommendations}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, sections}, data: {markdown, sections}, tags}")
         elif artifact_type == "analysis":
-            prompt_parts.append("\nStructure: {title, focus, findings: [{title, description, evidence, significance}], patterns, insights}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, showCharts, chartType}, data: {insights, chartData}, tags}")
         elif artifact_type == "summary":
-            prompt_parts.append("\nStructure: {title, overview, key_points, statistics, conclusion}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, metrics}, data: {keyMetrics, summaryText}, tags}")
         elif artifact_type == "tracker":
-            prompt_parts.append("\nStructure: {events: [{id, title, type, description, timestamp, actor, metadata}]}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, trackers}, data: {entries}, tags}")
         elif artifact_type == "timeline":
-            prompt_parts.append("\nStructure: {title, timepoints: [{id, timestamp, title, description, status}]}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, eventTypes, groupBy}, data: {events}, tags}")
         
         # Instructions
         prompt_parts.append(f"\n**Your Task:**")
@@ -360,6 +360,62 @@ class AgentCoordinator:
         prompt_parts.append(f"\nReturn your output as structured JSON matching the {artifact_type} schema.")
         
         return "\n".join(prompt_parts)
+    
+    def _suggest_artifact_type_from_context(
+        self,
+        agent_responsibilities: List[str],
+        existing_artifacts: List[Dict[str, Any]],
+        widget_type: Optional[str] = None
+    ) -> str:
+        """
+        Intelligently suggest artifact type based on agent responsibilities and context.
+        
+        Args:
+            agent_responsibilities: List of agent responsibilities
+            existing_artifacts: Existing artifacts in project
+            widget_type: Widget type for fallback
+        
+        Returns:
+            Suggested artifact type
+        """
+        # Analyze responsibilities for keywords
+        responsibilities_text = " ".join(agent_responsibilities).lower()
+        
+        # Keyword-based type selection
+        if any(word in responsibilities_text for word in ["track", "monitor", "progress", "milestone"]):
+            return "tracker"
+        elif any(word in responsibilities_text for word in ["timeline", "chronological", "history", "sequence"]):
+            return "timeline"
+        elif any(word in responsibilities_text for word in ["analyze", "insight", "compare", "evaluate"]):
+            return "analysis"
+        elif any(word in responsibilities_text for word in ["report", "summarize", "document"]):
+            return "report"
+        elif any(word in responsibilities_text for word in ["summary", "highlight", "key", "metric"]):
+            return "summary"
+        elif any(word in responsibilities_text for word in ["list", "table", "inventory", "directory"]):
+            return "structured_list"
+        
+        # Check existing artifacts for diversity
+        existing_types = [a.get("type") for a in existing_artifacts if a.get("type")]
+        type_counts = {}
+        for art_type in existing_types:
+            type_counts[art_type] = type_counts.get(art_type, 0) + 1
+        
+        # Prefer less common types for diversity
+        if type_counts.get("structured_list", 0) > 2:
+            # Too many structured lists, prefer other types
+            if widget_type:
+                from app.agents.widget_agents.widget_operation_helpers import get_default_artifact_type
+                suggested = get_default_artifact_type(widget_type)
+                if suggested != "structured_list":
+                    return suggested
+        
+        # Fallback to widget type default
+        if widget_type:
+            from app.agents.widget_agents.widget_operation_helpers import get_default_artifact_type
+            return get_default_artifact_type(widget_type)
+        
+        return "structured_list"  # Final fallback
     
     async def execute_agent_with_artifact_persistence(
         self,
@@ -470,13 +526,41 @@ class AgentCoordinator:
                 if agent_config:
                     artifact_type = agent_config.get("artifactType")
             
+            # NEW: Context-aware type selection if still missing
+            if not artifact_type and agent_config:
+                agent_responsibilities = agent_config.get("responsibilities", [])
+                widget_type = widget_config.get("widget_type") or widget_config.get("widgetType")
+                artifact_type = self._suggest_artifact_type_from_context(
+                    agent_responsibilities=agent_responsibilities,
+                    existing_artifacts=existing_artifacts,
+                    widget_type=widget_type
+                )
+                logger.info(
+                    f"[AGENT_COORD] Context-suggested artifact type '{artifact_type}' "
+                    f"for agent {step.agent_id}"
+                )
+
             # Fallback: Check widget config
             if not artifact_type:
                 artifact_type = widget_config.get("defaultArtifactType")
-            
-            # Fallback to default
+
+            # NEW: Use intelligent default based on widget type
+            if not artifact_type:
+                widget_type = widget_config.get("widget_type") or widget_config.get("widgetType")
+                if widget_type:
+                    from app.agents.widget_agents.widget_operation_helpers import get_default_artifact_type
+                    artifact_type = get_default_artifact_type(widget_type)
+                    logger.info(
+                        f"[AGENT_COORD] Assigned intelligent artifact type '{artifact_type}' "
+                        f"based on widget type '{widget_type}'"
+                    )
+
+            # Final fallback (should be rare)
             if not artifact_type:
                 artifact_type = "structured_list"
+                logger.warning(
+                    f"[AGENT_COORD] No artifact type found, using fallback 'structured_list'"
+                )
             
             # Validate artifact type
             # CRITICAL: Use get_ai_model() for output_schema - LLM generates BaseArtifactAIGenerated, not BaseArtifact

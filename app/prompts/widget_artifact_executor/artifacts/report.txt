@@ -15,6 +15,7 @@
 ```json
 {
   "type": "report",
+  "title": "Descriptive Title Here",  // MANDATORY: 3-10 words describing the artifact
   "dataModel": {
     "layout": "markdown",
     "sections": [
@@ -38,6 +39,12 @@
   "tags": ["optional", "categorization", "tags"]
 }
 ```
+
+**CRITICAL: The `title` field is MANDATORY.** Generate a descriptive title that helps users identify this artifact. Examples:
+- "Q4 Sales Performance Report"
+- "Market Analysis Summary"
+- "Project Status Update"
+- "Research Findings Document"
 
 ## Requirements
 

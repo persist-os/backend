@@ -7,6 +7,7 @@
 ```json
 {
   "type": "tracker",
+  "title": "Descriptive Title Here",  // MANDATORY: 3-10 words describing the artifact
   "dataModel": {
     "layout": "tracker",
     "trackers": [
@@ -35,6 +36,12 @@
   "tags": ["optional", "categorization", "tags"]
 }
 ```
+
+**CRITICAL: The `title` field is MANDATORY.** Generate a descriptive title that helps users identify this artifact. Examples:
+- "Project Progress Tracker"
+- "Sales Goals Tracker"
+- "Task Completion Tracker"
+- "Milestone Progress Tracker"
 
 ## Requirements
 

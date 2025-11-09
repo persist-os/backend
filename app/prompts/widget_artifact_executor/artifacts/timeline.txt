@@ -7,6 +7,7 @@
 ```json
 {
   "type": "timeline",
+  "title": "Descriptive Title Here",  // MANDATORY: 3-10 words describing the artifact
   "dataModel": {
     "layout": "timeline",
     "eventTypes": [
@@ -34,6 +35,12 @@
   "tags": ["optional", "categorization", "tags"]
 }
 ```
+
+**CRITICAL: The `title` field is MANDATORY.** Generate a descriptive title that helps users identify this artifact. Examples:
+- "Project Milestone Timeline"
+- "Product Launch Roadmap"
+- "Development Timeline"
+- "Project History Timeline"
 
 ## Requirements
 
