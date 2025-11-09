@@ -15,7 +15,7 @@ from typing import List, Dict, Any, Optional
 from app.models.artifacts import ArtifactGenerationConfig, ArtifactGenerationItem, ArtifactCreate, ArtifactMetadataCreate
 from app.agents.agent_factory import run_agent
 from app.models.agent_invocation_models import ContextProfile
-from app.convex_toolkit.api.artifacts_convex import create_artifacts_batch
+from app.services.unified_artifact_service import get_unified_artifact_service
 
 logger = logging.getLogger(__name__)
 
@@ -116,18 +116,22 @@ async def generate_project_artifacts(
             )
             artifact_creates.append(artifact_create)
         
-        # Create artifacts in batch
-        create_response = await create_artifacts_batch(artifact_creates)
+        # Create artifacts in batch using unified service
+        unified_service = get_unified_artifact_service()
+        create_response = await unified_service.create_artifacts_batch(
+            artifacts=artifact_creates,
+            edit_source="system"
+        )
         
-        if create_response.success and create_response.data:
-            artifact_ids = create_response.data
+        if create_response.get("success") and create_response.get("artifact_ids"):
+            artifact_ids = create_response["artifact_ids"]
             logger.info(
                 f"[ARTIFACT_FIRST] ✅ Created {len(artifact_ids)} artifact templates: {artifact_ids}"
             )
             return artifact_ids
         else:
             logger.error(
-                f"[ARTIFACT_FIRST] ❌ Failed to create artifacts: {create_response.error}"
+                f"[ARTIFACT_FIRST] ❌ Failed to create artifacts: {create_response.get('error')}"
             )
             return []
         

@@ -115,6 +115,12 @@ class AgentCoordinator:
                 # This ensures agents UPDATE existing artifacts instead of creating duplicates
                 assigned_artifact_id = step.assigned_artifact_id if hasattr(step, 'assigned_artifact_id') else None
                 
+                # 🔴 CRITICAL FIX (TASK 0.1): Log type BEFORE passing to execute_agent_with_artifact_persistence
+                logger.debug(
+                    f"[AGENT_COORD] Passing existing_artifacts to execute_agent_with_artifact_persistence: "
+                    f"type={type(existing_artifacts).__name__}, length={len(existing_artifacts) if isinstance(existing_artifacts, (list, dict)) else 'N/A'}"
+                )
+                
                 # Execute agent with artifact persistence (Phase 3: Use new function)
                 execution_result = await self.execute_agent_with_artifact_persistence(
                     step=step,
@@ -517,30 +523,37 @@ class AgentCoordinator:
         3. Extract artifact type from agent output (with fallback chain)
         4. Check if artifact of this type already exists (for update vs create)
         5. Generate artifact using generate_single_artifact() pattern
-        6. Save to Convex immediately
-        7. Post artifact creation to chat immediately
-        8. Return dict with agent_output, artifact_id, artifact_type, success
-        
-        Args:
-            step: Agent execution step from plan
-            agent_input: Input from dependency (if exists)
-            widget_config: Widget configuration
-            existing_artifacts: Existing artifacts (for context and update detection)
-            sibling_families: Sibling widget families (for context)
-            project_id: Project ID
-            user_id: User ID
-            execution_prompt: Optional execution context
-            session_id: Optional session ID for multi-agent conversation
-            session_summary: Optional session summary from previous agents
-            dependency_artifact_ids: List of artifact IDs from dependencies
-        
-        Returns:
-            Dict with:
-                - agent_output: AgentOutput object
-                - artifact_id: Artifact ID if artifact was created/updated, None otherwise
-                - artifact_type: Artifact type that was generated
-                - success: Whether execution succeeded
         """
+        # 🔴 CRITICAL FIX (TASK 0.1): Validate existing_artifacts type at entry point
+        if not isinstance(existing_artifacts, list):
+            logger.error(
+                f"[AGENT_COORD] CRITICAL: existing_artifacts is not a list at entry point, "
+                f"got {type(existing_artifacts).__name__}. "
+                f"Type details: {type(existing_artifacts)}, "
+                f"Value preview: {str(existing_artifacts)[:200]}"
+            )
+            # Convert dict to list if it's a dict (common case)
+            if isinstance(existing_artifacts, dict):
+                # If it's a dict with "data" key, extract the list
+                if "data" in existing_artifacts and isinstance(existing_artifacts["data"], list):
+                    logger.warning(
+                        f"[AGENT_COORD] Found dict with 'data' key containing list. Extracting list."
+                    )
+                    existing_artifacts = existing_artifacts["data"]
+                else:
+                    # Otherwise, wrap in list or convert to empty list
+                    logger.error(
+                        f"[AGENT_COORD] Cannot convert dict to list. Dict keys: {list(existing_artifacts.keys())}. "
+                        f"Using empty list."
+                    )
+                    existing_artifacts = []
+            else:
+                # Unknown type - use empty list
+                logger.error(
+                    f"[AGENT_COORD] Unknown type for existing_artifacts: {type(existing_artifacts)}. Using empty list."
+                )
+                existing_artifacts = []
+        
         start_time = datetime.now()
         
         try:
@@ -1021,23 +1034,23 @@ class AgentCoordinator:
                 
                 # Fallback: Type-based search if name resolution failed
                 if not existing_artifact_id:
-                    # Validate existing_artifacts structure (should be list of dicts)
-                    if existing_artifacts:
-                        # Ensure it's a list
-                        if not isinstance(existing_artifacts, list):
-                            logger.error(
-                                f"[AGENT_COORD] CRITICAL: existing_artifacts is not a list, got {type(existing_artifacts).__name__}. "
-                                f"Converting to empty list."
-                            )
-                            existing_artifacts = []
-                        # Validate all items are dicts
-                        elif not all(isinstance(a, dict) for a in existing_artifacts):
-                            logger.error(
-                                f"[AGENT_COORD] CRITICAL: existing_artifacts contains non-dict items. "
-                                f"Types: {[type(a).__name__ for a in existing_artifacts[:5]]}"
-                            )
-                            # Filter to only dicts for safety
-                            existing_artifacts = [a for a in existing_artifacts if isinstance(a, dict)]
+                    # 🔴 CRITICAL FIX (TASK 0.1): existing_artifacts should already be validated at entry point
+                    # But add defensive check here too (should never trigger if entry point validation works)
+                    if existing_artifacts and not isinstance(existing_artifacts, list):
+                        logger.error(
+                            f"[AGENT_COORD] CRITICAL: existing_artifacts is STILL not a list at fallback check, "
+                            f"got {type(existing_artifacts).__name__}. This should have been caught at entry point!"
+                        )
+                        # This should never happen if entry point validation works, but handle it defensively
+                        existing_artifacts = []
+                    # Validate all items are dicts
+                    elif existing_artifacts and not all(isinstance(a, dict) for a in existing_artifacts):
+                        logger.warning(
+                            f"[AGENT_COORD] existing_artifacts contains non-dict items. "
+                            f"Types: {[type(a).__name__ for a in existing_artifacts[:5]]}. Filtering..."
+                        )
+                        # Filter to only dicts for safety
+                        existing_artifacts = [a for a in existing_artifacts if isinstance(a, dict)]
                     
                     # Search for matching artifact (fallback if not assigned during planning)
                     for artifact in existing_artifacts:
@@ -1471,8 +1484,11 @@ class AgentCoordinator:
             logger.info(f"[AGENT_COORD] 🔍 Final artifact_dict['dataModel'] type: {type(artifact_dict.get('dataModel'))}, keys: {list(artifact_dict.get('dataModel', {}).keys()) if isinstance(artifact_dict.get('dataModel'), dict) else 'N/A'}")
             if isinstance(artifact_dict.get('data'), list) and len(artifact_dict.get('data', [])) > 0:
                 logger.info(f"[AGENT_COORD] 🔍 First data item keys: {list(artifact_dict.get('data')[0].keys()) if isinstance(artifact_dict.get('data')[0], dict) else 'N/A'}")
-            elif isinstance(artifact_dict.get('data'), dict):
-                logger.warning(f"[AGENT_COORD] ⚠️ data is still a dict (should be list)! Keys: {list(artifact_dict.get('data').keys())}")
+            # 🔴 CRITICAL FIX (TASK 0.4): Removed incorrect warning about "data should be list"
+            # Different artifact types have different data structures:
+            # - analysis/summary artifacts: data should be dict ✅
+            # - structured_list artifacts: data should be list ✅
+            # Proper schema validation will be added in TASK 1.1
             
             # Save to Convex using artifacts API (CORRECT: api/artifacts/create, not api/widgetOutputs/create)
             from app.convex_toolkit.api.artifacts_convex import (

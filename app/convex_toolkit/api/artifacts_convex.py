@@ -200,28 +200,14 @@ async def get_artifact_by_id(artifact_id: str) -> ConvexResponse[Dict[str, Any]]
         ConvexResponse with artifact data
     """
     try:
-        # Use artifact query endpoint with artifact ID filter
+        # Use direct GET endpoint for artifact by ID
         response = await call_convex_api(
-            path="api/artifacts/query",
-            method="POST",
-            args={
-                "artifactId": artifact_id,
-                "limit": 1
-            }
+            path=f"api/artifacts/{artifact_id}",
+            method="GET",
+            args={}
         )
         
-        unwrapped = unwrap_convex_response(response, context="get_artifact_by_id")
-        
-        if unwrapped.success and unwrapped.data:
-            # Return first artifact (should be only one)
-            artifacts = unwrapped.data if isinstance(unwrapped.data, list) else [unwrapped.data]
-            if artifacts and len(artifacts) > 0:
-                # Verify artifact ID matches
-                artifact = artifacts[0]
-                if artifact.get("_id") == artifact_id:
-                    return ConvexResponse(success=True, data=artifact)
-        
-        return ConvexResponse(success=False, error="Artifact not found")
+        return unwrap_convex_response(response, context="get_artifact_by_id")
         
     except Exception as e:
         logger.error(f"get_artifact_by_id failed: {e}", exc_info=True)

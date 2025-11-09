@@ -8,6 +8,68 @@
 - Frontend ONLY supports: `insights` for analysis artifacts
 - Invalid layouts will cause "Unsupported Layout" rendering errors
 
+## CRITICAL DATA STRUCTURE
+
+**✅ CORRECT Example:**
+```json
+{
+  "type": "analysis",
+  "title": "Q4 Sales Performance Analysis",
+  "dataModel": {
+    "layout": "insights",
+    "showCharts": true,
+    "chartType": "bar"
+  },
+  "data": {
+    "insights": [
+      {
+        "title": "Revenue Growth",
+        "description": "Strong 15% growth in Q4",
+        "impact": "high",
+        "metric": "Revenue",
+        "value": "$125,000"
+      }
+    ],
+    "chartData": {"Jan": 100, "Feb": 150, "Mar": 200}
+  }
+}
+```
+
+**❌ WRONG Examples (Common Mistakes):**
+```json
+// ❌ WRONG: Missing insights field
+{
+  "data": {
+    "chartData": {"Jan": 100}  // Missing required "insights" array
+  }
+}
+
+// ❌ WRONG: insights is not an array
+{
+  "data": {
+    "insights": {"title": "Some insight"}  // Should be array, not object
+  }
+}
+
+// ❌ WRONG: Empty insights array
+{
+  "data": {
+    "insights": []  // Must have at least 1 insight
+  }
+}
+
+// ❌ WRONG: Missing impact field in insight
+{
+  "data": {
+    "insights": [{
+      "title": "Some insight",
+      "description": "Description"
+      // Missing required "impact" field
+    }]
+  }
+}
+```
+
 ## Schema Structure
 
 ```json
@@ -39,23 +101,21 @@
 }
 ```
 
-**CRITICAL: The `title` field is MANDATORY.** Generate a descriptive title that helps users identify this artifact. Examples:
-- "Sales Performance Analysis"
-- "User Behavior Insights"
-- "Market Trend Analysis"
-- "Project Risk Assessment"
-
-**CRITICAL LAYOUT ENFORCEMENT:**
-- `data_model.layout` MUST be EXACTLY `"insights"` (NOT "grid", NOT "standard")
-- Frontend ONLY supports `"insights"` layout for analysis artifacts
-- Invalid layouts will cause "Unsupported Layout" errors
-
 **CRITICAL TITLE REQUIREMENT:**
-- The `title` field is MANDATORY - NEVER omit it
-- Title MUST be 3-10 words describing the artifact's content
-- Title MUST be descriptive and specific (not generic like "Report" or "List")
-- Examples: "Q4 Sales Performance Report", "Project Task List", "Market Analysis Summary"
-- Invalid: "Report", "List", "Analysis" (too generic)
+- ✅ **GOOD**: "Q4 Sales Performance Analysis", "User Behavior Insights", "Market Trend Analysis"
+- ❌ **BAD**: "Analysis", "Report", "Insights", "analysis analysis analysis" (too generic, not descriptive)
+- Title MUST be 3-10 words, descriptive, specific to content
+- Title MUST help users identify what this artifact analyzes
+- Generate title as a separate, emphasized step before generating content
+
+## Validation Checklist
+
+Before generating, verify:
+- ✅ `data.insights` exists and is an array with at least 1 insight (not empty, not missing)
+- ✅ Each insight has `title`, `description`, and `impact` fields
+- ✅ `impact` field value is "high", "medium", or "low"
+- ✅ Title is present, 3-10 words, descriptive (not generic)
+- ✅ `dataModel.layout` is exactly `"insights"`
 
 ## Requirements
 

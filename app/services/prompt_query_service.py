@@ -262,24 +262,29 @@ class PromptQueryService:
         # ============================================================================
         # TIER 1.5: Artifact-specific blocks (if artifact_type provided)
         # ============================================================================
+        # 🔴 CRITICAL FIX (TASK 0.2): Artifact-specific prompts ALWAYS load from
+        # widget_artifact_executor/artifacts/{artifact_type}.txt
+        # Don't use widget_id for artifact prompts - artifact type is independent of widget ID
         artifact_blocks_loaded = 0
-        if artifact_type and folder_name:
-            artifact_file_path = f"{folder_name}/artifacts/{artifact_type}"
+        if artifact_type:
+            # Artifact-specific prompts are ALWAYS in widget_artifact_executor/artifacts/
+            # This is separate from widget-specific prompts (which use widget_id/system.txt, etc.)
+            artifact_file_path = f"widget_artifact_executor/artifacts/{artifact_type}"
             try:
                 content = load_prompt(artifact_file_path)
                 if content and content.strip():
                     block = PromptBlock(
-                        id=f"{folder_name}_artifact_{artifact_type}",
+                        id=f"widget_artifact_executor_artifact_{artifact_type}",
                         content=content,
                         type="block",
-                        tags=[folder_name, "artifact", artifact_type, "instructions"],
-                        scope="widget" if widget_id else "operation" if operation else "agent",
-                        scope_id=widget_id or operation or agent_type,
+                        tags=["widget_artifact_executor", "artifact", artifact_type, "instructions"],
+                        scope="operation",  # Artifact prompts are operation-scoped, not widget-scoped
+                        scope_id="artifact_generation",
                         effectiveness=1.0,  # Static files always 1.0 (vetted)
                         usage_count=0,
                         success_rate=1.0,
                         created_by="system",
-                        description=f"{artifact_type} artifact instructions for {folder_name}"
+                        description=f"{artifact_type} artifact instructions (artifact-specific)"
                     )
                     blocks.append(block)
                     artifact_blocks_loaded += 1

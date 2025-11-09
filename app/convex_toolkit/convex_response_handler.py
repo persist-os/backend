@@ -194,9 +194,56 @@ class ConvexResponseHandler:
         
         # Pattern 3: Direct data response (no success wrapper)
         # This happens when Convex returns data directly
+        # 🔴 CRITICAL FIX (TASK 0.1): Extract data from response if it has a "data" key
+        # This fixes the issue where Convex returns {"data": [...]} and we return the entire dict
+        # instead of just the list, causing existing_artifacts to be a dict instead of a list
+        extracted_data = response
+        
+        # Special case: Handle get_project_artifacts context to ensure we always return a list
+        if context == "get_project_artifacts":
+            # Try to extract list from common patterns
+            if "data" in response:
+                data = response["data"]
+                if isinstance(data, list):
+                    extracted_data = data
+                elif isinstance(data, dict):
+                    # Check for nested data
+                    if "data" in data and isinstance(data["data"], list):
+                        extracted_data = data["data"]
+                    else:
+                        # If data is a dict but not a list, log warning and return empty list
+                        logger.warning(
+                            f"[ConvexResponseHandler] get_project_artifacts: Expected list, got dict. "
+                            f"Dict keys: {list(data.keys())}. Returning empty list."
+                        )
+                        extracted_data = []
+                else:
+                    # If data is not a list or dict, return empty list
+                    logger.warning(
+                        f"[ConvexResponseHandler] get_project_artifacts: Unexpected data type: {type(data)}. "
+                        f"Returning empty list."
+                    )
+                    extracted_data = []
+            elif isinstance(response, list):
+                # Response is already a list
+                extracted_data = response
+            else:
+                # Response is a dict without "data" key, return empty list
+                logger.warning(
+                    f"[ConvexResponseHandler] get_project_artifacts: Response is dict without 'data' key. "
+                    f"Dict keys: {list(response.keys())}. Returning empty list."
+                )
+                extracted_data = []
+        elif "data" in response:
+            # For other contexts, extract data normally
+            extracted_data = response["data"]
+            # If extracted data is a dict with its own "data" key, extract that too (double nesting)
+            if isinstance(extracted_data, dict) and "data" in extracted_data and not extracted_data.get("success"):
+                extracted_data = extracted_data["data"]
+        
         return StandardConvexResponse(
             success=True,
-            data=response,
+            data=extracted_data,
             message=f"Retrieved direct data response for {context}"
         )
     

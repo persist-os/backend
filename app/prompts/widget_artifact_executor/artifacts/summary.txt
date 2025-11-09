@@ -8,6 +8,64 @@
 - Frontend ONLY supports: `card` for summary artifacts
 - Invalid layouts will cause "Unsupported Layout" rendering errors
 
+## CRITICAL DATA STRUCTURE
+
+**✅ CORRECT Example:**
+```json
+{
+  "type": "summary",
+  "title": "Q4 Sales Performance Dashboard",
+  "dataModel": {
+    "layout": "card",
+    "metrics": [
+      {"key": "revenue", "label": "Total Revenue", "format": "currency", "unit": "USD"},
+      {"key": "growth", "label": "Growth Rate", "format": "percentage", "unit": "%"},
+      {"key": "customers", "label": "Active Customers", "format": "number"}
+    ]
+  },
+  "data": {
+    "keyMetrics": {
+      "revenue": 125000,
+      "growth": 15.5,
+      "customers": 342
+    },
+    "summaryText": "Strong Q4 performance with 15.5% growth"
+  }
+}
+```
+
+**❌ WRONG Examples (Common Mistakes):**
+```json
+// ❌ WRONG: Using "metrics" instead of "keyMetrics"
+{
+  "data": {
+    "metrics": {"revenue": 125000}  // Should be "keyMetrics"
+  }
+}
+
+// ❌ WRONG: Missing keyMetrics field
+{
+  "data": {
+    "summaryText": "Some text"  // Missing required "keyMetrics" field
+  }
+}
+
+// ❌ WRONG: keyMetrics is not an object
+{
+  "data": {
+    "keyMetrics": [{"key": "revenue", "value": 125000}]  // Should be object, not array
+  }
+}
+
+// ❌ WRONG: Metric keys don't match dataModel.metrics
+{
+  "dataModel": {"metrics": [{"key": "revenue"}]},
+  "data": {
+    "keyMetrics": {"total_revenue": 125000}  // Key mismatch: "total_revenue" vs "revenue"
+  }
+}
+```
+
 ## Schema Structure
 
 ```json
@@ -36,18 +94,21 @@
 }
 ```
 
-**CRITICAL: The `title` field is MANDATORY.** Generate a descriptive title that helps users identify this artifact. Examples:
-- "Project Dashboard Summary"
-- "Q4 Performance Metrics"
-- "Team Productivity Overview"
-- "Key Performance Indicators"
-
 **CRITICAL TITLE REQUIREMENT:**
-- The `title` field is MANDATORY - NEVER omit it
-- Title MUST be 3-10 words describing the artifact's content
-- Title MUST be descriptive and specific (not generic like "Report" or "List")
-- Examples: "Q4 Sales Performance Report", "Project Task List", "Market Analysis Summary"
-- Invalid: "Report", "List", "Analysis" (too generic)
+- ✅ **GOOD**: "Q4 Sales Performance Dashboard", "Team Productivity Overview", "Project Status Summary"
+- ❌ **BAD**: "Analysis", "Report", "Summary", "report report report" (too generic, not descriptive)
+- Title MUST be 3-10 words, descriptive, specific to content
+- Title MUST help users identify what this artifact contains
+- Generate title as a separate, emphasized step before generating content
+
+## Validation Checklist
+
+Before generating, verify:
+- ✅ `data.keyMetrics` exists and is an object (not array, not missing)
+- ✅ `dataModel.metrics` is an array with at least 1 metric definition
+- ✅ All keys in `data.keyMetrics` match `dataModel.metrics[].key` exactly
+- ✅ Title is present, 3-10 words, descriptive (not generic)
+- ✅ `dataModel.layout` is exactly `"card"`
 
 ## Requirements
 

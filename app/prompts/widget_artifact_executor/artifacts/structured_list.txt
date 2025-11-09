@@ -16,6 +16,59 @@
 - Use the user's actual information from context to personalize the list appropriately
 - Generate lists that help the user accomplish THEIR goals (e.g., contacts they should reach out to, tasks they should complete, resources they should use)
 
+## CRITICAL DATA STRUCTURE
+
+**✅ CORRECT Example:**
+```json
+{
+  "type": "structured_list",
+  "title": "Project Task List",
+  "dataModel": {
+    "layout": "table",
+    "fields": [
+      {"key": "title", "type": "text", "label": "Task Title"},
+      {"key": "status", "type": "badge", "label": "Status", "options": ["Todo", "In Progress", "Done"]}
+    ]
+  },
+  "data": [
+    {"title": "Design mockups", "status": "In Progress"},
+    {"title": "Write documentation", "status": "Todo"}
+  ]
+}
+```
+
+**❌ WRONG Examples (Common Mistakes):**
+```json
+// ❌ WRONG: data is not an array
+{
+  "data": {
+    "items": [...]  // Should be array directly, not nested in object
+  }
+}
+
+// ❌ WRONG: Nested structure (forbidden)
+{
+  "data": [
+    {"category": "Cat1", "items": [...]}  // NO nested structures
+  ]
+}
+
+// ❌ WRONG: Field keys don't match dataModel.fields
+{
+  "dataModel": {"fields": [{"key": "title"}]},
+  "data": [
+    {"task_name": "Task 1"}  // Key mismatch: "task_name" vs "title"
+  ]
+}
+
+// ❌ WRONG: Empty fields array
+{
+  "dataModel": {
+    "fields": []  // Must have at least 3 fields
+  }
+}
+```
+
 ## Schema Structure
 
 ```json
@@ -42,18 +95,22 @@
 }
 ```
 
-**CRITICAL: The `title` field is MANDATORY.** Generate a descriptive title that helps users identify this artifact. Examples:
-- "Project Task List"
-- "Team Contact Directory"
-- "Resource Inventory"
-- "Action Items Tracker"
-
 **CRITICAL TITLE REQUIREMENT:**
-- The `title` field is MANDATORY - NEVER omit it
-- Title MUST be 3-10 words describing the artifact's content
-- Title MUST be descriptive and specific (not generic like "Report" or "List")
-- Examples: "Q4 Sales Performance Report", "Project Task List", "Market Analysis Summary"
-- Invalid: "Report", "List", "Analysis" (too generic)
+- ✅ **GOOD**: "Project Task List", "Team Contact Directory", "Resource Inventory"
+- ❌ **BAD**: "List", "Table", "Items", "list list list" (too generic, not descriptive)
+- Title MUST be 3-10 words, descriptive, specific to content
+- Title MUST help users identify what this artifact contains
+- Generate title as a separate, emphasized step before generating content
+
+## Validation Checklist
+
+Before generating, verify:
+- ✅ `data` is an array (not object, not missing)
+- ✅ `dataModel.fields` is an array with at least 3 field definitions
+- ✅ All keys in `data[]` objects match `dataModel.fields[].key` exactly
+- ✅ NO nested structures in `data` array (flat structure only)
+- ✅ Title is present, 3-10 words, descriptive (not generic)
+- ✅ `dataModel.layout` is exactly `"table"` or `"cards"`
 
 ## CRITICAL: FLAT STRUCTURE ONLY
 

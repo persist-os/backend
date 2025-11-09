@@ -83,6 +83,41 @@ class AgentExecutionPlanner:
             execution_order = self._topological_sort(dependency_graph)
             
             # Step 4: Assign existing artifacts to agents (CRITICAL: Always UPDATE if artifact exists)
+            # 🔴 CRITICAL FIX (TASK 0.1): Log type of existing_artifacts when received
+            logger.debug(
+                f"[EXEC_PLANNER] Received existing_artifacts: "
+                f"type={type(existing_artifacts).__name__}, "
+                f"length={len(existing_artifacts) if isinstance(existing_artifacts, (list, dict)) else 'N/A'}"
+            )
+            
+            # 🔴 CRITICAL FIX (TASK 0.1): Validate existing_artifacts is a list
+            if not isinstance(existing_artifacts, list):
+                logger.error(
+                    f"[EXEC_PLANNER] CRITICAL: existing_artifacts is not a list, "
+                    f"got {type(existing_artifacts).__name__}. "
+                    f"Type details: {type(existing_artifacts)}, "
+                    f"Value preview: {str(existing_artifacts)[:200]}"
+                )
+                # Convert dict to list if it's a dict (common case)
+                if isinstance(existing_artifacts, dict):
+                    # If it's a dict with "data" key, extract the list
+                    if "data" in existing_artifacts and isinstance(existing_artifacts["data"], list):
+                        logger.warning(
+                            f"[EXEC_PLANNER] Found dict with 'data' key containing list. Extracting list."
+                        )
+                        existing_artifacts = existing_artifacts["data"]
+                    else:
+                        logger.error(
+                            f"[EXEC_PLANNER] Cannot convert dict to list. Dict keys: {list(existing_artifacts.keys())}. "
+                            f"Using empty list."
+                        )
+                        existing_artifacts = []
+                else:
+                    logger.error(
+                        f"[EXEC_PLANNER] Unknown type for existing_artifacts: {type(existing_artifacts)}. Using empty list."
+                    )
+                    existing_artifacts = []
+            
             artifact_assignments = self._assign_existing_artifacts(
                 agent_roster=agent_roster,
                 existing_artifacts=existing_artifacts,
@@ -544,14 +579,42 @@ class AgentExecutionPlanner:
         
         # Build artifact lookup by type (most recent first) - for fallback
         artifacts_by_type: Dict[str, List[Dict[str, Any]]] = {}
+        artifacts_without_type = []
         for artifact in existing_artifacts:
             if not isinstance(artifact, dict):
+                logger.debug(
+                    f"[EXEC_PLANNER] Skipping non-dict artifact item: type={type(artifact).__name__}"
+                )
                 continue
-            artifact_type = artifact.get("type") or artifact.get("artifactType")
+            # 🔴 CRITICAL FIX (TASK 0.3): Check multiple possible field names for artifact type
+            # Convex schema uses "type" field, but check all possible variations
+            artifact_type = (
+                artifact.get("type") or 
+                artifact.get("artifactType") or 
+                artifact.get("artifact_type") or
+                artifact.get("data_model", {}).get("layout") or
+                artifact.get("dataModel", {}).get("layout")
+            )
             if artifact_type:
                 if artifact_type not in artifacts_by_type:
                     artifacts_by_type[artifact_type] = []
                 artifacts_by_type[artifact_type].append(artifact)
+            else:
+                # 🔴 CRITICAL FIX (TASK 0.3): Log full artifact structure when type extraction fails
+                artifacts_without_type.append(artifact)
+                logger.warning(
+                    f"[EXEC_PLANNER] Artifact type extraction failed. "
+                    f"Artifact keys: {list(artifact.keys())[:20]}, "
+                    f"Artifact preview: {str(artifact)[:200]}"
+                )
+        
+        # Log summary of artifacts without type
+        if artifacts_without_type:
+            logger.error(
+                f"[EXEC_PLANNER] CRITICAL: {len(artifacts_without_type)} artifacts have no type field. "
+                f"This will cause '0 types found' error. "
+                f"Sample artifact keys: {list(artifacts_without_type[0].keys())[:10] if artifacts_without_type else 'N/A'}"
+            )
         
         # Sort each type's artifacts by updatedAt (most recent first)
         for artifact_type in artifacts_by_type:

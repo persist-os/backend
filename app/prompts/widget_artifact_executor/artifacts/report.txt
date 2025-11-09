@@ -16,6 +16,46 @@
 - Use the user's actual information from context to personalize the report
 - Generate recommendations and next steps that help the user accomplish THEIR goals
 
+## CRITICAL DATA STRUCTURE
+
+**✅ CORRECT Example:**
+```json
+{
+  "type": "report",
+  "title": "Q4 Sales Performance Report",
+  "dataModel": {
+    "layout": "markdown"
+  },
+  "data": {
+    "markdown": "# Q4 Sales Performance\n\n## Overview\n\nStrong performance..."
+  }
+}
+```
+
+**❌ WRONG Examples (Common Mistakes):**
+```json
+// ❌ WRONG: Missing both markdown and sections
+{
+  "data": {
+    "content": "Some content"  // Must have "markdown" or "sections"
+  }
+}
+
+// ❌ WRONG: markdown is not a string
+{
+  "data": {
+    "markdown": {"content": "..."}  // Should be string, not object
+  }
+}
+
+// ❌ WRONG: Empty markdown string
+{
+  "data": {
+    "markdown": ""  // Must have actual content
+  }
+}
+```
+
 ## Schema Structure
 
 ```json
@@ -46,23 +86,21 @@
 }
 ```
 
-**CRITICAL: The `title` field is MANDATORY.** Generate a descriptive title that helps users identify this artifact. Examples:
-- "Q4 Sales Performance Report"
-- "Market Analysis Summary"
-- "Project Status Update"
-- "Research Findings Document"
-
-**CRITICAL LAYOUT ENFORCEMENT:**
-- `data_model.layout` MUST be EXACTLY `"markdown"` (NOT "standard", NOT "sections")
-- Frontend ONLY supports `"markdown"` layout for report artifacts
-- Invalid layouts will cause "Unsupported Layout" errors
-
 **CRITICAL TITLE REQUIREMENT:**
-- The `title` field is MANDATORY - NEVER omit it
-- Title MUST be 3-10 words describing the artifact's content
-- Title MUST be descriptive and specific (not generic like "Report" or "List")
-- Examples: "Q4 Sales Performance Report", "Project Task List", "Market Analysis Summary"
-- Invalid: "Report", "List", "Analysis" (too generic)
+- ✅ **GOOD**: "Q4 Sales Performance Report", "Market Analysis Summary", "Project Status Update"
+- ❌ **BAD**: "Report", "Document", "Summary", "report report report" (too generic, not descriptive)
+- Title MUST be 3-10 words, descriptive, specific to content
+- Title MUST help users identify what this artifact contains
+- Generate title as a separate, emphasized step before generating content
+
+## Validation Checklist
+
+Before generating, verify:
+- ✅ At least ONE of `data.markdown` or `data.sections` exists
+- ✅ If `data.markdown` exists, it's a non-empty string
+- ✅ If `data.sections` exists, it's an array with at least 1 section
+- ✅ Title is present, 3-10 words, descriptive (not generic)
+- ✅ `dataModel.layout` is exactly `"markdown"`
 
 ## Requirements
 

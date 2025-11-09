@@ -8,6 +8,67 @@
 - Frontend ONLY supports: `tracker` for tracker artifacts
 - Invalid layouts will cause "Unsupported Layout" rendering errors
 
+## CRITICAL DATA STRUCTURE
+
+**✅ CORRECT Example:**
+```json
+{
+  "type": "tracker",
+  "title": "Q4 Sales Goals Progress Tracker",
+  "dataModel": {
+    "layout": "tracker",
+    "trackers": [
+      {"key": "revenue", "label": "Revenue", "target": 100000, "format": "currency", "unit": "USD"},
+      {"key": "customers", "label": "New Customers", "target": 50, "format": "number"}
+    ]
+  },
+  "data": {
+    "entries": [
+      {
+        "id": "entry_1",
+        "timestamp": 1704067200000,
+        "values": {"revenue": 75000, "customers": 35},
+        "note": "Strong progress in first month"
+      }
+    ]
+  }
+}
+```
+
+**❌ WRONG Examples (Common Mistakes):**
+```json
+// ❌ WRONG: Using "trackingEntries" instead of "entries"
+{
+  "data": {
+    "trackingEntries": [...]  // Should be "entries"
+  }
+}
+
+// ❌ WRONG: Missing entries field
+{
+  "data": {
+    "values": {"revenue": 75000}  // Missing required "entries" array
+  }
+}
+
+// ❌ WRONG: entries is not an array
+{
+  "data": {
+    "entries": {"revenue": 75000}  // Should be array, not object
+  }
+}
+
+// ❌ WRONG: Entry values keys don't match dataModel.trackers
+{
+  "dataModel": {"trackers": [{"key": "revenue"}]},
+  "data": {
+    "entries": [{
+      "values": {"total_revenue": 75000}  // Key mismatch: "total_revenue" vs "revenue"
+    }]
+  }
+}
+```
+
 ## Schema Structure
 
 ```json
@@ -43,18 +104,22 @@
 }
 ```
 
-**CRITICAL: The `title` field is MANDATORY.** Generate a descriptive title that helps users identify this artifact. Examples:
-- "Project Progress Tracker"
-- "Sales Goals Tracker"
-- "Task Completion Tracker"
-- "Milestone Progress Tracker"
-
 **CRITICAL TITLE REQUIREMENT:**
-- The `title` field is MANDATORY - NEVER omit it
-- Title MUST be 3-10 words describing the artifact's content
-- Title MUST be descriptive and specific (not generic like "Report" or "List")
-- Examples: "Q4 Sales Performance Report", "Project Task List", "Market Analysis Summary"
-- Invalid: "Report", "List", "Analysis" (too generic)
+- ✅ **GOOD**: "Q4 Sales Goals Progress Tracker", "Project Milestone Tracker", "Team Performance Tracker"
+- ❌ **BAD**: "Tracker", "Progress", "Report", "tracker tracker tracker" (too generic, not descriptive)
+- Title MUST be 3-10 words, descriptive, specific to content
+- Title MUST help users identify what this artifact tracks
+- Generate title as a separate, emphasized step before generating content
+
+## Validation Checklist
+
+Before generating, verify:
+- ✅ `data.entries` exists and is an array (not object, not missing)
+- ✅ `dataModel.trackers` is an array with at least 1 tracker definition
+- ✅ All keys in `data.entries[].values` match `dataModel.trackers[].key` exactly
+- ✅ Each entry has `id`, `timestamp`, and `values` fields
+- ✅ Title is present, 3-10 words, descriptive (not generic)
+- ✅ `dataModel.layout` is exactly `"tracker"`
 
 ## Requirements
 
