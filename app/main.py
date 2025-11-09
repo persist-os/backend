@@ -475,3 +475,7 @@ app.include_router(multi_agent_testing_router, tags=["Multi-Agent Testing"])
 # Translation routes (AI-powered translation with caching)
 from app.routes.translation import router as translation_router
 app.include_router(translation_router, tags=["Translation"])
+
+# Widget Scheduling routes (user control over widget execution schedules)
+from app.routes.widget_scheduling import router as widget_scheduling_router
+app.include_router(widget_scheduling_router, prefix="/api/v1", tags=["Widget Scheduling"])

@@ -546,3 +546,80 @@ async def get_parallel_executable_widgets(
     except Exception as e:
         logger.error(f"[get_parallel_executable_widgets] Exception: {str(e)}")
         return {"parallel_groups": []}
+
+
+async def get_widget(widget_id: str, user_id: Optional[str] = None) -> StandardConvexResponse[Dict[str, Any]]:
+    """
+    Get a single widget by Convex widget ID (simplified wrapper without project_id requirement).
+    
+    Args:
+        widget_id: The Convex widget ID (e.g., "k18xxxxx")
+        user_id: Optional user ID for access validation
+        
+    Returns:
+        StandardConvexResponse containing widget data
+    """
+    try:
+        logger.info(f"[get_widget] Fetching widget {widget_id}")
+        
+        args = {"widgetId": widget_id}
+        if user_id:
+            args["userId"] = user_id
+            
+        result = await call_convex_api(
+            path=f"api/widgets/{widget_id}",
+            method="GET",
+            args=args
+        )
+        
+        wrapped = unwrap_convex_response(result, context="get_widget")
+        
+        if wrapped.success and wrapped.data:
+            logger.info(f"[get_widget] Successfully retrieved widget {widget_id}")
+        else:
+            logger.warning(f"[get_widget] Widget not found: {wrapped.error}")
+        
+        return wrapped
+        
+    except Exception as e:
+        logger.error(f"[get_widget] Exception during widget fetch: {str(e)}")
+        return StandardConvexResponse(success=False, error=str(e))
+
+
+async def update_widget(widget_id: str, updates: Dict[str, Any], user_id: str) -> StandardConvexResponse[bool]:
+    """
+    Update a single widget by Convex widget ID.
+    
+    Args:
+        widget_id: The Convex widget ID (e.g., "k18xxxxx")
+        updates: Dictionary of fields to update
+        user_id: User ID for access validation
+        
+    Returns:
+        StandardConvexResponse with success boolean
+    """
+    try:
+        logger.info(f"[update_widget] Preparing to update widget {widget_id} with fields: {list(updates.keys())}")
+        logger.debug(f"[update_widget] Full updates payload: {updates}")
+        
+        result = await call_convex_api(
+            path=f"api/widgets/{widget_id}",
+            method="PATCH",
+            args={
+                "userId": user_id,
+                "updates": updates
+            }
+        )
+        
+        wrapped = unwrap_convex_response(result, context="update_widget")
+        
+        if wrapped.success:
+            logger.info(f"[update_widget] Successfully updated widget {widget_id}")
+        else:
+            logger.error(f"[update_widget] Failed to update widget: {wrapped.error}")
+        
+        return wrapped
+        
+    except Exception as e:
+        logger.error(f"[update_widget] Exception during widget update: {str(e)}")
+        return StandardConvexResponse(success=False, error=str(e))

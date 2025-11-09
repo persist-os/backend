@@ -95,10 +95,15 @@ async def get_project_by_id(project_id: str, user_id: Optional[str] = None) -> O
         
         # Use the centralized response handler to unwrap the nested data properly
         wrapped_response = unwrap_convex_response(result, context="get_project_by_id")
-        return wrapped_response.data if wrapped_response.success else None
+        if wrapped_response.success:
+            logger.info(f"[get_project_by_id] Successfully retrieved project {project_id}, type: {type(wrapped_response.data)}")
+            return wrapped_response.data
+        else:
+            logger.warning(f"[get_project_by_id] Failed to retrieve project {project_id}: {wrapped_response.error}")
+            return None
         
     except Exception as e:
-        logger.error(f"[get_project_by_id] Exception: {str(e)}")
+        logger.error(f"[get_project_by_id] Exception retrieving project {project_id}: {str(e)}", exc_info=True)
         return None
 
 

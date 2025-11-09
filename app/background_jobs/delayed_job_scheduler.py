@@ -22,6 +22,7 @@ from app.background_jobs.redis_job_queue import get_redis_job_queue
 from app.background_jobs.types.job_types import JobType, JobPriority
 from app.background_jobs.job_triggers import trigger_cognitive_field_merge
 from app.rate_limiter.redis_client import get_redis_client, execute_with_retry
+from app.utility.scheduler_utils import calculate_next_run
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,15 @@ class DelayedJobScheduler:
                     success = await self._move_job_to_stream(job_info)
                     
                     if success:
+                        # Check if this is a recurring job and reschedule it
+                        if job_info.get("is_recurring"):
+                            try:
+                                await self._reschedule_recurring_job(job_info)
+                                logger.debug(f"[DELAYED_SCHEDULER] Rescheduled recurring job {job_info.get('job_id', 'unknown')}")
+                            except Exception as e:
+                                logger.error(f"[DELAYED_SCHEDULER] Failed to reschedule recurring job: {e}", exc_info=True)
+                                # Continue to remove from queue even if rescheduling fails
+                        
                         # Remove from delayed queue
                         await redis_client.zrem(self.DELAYED_JOBS_ZSET, job_data)
                         logger.debug(f"[DELAYED_SCHEDULER] Moved job {job_info.get('job_id', 'unknown')} to main stream")
@@ -223,7 +233,9 @@ class DelayedJobScheduler:
         payload: Dict[str, Any],
         delay_seconds: int,
         priority: JobPriority = JobPriority.NORMAL,
-        job_id: Optional[str] = None
+        job_id: Optional[str] = None,
+        is_recurring: bool = False,
+        recurrence_config: Optional[Dict[str, Any]] = None
     ) -> Optional[str]:
         """
         Schedule a job for delayed execution.
@@ -235,15 +247,21 @@ class DelayedJobScheduler:
             delay_seconds: Delay in seconds
             priority: Job priority
             job_id: Convex job ID (required)
+            is_recurring: Whether this is a recurring job (default: False)
+            recurrence_config: Configuration for recurring jobs (required if is_recurring=True)
         
         Returns:
             job_id if successful, None otherwise
         """
-        logger.info(f"[DELAYED_SCHEDULER] 🔍 Scheduling delayed job - job_id: {job_id}, type: {job_type.value}, delay: {delay_seconds}s")
+        logger.info(f"[DELAYED_SCHEDULER] 🔍 Scheduling delayed job - job_id: {job_id}, type: {job_type.value}, delay: {delay_seconds}s, recurring: {is_recurring}")
         
         # Validate that job_id is provided (should be Convex job ID)
         if not job_id:
             logger.error(f"[DELAYED_SCHEDULER] ❌ No job_id provided for delayed job {job_type.value} - job_id is required")
+            return None
+        
+        if is_recurring and not recurrence_config:
+            logger.error(f"[DELAYED_SCHEDULER] ❌ Recurring job requires recurrence_config")
             return None
         
         if not self._redis_available:
@@ -267,8 +285,13 @@ class DelayedJobScheduler:
                 "priority": priority.value,
                 "job_id": job_id,
                 "scheduled_at": time.time(),
-                "execute_at": execute_at
+                "execute_at": execute_at,
+                "is_recurring": is_recurring
             }
+            
+            # Add recurrence config if this is a recurring job
+            if is_recurring and recurrence_config:
+                job_data["recurrence_config"] = recurrence_config
             
             # Add to delayed jobs ZSET
             await redis_client.zadd(
@@ -278,7 +301,7 @@ class DelayedJobScheduler:
             
             logger.info(
                 f"[DELAYED_SCHEDULER] ✅ Scheduled {job_type.value} job for user {user_id} "
-                f"in {delay_seconds}s (execute_at: {execute_at}) - job_id: {job_id}"
+                f"in {delay_seconds}s (execute_at: {execute_at}) - job_id: {job_id}, recurring: {is_recurring}"
             )
             
             return job_id
@@ -333,6 +356,182 @@ class DelayedJobScheduler:
         except Exception as e:
             logger.error(f"[DELAYED_SCHEDULER] Error getting stats: {e}", exc_info=True)
             return {"redis_available": False, "error": str(e)}
+    
+    async def _reschedule_recurring_job(self, job_info: Dict[str, Any]) -> None:
+        """Reschedule a recurring job after execution."""
+        try:
+            recurrence_config = job_info.get("recurrence_config", {})
+            if not recurrence_config:
+                logger.warning("[DELAYED_SCHEDULER] Recurring job missing recurrence_config, skipping reschedule")
+                return
+            
+            frequency = recurrence_config.get("frequency", "daily")
+            widget_id = recurrence_config.get("widget_id")
+            
+            # Calculate next run time
+            current_time = time.time()
+            next_run = calculate_next_run(frequency, current_time=current_time)
+            
+            # Update widget metadata in Convex if this is a widget job
+            if widget_id:
+                try:
+                    from app.convex_toolkit.api.project_widgets_convex import get_widget, update_widget
+                    
+                    widget_response = await get_widget(widget_id)
+                    if widget_response.success and widget_response.data:
+                        widget = widget_response.data
+                        current_count = widget.get("scheduledRunCount", 0)
+                        user_id = widget.get("userId")
+                        if user_id:
+                            update_response = await update_widget(widget_id, {
+                                "lastScheduledRun": int(current_time),
+                                "nextScheduledRun": next_run,
+                                "scheduledRunCount": current_count + 1,
+                                "updatedAt": int(current_time)
+                            }, user_id)
+                            if update_response.success:
+                                logger.info(
+                                    f"[DELAYED_SCHEDULER] Updated widget {widget_id} metadata: "
+                                    f"next_run={next_run}, run_count={current_count + 1}"
+                                )
+                            else:
+                                logger.warning(f"[DELAYED_SCHEDULER] Failed to update widget metadata: {update_response.error}")
+                        else:
+                            logger.warning(f"[DELAYED_SCHEDULER] Widget {widget_id} missing userId, skipping metadata update")
+                    else:
+                        logger.warning(f"[DELAYED_SCHEDULER] Widget {widget_id} not found, skipping metadata update")
+                except Exception as e:
+                    logger.error(f"[DELAYED_SCHEDULER] Failed to update widget metadata: {e}", exc_info=True)
+                    # Continue with rescheduling even if metadata update fails
+            
+            # Re-add job to ZSET with new execute_at
+            job_info["execute_at"] = next_run
+            job_info["scheduled_at"] = current_time
+            
+            redis_client = await get_redis_client()
+            if redis_client:
+                await redis_client.zadd(
+                    self.DELAYED_JOBS_ZSET,
+                    {json.dumps(job_info): next_run}
+                )
+                logger.info(
+                    f"[DELAYED_SCHEDULER] Rescheduled recurring job {job_info.get('job_id', 'unknown')} "
+                    f"for {frequency} execution at {next_run}"
+                )
+            else:
+                logger.error("[DELAYED_SCHEDULER] Redis unavailable, cannot reschedule job")
+                
+        except Exception as e:
+            logger.error(f"[DELAYED_SCHEDULER] Error rescheduling recurring job: {e}", exc_info=True)
+            raise
+    
+    async def schedule_recurring_job(
+        self,
+        job_type: JobType,
+        user_id: str,
+        payload: Dict[str, Any],
+        frequency: str,
+        widget_id: Optional[str] = None,
+        priority: JobPriority = JobPriority.NORMAL,
+        job_id: Optional[str] = None
+    ) -> Optional[str]:
+        """
+        Schedule a recurring job.
+        
+        Args:
+            job_type: Type of job
+            user_id: User ID
+            payload: Job payload
+            frequency: Recurrence frequency (hourly, daily, weekly, monthly)
+            widget_id: Widget ID (if this is a widget job, for metadata updates)
+            priority: Job priority
+            job_id: Convex job ID (required)
+        
+        Returns:
+            job_id if successful, None otherwise
+        """
+        if not job_id:
+            logger.error("[DELAYED_SCHEDULER] job_id is required for recurring jobs")
+            return None
+        
+        # Generate unique schedule_id for this recurring schedule
+        schedule_id = f"{job_type.value}:{widget_id or user_id}:{int(time.time())}"
+        
+        # Calculate next run time
+        next_run = calculate_next_run(frequency)
+        delay_seconds = int(next_run - time.time())
+        
+        # Build recurrence config
+        recurrence_config = {
+            "frequency": frequency,
+            "widget_id": widget_id,
+            "schedule_id": schedule_id
+        }
+        
+        # Schedule using existing delayed job method with recurring flag
+        return await self.schedule_delayed_job(
+            job_type=job_type,
+            user_id=user_id,
+            payload=payload,
+            delay_seconds=delay_seconds,
+            priority=priority,
+            job_id=job_id,
+            is_recurring=True,
+            recurrence_config=recurrence_config
+        )
+    
+    async def cancel_recurring_job(self, schedule_id: str) -> bool:
+        """
+        Cancel a recurring job by schedule_id.
+        
+        Args:
+            schedule_id: Unique schedule ID to cancel
+        
+        Returns:
+            True if any jobs were removed, False otherwise
+        """
+        if not self._redis_available:
+            logger.warning("[DELAYED_SCHEDULER] Redis unavailable, cannot cancel recurring job")
+            return False
+        
+        redis_client = await get_redis_client()
+        if not redis_client:
+            self._redis_available = False
+            return False
+        
+        try:
+            # Get all jobs from ZSET
+            all_jobs = await redis_client.zrange(
+                self.DELAYED_JOBS_ZSET,
+                0,
+                -1,
+                withscores=True
+            )
+            
+            removed_count = 0
+            for job_data, score in all_jobs:
+                try:
+                    job_info = json.loads(job_data)
+                    recurrence_config = job_info.get("recurrence_config", {})
+                    if recurrence_config.get("schedule_id") == schedule_id:
+                        await redis_client.zrem(self.DELAYED_JOBS_ZSET, job_data)
+                        removed_count += 1
+                        logger.info(
+                            f"[DELAYED_SCHEDULER] Cancelled recurring job {job_info.get('job_id', 'unknown')} "
+                            f"with schedule_id {schedule_id}"
+                        )
+                except Exception as e:
+                    logger.error(f"[DELAYED_SCHEDULER] Error parsing job data during cancellation: {e}", exc_info=True)
+                    continue
+            
+            if removed_count > 0:
+                logger.info(f"[DELAYED_SCHEDULER] Cancelled {removed_count} recurring job(s) with schedule_id {schedule_id}")
+            
+            return removed_count > 0
+            
+        except Exception as e:
+            logger.error(f"[DELAYED_SCHEDULER] Error cancelling recurring job: {e}", exc_info=True)
+            return False
 
 
 # Global scheduler instance
