@@ -55,7 +55,8 @@ async def compose_prompt_from_blocks(
             widget_id=invocation_config.widget_id,
             operation=invocation_config.operation or agent_type,
             tags=build_prompt_tags(invocation_config, agent_type),
-            template_vars=build_template_variables(invocation_config)
+            template_vars=build_template_variables(invocation_config),
+            artifact_type=invocation_config.artifact_type  # ✅ Pass artifact_type for artifact-specific prompts
         )
         
         # Query for relevant prompt blocks

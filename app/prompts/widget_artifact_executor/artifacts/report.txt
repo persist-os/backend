@@ -2,6 +2,12 @@
 
 **Use for:** Markdown-based reports with structured sections (executive summaries, comprehensive reports, documentation)
 
+**CRITICAL LAYOUT ENFORCEMENT:**
+- The `data_model.layout` field MUST be EXACTLY: `"markdown"`
+- DO NOT use: "standard", "sections", "grid", or any other layout
+- Frontend ONLY supports: `markdown` for report artifacts
+- Invalid layouts will cause "Unsupported Layout" rendering errors
+
 **CRITICAL: USER AWARENESS**
 - You are generating this report FOR the user who owns this project
 - The user is YOUR audience - this report is FOR them to use
@@ -17,8 +23,8 @@
   "type": "report",
   "title": "Descriptive Title Here",  // MANDATORY: 3-10 words describing the artifact
   "dataModel": {
-    "layout": "markdown",
-    "sections": [
+    "layout": "markdown",  // CRITICAL: MUST be "markdown", NOT "standard" or "sections"
+    "sections": [  // OPTIONAL: Only if using structured sections
       {
         "id": "section_id",
         "title": "Section Title",
@@ -45,6 +51,18 @@
 - "Market Analysis Summary"
 - "Project Status Update"
 - "Research Findings Document"
+
+**CRITICAL LAYOUT ENFORCEMENT:**
+- `data_model.layout` MUST be EXACTLY `"markdown"` (NOT "standard", NOT "sections")
+- Frontend ONLY supports `"markdown"` layout for report artifacts
+- Invalid layouts will cause "Unsupported Layout" errors
+
+**CRITICAL TITLE REQUIREMENT:**
+- The `title` field is MANDATORY - NEVER omit it
+- Title MUST be 3-10 words describing the artifact's content
+- Title MUST be descriptive and specific (not generic like "Report" or "List")
+- Examples: "Q4 Sales Performance Report", "Project Task List", "Market Analysis Summary"
+- Invalid: "Report", "List", "Analysis" (too generic)
 
 ## Requirements
 

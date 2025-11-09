@@ -105,6 +105,7 @@ async def create_widget_artifacts(
                     
                     create_data = {
                         "type": artifact["artifact_type"],
+                        "title": artifact.get("title"),  # Include title if present
                         "dataModel": artifact["artifact_schema"],
                         "data": artifact["artifact_data"],
                         "tags": artifact.get("tags"),
@@ -362,6 +363,7 @@ async def save_artifacts_batch(
                 
                 create_data = {
                     "type": artifact.get("type") or artifact.get("artifactType"),
+                    "title": artifact.get("title"),  # Include title if present
                     "dataModel": artifact.get("dataModel") or artifact.get("artifactSchema"),
                     "data": artifact.get("data") or artifact.get("artifactData"),
                     "tags": artifact.get("tags"),

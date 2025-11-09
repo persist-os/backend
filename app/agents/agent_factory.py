@@ -325,7 +325,8 @@ async def run_agent(
         template_context=template_context,
         context_profile=context_profile,
         post_actions=post_actions if post_actions is not None else [],
-        telemetry_context=telemetry_context  # ✅ Pass telemetry_context for post-actions
+        telemetry_context=telemetry_context,  # ✅ Pass telemetry_context for post-actions
+        artifact_type=kwargs.pop('artifact_type', None)  # ✅ Pass artifact_type for artifact-specific prompts
     )
     
     # Create agent

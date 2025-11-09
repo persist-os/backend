@@ -40,6 +40,7 @@ class AgentInvocationConfig(BaseModel):
     widget_config: Optional[Dict[str, Any]] = None  # Widget configuration (familyIdentity, etc.)
     operation: Optional[str] = None  # Operation type (e.g., "information_check", "artifact_generation")
     template_context: Optional[Dict[str, Any]] = None  # Variables for prompt substitution
+    artifact_type: Optional[str] = None  # Artifact type for loading artifact-specific prompts (e.g., "report", "structured_list")
 
 
 class AgentInvocationResult(BaseModel):

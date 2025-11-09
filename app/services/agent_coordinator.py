@@ -333,31 +333,47 @@ class AgentCoordinator:
             prompt_parts.append(f"\n**Execution Context:**")
             prompt_parts.append(execution_prompt)
         
-        # Artifact schema instructions
+        # Artifact schema instructions with EXPLICIT layout requirements
         prompt_parts.append(f"\n**Artifact Type:** {artifact_type}")
         prompt_parts.append(f"\n**Output Schema Requirements:**")
         prompt_parts.append("Your output MUST match the artifact schema exactly.")
         prompt_parts.append("Generate STRUCTURED DATA ONLY - no prose, no explanations.")
         prompt_parts.append("Your output will be parsed as a Pydantic model - it MUST be valid JSON.")
         
+        # CRITICAL: Explicit layout requirements with zero tolerance
+        layout_requirements = {
+            "structured_list": '"table" OR "cards"',
+            "report": '"markdown" (ONLY - NO EXCEPTIONS)',
+            "analysis": '"insights" (ONLY - NO EXCEPTIONS)',
+            "summary": '"card" (ONLY - NO EXCEPTIONS)',
+            "tracker": '"tracker" (ONLY - NO EXCEPTIONS)',
+            "timeline": '"timeline" (ONLY - NO EXCEPTIONS)'
+        }
+        required_layout = layout_requirements.get(artifact_type, '"table"')
+        prompt_parts.append(f"\n**CRITICAL LAYOUT REQUIREMENT:**")
+        prompt_parts.append(f"The `dataModel.layout` field MUST be EXACTLY: {required_layout}")
+        prompt_parts.append("FORBIDDEN layouts: 'standard', 'single_column', 'sections', 'grid', or any other value")
+        prompt_parts.append("Using ANY other layout value will cause rendering failure - ZERO TOLERANCE")
+        
         # Add artifact type-specific structure guidance
         if artifact_type == "structured_list":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, fields}, data: [{...}], tags}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'table'|'cards', fields}, data: [{...}], tags}")
         elif artifact_type == "report":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, sections}, data: {markdown, sections}, tags}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'markdown', sections}, data: {markdown, sections}, tags}")
         elif artifact_type == "analysis":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, showCharts, chartType}, data: {insights, chartData}, tags}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'insights', showCharts, chartType}, data: {insights, chartData}, tags}")
         elif artifact_type == "summary":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, metrics}, data: {keyMetrics, summaryText}, tags}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'card', metrics}, data: {keyMetrics, summaryText}, tags}")
         elif artifact_type == "tracker":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, trackers}, data: {entries}, tags}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'tracker', trackers}, data: {entries}, tags}")
         elif artifact_type == "timeline":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout, eventTypes, groupBy}, data: {events}, tags}")
+            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'timeline', eventTypes, groupBy}, data: {events}, tags}")
         
         # Instructions
         prompt_parts.append(f"\n**Your Task:**")
         prompt_parts.append(f"Execute your responsibilities and produce output for the next agent in the family.")
         prompt_parts.append(f"\nReturn your output as structured JSON matching the {artifact_type} schema.")
+        prompt_parts.append(f"\n**REMEMBER:** `dataModel.layout` MUST be EXACTLY {required_layout} - NO OTHER VALUES")
         
         return "\n".join(prompt_parts)
     
@@ -591,19 +607,22 @@ class AgentCoordinator:
             )
             
             # Step 2: Execute agent via unified run_agent with session tracking
+            # CRITICAL: Use widget_artifact_executor agent_type so Universal Prompt System loads artifact-specific prompts
+            # Pass artifact_type so artifact-specific instructions are loaded (e.g., artifacts/report.txt)
             # Pass operation to trigger Universal Prompt System prompt composition
             # Pass context_profile for vector search enrichment (handled internally by agent_factory)
             # CRITICAL: Use Google Gemini for artifact generation - much better at structured JSON output
             result = await run_agent(
                 user_id=user_id,
                 input=prompt,
-                agent_type=f"widget_agent_{step.agent_id}",
+                agent_type="widget_artifact_executor",  # CRITICAL: Use correct agent_type to load prompts
                 provider="google",  # Changed from azure - Gemini is better at structured output
                 model_id="gemini-2.0-flash-exp",  # Changed from llama - better JSON generation
                 project_id=project_id,
                 widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
                 session_id=session_id,
                 operation=operation,  # Pass operation for Universal Prompt System
+                artifact_type=artifact_type,  # CRITICAL: Pass artifact_type to load artifact-specific prompts
                 # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
                 context_profile=ContextProfile(
                     include_user_info=True,
@@ -1037,18 +1056,69 @@ class AgentCoordinator:
                         
                         # Extract dataModel (try multiple possible keys/locations)
                         # ✅ FIX: Check if key exists explicitly before falling back (empty dict is valid)
+                        extracted_data_model = None
                         if "dataModel" in output_data:
-                            normalized_data["dataModel"] = output_data.get("dataModel")
+                            extracted_data_model = output_data.get("dataModel")
                         elif "data_model" in output_data:
-                            normalized_data["dataModel"] = output_data.get("data_model")
+                            extracted_data_model = output_data.get("data_model")
                         elif "schema" in output_data:
-                            normalized_data["dataModel"] = output_data.get("schema")
+                            extracted_data_model = output_data.get("schema")
                         elif "model" in output_data:
-                            normalized_data["dataModel"] = output_data.get("model")
+                            extracted_data_model = output_data.get("model")
+                        
+                        # CRITICAL: Ensure dataModel has valid layout (fix invalid layouts before validation)
+                        if extracted_data_model:
+                            normalized_data["dataModel"] = extracted_data_model
+                            # Fix invalid layouts immediately
+                            if isinstance(extracted_data_model, dict):
+                                layout = extracted_data_model.get("layout")
+                                if layout:
+                                    # Validate layout matches artifact type
+                                    expected_layouts_map = {
+                                        "structured_list": ["table", "cards"],
+                                        "report": ["markdown"],
+                                        "analysis": ["insights"],
+                                        "summary": ["card"],
+                                        "tracker": ["tracker"],
+                                        "timeline": ["timeline"]
+                                    }
+                                    artifact_type_for_layout = normalized_data.get("type", "structured_list")
+                                    allowed_layouts = expected_layouts_map.get(artifact_type_for_layout, ["table"])
+                                    if layout not in allowed_layouts:
+                                        # Invalid layout - fix it
+                                        fixed_layout = allowed_layouts[0] if allowed_layouts else "table"
+                                        logger.warning(
+                                            f"[AGENT_COORD] Invalid layout '{layout}' for {artifact_type_for_layout}. "
+                                            f"Auto-fixing to '{fixed_layout}' before validation"
+                                        )
+                                        normalized_data["dataModel"]["layout"] = fixed_layout
+                                else:
+                                    # Missing layout - add default
+                                    expected_layouts_default = {
+                                        "structured_list": "table",
+                                        "report": "markdown",
+                                        "analysis": "insights",
+                                        "summary": "card",
+                                        "tracker": "tracker",
+                                        "timeline": "timeline"
+                                    }
+                                    default_layout = expected_layouts_default.get(artifact_type_for_layout, "table")
+                                    normalized_data["dataModel"]["layout"] = default_layout
+                                    logger.warning(f"[AGENT_COORD] Missing layout in dataModel. Auto-set to '{default_layout}'")
                         else:
-                            # No dataModel found - use empty dict (will be fixed by validation below)
-                            logger.warning(f"[AGENT_COORD] No 'dataModel' key found in output_data. Using empty dict as default.")
-                            normalized_data["dataModel"] = {}
+                            # No dataModel found - use empty dict with default layout (will be fixed by runtime validation below)
+                            logger.warning(f"[AGENT_COORD] No 'dataModel' key found in output_data. Using empty dict with default layout.")
+                            # Set default layout based on artifact type (required by validator)
+                            expected_layouts_default = {
+                                "structured_list": "table",
+                                "report": "markdown",
+                                "analysis": "insights",
+                                "summary": "card",
+                                "tracker": "tracker",
+                                "timeline": "timeline"
+                            }
+                            default_layout = expected_layouts_default.get(normalized_data.get("type", "structured_list"), "table")
+                            normalized_data["dataModel"] = {"layout": default_layout}
                         
                         # Extract data (try multiple possible keys/locations)
                         # ✅ FIX: Don't use entire output_data as fallback - that causes nesting
@@ -1109,12 +1179,24 @@ class AgentCoordinator:
                         ai_artifact = BaseArtifactAIGenerated.model_validate(normalized_data)
                     else:
                         # Not a dict - wrap it as data
-                        # CRITICAL: Ensure type is always valid Convex type
+                        # CRITICAL: Ensure type is always valid Convex type AND layout is valid
                         from app.models.artifact_registry import VALID_ARTIFACT_TYPES
                         final_type = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else "structured_list"
+                        
+                        # CRITICAL: Set valid layout (required by validator)
+                        expected_layouts_default = {
+                            "structured_list": "table",
+                            "report": "markdown",
+                            "analysis": "insights",
+                            "summary": "card",
+                            "tracker": "tracker",
+                            "timeline": "timeline"
+                        }
+                        default_layout = expected_layouts_default.get(final_type, "table")
+                        
                         ai_artifact = BaseArtifactAIGenerated(
                             type=final_type,
-                            data_model={},
+                            data_model={"layout": default_layout},
                             data=output_data,
                             tags=None
                         )
@@ -1127,15 +1209,110 @@ class AgentCoordinator:
                 logger.debug(f"[AGENT_COORD] Raw output_data: {output_data}")
                 
                 # Wrap whatever we got into a valid structure
-                # CRITICAL: Ensure type is always valid Convex type
+                # CRITICAL: Ensure type is always valid Convex type AND layout is valid
                 from app.models.artifact_registry import VALID_ARTIFACT_TYPES
                 final_type = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else "structured_list"
+                
+                # CRITICAL: Set valid layout for fallback artifact (required by validator)
+                expected_layouts = {
+                    "structured_list": "table",
+                    "report": "markdown",
+                    "analysis": "insights",
+                    "summary": "card",
+                    "tracker": "tracker",
+                    "timeline": "timeline"
+                }
+                fallback_layout = expected_layouts.get(final_type, "table")
+                
                 ai_artifact = BaseArtifactAIGenerated(
                     type=final_type,
-                    data_model={"raw": True, "parse_error": str(parse_error)},
+                    data_model={"raw": True, "parse_error": str(parse_error), "layout": fallback_layout},
                     data=output_data if isinstance(output_data, (dict, list)) else {"raw_content": str(output_data)},
                     tags=None
                 )
+            
+            # Validate and auto-fix layout (CRITICAL: Frontend compatibility)
+            # Convert to dict for manipulation
+            ai_artifact_dict = ai_artifact.model_dump(by_alias=True) if hasattr(ai_artifact, 'model_dump') else {
+                "type": ai_artifact.type,
+                "title": ai_artifact.title,
+                "dataModel": ai_artifact.data_model,
+                "data": ai_artifact.data,
+                "tags": ai_artifact.tags
+            }
+            
+            from app.models.artifact_registry import VALID_ARTIFACT_TYPES
+            if artifact_type and artifact_type in VALID_ARTIFACT_TYPES:
+                layout = ai_artifact_dict.get("dataModel", {}).get("layout")
+                
+                # Define expected layouts per artifact type (matches frontend support)
+                expected_layouts = {
+                    "structured_list": ["table", "cards"],
+                    "report": ["markdown"],
+                    "analysis": ["insights"],
+                    "summary": ["card"],
+                    "tracker": ["tracker"],
+                    "timeline": ["timeline"]
+                }
+                
+                allowed = expected_layouts.get(artifact_type, [])
+                
+                if not layout:
+                    # Missing layout - use default
+                    default_layout = allowed[0] if allowed else "table"
+                    ai_artifact_dict["dataModel"]["layout"] = default_layout
+                    logger.warning(
+                        f"[AGENT_COORD] Missing layout for {artifact_type}. "
+                        f"Auto-set to default: '{default_layout}'"
+                    )
+                elif layout not in allowed:
+                    # Invalid layout - auto-fix to first allowed
+                    fixed_layout = allowed[0] if allowed else "table"
+                    logger.warning(
+                        f"[AGENT_COORD] Invalid layout '{layout}' for {artifact_type}. "
+                        f"Expected one of: {allowed}. Auto-fixing to '{fixed_layout}'"
+                    )
+                    ai_artifact_dict["dataModel"]["layout"] = fixed_layout
+                    logger.info(f"[AGENT_COORD] ✅ Fixed layout to '{fixed_layout}'")
+                else:
+                    logger.debug(f"[AGENT_COORD] ✅ Valid layout '{layout}' for {artifact_type}")
+            
+            # Validate and auto-generate title (CRITICAL: User experience)
+            artifact_title = ai_artifact_dict.get("title")
+            
+            if not artifact_title or not str(artifact_title).strip():
+                # Generate descriptive fallback title
+                type_labels = {
+                    "structured_list": f"{widget_title} List",
+                    "report": f"{widget_title} Report",
+                    "analysis": f"{widget_title} Analysis",
+                    "summary": f"{widget_title} Summary",
+                    "tracker": f"{widget_title} Tracker",
+                    "timeline": f"{widget_title} Timeline"
+                }
+                artifact_title = type_labels.get(artifact_type, f"{widget_title} Artifact")
+                ai_artifact_dict["title"] = artifact_title
+                logger.warning(
+                    f"[AGENT_COORD] Missing title for {artifact_type}. "
+                    f"Auto-generated: '{artifact_title}'"
+                )
+            else:
+                # Validate title length (3-10 words recommended)
+                title_words = str(artifact_title).strip().split()
+                if len(title_words) < 2:
+                    logger.warning(
+                        f"[AGENT_COORD] Title too short: '{artifact_title}'. "
+                        f"Consider generating more descriptive title."
+                    )
+                elif len(title_words) > 15:
+                    logger.warning(
+                        f"[AGENT_COORD] Title too long: '{artifact_title}'. "
+                        f"Consider shortening to 3-10 words."
+                    )
+                logger.debug(f"[AGENT_COORD] ✅ Valid title: '{artifact_title}'")
+            
+            # Reconstruct ai_artifact with validated data
+            ai_artifact = BaseArtifactAIGenerated.model_validate(ai_artifact_dict)
             
             # LENIENT MODE: Validate structured_list artifact but don't block saving
             # Priority is saving to Convex even if structure isn't perfect

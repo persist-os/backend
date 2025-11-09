@@ -11,9 +11,23 @@ DATA FLOW:
 PHILOSOPHY: LLM-friendly schemas, minimal validation, flexible structure
 """
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 from typing import List, Dict, Any, Optional
 
+
+# ============================================================================
+# LAYOUT VALIDATION CONSTANTS
+# ============================================================================
+
+# Define allowed layouts per artifact type (matches frontend support)
+ARTIFACT_LAYOUTS = {
+    "structured_list": ["table", "cards"],
+    "report": ["markdown"],
+    "analysis": ["insights"],
+    "summary": ["card"],
+    "tracker": ["tracker"],
+    "timeline": ["timeline"]
+}
 
 # ============================================================================
 # METADATA
@@ -53,6 +67,43 @@ class BaseArtifactAIGenerated(BaseModel):
     data_model: Dict[str, Any] = Field(default_factory=dict, alias="dataModel", description="Any structure defining artifact schema")
     data: Any = Field(default_factory=dict, description="Any structure with artifact data (list, dict, whatever)")
     tags: Optional[List[str]] = Field(default=None, description="Optional tags")
+    
+    @field_validator('data_model')
+    @classmethod
+    def validate_layout(cls, v: Dict[str, Any], info) -> Dict[str, Any]:
+        """Validate layout matches artifact type and frontend support."""
+        artifact_type = info.data.get('type', 'structured_list')
+        layout = v.get('layout')
+        
+        if not layout:
+            raise ValueError(f"data_model.layout is required for artifact type '{artifact_type}'")
+        
+        allowed_layouts = ARTIFACT_LAYOUTS.get(artifact_type, [])
+        if layout not in allowed_layouts:
+            raise ValueError(
+                f"Invalid layout '{layout}' for artifact type '{artifact_type}'. "
+                f"Allowed layouts: {allowed_layouts}. Frontend only supports these layouts."
+            )
+        
+        return v
+    
+    @model_validator(mode='after')
+    def validate_title(self):
+        """Ensure title is present - generate fallback if missing."""
+        if not self.title or not str(self.title).strip():
+            # Generate fallback title from type
+            type_labels = {
+                "structured_list": "Structured List",
+                "report": "Report",
+                "analysis": "Analysis",
+                "summary": "Summary",
+                "tracker": "Tracker",
+                "timeline": "Timeline"
+            }
+            self.title = type_labels.get(self.type, "Artifact")
+            # Note: In production, we'd want to generate more descriptive titles
+            # For now, this ensures title is never None/empty
+        return self
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 
@@ -137,6 +188,41 @@ class ArtifactGenerationItem(BaseModel):
     data_model: Dict[str, Any] = Field(..., alias="dataModel", description="Schema defining artifact structure")
     data: Any = Field(..., description="Actual artifact data (empty template)")
     tags: Optional[List[str]] = Field(default=None, description="Optional categorization tags")
+    
+    @field_validator('data_model')
+    @classmethod
+    def validate_layout(cls, v: Dict[str, Any], info) -> Dict[str, Any]:
+        """Validate layout matches artifact type and frontend support."""
+        artifact_type = info.data.get('type', 'structured_list')
+        layout = v.get('layout')
+        
+        if not layout:
+            raise ValueError(f"data_model.layout is required for artifact type '{artifact_type}'")
+        
+        allowed_layouts = ARTIFACT_LAYOUTS.get(artifact_type, [])
+        if layout not in allowed_layouts:
+            raise ValueError(
+                f"Invalid layout '{layout}' for artifact type '{artifact_type}'. "
+                f"Allowed layouts: {allowed_layouts}. Frontend only supports these layouts."
+            )
+        
+        return v
+    
+    @model_validator(mode='after')
+    def validate_title(self):
+        """Ensure title is present - generate fallback if missing."""
+        if not self.title or not str(self.title).strip():
+            # Generate fallback title from type
+            type_labels = {
+                "structured_list": "Structured List",
+                "report": "Report",
+                "analysis": "Analysis",
+                "summary": "Summary",
+                "tracker": "Tracker",
+                "timeline": "Timeline"
+            }
+            self.title = type_labels.get(self.type, "Artifact")
+        return self
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 

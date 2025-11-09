@@ -2,12 +2,18 @@
 
 **Use for:** Key metrics and highlights (KPI cards, dashboards, quick overviews)
 
+**CRITICAL LAYOUT ENFORCEMENT:**
+- The `data_model.layout` field MUST be EXACTLY: `"card"`
+- DO NOT use: "standard", "sections", "grid", or any other layout
+- Frontend ONLY supports: `card` for summary artifacts
+- Invalid layouts will cause "Unsupported Layout" rendering errors
+
 ## Schema Structure
 
 ```json
 {
   "type": "summary",
-  "title": "Descriptive Title Here",  // MANDATORY: 3-10 words describing the artifact
+  "title": "Descriptive Title Here",  // CRITICAL: MANDATORY field - MUST be present, 3-10 words, descriptive
   "dataModel": {
     "layout": "card",
     "metrics": [
@@ -35,6 +41,13 @@
 - "Q4 Performance Metrics"
 - "Team Productivity Overview"
 - "Key Performance Indicators"
+
+**CRITICAL TITLE REQUIREMENT:**
+- The `title` field is MANDATORY - NEVER omit it
+- Title MUST be 3-10 words describing the artifact's content
+- Title MUST be descriptive and specific (not generic like "Report" or "List")
+- Examples: "Q4 Sales Performance Report", "Project Task List", "Market Analysis Summary"
+- Invalid: "Report", "List", "Analysis" (too generic)
 
 ## Requirements
 

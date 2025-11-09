@@ -2,6 +2,12 @@
 
 **Use for:** Table-like data with editable fields (tasks, resources, contacts, inventory)
 
+**CRITICAL LAYOUT ENFORCEMENT:**
+- The `data_model.layout` field MUST be EXACTLY: `"table"` OR `"cards"`
+- DO NOT use: "standard", "sections", "grid", or any other layout
+- Frontend ONLY supports: `table`, `cards` for structured_list artifacts
+- Invalid layouts will cause "Unsupported Layout" rendering errors
+
 **CRITICAL: USER AWARENESS**
 - You are generating this structured list FOR the user who owns this project
 - The user is YOUR audience - this list is FOR them to use
@@ -15,7 +21,7 @@
 ```json
 {
   "type": "structured_list",
-  "title": "Descriptive Title Here",  // MANDATORY: 3-10 words describing the artifact
+  "title": "Descriptive Title Here",  // CRITICAL: MANDATORY field - MUST be present, 3-10 words, descriptive
   "dataModel": {
     "layout": "table" | "cards",
     "fields": [
@@ -41,6 +47,13 @@
 - "Team Contact Directory"
 - "Resource Inventory"
 - "Action Items Tracker"
+
+**CRITICAL TITLE REQUIREMENT:**
+- The `title` field is MANDATORY - NEVER omit it
+- Title MUST be 3-10 words describing the artifact's content
+- Title MUST be descriptive and specific (not generic like "Report" or "List")
+- Examples: "Q4 Sales Performance Report", "Project Task List", "Market Analysis Summary"
+- Invalid: "Report", "List", "Analysis" (too generic)
 
 ## CRITICAL: FLAT STRUCTURE ONLY
 

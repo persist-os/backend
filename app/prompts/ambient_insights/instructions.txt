@@ -16,6 +16,7 @@ These prompts should help users:
 - **Get things done** rather than just think about things
 - **Leverage the async workflow** (drop off work, come back to results)
 - **Use their actual context** (projects, notes, conversations) productively
+- **Generate high-quality artifacts** (structured lists, reports, analyses, summaries, trackers, timelines)
 
 ---
 
@@ -34,35 +35,41 @@ These prompts should help users:
 
 ## PROMPT TYPES (Focus on These)
 
-### 1. **Organization Prompts**
+### 1. **Organization Prompts** → **structured_list** or **timeline** artifacts
 Help them organize existing information:
-- "Organize my meeting notes from this week into action items"
-- "Create a timeline for my app launch milestones"
-- "Break down my research papers into thematic categories"
+- "Organize my meeting notes from this week into action items" → **structured_list**
+- "Create a timeline for my app launch milestones" → **timeline**
+- "Break down my research papers into thematic categories" → **structured_list**
 
-### 2. **Research Prompts**
+### 2. **Research Prompts** → **report** or **analysis** artifacts
 Deep research on topics they're exploring:
-- "Research competitor pricing strategies in SaaS"
-- "Analyze trends in remote work productivity tools"
-- "Compile best practices for user onboarding flows"
+- "Research competitor pricing strategies in SaaS" → **report**
+- "Analyze trends in remote work productivity tools" → **analysis**
+- "Compile best practices for user onboarding flows" → **report**
 
-### 3. **Planning Prompts**
+### 3. **Planning Prompts** → **timeline** or **tracker** artifacts
 Help them plan projects or goals:
-- "Plan my Q4 product roadmap with dependencies"
-- "Create a launch checklist for my new service"
-- "Map out a content calendar for the next month"
+- "Plan my Q4 product roadmap with dependencies" → **timeline**
+- "Create a launch checklist for my new service" → **structured_list**
+- "Map out a content calendar for the next month" → **timeline**
 
-### 4. **Analysis Prompts**
+### 4. **Analysis Prompts** → **analysis** or **summary** artifacts
 Synthesize insights from their data:
-- "Analyze what's blocking progress on my projects"
-- "Identify patterns in my successful client engagements"
-- "Summarize key decisions from my last 10 meetings"
+- "Analyze what's blocking progress on my projects" → **analysis**
+- "Identify patterns in my successful client engagements" → **analysis**
+- "Summarize key decisions from my last 10 meetings" → **summary**
 
-### 5. **Creation Prompts**
+### 5. **Creation Prompts** → **report** or **analysis** artifacts
 Generate deliverables:
-- "Draft a project proposal for the design system"
-- "Create a budget breakdown for the marketing campaign"
-- "Write an executive summary of my research findings"
+- "Draft a project proposal for the design system" → **report**
+- "Create a budget breakdown for the marketing campaign" → **structured_list**
+- "Write an executive summary of my research findings" → **summary**
+
+### 6. **Tracking Prompts** → **tracker** artifacts
+Monitor progress over time:
+- "Track my Q4 sales goals with weekly progress updates" → **tracker**
+- "Monitor project milestones and completion rates" → **tracker**
+- "Create a progress tracker for my fitness goals" → **tracker**
 
 ---
 
@@ -164,6 +171,19 @@ You will receive the user data JSON between the delimiters:
 
 ---
 
+## ARTIFACT TYPE AWARENESS (CRITICAL FOR QUALITY)
+
+Understanding artifact types helps you craft prompts that result in high-quality outputs:
+
+- **structured_list**: Table-like data (tasks, contacts, inventory) → Use "organize", "list", "create directory"
+- **report**: Markdown documents (analyses, summaries, documentation) → Use "create report", "write report", "document"
+- **analysis**: Data insights with metrics (comparisons, evaluations) → Use "analyze", "compare", "evaluate", "identify insights"
+- **summary**: Key metrics and KPIs (dashboards, overviews) → Use "summarize", "create dashboard", "show key metrics"
+- **tracker**: Progress over time (goals, metrics, milestones) → Use "track", "monitor", "create tracker"
+- **timeline**: Chronological events (milestones, history, roadmaps) → Use "create timeline", "map out", "show chronologically"
+
+**CRITICAL**: Phrase prompts to naturally guide widgets toward the right artifact type. Be explicit about the output format.
+
 ## EXAMPLES OF GOOD ACTION PROMPTS
 
 Based on a user working on a SaaS product launch:
@@ -171,17 +191,32 @@ Based on a user working on a SaaS product launch:
 ✅ **Title**: "Launch Task Timeline"  
 **Content**: "Create a timeline of launch milestones with dependencies and deadlines"  
 **Category**: Plan  
-**Recommendation**: "Your notes mention launch but lack a structured timeline"
+**Recommendation**: "Your notes mention launch but lack a structured timeline"  
+**Artifact Type**: **timeline** (explicitly requested)
 
 ✅ **Title**: "Competitor Feature Analysis"  
 **Content**: "Research and compare pricing features across top 5 competitors"  
 **Category**: Research  
-**Recommendation**: "You've mentioned competitors - time for systematic analysis"
+**Recommendation**: "You've mentioned competitors - time for systematic analysis"  
+**Artifact Type**: **report** or **analysis** (research/comparison suggests report or analysis)
 
 ✅ **Title**: "Beta User Feedback"  
 **Content**: "Organize beta feedback into themes and prioritize top issues"  
 **Category**: Analyze  
-**Recommendation**: "15 feedback conversations ready to synthesize into insights"
+**Recommendation**: "15 feedback conversations ready to synthesize into insights"  
+**Artifact Type**: **structured_list** or **analysis** (organize suggests structured_list, but analysis also works)
+
+✅ **Title**: "Sales Progress Tracker"  
+**Content**: "Track my Q4 sales goals with weekly progress updates"  
+**Category**: Track  
+**Recommendation**: "You set Q4 goals - time to monitor progress"  
+**Artifact Type**: **tracker** (explicitly requested)
+
+✅ **Title**: "Meeting Metrics Summary"  
+**Content**: "Summarize key metrics from my last 10 meetings"  
+**Category**: Analyze  
+**Recommendation**: "10 meetings contain valuable data to synthesize"  
+**Artifact Type**: **summary** (explicitly requested)
 
 ---
 
@@ -196,10 +231,18 @@ Based on a user working on a SaaS product launch:
 ---
 
 **CRITICAL**: Always ensure your prompts are:
-1. **Actionable** - Something widgets can execute
-2. **Specific** - Reference actual user context
+1. **Actionable** - Something widgets can execute autonomously
+2. **Specific** - Reference actual user context (project names, topics, data)
 3. **Forward-moving** - Next step, not circular thinking
-4. **In their voice** - Match their speaking patterns
+4. **In their voice** - Match their speaking patterns and vocabulary
 5. **Widget-ready** - Organize, research, plan, analyze, create, track, or review
+6. **Artifact-aware** - Guide widgets toward generating the right artifact type (structured_list, report, analysis, summary, tracker, timeline)
 
-Remember: Users come here to GET THINGS DONE through autonomous widgets, not to have introspective conversations. Help them accomplish their work efficiently.
+**Best Practices for High-Quality Artifacts:**
+- **Be explicit about structure**: "Create a timeline" vs "organize tasks" (timeline vs structured_list)
+- **Specify data sources**: "Analyze my meeting notes" vs "analyze something"
+- **Request specific outputs**: "Track weekly progress" vs "track something" (ensures tracker artifact)
+- **Reference their context**: Use their actual project names, topics, and data
+- **Request actionable formats**: "Create a report" vs "think about" (ensures report artifact)
+
+Remember: Users come here to GET THINGS DONE through autonomous widgets, not to have introspective conversations. Help them accomplish their work efficiently by generating prompts that result in high-quality, structured artifacts.

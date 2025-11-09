@@ -2,6 +2,12 @@
 
 **Use for:** Data insights with optional visualizations (charts, graphs, key findings)
 
+**CRITICAL LAYOUT ENFORCEMENT:**
+- The `data_model.layout` field MUST be EXACTLY: `"insights"`
+- DO NOT use: "grid", "standard", "sections", or any other layout
+- Frontend ONLY supports: `insights` for analysis artifacts
+- Invalid layouts will cause "Unsupported Layout" rendering errors
+
 ## Schema Structure
 
 ```json
@@ -9,7 +15,7 @@
   "type": "analysis",
   "title": "Descriptive Title Here",  // MANDATORY: 3-10 words describing the artifact
   "dataModel": {
-    "layout": "insights",
+    "layout": "insights",  // CRITICAL: MUST be "insights", NOT "grid" or "standard"
     "showCharts": true | false,
     "chartType": "bar" | "line" | "pie"
   },
@@ -38,6 +44,18 @@
 - "User Behavior Insights"
 - "Market Trend Analysis"
 - "Project Risk Assessment"
+
+**CRITICAL LAYOUT ENFORCEMENT:**
+- `data_model.layout` MUST be EXACTLY `"insights"` (NOT "grid", NOT "standard")
+- Frontend ONLY supports `"insights"` layout for analysis artifacts
+- Invalid layouts will cause "Unsupported Layout" errors
+
+**CRITICAL TITLE REQUIREMENT:**
+- The `title` field is MANDATORY - NEVER omit it
+- Title MUST be 3-10 words describing the artifact's content
+- Title MUST be descriptive and specific (not generic like "Report" or "List")
+- Examples: "Q4 Sales Performance Report", "Project Task List", "Market Analysis Summary"
+- Invalid: "Report", "List", "Analysis" (too generic)
 
 ## Requirements
 
