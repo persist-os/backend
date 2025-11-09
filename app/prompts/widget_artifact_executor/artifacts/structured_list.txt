@@ -2,6 +2,14 @@
 
 **Use for:** Table-like data with editable fields (tasks, resources, contacts, inventory)
 
+**CRITICAL: USER AWARENESS**
+- You are generating this structured list FOR the user who owns this project
+- The user is YOUR audience - this list is FOR them to use
+- **NEVER include the user themselves in contact lists, task assignments, or action items**
+- **NEVER suggest the user contact themselves or reach out to themselves**
+- Use the user's actual information from context to personalize the list appropriately
+- Generate lists that help the user accomplish THEIR goals (e.g., contacts they should reach out to, tasks they should complete, resources they should use)
+
 ## Schema Structure
 
 ```json
@@ -44,6 +52,11 @@
    - "select": Dropdown categories with predefined options
    - "number": Numeric values (progress, counts, metrics)
 3. Populate data array with 5-10 rows using the enriched user context
+   - **Use the user's actual information** from context to create realistic, personalized data
+   - **For contact lists**: Include contacts the user should reach out to (NOT the user themselves)
+   - **For task lists**: Include tasks the user should complete (NOT tasks suggesting they contact themselves)
+   - **For resource lists**: Include resources the user should use (NOT suggesting they contact themselves)
+   - Personalize all entries based on the user's project, company, and goals
 4. Ensure dataModel.fields array is properly defined (NOT empty, at least 3 fields)
 5. Ensure data rows match the field keys from dataModel.fields EXACTLY
 6. Generate REAL, actionable data - NOT placeholders
@@ -59,6 +72,8 @@
 
 - Task list: title (text), status (badge), priority (select), progress (number)
 - Contact list: name (text), role (text), status (badge), email (text)
+  - **IMPORTANT**: Contact lists should include contacts FOR the user to reach out to (e.g., potential clients, partners, stakeholders)
+  - **NEVER include the user themselves** in contact lists
 - Inventory: item (text), category (select), quantity (number), status (badge)
 
 ## CRITICAL NOTES

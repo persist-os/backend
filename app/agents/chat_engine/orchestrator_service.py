@@ -911,7 +911,8 @@ Your entire output is posted to chat as your progress update.
         project_id: str,
         user_id: str,
         conversation_id: str,
-        cognitive_field_id: Optional[str]
+        cognitive_field_id: Optional[str],
+        force_all_layers: bool = False
     ) -> Optional[Dict[str, Any]]:
         """
         Trigger cognitive field layer update using layer_executor.
@@ -924,6 +925,7 @@ Your entire output is posted to chat as your progress update.
             user_id: User ID
             conversation_id: Conversation ID to get shards/stardust from
             cognitive_field_id: Optional cognitive field ID (will fetch if needed)
+            force_all_layers: If True, execute all 5 layers (for first formation)
         
         Returns:
             Dict with update result or None on failure
@@ -939,7 +941,9 @@ Your entire output is posted to chat as your progress update.
                     cognitive_data = cognitive_response.data
                     cognitive_field_id = cognitive_data.get("fieldId") if isinstance(cognitive_data, dict) else None
             
-            if not cognitive_field_id:
+            # If no cognitive field exists and we're not forcing all layers, skip
+            # (for first formation with force_all_layers=True, we proceed even without existing field)
+            if not cognitive_field_id and not force_all_layers:
                 logger.warning(f"[OrchestratorService] No cognitive field found - cannot update")
                 return None
             
@@ -978,12 +982,48 @@ Your entire output is posted to chat as your progress update.
                 user_id=user_id,
                 shards=shards or [],
                 stardust=stardust or [],
-                existing_field=existing_field
+                existing_field=existing_field,
+                force_all_layers=force_all_layers
             )
             
             if formation_result.success:
                 layers_updated = len(formation_result.layer_outputs)
-                logger.info(f"[OrchestratorService] ✅ Cognitive field update completed: {layers_updated} layers updated")
+                
+                # If this is a new field (force_all_layers=True and no existing field), persist it
+                if force_all_layers and not existing_field and layers_updated > 0:
+                    from app.agents.unified_intelligence.entity_factories import CognitiveFieldFactory
+                    
+                    # Extract shard and stardust IDs
+                    shard_ids = [s.get("_id") for s in (shards or []) if s.get("_id")]
+                    stardust_ids = [s.get("_id") for s in (stardust or []) if s.get("_id")]
+                    
+                    # Persist the new cognitive field
+                    factory_result = await CognitiveFieldFactory.create_from_layered_formation(
+                        user_id=user_id,
+                        formation_result=formation_result,
+                        source_shard_ids=shard_ids,
+                        source_stardust_ids=stardust_ids,
+                        conversation_id=conversation_id,
+                        project_id=project_id
+                    )
+                    
+                    if factory_result.success and factory_result.created_ids:
+                        cognitive_field_id = factory_result.created_ids[0]
+                        logger.info(f"[OrchestratorService] ✅ Created new cognitive field {cognitive_field_id} with {layers_updated} layers (conversation={conversation_id}, project={project_id})")
+                    else:
+                        logger.warning(f"[OrchestratorService] ⚠️ Failed to persist new cognitive field: {factory_result.error}")
+                        return {"success": False, "error": f"Failed to persist field: {factory_result.error}"}
+                else:
+                    # Existing field update - layer_executor handles updates internally
+                    logger.info(f"[OrchestratorService] ✅ Cognitive field update completed: {layers_updated} layers updated")
+                
+                # If we created a new field, try to get the ID
+                if not cognitive_field_id:
+                    cognitive_response = await get_cognitive_field_by_conversation(conversation_id, user_id)
+                    if cognitive_response.success and cognitive_response.data:
+                        cognitive_data = cognitive_response.data
+                        cognitive_field_id = cognitive_data.get("fieldId") if isinstance(cognitive_data, dict) else None
+                
                 return {
                     "success": True,
                     "cognitive_field_id": cognitive_field_id,

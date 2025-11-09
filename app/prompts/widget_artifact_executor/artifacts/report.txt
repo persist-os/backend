@@ -2,6 +2,14 @@
 
 **Use for:** Markdown-based reports with structured sections (executive summaries, comprehensive reports, documentation)
 
+**CRITICAL: USER AWARENESS**
+- You are generating this report FOR the user who owns this project
+- The user is YOUR audience - this report is FOR them to use
+- **NEVER suggest the user contact themselves, reach out to themselves, or email themselves**
+- **NEVER include action items that suggest the user contact themselves**
+- Use the user's actual information from context to personalize the report
+- Generate recommendations and next steps that help the user accomplish THEIR goals
+
 ## Schema Structure
 
 ```json
@@ -39,6 +47,8 @@
 4. Generate comprehensive, actionable content using enriched user context
 5. Use the enriched context (crystals, shards, project items, vector search) to personalize the content
 6. Generate REAL, detailed content - NOT placeholders
+7. **Use the user's actual information** from context (name, company, project details) to personalize all recommendations
+8. **Ensure all action items and recommendations are FOR the user** - not suggesting they contact themselves
 
 ## Markdown Formatting Guidelines
 
@@ -53,7 +63,10 @@
 1. **Title and overview** - Clear introduction to the report
 2. **Key findings or main points** - Summary of important discoveries
 3. **Detailed analysis or explanation** - In-depth exploration
-4. **Recommendations or next steps** - Actionable guidance
+4. **Recommendations or next steps** - Actionable guidance FOR the user
+   - **CRITICAL**: All recommendations should help the user accomplish THEIR goals
+   - **NEVER suggest the user contact themselves or reach out to themselves**
+   - Include specific, actionable steps the user can take
 5. **Conclusion or summary** - Wrap-up and key takeaways
 
 ## CRITICAL NOTES

@@ -63,6 +63,71 @@ async def _notify_widget_completion(
         # Don't fail the job if notification fails (graceful degradation)
 
 
+async def _trigger_cognitive_field_formation_if_needed(
+    project_id: str,
+    conversation_id: str,
+    user_id: str
+):
+    """
+    Trigger cognitive field formation after first widget execution.
+    
+    Checks if cognitive field exists for this conversation. If not (first widget execution),
+    triggers full cognitive field formation (all 5 layers).
+    
+    Args:
+        project_id: Project ID
+        conversation_id: Conversation ID
+        user_id: User ID
+    """
+    try:
+        # Check if cognitive field exists for this conversation
+        from app.convex_toolkit.api.cognitive_convex import get_cognitive_field_by_conversation
+        
+        cognitive_response = await get_cognitive_field_by_conversation(conversation_id, user_id)
+        
+        # If cognitive field exists, skip (gradual updates handled by orchestrator_service)
+        if cognitive_response.success and cognitive_response.data:
+            logger.info(
+                f"[WIDGET_EXEC] Cognitive field already exists for conversation {conversation_id} - skipping formation"
+            )
+            return
+        
+        # No cognitive field exists - this is first widget execution
+        # Trigger full formation (all 5 layers)
+        logger.info(
+            f"[WIDGET_EXEC] No cognitive field found - triggering full formation after first widget execution"
+        )
+        
+        # Use orchestrator_service pattern for shard/stardust fetching and formation
+        from app.agents.chat_engine.orchestrator_service import get_orchestrator_service
+        
+        orchestrator_service = get_orchestrator_service()
+        formation_result = await orchestrator_service._trigger_cognitive_field_update(
+            project_id=project_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            cognitive_field_id=None,  # Will be fetched if needed
+            force_all_layers=True  # Force all 5 layers for first formation
+        )
+        
+        if formation_result and formation_result.get("success"):
+            layers_updated = formation_result.get("layers_updated", 0)
+            logger.info(
+                f"[WIDGET_EXEC] ✅ Cognitive field formation triggered: {layers_updated} layers updated"
+            )
+        else:
+            logger.warning(
+                f"[WIDGET_EXEC] ⚠️ Cognitive field formation had issues: {formation_result}"
+            )
+            
+    except Exception as e:
+        logger.error(
+            f"[WIDGET_EXEC] Failed to trigger cognitive field formation: {e}",
+            exc_info=True
+        )
+        # Don't fail the job if cognitive field formation fails (graceful degradation)
+
+
 @register_executor(JobType.WIDGET_EXECUTION)
 async def execute_widget_background(
     user_id: str,
@@ -277,6 +342,14 @@ async def execute_widget_background(
             widget_id=typed_payload.widget_id,
             user_id=typed_payload.user_id
         )
+        
+        # 9. Trigger cognitive field formation if this is first widget execution
+        if typed_payload.conversation_id:
+            await _trigger_cognitive_field_formation_if_needed(
+                project_id=typed_payload.project_id,
+                conversation_id=typed_payload.conversation_id,
+                user_id=typed_payload.user_id
+            )
         
         return result.__dict__
         

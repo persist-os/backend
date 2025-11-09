@@ -50,7 +50,9 @@ class CognitiveFieldFactory:
         user_id: str,
         formation_result: LayeredFormationResult,
         source_shard_ids: List[str],
-        source_stardust_ids: List[str]
+        source_stardust_ids: List[str],
+        conversation_id: Optional[str] = None,
+        project_id: Optional[str] = None
     ) -> FactoryResult:
         """
         Create cognitive field from four-layer formation result.
@@ -63,6 +65,8 @@ class CognitiveFieldFactory:
             formation_result: Result from layer_executor.execute_full_formation()
             source_shard_ids: Source shard IDs
             source_stardust_ids: Source stardust IDs
+            conversation_id: Optional conversation ID (required for conversation-level fields)
+            project_id: Optional project ID (required for project-level fields)
             
         Returns:
             FactoryResult with created field ID
@@ -214,7 +218,9 @@ class CognitiveFieldFactory:
                 cross_domain_layer=cross_domain_layer,
                 user_preferences=cognitive_field.user_preferences,
                 mab_arms=cognitive_field.mab_arms,
-                optimization_strategy=cognitive_field.optimization_strategy
+                optimization_strategy=cognitive_field.optimization_strategy,
+                **({"conversationId": conversation_id} if conversation_id else {}),
+                **({"projectId": project_id} if project_id else {})
             )
             
             response = await create_cognitive_field(create_model)

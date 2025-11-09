@@ -65,7 +65,8 @@ class LayerExecutor:
         user_id: str,
         shards: List[Dict[str, Any]],
         stardust: List[Dict[str, Any]],
-        existing_field: Optional[Dict[str, Any]] = None
+        existing_field: Optional[Dict[str, Any]] = None,
+        force_all_layers: bool = False
     ) -> LayeredFormationResult:
         """
         Execute layer formation with INTELLIGENT layer selection (staggered approach).
@@ -75,26 +76,35 @@ class LayerExecutor:
         
         Each layer is independent - failures don't cascade.
         Layers 2-4 work with whatever previous layers succeeded.
+        
+        Args:
+            force_all_layers: If True, execute all 5 layers regardless of existing state (for first formation)
         """
         start = time.time()
         
         logger.info(f"[FORMATION] Starting for {user_id}: {len(shards)} shards, {len(stardust)} stardust")
         
-        # Use intelligent layer selection (staggered approach - 0-1 layers per run)
-        from app.background_jobs.executors.cognitive_field_formation import select_layers_to_update
-        
-        layers_to_update = select_layers_to_update(
-            cognitive_field=existing_field,
-            shards=shards,
-            stardust=stardust,
-            force_all=False  # NEVER force all - always staggered
-        )
-        
-        if not layers_to_update:
-            logger.info(f"[FORMATION] No layers need updating (staggered system)")
-            return self._build_result({}, {}, time.time() - start)
-        
-        logger.info(f"[FORMATION] Staggered update: will update layers {layers_to_update}")
+        # Determine which layers to update
+        if force_all_layers:
+            # Force all 5 layers (for first formation after widget execution)
+            layers_to_update = [1, 2, 3, 4, 5]
+            logger.info(f"[FORMATION] Force all layers: will update all 5 layers")
+        else:
+            # Use intelligent layer selection (staggered approach - 0-1 layers per run)
+            from app.background_jobs.executors.cognitive_field_formation import select_layers_to_update
+            
+            layers_to_update = select_layers_to_update(
+                cognitive_field=existing_field,
+                shards=shards,
+                stardust=stardust,
+                force_all=False  # NEVER force all - always staggered
+            )
+            
+            if not layers_to_update:
+                logger.info(f"[FORMATION] No layers need updating (staggered system)")
+                return self._build_result({}, {}, time.time() - start)
+            
+            logger.info(f"[FORMATION] Staggered update: will update layers {layers_to_update}")
         
         # Execute ONLY the selected layers
         layer_outputs = {}
